@@ -34,6 +34,7 @@ from core.coding_tasks import CodingTaskStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.proactive_alerts import ProactiveAlertStore
+from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
 from core.notification_preferences import NotificationPreferenceStore
 from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 from core.conversation_application_runtime import (
@@ -148,6 +149,7 @@ def build_conversation_runtime(
     incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None,
     reconciliation_checkpoint_signing_key: bytes | None = None,
     reconciliation_checkpoint_key_id: str | None = None,
+    checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -305,6 +307,7 @@ def build_conversation_runtime(
                 app, auth_service, specialist_tool_audit_store, proactive_alert_store,
                 reconciliation_checkpoint_signing_key=reconciliation_checkpoint_signing_key,
                 reconciliation_checkpoint_key_id=reconciliation_checkpoint_key_id,
+                checkpoint_archiver=checkpoint_archiver,
             )
         return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
