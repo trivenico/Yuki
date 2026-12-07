@@ -281,3 +281,10 @@ the current SQLite setup is single-host only. External provider acceptance
 followed by a crash before settlement remains an uncertain outcome: provider
 idempotency or reconciliation is required; this lifecycle does not promise
 exactly-once delivery.
+
+
+## Notification outbox operations visibility
+
+When the runtime injects both the specialist audit store and the same `ProactiveAlertStore` used by the incident projector and dispatcher, operators with `agents:manage` can read `GET /v1/specialist-tool-audit/notification-operations`. The endpoint returns aggregate counts by outbox status, due and delayed pending counts, active and expired lease counts, oldest queue timestamps, and exhausted-pending count. It does not return owner IDs, notification IDs, subjects, messages, destinations, lease tokens, or provider payloads. It is read-only; it cannot claim, retry, settle, or delete an entry. Requests without `agents:manage` are denied, and the route returns 503 when the proactive store is not configured.
+
+An expired `claimed` lease is a warning, not proof that delivery failed: the provider may have accepted the notification before the worker lost its lease or process. The current dispatcher may reclaim an expired lease and relies on the host adapter honoring the stable notification idempotency key. These aggregate diagnostics do not reconcile provider state and do not authorize a manual replay. SQLite remains single-host/local-filesystem storage.
