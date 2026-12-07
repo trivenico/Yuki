@@ -12,6 +12,8 @@ on:
       - "automation/agent_coordinator.py"
       - "automation/agent_catalog.py"
       - "automation/agent_activation.py"
+      - "automation/agent_deployment.py"
+      - "automation/worker_supervisor.py"
       - "api/agents.py"
       - "api/runtime.py"
       - "tests/test_agent_catalog.py"
@@ -29,6 +31,7 @@ on:
       - "automation/health_aware_router.py"
       - "automation/specialist_worker.py"
       - "tests/test_agent_activation.py"
+      - "tests/test_agent_deployment.py"
       - "automation/worker_supervisor.py"
       - "automation/coding_task_orchestrator.py"
       - "tests/test_coding_execution_history_api.py"
@@ -64,4 +67,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run ownership, health and routing tests
-        run: python -m unittest tests.test_agent_activation tests.test_agent_catalog tests.test_coding_tasks tests.test_coding_task_execution tests.test_coding_execution_history_api tests.test_coding_tasks_api tests.test_coding_task_orchestrator tests.test_agent_coordinator tests.test_agent_registry_api tests.test_proactive_alerts tests.test_notification_preferences tests.test_proactive_notification_worker tests.test_agent_registry_api tests.test_agent_health tests.test_provider_health tests.test_health_aware_router tests.test_specialist_worker tests.test_worker_supervisor_service tests.test_api_runtime -v
+        run: python -m unittest tests.test_agent_deployment tests.test_agent_activation tests.test_agent_catalog tests.test_coding_tasks tests.test_coding_task_execution tests.test_coding_execution_history_api tests.test_coding_tasks_api tests.test_coding_task_orchestrator tests.test_agent_coordinator tests.test_agent_registry_api tests.test_proactive_alerts tests.test_notification_preferences tests.test_proactive_notification_worker tests.test_agent_registry_api tests.test_agent_health tests.test_provider_health tests.test_health_aware_router tests.test_specialist_worker tests.test_worker_supervisor_service tests.test_api_runtime -v
