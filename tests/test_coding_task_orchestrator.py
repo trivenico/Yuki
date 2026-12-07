@@ -75,6 +75,23 @@ class CodingTaskOrchestratorTests(unittest.TestCase):
         with self.assertRaises(CodingTaskOrchestrationError):
             self.orchestrator.delegate(actor_id="alice", task_id=task.task_id)
 
+    def test_changed_task_version_is_not_dispatched(self):
+        task = self.make_task()
+        original_submit = self.coordinator.submit
+
+        def submit_then_edit(**kwargs):
+            plan = original_submit(**kwargs)
+            self.coding_tasks.update_plan(
+                task.task_id, expected_version=task.version, owner_id="alice",
+                plan=[{"title": "Changed", "description": "A newer plan"}],
+            )
+            return plan
+
+        self.coordinator.submit = submit_then_edit
+        with self.assertRaises(CodingTaskOrchestrationError):
+            self.orchestrator.delegate(actor_id="alice", task_id=task.task_id)
+        self.assertEqual(self.workflow_store.list_runs(limit=10), [])
+
     def test_coordinator_authorization_is_not_bypassed(self):
         task = self.make_task()
         with self.assertRaises(PermissionError):
