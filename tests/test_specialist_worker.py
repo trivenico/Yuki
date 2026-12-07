@@ -143,6 +143,20 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(outcome["result"].state, "succeeded")
         self.assertEqual(self.store.get(task_id).state, "succeeded")
 
+
+    def test_heartbeat_failure_leaves_task_for_explicit_recovery(self):
+        task_id = self.create_task()
+        original_renew = self.store.renew_lease
+        self.store.renew_lease = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("db unavailable"))
+        worker = self.worker(
+            {"code-review": lambda _: (__import__("time").sleep(0.25), "result")[-1]},
+            lease_seconds=1, heartbeat_interval_seconds=0.05,
+        )
+        with self.assertRaisesRegex(RuntimeError, "lease was lost"):
+            worker.run_once()
+        self.assertEqual(self.store.get(task_id).state, "running")
+        self.store.renew_lease = original_renew
+
     def test_lease_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
             self.worker({"code-review": lambda _: "ok"}, lease_seconds=0)
