@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from core.resilience import HealthReport, ResilienceMonitor
-from core.self_healing import RecoveryProposal, SelfHealingEngine
+from core.self_healing import RecoveryProposal, RecoveryResult, SelfHealingEngine
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,26 @@ class OperationalAssessment:
                 for item in self.recent_recovery_events
             ],
             "audit_status": self.audit_status,
+        }
+
+
+@dataclass(frozen=True)
+class RecoveryVerification:
+    recovery: RecoveryResult
+    verification_status: str
+    health: HealthReport | None
+
+    @property
+    def verified(self) -> bool:
+        return self.verification_status == "verified"
+
+    def to_dict(self) -> dict:
+        return {
+            "recovery": {"ok": self.recovery.ok, "status": self.recovery.status,
+                         "message": self.recovery.message, "action": self.recovery.action},
+            "verification_status": self.verification_status,
+            "verified": self.verified,
+            "health": self.health.to_dict() if self.health is not None else None,
         }
 
 
@@ -110,3 +130,30 @@ class OperationalIntelligence:
             recent_recovery_events=events,
             audit_status=audit_status,
         )
+
+    def execute_and_verify(self, proposal: RecoveryProposal) -> RecoveryVerification:
+        """Execute through the approval gate, then re-check its mapped health signal."""
+        if not isinstance(proposal, RecoveryProposal):
+            blocked = RecoveryResult(False, "blocked", "Invalid recovery proposal.", "")
+            return RecoveryVerification(blocked, "not_run", None)
+        matching_checks = [name for name, action in self._rules.items() if action == proposal.action]
+        if len(matching_checks) != 1:
+            blocked = RecoveryResult(
+                False, "blocked", "Recovery action must map to exactly one health check.",
+                proposal.action[:80],
+            )
+            return RecoveryVerification(blocked, "not_run", None)
+
+        recovery_result = self._recovery.execute_approved(proposal)
+        if not recovery_result.ok:
+            return RecoveryVerification(recovery_result, "not_run", None)
+
+        health = self._monitor.run()
+        target = next((item for item in health.checks if item.name == matching_checks[0]), None)
+        status = "verified" if target is not None and target.status == "healthy" else "verification_failed"
+        if self._audit_log is not None:
+            try:
+                self._audit_log.record(proposal.action, status)
+            except Exception:
+                status = "audit_error"
+        return RecoveryVerification(recovery_result, status, health)
