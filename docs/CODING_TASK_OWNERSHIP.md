@@ -12,3 +12,9 @@ The legacy `get` and `list_tasks` methods remain trusted internal APIs for compa
 Idempotency remains globally unique in this iteration. Reusing an existing key from another owner raises a conflict rather than disclosing or returning the existing task. A later schema revision can scope idempotency uniqueness to owner without weakening existing key history.
 
 This change does not yet expose user-facing coding-task routes or owner-scope execution attempts. Those must be implemented before ordinary users are granted access to coding execution history. Privileged reconciliation remains admin/operator-only.
+
+## Execution attempt ownership
+
+Execution attempt reservations inherit the task's owner digest. The execution store provides `list_attempts_for_owner` and `get_attempt_for_owner`, and its migration adds a nullable owner digest to existing attempt rows. Legacy attempts with no owner digest are excluded from owner-scoped reads. The raw execution key hash remains private and is never returned by attempt metadata APIs.
+
+The privileged reconciliation API remains admin/operator-only. Do not expose its global listing or reconciliation operations to ordinary users. Owner-scoped execution read routes should derive the digest from the authenticated principal and call only the owner-scoped store methods.
