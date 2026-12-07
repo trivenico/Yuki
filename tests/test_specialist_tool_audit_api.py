@@ -67,7 +67,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
     def test_recovery_archive_retention_scan_and_alert_history_are_admin_only(self):
         class Verifier:
             def verify_archive(self, receipt):
-                return {"valid": True, "retention_until": "2026-12-10T00:00:00+00:00"}
+                return {"valid": True, "retention_until": "2026-12-01T00:00:00+00:00"}
         monitor = RecoveryArchiveRetentionMonitor(
             archiver=Verifier(), database_path=str(Path(self.tmp.name) / "retention.sqlite"),
             warning_days=10,
