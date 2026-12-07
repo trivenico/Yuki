@@ -10,6 +10,7 @@ from automation.specialist_worker_deployment import (
     SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,
 )
 from automation.worker_host_bootstrap import start_posix_worker_fleet
+from automation.worker_fleet_audit import WorkerFleetAuditStore
 from automation.worker_fleet_observability import (
     start_worker_fleet_with_report, stop_worker_fleet_with_report,
     worker_fleet_health_report,
@@ -221,6 +222,30 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertEqual(report.stopped_worker_ids, ("research-a",))
         self.assertEqual(report.unresolved_worker_ids, ())
         self.assertEqual(report.as_dict()["outcome"], "failed_rolled_back")
+
+    def test_lifecycle_report_persists_to_audit_store(self):
+        fleet = SpecialistWorkerFleet((self._build_deployment("research-a"),))
+        audit = WorkerFleetAuditStore(str(Path(self.tmp.name) / "fleet-audit.sqlite"))
+        started = start_worker_fleet_with_report(fleet, audit_store=audit)
+        stopped = stop_worker_fleet_with_report(fleet, audit_store=audit)
+        self.assertTrue(started.audit_recorded)
+        self.assertTrue(stopped.audit_recorded)
+        self.assertEqual(audit.verify_integrity()["verified_entries"], 2)
+        events = audit.list_events()
+        self.assertEqual([event["operation"] for event in events], ["start", "stop"])
+
+    def test_audit_failure_does_not_repeat_lifecycle_side_effect(self):
+        fleet = SpecialistWorkerFleet((self._build_deployment("research-a"),))
+
+        class BrokenAuditStore:
+            def append(self, **_kwargs):
+                raise OSError("storage unavailable")
+
+        report = start_worker_fleet_with_report(fleet, audit_store=BrokenAuditStore())
+        self.assertFalse(report.audit_recorded)
+        self.assertEqual(report.audit_error_code, "audit_write_failed")
+        self.assertEqual(len(self.adapter.started), 1)
+        self.assertEqual(fleet.health()[0]["status"], "running")
 
     def test_composition_rejects_inactive_agent_before_adapter_is_called(self):
         self.registry.deactivate(
