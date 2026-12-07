@@ -357,7 +357,7 @@
     const trendsNode = $("specialist-reliability-trends");
     const incidentsNode = $("specialist-reliability-incidents");
     const evaluateButton = $("evaluate-specialist-incidents");
-    if (evaluateButton) evaluateButton.hidden = !(state.user && Array.isArray(state.user.permissions) && state.user.permissions.includes("agents:manage"));
+    if (evaluateButton) evaluateButton.hidden = !state.user;
     if (!statusNode || !state.user) return;
     statusNode.replaceChildren(recurringNode("p", "integration-empty", "Checking audit ledger…"));
     if (metricsNode) metricsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading 24-hour reliability window…"));
@@ -520,8 +520,7 @@
   };
   const evaluateSpecialistIncidents = async () => {
     const button = $("evaluate-specialist-incidents");
-    if (!button || !state.user || !Array.isArray(state.user.permissions) ||
-        !state.user.permissions.includes("agents:manage")) return;
+    if (!button || !state.user) return;
     button.disabled = true;
     try {
       const result = await api("/v1/specialist-tool-audit/incidents/evaluate", {
