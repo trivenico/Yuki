@@ -102,6 +102,20 @@ class SpecialistIncidentSubscriptionStore:
                  "created_at": r["created_at"], "updated_at": r["updated_at"]}
                 for r in rows]
 
+    def authorized_subscribers_for_agent(self, *, agent_id: str,
+                                         authorization_check) -> tuple[str, ...]:
+        """Return opted-in owners only while the host's visibility check allows them.
+
+        The callback must consult the authoritative manifest/ownership store.
+        If it raises, the lookup fails closed by propagating the error.
+        """
+        if not callable(authorization_check):
+            raise TypeError("authorization_check_must_be_callable")
+        return tuple(
+            owner_id for owner_id in self.subscribers_for_agent(agent_id=agent_id)
+            if authorization_check(owner_id=owner_id, agent_id=agent_id) is True
+        )
+
     def subscribers_for_agent(self, *, agent_id: str) -> tuple[str, ...]:
         agent_id = self._agent(agent_id)
         with closing(self._connect()) as db:
