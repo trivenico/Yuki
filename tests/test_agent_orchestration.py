@@ -81,6 +81,33 @@ class AgentOrchestrationTests(unittest.TestCase):
         ))
         self.assertEqual(result.executions[0].status, "unavailable")
 
+    def test_multi_capability_routing_selects_agent_that_covers_full_set(self):
+        registry = AgentRegistry((
+            Agent("research_only", ("research",), lambda task, deps: "partial"),
+            Agent("research_and_code", ("research", "coding"), lambda task, deps: "complete"),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: True)
+        ).execute((
+            PlanTask("combined", "Research and code", ("research", "coding")),
+        ))
+        self.assertTrue(result.completed)
+        self.assertEqual(result.executions[0].agent, "research_and_code")
+
+    def test_multi_capability_routing_rejects_multiple_full_owners(self):
+        handler = lambda task, deps: None
+        registry = AgentRegistry((
+            Agent("specialist_a", ("research", "coding"), handler),
+            Agent("specialist_b", ("research", "coding"), handler),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: True)
+        ).execute((
+            PlanTask("combined", "Research and code", ("research", "coding")),
+        ))
+        self.assertEqual(result.executions[0].status, "blocked")
+        self.assertIsNone(result.executions[0].agent)
+
     def test_unapproved_summary_task_does_not_request_approval(self):
         approvals = []
         registry = AgentRegistry((
