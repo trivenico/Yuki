@@ -279,9 +279,6 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                     )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_advance_enforces_per_call_dispatch_budget_and_resumes(self):
         plan = self.coordinator.submit(
             actor_id="alice",
@@ -349,4 +346,8 @@ if __name__ == "__main__":
                         SubtaskSpec("collect", "Collect sources", ("research",), priority=value),
                     ],
                 )
+
+
+if __name__ == "__main__":
+    unittest.main()
 
