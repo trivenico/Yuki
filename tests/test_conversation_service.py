@@ -112,8 +112,6 @@ class ConversationServiceTests(unittest.TestCase):
         )
 
     def test_owner_scoped_memory_is_added_only_to_the_matching_owner_prompt(self):
-        from types import SimpleNamespace
-
         selected = []
         observed = []
 
