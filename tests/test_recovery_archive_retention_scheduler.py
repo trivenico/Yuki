@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,26 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
         )
         self.now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
         self.receipts = [{"payload": {"object_key": "archive/object", "version_id": "v1"}}]
+
+    def test_existing_schedule_database_migrates_inventory_cursor_column(self):
+        path = Path(self.temp.name) / "legacy-retention.sqlite"
+        with sqlite3.connect(path) as db:
+            db.execute("""CREATE TABLE recovery_archive_retention_schedule (
+                singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
+                enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+                interval_seconds INTEGER NOT NULL DEFAULT 3600,
+                next_run_at TEXT, last_run_at TEXT, lease_token TEXT,
+                lease_expires_at TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0
+            )""")
+            db.execute("""INSERT INTO recovery_archive_retention_schedule
+                (singleton_id,enabled,interval_seconds,consecutive_failures)
+                VALUES(1,0,3600,2)""")
+        migrated = RecoveryArchiveRetentionMonitor(
+            archiver=Verifier(), database_path=str(path),
+        )
+        self.assertIsNone(migrated.get_inventory_cursor())
+        self.assertFalse(migrated.get_scan_schedule()["inventory_continuation_pending"])
+        self.assertEqual(migrated.get_scan_schedule()["consecutive_failures"], 2)
 
     def test_schedule_is_disabled_by_default(self):
         self.assertFalse(self.monitor.get_scan_schedule()["enabled"])
