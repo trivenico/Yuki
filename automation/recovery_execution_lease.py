@@ -194,13 +194,12 @@ class RecoveryExecutionLeaseStore:
             db.commit()
         return {"state": "released"}
 
-    def clear_quarantine(self, *, actor_id: str, evidence_ref: str, process_terminated: bool, now=None) -> dict:
+    def clear_quarantine(self, *, actor_id: str, termination_evidence, now=None) -> dict:
+        from automation.recovery_sandbox_termination import VerifiedSandboxTermination
         if not isinstance(actor_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,99}", actor_id):
             raise ValueError("recovery_lease_actor_invalid")
-        if not isinstance(evidence_ref, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}", evidence_ref):
-            raise ValueError("recovery_lease_evidence_ref_invalid")
-        if process_terminated is not True:
-            raise ValueError("recovery_previous_process_termination_required")
+        if not isinstance(termination_evidence, VerifiedSandboxTermination):
+            raise TypeError("verified_sandbox_termination_required")
         current = self._now(now)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -208,11 +207,19 @@ class RecoveryExecutionLeaseStore:
             if not row or row["state"] != "quarantined":
                 db.rollback()
                 raise RuntimeError("recovery_execution_lease_not_quarantined")
+            token_hash = __import__("hashlib").sha256(row["lease_token"].encode()).hexdigest()
+            if (termination_evidence.worker_host_id != row["worker_host_id"]
+                    or termination_evidence.lease_token_sha256 != token_hash):
+                db.rollback()
+                raise ValueError("termination_receipt_lease_binding_mismatch")
             db.execute("UPDATE recovery_execution_lease SET state='released',quarantine_reason=NULL WHERE singleton_id=1")
             db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
-                       (row["lease_token"], "operator_cleared", actor_id, evidence_ref, current.isoformat()))
+                       (row["lease_token"], "operator_cleared", actor_id,
+                        termination_evidence.evidence_ref + "#" + termination_evidence.receipt_sha256,
+                        current.isoformat()))
             db.commit()
-        return {"state": "released", "previous_worker_host_id": row["worker_host_id"]}
+        return {"state": "released", "previous_worker_host_id": row["worker_host_id"],
+                "termination_receipt_sha256": termination_evidence.receipt_sha256}
 
     def quarantine_if_expired(self, now=None) -> dict:
         current = self._now(now)
