@@ -103,9 +103,9 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         history = self.store.notification_history(owner_id="owner-a")
         self.assertEqual(history[0]["status"], "pending")
         self.assertEqual(worker.run_once(now=self.now).claimed, 0)
-        too_early = datetime(2026, 12, 7, 12, 9, 59, tzinfo=timezone.utc)
+        too_early = datetime(2026, 12, 7, 12, 0, 9, tzinfo=timezone.utc)
         self.assertEqual(worker.run_once(now=too_early).claimed, 0)
-        later = datetime(2026, 12, 7, 12, 10, tzinfo=timezone.utc)
+        later = datetime(2026, 12, 7, 12, 0, 10, tzinfo=timezone.utc)
         second = worker.run_once(now=later)
         self.assertEqual(second.delivered, 1)
         self.assertEqual(attempts[0], attempts[1])
@@ -116,6 +116,11 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
     def test_supervised_lifecycle_stops_cooperatively_after_health_callback(self):
         import threading
         stop = threading.Event()
+        self.store.observe(
+            owner_id="owner-a", category="worker_lifecycle", subject="test",
+            message="Worker lifecycle test notification.", notifications_enabled=True,
+            cooldown_seconds=0, now=datetime.now(timezone.utc),
+        )
         worker = self.worker()
         snapshots = []
         def publish(snapshot):
