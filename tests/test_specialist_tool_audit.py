@@ -117,6 +117,30 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         self.assertEqual(self.store.list_reliability_incidents(status="open"), ())
         self.assertEqual(len(self.store.list_reliability_incidents(status="recovered")), 1)
 
+    def test_severe_spike_opens_immediately_but_sparse_data_does_not(self):
+        for index in range(4):
+            correlation = str(uuid.uuid4())
+            self.store.append(correlation_id=correlation, event_type="invocation_started",
+                              outcome="started", payload={"agent_id": "severe"})
+            event_type = "invocation_failed" if index < 3 else "invocation_completed"
+            outcome = "failed" if index < 3 else "completed"
+            self.store.append(correlation_id=correlation, event_type=event_type,
+                              outcome=outcome, payload={"agent_id": "severe"})
+        result = self.store.evaluate_reliability_incidents(minimum_terminal_events=3)
+        self.assertEqual(len(result["created"]), 1)
+        self.assertEqual(self.store.list_reliability_incidents()[0]["severity"],
+                         "severe_degradation")
+        for index in range(2):
+            correlation = str(uuid.uuid4())
+            self.store.append(correlation_id=correlation, event_type="invocation_started",
+                              outcome="started", payload={"agent_id": "sparse"})
+            self.store.append(correlation_id=correlation, event_type="invocation_failed",
+                              outcome="failed", payload={"agent_id": "sparse"})
+        again = self.store.evaluate_reliability_incidents(minimum_terminal_events=3)
+        self.assertEqual(again["created"], [])
+        self.assertNotIn("sparse", [item["agent_id"] for item in
+                                    self.store.list_reliability_incidents()])
+
     def test_tampered_payload_is_detected(self):
         self.append()
         with sqlite3.connect(self.path) as db:
