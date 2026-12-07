@@ -94,6 +94,29 @@ class SpecialistIncidentNotificationProjectorTests(unittest.TestCase):
         self.assertEqual(result["notifications_enqueued"], 0)
         self.assertEqual(result["events_without_authorized_subscribers"], 1)
 
+    def test_replay_after_cursor_write_failure_deduplicates_outbox_entry(self):
+        self.preferences.set_enabled(
+            owner_id="owner-a", channel="in_app", enabled=True, now=self.now,
+        )
+        self.add_event()
+        original = self.alerts.advance_projection_cursor
+        calls = {"count": 0}
+
+        def fail_once(**kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("simulated cursor failure")
+            return original(**kwargs)
+
+        self.alerts.advance_projection_cursor = fail_once
+        with self.assertRaisesRegex(RuntimeError, "simulated cursor failure"):
+            self.projector.run_once(now=self.now)
+        self.assertEqual(len(self.alerts.notification_history(owner_id="owner-a")), 1)
+        self.alerts.advance_projection_cursor = original
+        replay = self.projector.run_once(now=self.now)
+        self.assertEqual(replay["notifications_enqueued"], 1)
+        self.assertEqual(len(self.alerts.notification_history(owner_id="owner-a")), 1)
+
     def test_owner_without_channel_consent_is_not_enqueued(self):
         self.add_event()
         result = self.projector.run_once(now=self.now)
