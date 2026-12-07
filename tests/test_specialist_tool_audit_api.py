@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import hmac
 import json
 import sqlite3
 import tempfile
@@ -396,6 +398,38 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             self.alert_store.create_notification_reconciliation_checkpoint(
                 signing_key=b"short", key_id="test-key-v1",
             )
+
+    def test_checkpoint_verification_binds_signature_to_local_chain_prefix(self):
+        key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
+        checkpoint = self.alert_store.create_notification_reconciliation_checkpoint(
+            signing_key=key, key_id="test-key-v1",
+        )
+        verified = self.alert_store.verify_notification_reconciliation_checkpoint_against_store(
+            checkpoint, signing_key=key,
+        )
+        self.assertTrue(verified["valid"])
+        self.assertTrue(verified["checkpoint_is_current_head"])
+        self.assertEqual(verified["checkpoint_sequence"], 0)
+
+        ahead = {"payload": {
+            "version": 1, "algorithm": "HMAC-SHA256", "key_id": "test-key-v1",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "sequence": 1, "head_hash": "a" * 64,
+        }}
+        canonical = json.dumps(ahead["payload"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        ahead["signature"] = hmac.new(key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+        result = self.alert_store.verify_notification_reconciliation_checkpoint_against_store(
+            ahead, signing_key=key,
+        )
+        self.assertEqual(result["reason"], "checkpoint_ahead_of_local_chain")
+
+        mismatched = {"payload": dict(checkpoint["payload"], head_hash="b" * 64)}
+        canonical = json.dumps(mismatched["payload"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        mismatched["signature"] = hmac.new(key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+        result = self.alert_store.verify_notification_reconciliation_checkpoint_against_store(
+            mismatched, signing_key=key,
+        )
+        self.assertEqual(result["reason"], "checkpoint_chain_prefix_mismatch")
 
     def test_checkpoint_creation_refuses_corrupt_reconciliation_chain(self):
         key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
