@@ -106,7 +106,7 @@ class RecoveryEvidenceArchiver:
             "record_count": bundle["record_count"], "has_more": bundle["has_more"],
             "after": bundle["after"], "next_cursor": bundle["next_cursor"],
             "retention_until": provider_retention.astimezone(timezone.utc).isoformat(),
-            "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
+            "archived_at": archived_at_requested,
         }
         signature = hmac.new(self.signing_key, self._canonical(payload), hashlib.sha256).hexdigest()
         return {"payload": payload, "signature": signature}
