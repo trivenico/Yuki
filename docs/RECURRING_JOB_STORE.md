@@ -90,3 +90,34 @@ health state; successful later cycles restore healthy status. Shutdown is
 graceful between cycles, so a currently executing bounded hand-off is allowed
 to finish. An authenticated API, tenant ownership model, notification policy,
 and multi-host PostgreSQL deployment remain separate integration work.
+
+## Authenticated schedule management API
+
+The optional `AuthenticatedRecurringAutomationAPI` is wired into
+`build_conversation_runtime` through the `recurring_jobs` argument. The
+embedding application must pass a `RecurringJobStore` backed by the same
+persistent database used by the dedicated scheduler service.
+
+All routes require a valid built-in-auth bearer session. The owner identifier
+is derived from the authenticated session and is never accepted from request
+payloads or query parameters. The current built-in auth model has individual
+users and roles, not organization/workspace tenants; this API therefore
+enforces per-user ownership and does not claim organization-level tenancy.
+
+- `GET /v1/automation/recurring` lists the caller's schedules.
+- `POST /v1/automation/recurring` creates a validated schedule and workflow.
+- `GET /v1/automation/recurring/{job_id}` reads one owned schedule.
+- `POST /v1/automation/recurring/{job_id}/pause` pauses with
+  `{"expected_version": N}`.
+- `POST /v1/automation/recurring/{job_id}/resume` resumes with the same
+  compare-and-swap version contract.
+- `POST /v1/automation/recurring/{job_id}/cancel` cancels pending occurrences
+  and disables the schedule.
+- `GET /v1/automation/recurring/{job_id}/occurrences` lists owned occurrence
+  history.
+
+The store migrates existing rows to owner `system`; older schedules are not
+silently assigned to the first authenticated user. The API returns 404 for
+unknown and other-user schedule IDs, rejects unknown request fields, and
+returns 409 for stale versions. Workflow steps remain allow-listed and
+approval-gated. The API does not execute workflows or approve them.
