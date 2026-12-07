@@ -54,6 +54,7 @@ class RecoveryExecutionLeaseStore:
                 singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
                 lease_token TEXT NOT NULL,
                 worker_host_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
                 state TEXT NOT NULL CHECK(state IN ('active','quarantined','released')),
                 acquired_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
@@ -72,6 +73,9 @@ class RecoveryExecutionLeaseStore:
                 occurred_at TEXT NOT NULL
             )
         """)
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(recovery_execution_lease)")}
+        if "run_id" not in columns:
+            connection.execute("ALTER TABLE recovery_execution_lease ADD COLUMN run_id TEXT NOT NULL DEFAULT 'legacy-unbound'")
         connection.executescript("""
             CREATE TRIGGER IF NOT EXISTS recovery_execution_lease_events_no_update
             BEFORE UPDATE ON recovery_execution_lease_events BEGIN
@@ -97,8 +101,11 @@ class RecoveryExecutionLeaseStore:
             raise ValueError("recovery_lease_worker_id_invalid")
         return value
 
-    def acquire(self, *, worker_host_id: str, lease_seconds: int = 3600, now=None) -> dict:
+    def acquire(self, *, worker_host_id: str, run_id: str | None = None, lease_seconds: int = 3600, now=None) -> dict:
         worker = self._worker_id(worker_host_id)
+        run_id = run_id or ("run-" + secrets.token_hex(16))
+        if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", run_id):
+            raise ValueError("recovery_lease_run_id_invalid")
         if type(lease_seconds) is not int or not 60 <= lease_seconds <= 86400:
             raise ValueError("recovery_lease_duration_out_of_range")
         current = self._now(now)
@@ -122,17 +129,17 @@ class RecoveryExecutionLeaseStore:
                 raise RuntimeError("recovery_execution_lease_quarantined")
             db.execute("""
                 INSERT INTO recovery_execution_lease
-                (singleton_id,lease_token,worker_host_id,state,acquired_at,expires_at,last_heartbeat_at,quarantine_reason)
-                VALUES(1,?,?, 'active',?,?,?,NULL)
+                (singleton_id,lease_token,worker_host_id,run_id,state,acquired_at,expires_at,last_heartbeat_at,quarantine_reason)
+                VALUES(1,?,?,?, 'active',?,?,?,NULL)
                 ON CONFLICT(singleton_id) DO UPDATE SET
                     lease_token=excluded.lease_token, worker_host_id=excluded.worker_host_id,
-                    state='active', acquired_at=excluded.acquired_at, expires_at=excluded.expires_at,
+                    run_id=excluded.run_id, state='active', acquired_at=excluded.acquired_at, expires_at=excluded.expires_at,
                     last_heartbeat_at=excluded.last_heartbeat_at, quarantine_reason=NULL
-            """, (token, worker, current.isoformat(), expires.isoformat(), current.isoformat()))
+            """, (token, worker, run_id, current.isoformat(), expires.isoformat(), current.isoformat()))
             db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
                        (token, "acquired", worker, None, current.isoformat()))
             db.commit()
-        return {"lease_token": token, "worker_host_id": worker, "expires_at": expires.isoformat()}
+        return {"lease_token": token, "worker_host_id": worker, "run_id": run_id, "expires_at": expires.isoformat()}
 
     def heartbeat(self, *, lease_token: str, lease_seconds: int = 3600, now=None) -> dict:
         if not isinstance(lease_token, str) or len(lease_token) < 32:
@@ -209,7 +216,8 @@ class RecoveryExecutionLeaseStore:
                 raise RuntimeError("recovery_execution_lease_not_quarantined")
             token_hash = __import__("hashlib").sha256(row["lease_token"].encode()).hexdigest()
             if (termination_evidence.worker_host_id != row["worker_host_id"]
-                    or termination_evidence.lease_token_sha256 != token_hash):
+                    or termination_evidence.lease_token_sha256 != token_hash
+                    or termination_evidence.run_id != row["run_id"]):
                 db.rollback()
                 raise ValueError("termination_receipt_lease_binding_mismatch")
             db.execute("UPDATE recovery_execution_lease SET state='released',quarantine_reason=NULL WHERE singleton_id=1")
