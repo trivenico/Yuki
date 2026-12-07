@@ -10,7 +10,11 @@ on:
       - "tests/test_provider_agent_adapter.py"
       - "tests/test_openai_compatible_tool_calls.py"
       - "tests/test_agent_execution_loop.py"
+      - "tools/provider_smoke_test.py"
+      - "tests/test_provider_smoke_test.py"
+      - "tests/test_provider_smoke_cli.py"
       - "docs/PHASE155_GENERATION_CANCELLATION.md"
+      - "docs/PHASE55_PROVIDER_SMOKE_TEST.md"
       - ".github/workflows/provider-stream-cancellation-tests.yml"
   workflow_dispatch:
 
@@ -33,3 +37,5 @@ jobs:
           python -m unittest discover -s tests -p 'test_provider_agent_adapter.py'
           python -m unittest discover -s tests -p 'test_openai_compatible_tool_calls.py'
           python -m unittest discover -s tests -p 'test_agent_execution_loop.py'
+          python -m unittest discover -s tests -p 'test_provider_smoke_test.py'
+          python -m unittest discover -s tests -p 'test_provider_smoke_cli.py'
