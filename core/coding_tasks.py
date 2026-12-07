@@ -239,6 +239,12 @@ class CodingTaskStore:
             raise CodingTaskConflict("Task version changed; reload before retrying.")
         if new_state not in _TRANSITIONS[current.state]:
             raise CodingTaskTransitionError(f"Transition {current.state!r} -> {new_state!r} is not permitted.")
+        if new_state == "ready_for_review":
+            if current.patch is None or current.patch_sha256 is None:
+                raise CodingTaskTransitionError("A patch must be attached before review submission.")
+            digest = hashlib.sha256(current.patch.encode("utf-8")).hexdigest()
+            if not secrets.compare_digest(digest, current.patch_sha256):
+                raise CodingTaskTransitionError("Patch integrity check failed.")
         updates = {"review": review}
         if review is not None:
             updates["review"] = self._bounded_text(review, "review", 8000)
@@ -277,6 +283,19 @@ class CodingTaskStore:
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         with self._connect() as db:
-            cur = db.execute("DELETE FROM coding_tasks WHERE task_id=? AND version=?" + (" AND owner_hash=?" if owner_id is not None else ""), (task_id, expected_version, self.owner_digest(owner_id)) if owner_id is not None else (task_id, expected_version))
-            if cur.rowcount != 1:
+            owner_hash = self.owner_digest(owner_id) if owner_id is not None else None
+            predicate = "task_id=?" + (" AND owner_hash=?" if owner_id is not None else "")
+            identity = (task_id, owner_hash) if owner_id is not None else (task_id,)
+            row = db.execute(f"SELECT version FROM coding_tasks WHERE {predicate}", identity).fetchone()
+            if row is None:
+                if owner_id is not None:
+                    raise KeyError("Coding task not found.")
                 raise CodingTaskConflict("Task changed or does not exist.")
+            if row["version"] != expected_version:
+                raise CodingTaskConflict("Task version changed; reload before retrying.")
+            cur = db.execute(
+                "DELETE FROM coding_tasks WHERE " + predicate + " AND version=?",
+                (*identity, expected_version),
+            )
+            if cur.rowcount != 1:
+                raise CodingTaskConflict("Task changed concurrently; reload before retrying.")
