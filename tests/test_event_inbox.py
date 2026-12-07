@@ -76,10 +76,12 @@ class EventInboxStoreTests(unittest.TestCase):
                 workflow_name="large", definition=self.definition,
             )
 
-    def test_workflow_idempotency_survives_repeated_dispatch_attempt(self):
+    def test_dispatched_event_is_not_enqueued_twice(self):
         self.accept()
         first = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
+        second = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")
         self.assertEqual(first["state"], "dispatched")
+        self.assertEqual(second, [])
         self.assertEqual(self.workflows.get(first["workflow_run_id"]).state, "queued")
 
 
