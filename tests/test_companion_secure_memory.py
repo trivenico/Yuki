@@ -73,6 +73,21 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertNotIn("key", exported)
         self.assertNotIn("ciphertext", exported)
 
+    def test_memory_retention_pin_persists_and_rejects_invalid_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            store = MemoryStore(path)
+            item = store.add("keep this", expires_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat())
+            pinned = store.set_retention_pinned(item["id"], True)
+            self.assertTrue(pinned["retention_pinned"])
+            self.assertEqual(store.retention_status()[0]["status"], "pinned")
+            self.assertEqual(store.delete_expired([item["id"]])["skipped_ids"], [item["id"]])
+            reopened = MemoryStore(path)
+            self.assertTrue(reopened.list()[0]["retention_pinned"])
+            with self.assertRaises(RuntimeError):
+                reopened._save([dict(reopened.list()[0], retention_pinned="yes")])
+                reopened._load()
+
     def test_time_aware_memory_metadata_and_expiry_are_non_destructive(self):
         with tempfile.TemporaryDirectory() as directory:
             store = MemoryStore(Path(directory) / "memory.json")
