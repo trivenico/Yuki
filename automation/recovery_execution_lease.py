@@ -1,0 +1,206 @@
+"""Durable, fail-closed single-execution lease for recovery rehearsals.
+
+SQLite is intentionally single-host/local-filesystem only. Expired leases are
+quarantined and never reassigned automatically because the previous process may
+still be executing outside the database transaction.
+"""
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterator
+
+
+class RecoveryExecutionLeaseStore:
+    def __init__(self, database_path: str):
+        if not isinstance(database_path, str) or not database_path:
+            raise ValueError("recovery_lease_database_path_required")
+        self.database_path = database_path
+        if database_path != ":memory:":
+            path = Path(database_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            existed = path.exists()
+            with self._connect() as connection:
+                self._initialize(connection)
+            if not existed:
+                os.chmod(path, 0o600)
+        else:
+            self._memory_connection = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+            self._memory_connection.row_factory = sqlite3.Row
+            self._initialize(self._memory_connection)
+
+    def _connect(self):
+        if self.database_path == ":memory:":
+            return self._memory_connection
+        connection = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    @staticmethod
+    def _initialize(connection):
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS recovery_execution_lease (
+                singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
+                lease_token TEXT NOT NULL,
+                worker_host_id TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('active','quarantined','released')),
+                acquired_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                last_heartbeat_at TEXT NOT NULL,
+                quarantine_reason TEXT
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS recovery_execution_lease_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                lease_token TEXT NOT NULL,
+                event_type TEXT NOT NULL CHECK(event_type IN
+                    ('acquired','heartbeat','quarantined','released','operator_cleared')),
+                actor_id TEXT NOT NULL,
+                evidence_ref TEXT,
+                occurred_at TEXT NOT NULL
+            )
+        """)
+        connection.executescript("""
+            CREATE TRIGGER IF NOT EXISTS recovery_execution_lease_events_no_update
+            BEFORE UPDATE ON recovery_execution_lease_events BEGIN
+                SELECT RAISE(ABORT, 'recovery_lease_events_append_only');
+            END;
+            CREATE TRIGGER IF NOT EXISTS recovery_execution_lease_events_no_delete
+            BEFORE DELETE ON recovery_execution_lease_events BEGIN
+                SELECT RAISE(ABORT, 'recovery_lease_events_append_only');
+            END;
+        """)
+
+    @staticmethod
+    def _now(value):
+        if value is None:
+            value = datetime.now(timezone.utc)
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("recovery_lease_time_must_be_timezone_aware")
+        return value.astimezone(timezone.utc)
+
+    @staticmethod
+    def _worker_id(value):
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", value):
+            raise ValueError("recovery_lease_worker_id_invalid")
+        return value
+
+    def acquire(self, *, worker_host_id: str, lease_seconds: int = 3600, now=None) -> dict:
+        worker = self._worker_id(worker_host_id)
+        if type(lease_seconds) is not int or not 60 <= lease_seconds <= 86400:
+            raise ValueError("recovery_lease_duration_out_of_range")
+        current = self._now(now)
+        expires = current + timedelta(seconds=lease_seconds)
+        token = secrets.token_urlsafe(32)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+            if row and row["state"] == "active":
+                old_expiry = self._now(datetime.fromisoformat(row["expires_at"]))
+                if old_expiry <= current:
+                    db.execute("UPDATE recovery_execution_lease SET state='quarantined', quarantine_reason='lease_expired' WHERE singleton_id=1")
+                    db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
+                               (row["lease_token"], "quarantined", worker, None, current.isoformat()))
+                    db.commit()
+                    raise RuntimeError("recovery_execution_lease_quarantined")
+                db.rollback()
+                raise RuntimeError("recovery_execution_already_active")
+            if row and row["state"] == "quarantined":
+                db.rollback()
+                raise RuntimeError("recovery_execution_lease_quarantined")
+            db.execute("""
+                INSERT INTO recovery_execution_lease
+                (singleton_id,lease_token,worker_host_id,state,acquired_at,expires_at,last_heartbeat_at,quarantine_reason)
+                VALUES(1,?,?, 'active',?,?,?,NULL)
+                ON CONFLICT(singleton_id) DO UPDATE SET
+                    lease_token=excluded.lease_token, worker_host_id=excluded.worker_host_id,
+                    state='active', acquired_at=excluded.acquired_at, expires_at=excluded.expires_at,
+                    last_heartbeat_at=excluded.last_heartbeat_at, quarantine_reason=NULL
+            """, (token, worker, current.isoformat(), expires.isoformat(), current.isoformat()))
+            db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
+                       (token, "acquired", worker, None, current.isoformat()))
+            db.commit()
+        return {"lease_token": token, "worker_host_id": worker, "expires_at": expires.isoformat()}
+
+    def heartbeat(self, *, lease_token: str, lease_seconds: int = 3600, now=None) -> dict:
+        if not isinstance(lease_token, str) or len(lease_token) < 32:
+            raise ValueError("recovery_lease_token_invalid")
+        if type(lease_seconds) is not int or not 60 <= lease_seconds <= 86400:
+            raise ValueError("recovery_lease_duration_out_of_range")
+        current = self._now(now)
+        expiry = current + timedelta(seconds=lease_seconds)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+            if not row or row["lease_token"] != lease_token or row["state"] != "active":
+                db.rollback()
+                raise RuntimeError("recovery_execution_lease_not_owned")
+            if self._now(datetime.fromisoformat(row["expires_at"])) <= current:
+                db.execute("UPDATE recovery_execution_lease SET state='quarantined',quarantine_reason='lease_expired' WHERE singleton_id=1")
+                db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
+                           (lease_token, "quarantined", row["worker_host_id"], None, current.isoformat()))
+                db.commit()
+                raise RuntimeError("recovery_execution_lease_quarantined")
+            db.execute("UPDATE recovery_execution_lease SET expires_at=?,last_heartbeat_at=? WHERE singleton_id=1",
+                       (expiry.isoformat(), current.isoformat()))
+            db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
+                       (lease_token, "heartbeat", row["worker_host_id"], None, current.isoformat()))
+            db.commit()
+        return {"state": "active", "expires_at": expiry.isoformat()}
+
+    def release(self, *, lease_token: str, now=None) -> dict:
+        current = self._now(now)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+            if not row or row["lease_token"] != lease_token or row["state"] == "released":
+                db.rollback()
+                raise RuntimeError("recovery_execution_lease_not_owned")
+            # Only the holder can release its own token. A completed process is
+            # safe to clear even if its lease was quarantined after clock expiry.
+            db.execute("UPDATE recovery_execution_lease SET state='released',quarantine_reason=NULL WHERE singleton_id=1")
+            db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
+                       (lease_token, "released", row["worker_host_id"], None, current.isoformat()))
+            db.commit()
+        return {"state": "released"}
+
+    def clear_quarantine(self, *, actor_id: str, evidence_ref: str, process_terminated: bool, now=None) -> dict:
+        if not isinstance(actor_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,99}", actor_id):
+            raise ValueError("recovery_lease_actor_invalid")
+        if not isinstance(evidence_ref, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}", evidence_ref):
+            raise ValueError("recovery_lease_evidence_ref_invalid")
+        if process_terminated is not True:
+            raise ValueError("recovery_previous_process_termination_required")
+        current = self._now(now)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+            if not row or row["state"] != "quarantined":
+                db.rollback()
+                raise RuntimeError("recovery_execution_lease_not_quarantined")
+            db.execute("UPDATE recovery_execution_lease SET state='released',quarantine_reason=NULL WHERE singleton_id=1")
+            db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
+                       (row["lease_token"], "operator_cleared", actor_id, evidence_ref, current.isoformat()))
+            db.commit()
+        return {"state": "released", "previous_worker_host_id": row["worker_host_id"]}
+
+    @property
+    def health(self) -> dict:
+        with self._connect() as db:
+            row = db.execute("SELECT state,worker_host_id,expires_at,quarantine_reason FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+        if not row:
+            return {"state": "idle"}
+        return dict(row)
+
+    def list_events(self, limit: int = 100) -> list[dict]:
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("recovery_lease_event_limit_invalid")
+        with self._connect() as db:
+            rows = db.execute("SELECT event_id,event_type,actor_id,evidence_ref,occurred_at FROM recovery_execution_lease_events ORDER BY event_id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(row) for row in rows]
