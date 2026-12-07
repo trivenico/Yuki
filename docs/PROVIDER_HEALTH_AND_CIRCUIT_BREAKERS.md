@@ -137,3 +137,32 @@ provider condition, run a probe, reset a circuit, or retry a task.
 The proactive alert SQLite store is a single-host/local-filesystem component.
 Use a shared transactional database and distributed coordination before
 multi-host deployment.
+
+## Consent-gated notification delivery worker
+
+`automation.proactive_notification_worker.ProactiveNotificationWorker` drains
+the persistent outbox for a bounded, startup-configured set of owner IDs. The
+host must provide a live consent resolver and a delivery adapter; no default
+recipient, email address, push token, or channel is inferred. Consent resolver
+errors fail closed and suppress the item rather than sending it.
+
+The delivery adapter receives the stable `notification_id` as its
+`idempotency_key`. It must deduplicate that key across repeated calls, process
+restarts, timeouts, and expired leases. A transport timeout can occur after a
+remote system accepted a message, so delivery is not exactly-once; without
+adapter-side idempotency, a duplicate notification remains possible. The
+worker records accepted delivery receipts and stable error type names only,
+not exception messages or credentials.
+
+Transient delivery failures use bounded exponential backoff (10 seconds
+initially, capped at five minutes) and a finite attempt limit. Consent revoked
+or unavailable at delivery time permanently suppresses that outbox item.
+Expired claims can be reclaimed, but the stable idempotency key must make
+repeated adapter calls safe. The worker performs notification delivery only;
+it cannot dispatch tasks, retry workflows, probe providers, or change circuits.
+
+The outbox and worker currently use SQLite and are single-host/local-filesystem
+components. Run one supervised worker instance per host-local store; a
+multi-host deployment requires a shared transactional database and distributed
+leases. The host owns process supervision, recipient policy, channel secrets,
+and consent persistence.
