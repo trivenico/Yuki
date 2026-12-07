@@ -264,14 +264,28 @@ class RecurringJobStore:
         return self._set_enabled(job_id, enabled=True, expected_version=expected_version, now=now)
 
     def cancel(self, job_id: str, *, expected_version: int, now: datetime | None = None) -> RecurringJob:
-        job = self._set_enabled(job_id, enabled=False, expected_version=expected_version, now=now)
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        current = _utc(now or datetime.now(timezone.utc), "now")
+        timestamp = _iso(current)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise KeyError("recurring job not found.")
+            if row["version"] != expected_version:
+                raise RecurringJobConflict("recurring job version changed; reload before cancelling.")
+            db.execute(
+                "UPDATE recurring_jobs SET enabled=0, updated_at=?, version=version+1 WHERE job_id=? AND version=?",
+                (timestamp, job_id, expected_version),
+            )
             db.execute(
                 "UPDATE recurring_occurrences SET state='cancelled', claimed_by=NULL, lease_expires_at=NULL "
-                "WHERE job_id=? AND state IN ('pending', 'claimed')", (job_id,)
+                "WHERE job_id=? AND state IN ('pending', 'claimed')", (job_id,),
             )
-            return job
+            return self._job(db.execute(
+                "SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)
+            ).fetchone())
 
     def claim_due(
         self, *, worker_id: str, now: datetime | None = None,
