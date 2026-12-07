@@ -16,6 +16,7 @@ from automation.specialist_tool_audit import SpecialistToolAuditStore
 from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
 from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
+from automation.recovery_archive_retention import RecoveryArchiveRetentionMonitor
 from automation.recovery_rehearsal_producer import (
     BackupVerificationResult, IsolatedRehearsalResult, RecoveryRehearsalEvidenceProducer,
 )
@@ -62,6 +63,33 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "headers": [(b"authorization", f"Bearer {token}".encode())],
         }, receive, send))
         return sent[0]["status"], json.loads(sent[1].get("body", b"{}") or b"{}")
+
+    def test_recovery_archive_retention_scan_and_alert_history_are_admin_only(self):
+        class Verifier:
+            def verify_archive(self, receipt):
+                return {"valid": True, "retention_until": "2026-12-10T00:00:00+00:00"}
+        monitor = RecoveryArchiveRetentionMonitor(
+            archiver=Verifier(), database_path=str(Path(self.tmp.name) / "retention.sqlite"),
+            warning_days=10,
+        )
+        app = AuthenticatedSpecialistToolAuditAPI(None, FakeAuth(), self.store, self.alert_store,
+                                                  recovery_archive_retention_monitor=monitor)
+        original = self.app
+        self.app = app
+        self.addCleanup(lambda: setattr(self, "app", original))
+        path = "/v1/specialist-tool-audit/recovery-archives/retention"
+        receipt = {"payload": {"object_key": "archive/key", "version_id": "v1"}}
+        status, result = self.request("POST", path, token="admin",
+                                      body=json.dumps({"receipts": [receipt]}).encode())
+        self.assertEqual(status, 200)
+        self.assertEqual(result["retention_scan"]["alerts_created"], 1)
+        self.assertFalse(result["retention_scan"]["provider_retention_modified"])
+        status, result = self.request("GET", path, token="admin")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["alerts"][0]["status"], "expired")
+        self.assertEqual(self.request("GET", path)[0], 403)
+        self.assertEqual(self.request("POST", path, token="admin", query=b"bad=1",
+                                      body=json.dumps({"receipts": [receipt]}).encode())[0], 400)
 
     def test_notification_operations_are_admin_only_aggregate_and_read_only(self):
         self.alert_store.observe(
