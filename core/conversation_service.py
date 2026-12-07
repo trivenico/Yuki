@@ -13,7 +13,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
-from core.memory_context import build_memory_context_system_text
+from core.memory_context import MemoryContextError, build_memory_context_system_text
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -269,8 +269,15 @@ class ConversationService:
             # application must supply an owner-scoped facade; never share a
             # process-global memory store across authenticated owners.
             if self.memory_for_owner is not None:
-                memory = self.memory_for_owner(owner_id)
-                memory_text = build_memory_context_system_text(memory, user_text)
+                try:
+                    memory = self.memory_for_owner(owner_id)
+                    memory_text = build_memory_context_system_text(memory, user_text)
+                except MemoryContextError:
+                    raise
+                except Exception as exc:
+                    raise MemoryContextError(
+                        "Owner-scoped memory could not be safely resolved; no model request was sent."
+                    ) from exc
                 if memory_text is not None:
                     system_text = (system_text or "") + "\n\n" + memory_text
                     if len(system_text) > 10_000:
