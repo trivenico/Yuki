@@ -158,6 +158,53 @@ class AuthenticatedSpecialistToolAuditAPI:
                     self.checkpoint_archiver.assess_recovery_candidates, payload["receipts"],
                 )
                 return await self._respond(send, 200, {"recovery_assessment": assessment})
+            if path == _PREFIX + "/notification-reconciliation/checkpoint/restore/reviews":
+                if method == "GET":
+                    if not self._has(user, "agents:manage"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                    if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    limit = int(query.get("limit", ["50"])[0])
+                    if self.proactive_alert_store is None:
+                        return await self._respond(send, 503, {"error": "recovery_reviews_unavailable"})
+                    reviews = await asyncio.to_thread(
+                        self.proactive_alert_store.list_checkpoint_recovery_reviews, limit=limit,
+                    )
+                    return await self._respond(send, 200, {"reviews": reviews})
+                if method == "POST":
+                    if not self._has(user, "agents:manage"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    if scope.get("query_string", b""):
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    if self.checkpoint_archiver is None or self.proactive_alert_store is None:
+                        return await self._respond(send, 503, {"error": "recovery_reviews_unavailable"})
+                    actor_id = getattr(user, "user_id", None) or getattr(user, "id", None)
+                    if not isinstance(actor_id, str) or not actor_id.strip():
+                        return await self._respond(send, 403, {"error": "operator_identity_required"})
+                    body = bytearray()
+                    while True:
+                        message = await receive()
+                        if message.get("type") != "http.request":
+                            continue
+                        body.extend(message.get("body", b""))
+                        if len(body) > 262144:
+                            return await self._respond(send, 413, {"error": "request_too_large"})
+                        if not message.get("more_body", False):
+                            break
+                    payload = json.loads(body.decode("utf-8"))
+                    if not isinstance(payload, dict) or set(payload) != {"receipts", "decision", "evidence_ref"}:
+                        return await self._respond(send, 400, {"error": "invalid_payload"})
+                    assessment = await asyncio.to_thread(
+                        self.checkpoint_archiver.assess_recovery_candidates, payload["receipts"],
+                    )
+                    review = await asyncio.to_thread(
+                        self.proactive_alert_store.record_checkpoint_recovery_review,
+                        actor_id=actor_id, decision=payload["decision"],
+                        evidence_ref=payload["evidence_ref"], assessment=assessment,
+                    )
+                    return await self._respond(send, 201, {"recovery_review": review})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PREFIX + "/notification-reconciliation/checkpoint/restore/verify":
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
