@@ -133,6 +133,39 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(self.invocations, [])
 
+    def test_cancellation_during_tool_dispatch_prevents_followup_model_turn(self):
+        import threading
+
+        cancellation = threading.Event()
+        tool_calls = []
+        model_calls = []
+
+        def side_effect(raw):
+            tool_calls.append(json.loads(raw))
+            # Simulate cancellation arriving while the guarded operation is
+            # executing. The operation is not replayed or retroactively undone.
+            cancellation.set()
+            return raw
+
+        runtime = GuardedToolRuntime({"echo": side_effect}, AllowPolicy())
+        protocol = StructuredToolProtocol(runtime)
+
+        def model(**kwargs):
+            model_calls.append(True)
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "call_once", "name": "echo", "arguments": {"value": "committed"}}
+            ]}}
+
+        result = AgentExecutionLoop(
+            model, protocol, cancellation_requested=cancellation.is_set,
+        ).run("Perform the guarded action", tools=self.tools)
+
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.model_turns, 1)
+        self.assertEqual(result.tool_calls, 1)
+        self.assertEqual(len(model_calls), 1)
+        self.assertEqual(tool_calls, [{"value": "committed"}])
+
     def test_transcript_limit_stops_before_next_model_call(self):
         calls = []
         def model(**kwargs):
