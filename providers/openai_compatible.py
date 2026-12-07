@@ -109,6 +109,10 @@ class OpenAICompatibleProvider:
 
     def generate_chat(self, *, messages, tools, tool_choice="auto") -> dict:
         """Generate from a role-preserving transcript for AgentExecutionLoop."""
+        if cancellation_requested is not None and not callable(cancellation_requested):
+            raise TypeError("cancellation_requested must be callable.")
+        if cancellation_requested is not None and cancellation_requested():
+            return
         if not isinstance(messages, (list, tuple)) or not messages or len(messages) > 128:
             raise ValueError("messages must contain 1 to 128 entries.")
         normalized_messages = []
@@ -215,8 +219,12 @@ class OpenAICompatibleProvider:
         return {"text": content or "", "tool_calls": envelope, "finish_reason": choice.get("finish_reason")}
 
 
-    def generate_chat_stream(self, *, messages, tools, tool_choice="auto"):
-        """Yield normalized text deltas and one validated final response from SSE."""
+    def generate_chat_stream(self, *, messages, tools, tool_choice="auto", cancellation_requested=None):
+        """Yield normalized text deltas and one validated final response from SSE.
+
+        Cancellation is cooperative: it is checked before connecting and after each
+        bounded socket read. The configured request timeout still bounds a blocked read.
+        """
         if not isinstance(messages, (list, tuple)) or not messages or len(messages) > 128:
             raise ValueError("messages must contain 1 to 128 entries.")
         normalized_messages = []
@@ -281,6 +289,8 @@ class OpenAICompatibleProvider:
             with opener.open(request, timeout=self.timeout) as response:
                 while True:
                     line = response.readline(65_537)
+                    if cancellation_requested is not None and cancellation_requested():
+                        return
                     if not line:
                         break
                     total_bytes += len(line)
