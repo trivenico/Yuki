@@ -192,6 +192,39 @@ class MemoryManagementAPITests(unittest.TestCase):
         serialized = json.dumps([event["payload"] for event in events])
         self.assertNotIn("expired private memory", serialized)
 
+    def test_expired_memory_pin_survives_cleanup_until_owner_unpins_it(self):
+        self.memory.enable()
+        expired = self.memory.remember(
+            "owner-pinned memory", expires_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        )
+        status, result = self.request("POST", f"/v1/memory/{expired['id']}/retention-pin", body={"pinned": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["retention_pinned"])
+        status, preview = self.request("GET", "/v1/memory/retention")
+        self.assertEqual(status, 200)
+        row = next(item for item in preview["entries"] if item["id"] == expired["id"])
+        self.assertEqual(row["status"], "pinned")
+        status, result = self.request("POST", "/v1/memory/retention/cleanup", body={
+            "memory_ids": [expired["id"]], "confirmation": "DELETE_EXPIRED_MEMORIES",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"deleted_count": 0, "skipped_count": 1})
+        self.assertEqual(len(self.memory.list_memories()), 1)
+        status, result = self.request("POST", f"/v1/memory/{expired['id']}/retention-pin", body={"pinned": False})
+        self.assertEqual(status, 200)
+        status, result = self.request("POST", "/v1/memory/retention/cleanup", body={
+            "memory_ids": [expired["id"]], "confirmation": "DELETE_EXPIRED_MEMORIES",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"deleted_count": 1, "skipped_count": 0})
+
+    def test_retention_pin_requires_boolean_and_existing_owner_memory(self):
+        self.memory.enable()
+        item = self.memory.remember("pin validation")
+        status, result = self.request("POST", f"/v1/memory/{item['id']}/retention-pin", body={"pinned": "true"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.request("POST", "/v1/memory/missing/retention-pin", body={"pinned": True})[0], 404)
+
     def test_retention_cleanup_requires_exact_confirmation_and_bounded_ids(self):
         self.memory.enable()
         item = self.memory.remember("keep this memory")
