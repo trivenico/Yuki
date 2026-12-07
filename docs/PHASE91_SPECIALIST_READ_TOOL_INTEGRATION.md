@@ -229,3 +229,24 @@ injected into `build_conversation_runtime`: the application/API host must never
 gain access to the container runtime socket. A process supervisor (for example,
 systemd or an equivalent isolated service manager) must own its start, restart,
 resource limits and shutdown.
+
+
+
+### Readiness-gated rehearsal evidence production
+
+When a dedicated `RecoverySandboxWorkerHost` is configured, the evidence
+producer requires its health state to be `ready` before any backup verification,
+again immediately before rehearsal execution, and once more after the rehearsal
+before it will sign or archive evidence. A failed or unavailable health probe
+fails closed with a sanitized worker-not-ready error. The producer also checks
+that both sandbox adapters carry the exact command argv and isolation profile
+built from that worker host's trusted configuration; a mismatched launcher is
+rejected during construction.
+
+The worker host is still supervised out-of-process and is not started by an API
+request. This gate narrows stale-readiness windows but cannot eliminate a host
+failure in the interval between a check and process execution; the container
+runtime, process supervisor and bounded command timeout remain part of the
+trusted operational boundary. If no worker host is injected, the existing
+host-managed adapter mode remains available for compatibility and does not
+claim this supervised readiness guarantee.
