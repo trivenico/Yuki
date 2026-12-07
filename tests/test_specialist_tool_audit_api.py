@@ -269,6 +269,44 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "PUT", path, token="admin", query=b"enabled=true&interval_seconds=30",
         )[0], 400)
 
+    def test_notification_reconciliation_ledger_rejects_update_and_delete(self):
+        created = datetime.now(timezone.utc) - timedelta(minutes=5)
+        self.alert_store.observe(
+            owner_id="private-owner", category="specialist_incident",
+            subject="secret-agent:opened", message="private notification body",
+            notifications_enabled=True, now=created,
+        )
+        claimed = self.alert_store.claim_notification(owner_id="private-owner", now=created)
+        result = self.alert_store.reconcile_expired_notification(
+            notification_id=claimed["notification_id"], actor_id="operator-123",
+            decision="confirmed_delivered", evidence_ref="provider-receipt-789",
+            now=datetime.now(timezone.utc),
+        )
+        self.assertEqual(result["decision"], "confirmed_delivered")
+        self.assertEqual(
+            self.alert_store.notification_history(owner_id="private-owner")[0]["status"],
+            "delivered",
+        )
+        with self.assertRaises(Exception):
+            with self.alert_store._connect() as db:
+                db.execute(
+                    "UPDATE proactive_notification_reconciliation SET evidence_ref='tampered' "
+                    "WHERE reconciliation_id=?",
+                    (result["reconciliation_id"],),
+                )
+        with self.assertRaises(Exception):
+            with self.alert_store._connect() as db:
+                db.execute(
+                    "DELETE FROM proactive_notification_reconciliation WHERE reconciliation_id=?",
+                    (result["reconciliation_id"],),
+                )
+        self.assertEqual(
+            self.alert_store.notification_reconciliation_history(
+                notification_id=claimed["notification_id"],
+            )[0]["evidence_ref"],
+            "provider-receipt-789",
+        )
+
     def test_authentication_permissions_and_read_only_methods(self):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="bad")[0], 401)
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="user")[0], 403)
