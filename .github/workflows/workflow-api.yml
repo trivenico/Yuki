@@ -1,0 +1,42 @@
+name: Authenticated workflow API
+
+on:
+  push:
+    branches: [feat/owner-scoped-workflow-management]
+    paths:
+      - 'api/workflows.py'
+      - 'automation/workflow_management.py'
+      - 'automation/workflow_store.py'
+      - 'automation/workflow_approval.py'
+      - 'core/auth.py'
+      - 'tests/test_workflow_api.py'
+      - '.github/workflows/workflow-api.yml'
+  pull_request:
+    paths:
+      - 'api/workflows.py'
+      - 'automation/workflow_management.py'
+      - 'automation/workflow_store.py'
+      - 'automation/workflow_approval.py'
+      - 'core/auth.py'
+      - 'tests/test_workflow_api.py'
+      - '.github/workflows/workflow-api.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflow-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Authenticated workflow API integration tests
+        run: python -m unittest discover -s tests -p 'test_workflow_api.py' -v
