@@ -15,6 +15,8 @@ class FakeAuth:
     def resolve_session(self, token):
         if token == "owner":
             return SimpleNamespace(user_id="owner-private-123")
+        if token == "other":
+            return SimpleNamespace(user_id="other-private-456")
         return None
 
 
@@ -23,10 +25,14 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.memory = CompanionMemory(MemoryStore(Path(self.tmp.name) / "memory.json"))
+        self.other_memory = CompanionMemory(MemoryStore(Path(self.tmp.name) / "other-memory.json"))
+        self.owner_memories = {
+            "owner-private-123": self.memory,
+            "other-private-456": self.other_memory,
+        }
         self.audit = SpecialistToolAuditStore(str(Path(self.tmp.name) / "audit.sqlite"))
         self.app = AuthenticatedMemoryManagementAPI(
-            None, FakeAuth(), lambda owner: self.memory if owner == "owner-private-123" else None,
-            self.audit,
+            None, FakeAuth(), self.owner_memories.__getitem__, self.audit,
         )
 
     def request(self, method, path, *, token="owner", body=None, query=b""):
@@ -60,6 +66,15 @@ class MemoryManagementAPITests(unittest.TestCase):
         status, result = self.request("DELETE", "/v1/memory/" + saved["id"] + "/delete")
         self.assertEqual(status, 200)
         self.assertTrue(result["deleted"])
+
+    def test_authenticated_owner_cannot_select_or_read_another_owner_memory(self):
+        self.memory.enable()
+        self.memory.remember("Owner one only")
+        status, _ = self.request("GET", "/v1/memory", token="other")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.other_memory.list_memories(), [])
+        status, _ = self.request("GET", "/v1/memory", query=b"owner_id=owner-private-123")
+        self.assertEqual(status, 400)
 
     def test_bulk_delete_requires_exact_confirmation_and_audits_only_digests(self):
         self.memory.enable()
