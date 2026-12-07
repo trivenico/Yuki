@@ -235,6 +235,11 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertEqual(result["error"], "explicit_confirmation_required")
         self.assertEqual(len(self.memory.list_memories()), 1)
 
+    def test_retention_policy_fails_closed_without_encrypted_owner_storage(self):
+        status, result = self.request("GET", "/v1/memory/retention/policy")
+        self.assertEqual(status, 503)
+        self.assertEqual(result["error"], "memory_management_unavailable")
+
     def test_review_history_fails_closed_when_memory_backend_is_not_encrypted(self):
         path = "/v1/memory/review/history?limit=25"
         status, result = self.request("GET", path)
