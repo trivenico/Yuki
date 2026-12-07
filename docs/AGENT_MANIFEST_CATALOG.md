@@ -127,3 +127,25 @@ the separately audited activation-registry deactivation.
 The desired-state store is SQLite and single-host/local-filesystem only. A
 multi-host deployment needs shared transactional persistence, distributed
 leases, and a real process manager adapter before automated rollout.
+
+
+## Host worker process adapter
+
+`WorkerProcessManager` delegates OS process creation to an explicitly injected
+host adapter; it does not accept shell commands, manifest executable paths, or
+untrusted launch configuration. Before launch it verifies that the worker is
+bound to the exact configured activation registry and that every configured
+specialist currently resolves to an approved trusted host handler.
+
+The adapter contract supplies a process-shareable stop event and a process
+handle. Shutdown is cooperative: the manager signals stop and waits for the
+configured grace period. It does not force-kill a process that may be inside an
+in-flight provider call. Exited handles can be pruned, but are never restarted
+automatically. Task lease recovery remains a separate explicit reconciliation
+decision; uncertain side effects are never replayed.
+
+The host adapter must provide OS-level isolation, process supervision, secure
+environment construction, and platform-specific signal behavior. A thread or
+in-process fake adapter is suitable for tests only, not production isolation.
+The manager is not wired into API startup; deployment composition must
+explicitly construct it and supply a trusted production adapter.
