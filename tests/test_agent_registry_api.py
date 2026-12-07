@@ -161,6 +161,28 @@ class AgentRegistryAPITests(unittest.TestCase):
             token="admin",
         )[0], 404)
 
+    def test_provider_notification_history_is_owner_scoped_and_read_only(self):
+        self.provider_health.record_probe(provider_id="provider-a", available=True)
+        observed = self.alerts.observe(
+            owner_id="operator-1", category="provider_circuit_open",
+            subject="provider-a", message="Provider circuit is open.",
+            notifications_enabled=True,
+        )
+        self.assertTrue(observed["notification_due"])
+        status, result, headers = self.request(
+            "GET", "/v1/providers/notifications", token="operator",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["notifications"]), 1)
+        self.assertEqual(result["notifications"][0]["status"], "pending")
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        self.assertEqual(
+            self.request("GET", "/v1/providers/notifications", token="user")[0], 403,
+        )
+        self.assertEqual(
+            self.request("POST", "/v1/providers/notifications", token="operator")[0], 405,
+        )
+
     def test_provider_alerts_require_configured_store(self):
         app = AuthenticatedAgentRegistryAPI(
             None, FakeAuth(), self.coordinator, self.health, self.provider_health,
