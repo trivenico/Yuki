@@ -12,6 +12,7 @@ import threading
 from typing import Callable, Iterable
 
 from core.proactive_alerts import ProactiveAlertStore
+from core.notification_preferences import NotificationPreferenceStore
 
 
 @dataclass(frozen=True)
@@ -49,11 +50,13 @@ class ProactiveNotificationWorker:
         store: ProactiveAlertStore,
         *,
         owner_ids: Iterable[str],
-        consent_for_owner: Callable[[str], bool],
+        consent_for_owner: Callable[[str], bool] | None = None,
         deliver: Callable[..., object],
         worker_id: str,
         lease_seconds: int = 60,
         max_attempts: int = 5,
+        preference_store: NotificationPreferenceStore | None = None,
+        channel: str = "in_app",
     ) -> None:
         if not isinstance(store, ProactiveAlertStore):
             raise TypeError("store must be a ProactiveAlertStore.")
@@ -65,8 +68,12 @@ class ProactiveNotificationWorker:
         for owner in owners:
             if not isinstance(owner, str) or not owner.strip() or len(owner) > 200 or "\x00" in owner:
                 raise ValueError("owner_ids contains an invalid owner.")
-        if not callable(consent_for_owner) or not callable(deliver):
-            raise TypeError("consent_for_owner and deliver must be callable.")
+        if preference_store is not None and not isinstance(preference_store, NotificationPreferenceStore):
+            raise TypeError("preference_store must be a NotificationPreferenceStore.")
+        if channel not in {"email", "push", "in_app"}:
+            raise ValueError("unsupported notification channel.")
+        if (preference_store is None and not callable(consent_for_owner)) or not callable(deliver):
+            raise TypeError("a consent resolver or preference store and a delivery adapter are required.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 300:
@@ -76,6 +83,8 @@ class ProactiveNotificationWorker:
         self.store = store
         self.owner_ids = owners
         self.consent_for_owner = consent_for_owner
+        self.preference_store = preference_store
+        self.channel = channel
         self.deliver = deliver
         self.worker_id = worker_id.strip()
         self.lease_seconds = lease_seconds
@@ -185,8 +194,16 @@ class ProactiveNotificationWorker:
             if item is None:
                 continue
             claimed += 1
+            destination_ref = None
             try:
-                consented = self.consent_for_owner(owner_id) is True
+                if self.preference_store is not None:
+                    # One query binds consent to the exact authorized destination.
+                    destination_ref = self.preference_store.enabled_destination_ref(
+                        owner_id=owner_id, channel=self.channel,
+                    )
+                    consented = destination_ref is not None
+                else:
+                    consented = self.consent_for_owner(owner_id) is True
             except Exception:
                 consented = False
             if not consented:
@@ -207,6 +224,8 @@ class ProactiveNotificationWorker:
                 # must honor it across timeouts and worker lease recovery.
                 result = self.deliver(
                     owner_id=owner_id,
+                    channel=self.channel,
+                    destination_ref=destination_ref,
                     notification_id=item["notification_id"],
                     category=item["category"],
                     subject=item["subject"],

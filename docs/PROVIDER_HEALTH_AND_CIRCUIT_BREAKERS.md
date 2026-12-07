@@ -186,3 +186,27 @@ history through `GET /v1/providers/notifications`. The response contains
 bounded delivery metadata and status, not recipient addresses, message bodies,
 adapter credentials, or raw exception text. History is owner-scoped and
 read-only. It does not trigger delivery, retry, or task execution.
+
+
+## Persistent owner notification preferences
+
+`core.notification_preferences.NotificationPreferenceStore` persists explicit
+per-owner consent for `email`, `push`, and `in_app` channels. Channel
+destinations are provisioned only by trusted host code through
+`bind_authorized_channel`; user-facing preference requests cannot submit,
+replace, or inspect destination references. A new or changed destination
+automatically revokes previous consent, requiring a fresh opt-in.
+
+When configured, `ProactiveNotificationWorker` checks the persistent
+preference immediately before delivery and passes the host-authorized
+destination reference and selected channel to the delivery adapter. Without
+an enabled preference it suppresses the outbox item. The host adapter remains
+responsible for resolving the opaque reference to a verified provider
+destination and protecting channel credentials.
+
+Any authenticated user can read and update only their own channel choices through
+`GET /v1/notifications/preferences` and
+`PUT /v1/notifications/preferences` with a `channel` and boolean
+`enabled`. Enabling an unprovisioned channel returns a conflict; the API
+never accepts recipient addresses, push tokens, or destination references.
+This store is SQLite and single-host/local-filesystem only.

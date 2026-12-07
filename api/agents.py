@@ -14,11 +14,13 @@ from automation.agent_coordinator import AgentPlanError, SpecialistAgent, Specia
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
 from core.proactive_alerts import ProactiveAlertStore
+from core.notification_preferences import NotificationPreferenceStore
 
 _PREFIX = "/v1/agents"
 _PROVIDER_HEALTH_PATH = "/v1/providers/health"
 _PROVIDER_ALERTS_PATH = "/v1/providers/alerts"
 _PROVIDER_NOTIFICATIONS_PATH = "/v1/providers/notifications"
+_NOTIFICATION_PREFERENCES_PATH = "/v1/notifications/preferences"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
 _MAX_BODY = 8_000
@@ -30,7 +32,8 @@ class AuthenticatedAgentRegistryAPI:
     def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
                  health_store: AgentHealthStore | None = None,
                  provider_health_store: ProviderHealthStore | None = None,
-                 proactive_alert_store: ProactiveAlertStore | None = None):
+                 proactive_alert_store: ProactiveAlertStore | None = None,
+                 notification_preference_store: NotificationPreferenceStore | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
         if health_store is not None and not isinstance(health_store, AgentHealthStore):
@@ -39,10 +42,13 @@ class AuthenticatedAgentRegistryAPI:
             raise TypeError("provider_health_store must be a ProviderHealthStore")
         if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
             raise TypeError("proactive_alert_store must be a ProactiveAlertStore")
+        if notification_preference_store is not None and not isinstance(notification_preference_store, NotificationPreferenceStore):
+            raise TypeError("notification_preference_store must be a NotificationPreferenceStore")
         self.app, self.auth, self.coordinator = app, auth_service, coordinator
         self.health_store = health_store
         self.provider_health_store = provider_health_store
         self.proactive_alert_store = proactive_alert_store
+        self.notification_preference_store = notification_preference_store
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -55,7 +61,7 @@ class AuthenticatedAgentRegistryAPI:
         if (
             path != _PREFIX
             and not path.startswith(_PREFIX + "/")
-            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH}
+            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH, _NOTIFICATION_PREFERENCES_PATH}
             and not path.startswith(_PROVIDER_ALERTS_PATH + "/")
         ):
             await self.app(scope, receive, send)
@@ -65,6 +71,30 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == _NOTIFICATION_PREFERENCES_PATH:
+                # Any authenticated owner may manage only their own notification choices.
+                if self.notification_preference_store is None:
+                    return await self._respond(send, 503, {"error": "notification_preferences_unavailable"})
+                if method == "GET":
+                    preferences = await asyncio.to_thread(
+                        self.notification_preference_store.preferences, owner_id=user.user_id,
+                    )
+                    return await self._respond(send, 200, {"preferences": preferences})
+                if method == "PUT":
+                    body = await self._body(receive)
+                    if not isinstance(body, dict) or set(body) != {"channel", "enabled"}:
+                        return await self._respond(send, 400, {"error": "invalid_preference"})
+                    try:
+                        preference = await asyncio.to_thread(
+                            self.notification_preference_store.set_enabled,
+                            owner_id=user.user_id, channel=body["channel"], enabled=body["enabled"],
+                        )
+                    except LookupError:
+                        return await self._respond(send, 409, {"error": "authorized_channel_not_found"})
+                    except (TypeError, ValueError):
+                        return await self._respond(send, 400, {"error": "invalid_preference"})
+                    return await self._respond(send, 200, {"preference": preference})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PROVIDER_NOTIFICATIONS_PATH:
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})

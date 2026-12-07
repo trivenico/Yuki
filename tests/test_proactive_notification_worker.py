@@ -1,9 +1,10 @@
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.proactive_alerts import ProactiveAlertStore
+from core.notification_preferences import NotificationPreferenceStore
 from automation.proactive_notification_worker import (
     PermanentNotificationDeliveryError, ProactiveNotificationWorker,
 )
@@ -13,7 +14,8 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.store = ProactiveAlertStore(Path(self.temp.name) / "alerts.sqlite")
-        self.now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc).replace(microsecond=0)
+        self.preferences = NotificationPreferenceStore(Path(self.temp.name) / "preferences.sqlite")
         self.store.observe(
             owner_id="owner-a", category="provider_circuit_open",
             subject="provider-a", message="Provider circuit is open.",
@@ -80,9 +82,9 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         history = self.store.notification_history(owner_id="owner-a")
         self.assertEqual(history[0]["status"], "pending")
         self.assertEqual(worker.run_once(now=self.now).claimed, 0)
-        too_early = datetime(2026, 12, 7, 12, 9, 59, tzinfo=timezone.utc)
+        too_early = self.now + timedelta(seconds=9)
         self.assertEqual(worker.run_once(now=too_early).claimed, 0)
-        later = datetime(2026, 12, 7, 12, 10, tzinfo=timezone.utc)
+        later = self.now + timedelta(seconds=10)
         second = worker.run_once(now=later)
         self.assertEqual(second.delivered, 1)
         self.assertEqual(attempts[0], attempts[1])
@@ -141,6 +143,44 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         self.assertEqual(history[0]["status"], "failed")
         self.assertEqual(history[0]["attempts"], 1)
         self.assertEqual(worker.run_once(now=self.now).claimed, 0)
+
+
+    def test_persistent_preference_gates_delivery_and_supplies_authorized_channel(self):
+        self.preferences.bind_authorized_channel(
+            owner_id="owner-a", channel="email", destination_ref="mailbox:verified",
+            now=self.now,
+        )
+        calls = []
+        worker = ProactiveNotificationWorker(
+            self.store, owner_ids=("owner-a",), consent_for_owner=lambda owner: True,
+            deliver=lambda **kwargs: calls.append(kwargs) or True,
+            worker_id="notification-worker", preference_store=self.preferences,
+            channel="email",
+        )
+        suppressed = worker.run_once(now=self.now)
+        self.assertEqual(suppressed.suppressed, 1)
+        self.assertEqual(calls, [])
+        self.preferences.set_enabled(
+            owner_id="owner-a", channel="email", enabled=True, now=self.now,
+        )
+        self.store.observe(
+            owner_id="owner-a", category="provider_failures", subject="provider-b",
+            message="Provider has failures.", notifications_enabled=True,
+            cooldown_seconds=0, now=self.now,
+        )
+        delivered = worker.run_once(now=self.now)
+        self.assertEqual(delivered.delivered, 1)
+        self.assertEqual(calls[0]["channel"], "email")
+        self.assertEqual(calls[0]["destination_ref"], "mailbox:verified")
+
+    def test_preference_store_missing_binding_fails_closed(self):
+        worker = ProactiveNotificationWorker(
+            self.store, owner_ids=("owner-a",), consent_for_owner=lambda owner: True,
+            deliver=lambda **kwargs: self.fail("must not deliver without binding"),
+            worker_id="notification-worker", preference_store=self.preferences,
+            channel="push",
+        )
+        self.assertEqual(worker.run_once(now=self.now).suppressed, 1)
 
     def test_rejects_unbounded_or_invalid_owner_configuration(self):
         with self.assertRaises(ValueError):

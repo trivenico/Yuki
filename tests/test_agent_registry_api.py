@@ -12,6 +12,7 @@ from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.proactive_alerts import ProactiveAlertStore
+from core.notification_preferences import NotificationPreferenceStore
 
 
 class FakeAuth:
@@ -41,9 +42,13 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.health = AgentHealthStore(str(Path(self.tmp.name) / "health.sqlite"))
         self.provider_health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite"))
         self.alerts = ProactiveAlertStore(str(Path(self.tmp.name) / "alerts.sqlite"))
+        self.preferences = NotificationPreferenceStore(str(Path(self.tmp.name) / "preferences.sqlite"))
+        self.preferences.bind_authorized_channel(
+            owner_id="operator-1", channel="email", destination_ref="mailbox:verified",
+        )
         self.app = AuthenticatedAgentRegistryAPI(
             None, FakeAuth(), self.coordinator, self.health, self.provider_health,
-            self.alerts,
+            self.alerts, self.preferences,
         )
 
     def request(self, method, path, *, token="admin", body=None):
@@ -181,6 +186,39 @@ class AgentRegistryAPITests(unittest.TestCase):
         )
         self.assertEqual(
             self.request("POST", "/v1/providers/notifications", token="operator")[0], 405,
+        )
+
+
+    def test_notification_preferences_are_owner_scoped_and_require_host_binding(self):
+        status, result, _ = self.request("GET", "/v1/notifications/preferences", token="operator")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["preferences"][0]["channel"], "email")
+        self.assertFalse(result["preferences"][0]["enabled"])
+        status, result, _ = self.request(
+            "PUT", "/v1/notifications/preferences", token="operator",
+            body={"channel": "email", "enabled": True},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(result["preference"]["enabled"])
+        self.assertTrue(self.preferences.is_enabled(owner_id="operator-1", channel="email"))
+        self.assertEqual(
+            self.request(
+                "PUT", "/v1/notifications/preferences", token="operator",
+                body={"channel": "push", "enabled": True},
+            )[0],
+            409,
+        )
+        status, result, _ = self.request(
+            "GET", "/v1/notifications/preferences", token="user",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["preferences"], [])
+        self.assertEqual(
+            self.request(
+                "PUT", "/v1/notifications/preferences", token="operator",
+                body={"channel": "email", "enabled": "true"},
+            )[0],
+            400,
         )
 
     def test_provider_alerts_require_configured_store(self):
