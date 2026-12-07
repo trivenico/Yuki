@@ -282,6 +282,29 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             session.conversation.list_memories()
 
+    def test_memory_review_is_owner_session_checked_and_never_mutates_entries(self):
+        memory = CompanionMemory(MemoryStore(Path(self.tempdir.name) / "review-memory.json"))
+        memory.enable()
+        first = memory.remember("I prefer tea every morning", category="preference")
+        second = memory.remember("I do not prefer tea every morning", category="preference")
+        session = self.build(memory=memory)
+        try:
+            before = memory.list_memories(limit=10)
+            candidates = session.conversation.memory_review_candidates(limit=20)
+            self.assertEqual(len(candidates["contradictions"]), 1)
+            pair = candidates["contradictions"][0]
+            inspected = session.conversation.inspect_memory_pair(pair["left_id"], pair["right_id"])
+            self.assertEqual({item["id"] for item in inspected}, {first["id"], second["id"]})
+            self.assertEqual(memory.list_memories(limit=10), before)
+            self.sessions.identity = None
+            with self.assertRaises(PermissionError):
+                session.conversation.memory_review_candidates()
+            with self.assertRaises(PermissionError):
+                session.conversation.inspect_memory_pair(first["id"], second["id"])
+        finally:
+            self.sessions.identity = self.identity
+            session.close()
+
     def test_memory_context_is_bound_to_verified_desktop_session(self):
         class Memory:
             context_enabled = True
