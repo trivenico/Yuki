@@ -113,7 +113,7 @@ class EventInboxStore:
         if not isinstance(payload, dict):
             raise ValueError("payload must be an object.")
         if (not isinstance(workflow_name, str) or not workflow_name.strip()
-                or len(workflow_name) > 100 or "\\x00" in workflow_name):
+                or len(workflow_name) > 100 or "\x00" in workflow_name):
             raise ValueError("workflow_name must be non-empty text of at most 100 characters.")
 
         from automation.workflow_store import WorkflowRunStore
@@ -242,7 +242,7 @@ class EventInboxStore:
     def get(self, event_id: str, *, owner_id: str) -> dict[str, Any] | None:
         if not isinstance(owner_id, str) or not owner_id.strip():
             raise ValueError("owner_id must be non-empty text.")
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute("""
                 SELECT * FROM event_inbox WHERE event_id=? AND owner_hash=?
             """, (event_id, self._hash(owner_id.strip()))).fetchone()
