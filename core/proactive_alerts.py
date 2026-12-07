@@ -140,6 +140,37 @@ class ProactiveAlertStore:
                     SELECT RAISE(ABORT, 'notification_reconciliation_chain_is_immutable');
                 END
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS proactive_checkpoint_recovery_reviews (
+                    review_id TEXT PRIMARY KEY,
+                    actor_id TEXT NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('approved_for_manual_recovery','rejected','deferred')),
+                    evidence_ref TEXT NOT NULL,
+                    recommendation TEXT NOT NULL,
+                    candidate_sequence INTEGER,
+                    candidate_head_hash TEXT,
+                    assessment_sha256 TEXT NOT NULL,
+                    reviewed_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_checkpoint_recovery_reviews_history
+                ON proactive_checkpoint_recovery_reviews(reviewed_at DESC)
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_checkpoint_recovery_reviews_no_update
+                BEFORE UPDATE ON proactive_checkpoint_recovery_reviews
+                BEGIN
+                    SELECT RAISE(ABORT, 'checkpoint_recovery_reviews_are_immutable');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_checkpoint_recovery_reviews_no_delete
+                BEFORE DELETE ON proactive_checkpoint_recovery_reviews
+                BEGIN
+                    SELECT RAISE(ABORT, 'checkpoint_recovery_reviews_are_immutable');
+                END
+            """)
             # Backfill pre-chain reconciliation records once, in deterministic order.
             db.execute("BEGIN IMMEDIATE")
             previous_hash = "0" * 64
@@ -713,6 +744,81 @@ class ProactiveAlertStore:
             "local_chain_entries": integrity["verified_entries"],
             "checkpoint_is_current_head": sequence == integrity["verified_entries"],
         }
+
+    def record_checkpoint_recovery_review(
+        self, *, actor_id: str, decision: str, evidence_ref: str,
+        assessment: dict, now: datetime | None = None,
+    ) -> dict:
+        """Append an operator decision; this never restores or promotes data."""
+        actor_id = self._validate_text(actor_id, "actor_id", 200)
+        evidence_ref = self._validate_text(evidence_ref, "evidence_ref", 300)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}", evidence_ref):
+            raise ValueError("evidence_ref_invalid")
+        if decision not in {"approved_for_manual_recovery", "rejected", "deferred"}:
+            raise ValueError("recovery_review_decision_invalid")
+        if not isinstance(assessment, dict) or assessment.get("read_only") is not True:
+            raise ValueError("recovery_assessment_invalid")
+        if assessment.get("automatic_restore_performed") is not False:
+            raise ValueError("recovery_assessment_must_be_read_only")
+        recommendation = assessment.get("recommendation")
+        if not isinstance(recommendation, str) or not re.fullmatch(r"[a-z0-9_]{1,100}", recommendation):
+            raise ValueError("recovery_recommendation_invalid")
+        candidate = assessment.get("candidate")
+        candidate_sequence = candidate_head_hash = None
+        if candidate is not None:
+            if not isinstance(candidate, dict) or candidate.get("signature_verified") is not True:
+                raise ValueError("recovery_candidate_not_authenticated")
+            candidate_sequence = candidate.get("checkpoint_sequence")
+            candidate_head_hash = candidate.get("checkpoint_head_hash")
+            if type(candidate_sequence) is not int or candidate_sequence < 0:
+                raise ValueError("recovery_candidate_sequence_invalid")
+            if not isinstance(candidate_head_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", candidate_head_hash):
+                raise ValueError("recovery_candidate_hash_invalid")
+        if decision == "approved_for_manual_recovery" and (
+            candidate is None or assessment.get("conflicting_signed_sequences")
+        ):
+            raise ValueError("manual_recovery_approval_requires_unconflicted_authenticated_candidate")
+        summary = {
+            "recommendation": recommendation,
+            "candidate_sequence": candidate_sequence,
+            "candidate_head_hash": candidate_head_hash,
+            "conflicting_signed_sequences": assessment.get("conflicting_signed_sequences", []),
+            "receipts_assessed": assessment.get("receipts_assessed"),
+            "authenticated_checkpoints": assessment.get("authenticated_checkpoints"),
+        }
+        canonical = json.dumps(summary, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        assessment_sha256 = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        reviewed_at = self._parse_now(now).isoformat(timespec="seconds")
+        review_id = str(uuid.uuid4())
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                INSERT INTO proactive_checkpoint_recovery_reviews
+                    (review_id, actor_id, decision, evidence_ref, recommendation,
+                     candidate_sequence, candidate_head_hash, assessment_sha256, reviewed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (review_id, actor_id, decision, evidence_ref, recommendation,
+                  candidate_sequence, candidate_head_hash, assessment_sha256, reviewed_at))
+            db.commit()
+        return {
+            "review_id": review_id, "actor_id": actor_id, "decision": decision,
+            "evidence_ref": evidence_ref, "recommendation": recommendation,
+            "candidate_sequence": candidate_sequence, "candidate_head_hash": candidate_head_hash,
+            "assessment_sha256": assessment_sha256, "reviewed_at": reviewed_at,
+            "automatic_restore_performed": False,
+        }
+
+    def list_checkpoint_recovery_reviews(self, *, limit: int = 50) -> list[dict]:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit_must_be_between_1_and_100")
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT review_id, actor_id, decision, evidence_ref, recommendation,
+                       candidate_sequence, candidate_head_hash, assessment_sha256, reviewed_at
+                FROM proactive_checkpoint_recovery_reviews
+                ORDER BY reviewed_at DESC, review_id DESC LIMIT ?
+            """, (limit,)).fetchall()
+        return [dict(row) for row in rows]
 
     def notification_reconciliation_history(self, *, notification_id: str) -> list[dict]:
         notification_id = self._validate_text(notification_id, "notification_id", 64)
