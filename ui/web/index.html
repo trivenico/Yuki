@@ -127,6 +127,7 @@
           <p class="provider-health-note">Requires a separate operator, verified backup evidence, and a passed isolated restore rehearsal. This records authorization only; it does not execute recovery.</p>
           <label class="provider-health-note" for="checkpoint-recovery-review-id">Approved review ID</label>
           <input id="checkpoint-recovery-review-id" type="text" maxlength="64" autocomplete="off" placeholder="Review ID">
+          <button id="run-checkpoint-recovery-rehearsal" class="quiet-button" type="button">Verify backup and run isolated rehearsal</button>
           <label class="provider-health-note" for="checkpoint-recovery-evidence-receipt">Signed immutable rehearsal evidence receipt (JSON)</label>
           <textarea id="checkpoint-recovery-evidence-receipt" rows="5" maxlength="8192" spellcheck="false" placeholder='{"object_key":"yuki/recovery-rehearsals/run-id/evidence.json","version_id":"provider-version-id","content_sha256":"64-character-sha256","retention_until":"2027-03-07T00:00:00+00:00"}'></textarea>
           <p class="provider-health-note">The server verifies the signed manifest, exact archive version, retention, review and candidate binding. A checkbox or operator-entered PASS claim is not accepted.</p>
