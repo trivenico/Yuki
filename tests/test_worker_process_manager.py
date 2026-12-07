@@ -41,13 +41,15 @@ class FakeHandle:
     def __init__(self):
         self.alive = True
         self.join_calls = []
+        self.stop_responsive = True
 
     def is_alive(self):
         return self.alive
 
     def join(self, timeout):
         self.join_calls.append(timeout)
-        if getattr(self, "stop_event", None) and self.stop_event.stopped:
+        if (self.stop_responsive and getattr(self, "stop_event", None)
+                and self.stop_event.stopped):
             self.alive = False
 
 
@@ -57,6 +59,7 @@ class FakeProcessAdapter:
         self.exit_immediately = False
         self.signal_ready = True
         self.exit_before_ready = False
+        self.stop_responsive = True
 
     def create_stop_event(self):
         return FakeStopEvent()
@@ -70,6 +73,7 @@ class FakeProcessAdapter:
         handle.stop_event = stop_event
         handle.ready_event = ready_event
         handle.worker_id = worker_id
+        handle.stop_responsive = self.stop_responsive
         if self.exit_immediately:
             handle.alive = False
         elif self.exit_before_ready:
@@ -148,6 +152,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
 
     def test_readiness_timeout_requests_stop_and_tracks_unresponsive_process(self):
         self.adapter.signal_ready = False
+        self.adapter.stop_responsive = False
         with self.assertRaisesRegex(TimeoutError, "worker_readiness_timeout"):
             self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.assertEqual(
@@ -155,6 +160,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
             "starting_failed_stopping",
         )
         self.assertTrue(self.adapter.handles[0].stop_event.stopped)
+        self.adapter.handles[0].stop_responsive = True
         self.assertEqual(
             self.manager.request_stop(worker_id="research-worker")["status"], "stopped",
         )
