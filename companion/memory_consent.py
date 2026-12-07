@@ -110,6 +110,10 @@ class CompanionMemory:
         """List saved entries; reading does not require write consent."""
         return self._store.list(limit=limit)
 
+    def set_retention_pinned(self, memory_id: str, pinned: bool) -> dict | None:
+        """Set or clear an explicit owner retention pin."""
+        return self._store.set_retention_pinned(memory_id, pinned)
+
     def delete_expired(self, memory_ids: list[str]) -> dict:
         """Delete selected entries only if they remain expired at deletion time."""
         return self._store.delete_expired(memory_ids)
