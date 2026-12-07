@@ -306,7 +306,16 @@ class RecurringJobStore:
             db.execute("BEGIN IMMEDIATE")
             # Recover expired occurrence leases without changing occurrence identity.
             db.execute("""
-                UPDATE recurring_occurrences SET state='pending', claimed_by=NULL, lease_expires_at=NULL
+                UPDATE recurring_occurrences
+                SET state=CASE
+                    WHEN EXISTS (
+                        SELECT 1 FROM recurring_jobs
+                        WHERE recurring_jobs.job_id=recurring_occurrences.job_id
+                          AND recurring_jobs.enabled=1
+                    ) THEN 'pending'
+                    ELSE 'cancelled'
+                END,
+                claimed_by=NULL, lease_expires_at=NULL
                 WHERE state='claimed' AND lease_expires_at<=?
             """, (timestamp,))
             due_jobs = db.execute("""
