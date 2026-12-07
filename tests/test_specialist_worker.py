@@ -359,5 +359,82 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.worker({"not valid": lambda _: "no"})
 
 
+    def test_provider_invocation_records_success_and_latency(self):
+        health = ProviderHealthStore(
+            str(Path(self.tmp.name) / "invocation-health.sqlite3"),
+            failure_threshold=2,
+        )
+        health.record_probe(provider_id="provider-a", available=True)
+        observed = observe_provider_handler(
+            lambda _: "provider result", health_store=health,
+            provider_id="provider-a", agent_id="research-agent",
+        )
+        self.assertEqual(observed("request"), "provider result")
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 1.0)
+        self.assertGreaterEqual(metrics["median_latency_ms"], 0)
+
+    def test_provider_invocation_records_failure_and_opens_circuit(self):
+        health = ProviderHealthStore(
+            str(Path(self.tmp.name) / "failure-health.sqlite3"),
+            failure_threshold=1,
+        )
+        health.record_probe(provider_id="provider-a", available=True)
+        observed = observe_provider_handler(
+            lambda _: (_ for _ in ()).throw(RuntimeError("provider down")),
+            health_store=health, provider_id="provider-a", agent_id="research-agent",
+        )
+        with self.assertRaisesRegex(RuntimeError, "provider down"):
+            observed("request")
+        self.assertFalse(health.provider_available("provider-a"))
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
+
+    def test_provider_invocation_does_not_call_handler_when_circuit_open(self):
+        health = ProviderHealthStore(
+            str(Path(self.tmp.name) / "open-health.sqlite3"),
+            failure_threshold=1,
+        )
+        health.record_probe(provider_id="provider-a", available=False)
+        called = []
+        observed = observe_provider_handler(
+            lambda _: called.append(True), health_store=health,
+            provider_id="provider-a", agent_id="research-agent",
+        )
+        with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
+            observed("request")
+        self.assertEqual(called, [])
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+
+    def test_provider_manager_can_wire_trusted_health_mapping(self):
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider(output="observed result")
+
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "manager-health.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=True)
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "provider-a"},
+        )
+        self.assertEqual(handlers["research-agent"]("Research this"), "observed result")
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 1)
+
+    def test_provider_health_configuration_must_be_complete(self):
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider()
+
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "partial-health.sqlite3"))
+        with self.assertRaises(ValueError):
+            build_handlers_from_provider_manager(
+                Manager(), {"research-agent": "research"},
+                provider_health_store=health,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
