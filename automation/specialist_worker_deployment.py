@@ -138,7 +138,11 @@ class SpecialistWorkerFleet:
             except Exception as exc:
                 stopped: list[str] = []
                 unresolved: list[str] = []
-                for active in reversed(started):
+                cleanup_candidates = list(started)
+                failed_state = deployment.health().get("status")
+                if failed_state != "not_managed":
+                    cleanup_candidates.append(deployment)
+                for active in reversed(cleanup_candidates):
                     worker_id = active.worker.worker_id
                     try:
                         state = active.stop()
@@ -166,5 +170,11 @@ class SpecialistWorkerFleet:
                     "worker_id": deployment.worker.worker_id,
                     "status": "not_managed",
                     "graceful": True,
+                })
+            except Exception:
+                results.append({
+                    "worker_id": deployment.worker.worker_id,
+                    "status": "stop_failed",
+                    "graceful": False,
                 })
         return tuple(results)
