@@ -134,3 +134,35 @@ class RuntimeHealthIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_recovery_persists_intent_before_execution_and_result_afterward(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = RecoveryAuditLog(Path(directory) / "recovery.sqlite3")
+            calls = []
+            engine = SelfHealingEngine(
+                lambda proposal: True,
+                audit_log=audit,
+            )
+            engine.register("restart_demo", lambda: calls.append("ran") or True, risk="low")
+            result = engine.execute_approved(
+                engine.propose("restart_demo", "recover service")
+            )
+            self.assertEqual(result.status, "completed")
+            self.assertEqual(calls, ["ran"])
+            events = audit.recent()
+            self.assertEqual([event["status"] for event in events], ["completed", "started"])
+
+    def test_audit_failure_fails_closed_before_recovery_callback(self):
+        class BrokenAudit:
+            def record(self, action, status):
+                raise OSError("audit store unavailable")
+
+        calls = []
+        engine = SelfHealingEngine(lambda proposal: True, audit_log=BrokenAudit())
+        engine.register("restart_demo", lambda: calls.append("ran") or True, risk="low")
+        result = engine.execute_approved(
+            engine.propose("restart_demo", "recover service")
+        )
+        self.assertEqual(result.status, "audit_error")
+        self.assertEqual(calls, [])
