@@ -111,17 +111,18 @@ class EventInboxStore:
         owner_hash = self._hash(owner_id.strip())
         key_hash = self._hash(idempotency_key.strip())
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
-            try:
-                db.execute("BEGIN IMMEDIATE")
-                existing = db.execute("""
-                    SELECT * FROM event_inbox
-                    WHERE owner_hash=? AND event_type=? AND idempotency_hash=?
-                """, (owner_hash, event_type, key_hash)).fetchone()
-                if existing:
-                    if existing["request_digest"] != digest:
-                        raise EventConflict("event idempotency key was reused for a different request.")
-                    return self._public(existing)
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("""
+                SELECT * FROM event_inbox
+                WHERE owner_hash=? AND event_type=? AND idempotency_hash=?
+            """, (owner_hash, event_type, key_hash)).fetchone()
+            if existing:
+                if existing["request_digest"] != digest:
+                    raise EventConflict("event idempotency key was reused for a different request.")
+                result = self._public(existing)
+            else:
                 event_id = secrets.token_urlsafe(18)
                 db.execute("""
                     INSERT INTO event_inbox (
@@ -130,14 +131,16 @@ class EventInboxStore:
                     ) VALUES (?,?,?,?,?,?,?,?, 'pending',?,?)
                 """, (event_id, owner_hash, event_type, key_hash, digest, payload_json,
                       workflow_name.strip(), definition_json, now, now))
-                return self._public(db.execute(
+                result = self._public(db.execute(
                     "SELECT * FROM event_inbox WHERE event_id=?", (event_id,)
                 ).fetchone())
-            except Exception:
-                db.rollback()
-                raise
-            finally:
-                db.close()
+            db.commit()
+            return result
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     @staticmethod
     def _public(row: sqlite3.Row) -> dict[str, Any]:
