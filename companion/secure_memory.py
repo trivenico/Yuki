@@ -175,39 +175,39 @@ class EncryptedMemoryStore(MemoryStore):
         """Read and authenticate the owner-specific category policy sidecar."""
         path = self._retention_policy_path
         try:
-                info = path.lstat()
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16_384:
-                    raise RuntimeError("Retention policy has an unsafe file shape.")
-                envelope = json.loads(path.read_text(encoding="utf-8"))
-                if (not isinstance(envelope, dict) or envelope.get("version") != 1
-                        or not isinstance(envelope.get("nonce"), str)
-                        or not isinstance(envelope.get("ciphertext"), str)):
-                    raise ValueError("invalid retention policy envelope")
-                nonce = base64.b64decode(envelope["nonce"], validate=True)
-                ciphertext = base64.b64decode(envelope["ciphertext"], validate=True)
-                if len(nonce) != 12 or len(ciphertext) < 16:
-                    raise ValueError("invalid retention policy ciphertext")
-                plaintext = self._aesgcm(self._key).decrypt(
-                    nonce, ciphertext, _AAD + b":retention-policy:v1"
-                )
-                policy = json.loads(plaintext.decode("utf-8"))
-                if not isinstance(policy, dict) or set(policy) != {"schema_version", "category_days"}:
-                    raise ValueError("invalid retention policy payload")
-                days = policy["category_days"]
-                if (policy["schema_version"] != 1 or not isinstance(days, dict)
-                        or set(days) != {"note", "preference", "lesson"}):
-                    raise ValueError("invalid retention policy categories")
-                for value in days.values():
-                    if value is not None and (type(value) is not int or not 1 <= value <= 3650):
-                        raise ValueError("invalid retention policy duration")
-                return {"schema_version": 1, "category_days": dict(days)}
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16_384:
+                raise RuntimeError("Retention policy has an unsafe file shape.")
+            envelope = json.loads(path.read_text(encoding="utf-8"))
+            if (not isinstance(envelope, dict) or envelope.get("version") != 1
+                    or not isinstance(envelope.get("nonce"), str)
+                    or not isinstance(envelope.get("ciphertext"), str)):
+                raise ValueError("invalid retention policy envelope")
+            nonce = base64.b64decode(envelope["nonce"], validate=True)
+            ciphertext = base64.b64decode(envelope["ciphertext"], validate=True)
+            if len(nonce) != 12 or len(ciphertext) < 16:
+                raise ValueError("invalid retention policy ciphertext")
+            plaintext = self._aesgcm(self._key).decrypt(
+                nonce, ciphertext, _AAD + b":retention-policy:v1"
+            )
+            policy = json.loads(plaintext.decode("utf-8"))
+            if not isinstance(policy, dict) or set(policy) != {"schema_version", "category_days"}:
+                raise ValueError("invalid retention policy payload")
+            days = policy["category_days"]
+            if (policy["schema_version"] != 1 or not isinstance(days, dict)
+                    or set(days) != {"note", "preference", "lesson"}):
+                raise ValueError("invalid retention policy categories")
+            for value in days.values():
+                if value is not None and (type(value) is not int or not 1 <= value <= 3650):
+                    raise ValueError("invalid retention policy duration")
+            return {"schema_version": 1, "category_days": dict(days)}
         except FileNotFoundError:
             return {"schema_version": 1, "category_days": {
-                "note": None, "preference": None, "lesson": None,
+            "note": None, "preference": None, "lesson": None,
             }}
         except Exception as exc:
             if isinstance(exc, RuntimeError):
-                raise
+            raise
             raise RuntimeError("Encrypted retention policy could not be authenticated.") from exc
 
     def get_retention_policy(self) -> dict:
