@@ -47,6 +47,19 @@ class AuthenticatedSpecialistToolAuditAPI:
                     self.audit_store.evaluate_reliability_incidents,
                 )
                 return await self._respond(send, 200, {"evaluation": result})
+            if path == _PREFIX + "/incidents/transitions":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if set(query) - {"after_event_id", "limit"}:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                limit = int(query.get("limit", ["100"])[0])
+                after_event_id = query.get("after_event_id", [None])[0]
+                events = await asyncio.to_thread(
+                    self.audit_store.list_incident_transitions,
+                    after_event_id=after_event_id, limit=limit,
+                )
+                return await self._respond(send, 200, {"transitions": list(events)})
             if path == _PREFIX + "/incidents/schedule":
                 query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
                 if method == "GET":
