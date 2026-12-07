@@ -39,6 +39,8 @@ class MemoryStore:
             self._validate_confidence(item.get("confidence"))
             self._validate_provenance(item.get("provenance", "legacy_unknown"))
             self._parse_expiry(item.get("expires_at"))
+            if type(item.get("retention_pinned", False)) is not bool:
+                raise RuntimeError("Memory file contains invalid retention pin metadata.")
         return raw
 
     def _save(self, entries: list[dict]) -> None:
