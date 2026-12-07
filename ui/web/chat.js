@@ -360,10 +360,7 @@
     if (reconciliationNode) {
       reconciliationNode.replaceChildren(recurringNode("p", "integration-empty",
         "Loading quarantined notification claims…"));
-      if (!state.user.permissions?.includes("agents:manage")) {
-        reconciliationNode.replaceChildren(recurringNode("p", "integration-empty",
-          "Notification reconciliation requires agents:manage."));
-      } else {
+      {
         try {
           const claims = await api("/v1/specialist-tool-audit/notification-reconciliation/expired?limit=100");
           reconciliationNode.replaceChildren();
@@ -419,7 +416,9 @@
           });
         } catch (error) {
           reconciliationNode.replaceChildren(recurringNode("p", "integration-empty",
-            "Quarantined claims unavailable: " + error.message));
+            error.message === "forbidden"
+            ? "Quarantined claims require agents:manage."
+            : "Quarantined claims unavailable: " + error.message));
         }
       }
     }
