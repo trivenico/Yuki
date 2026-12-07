@@ -57,6 +57,11 @@ class MemoryStore:
         with self._lock, file_lock(self.path):
             return [dict(item) for item in self._load()[-limit:]]
 
+    def export_all(self) -> list[dict]:
+        """Return a bounded snapshot for an explicit user-initiated export."""
+        with self._lock, file_lock(self.path):
+            return [dict(item) for item in self._load()]
+
     def update(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
         """Correct one existing entry without changing its stable ID or creation time."""
         if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
