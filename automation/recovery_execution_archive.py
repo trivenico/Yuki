@@ -1,0 +1,175 @@
+"""Signed immutable archival for prepared sandbox-recovery evidence.
+
+The host supplies a storage adapter that enforces create-only writes, versioned
+reads, and provider-side retention. This module never restores or replays work.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Protocol
+
+
+class ImmutableRecoveryEvidenceArchive(Protocol):
+    supports_immutable_retention: bool
+
+    def put_immutable(self, *, object_key: str, content: bytes, retention_until: datetime,
+                      content_sha256: str, metadata: dict[str, str]) -> dict: ...
+
+    def get(self, *, object_key: str, version_id: str) -> bytes: ...
+
+    def get_retention_until(self, *, object_key: str, version_id: str) -> datetime: ...
+
+
+class RecoveryEvidenceArchiver:
+    def __init__(self, *, store, archive: ImmutableRecoveryEvidenceArchive,
+                 signing_key: bytes, key_id: str, retention_days: int = 365):
+        if not callable(getattr(store, "export_prepared_evidence_archive", None)):
+            raise TypeError("recovery_evidence_store_invalid")
+        if not isinstance(signing_key, bytes) or len(signing_key) < 32:
+            raise ValueError("recovery_archive_signing_key_too_short")
+        if not isinstance(key_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", key_id):
+            raise ValueError("recovery_archive_key_id_invalid")
+        if type(retention_days) is not int or not 1 <= retention_days <= 36500:
+            raise ValueError("recovery_archive_retention_days_invalid")
+        if getattr(archive, "supports_immutable_retention", False) is not True:
+            raise ValueError("recovery_archive_immutable_retention_required")
+        for method in ("put_immutable", "get", "get_retention_until"):
+            if not callable(getattr(archive, method, None)):
+                raise TypeError("recovery_archive_adapter_incomplete")
+        self.store, self.archive = store, archive
+        self.signing_key, self.key_id = signing_key, key_id
+        self.retention_days = retention_days
+
+    @staticmethod
+    def _canonical(value) -> bytes:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+    def archive_prepared_evidence(self, *, limit: int = 100, now: datetime | None = None) -> dict:
+        current = now or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("recovery_archive_time_must_be_aware")
+        current = current.astimezone(timezone.utc)
+        bundle = self.store.export_prepared_evidence_archive(limit=limit)
+        content = self._canonical(bundle)
+        digest = hashlib.sha256(content).hexdigest()
+        object_key = f"yuki/recovery-execution/{self.key_id}/{digest}.json"
+        requested_retention = current + timedelta(days=self.retention_days)
+        raw = self.archive.put_immutable(
+            object_key=object_key, content=content, retention_until=requested_retention,
+            content_sha256=digest,
+            metadata={"key_id": self.key_id, "records_sha256": bundle["records_sha256"]},
+        )
+        if not isinstance(raw, dict) or set(raw) != {
+            "object_key", "version_id", "content_sha256", "retention_until", "archived_at",
+        }:
+            raise ValueError("recovery_archive_provider_receipt_invalid")
+        if raw["object_key"] != object_key or raw["content_sha256"] != digest:
+            raise ValueError("recovery_archive_provider_receipt_mismatch")
+        version = raw["version_id"]
+        if not isinstance(version, str) or not version.strip() or len(version) > 512:
+            raise ValueError("recovery_archive_version_invalid")
+        provider_retention = self.archive.get_retention_until(object_key=object_key, version_id=version)
+        if not isinstance(provider_retention, datetime) or provider_retention.tzinfo is None:
+            raise ValueError("recovery_archive_provider_retention_invalid")
+        if provider_retention.astimezone(timezone.utc) < requested_retention:
+            raise ValueError("recovery_archive_provider_retention_too_short")
+        readback = self.archive.get(object_key=object_key, version_id=version)
+        if not isinstance(readback, bytes) or hashlib.sha256(readback).hexdigest() != digest or readback != content:
+            raise ValueError("recovery_archive_readback_mismatch")
+        try:
+            archived_at = datetime.fromisoformat(raw["archived_at"])
+            returned_retention = datetime.fromisoformat(raw["retention_until"])
+        except (TypeError, ValueError):
+            raise ValueError("recovery_archive_provider_timestamp_invalid") from None
+        if archived_at.tzinfo is None or returned_retention.tzinfo is None:
+            raise ValueError("recovery_archive_provider_timestamp_invalid")
+        payload = {
+            "version": 1, "algorithm": "HMAC-SHA256", "key_id": self.key_id,
+            "object_key": object_key, "version_id": version,
+            "content_sha256": digest, "records_sha256": bundle["records_sha256"],
+            "record_count": bundle["record_count"], "has_more": bundle["has_more"],
+            "retention_until": provider_retention.astimezone(timezone.utc).isoformat(),
+            "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
+        }
+        signature = hmac.new(self.signing_key, self._canonical(payload), hashlib.sha256).hexdigest()
+        return {"payload": payload, "signature": signature}
+
+    def verify_archive(self, receipt: dict) -> dict:
+        if not isinstance(receipt, dict) or set(receipt) != {"payload", "signature"}:
+            raise ValueError("recovery_archive_receipt_invalid")
+        payload, signature = receipt["payload"], receipt["signature"]
+        if not isinstance(payload, dict) or set(payload) != {
+            "version", "algorithm", "key_id", "object_key", "version_id",
+            "content_sha256", "records_sha256", "record_count", "has_more",
+            "retention_until", "archived_at",
+        }:
+            raise ValueError("recovery_archive_payload_invalid")
+        if payload["version"] != 1 or payload["algorithm"] != "HMAC-SHA256" or payload["key_id"] != self.key_id:
+            raise ValueError("recovery_archive_signing_identity_mismatch")
+        expected = hmac.new(self.signing_key, self._canonical(payload), hashlib.sha256).hexdigest()
+        if not isinstance(signature, str) or not hmac.compare_digest(signature, expected):
+            return {"valid": False, "reason": "archive_receipt_signature_invalid"}
+        if (not isinstance(payload["object_key"], str)
+                or not payload["object_key"].startswith(f"yuki/recovery-execution/{self.key_id}/")
+                or not isinstance(payload["version_id"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", str(payload["content_sha256"]))
+                or not re.fullmatch(r"[a-f0-9]{64}", str(payload["records_sha256"]))
+                or type(payload["record_count"]) is not int or payload["record_count"] < 0
+                or type(payload["has_more"]) is not bool):
+            raise ValueError("recovery_archive_payload_fields_invalid")
+        retention = self.archive.get_retention_until(
+            object_key=payload["object_key"], version_id=payload["version_id"],
+        )
+        if not isinstance(retention, datetime) or retention.tzinfo is None:
+            raise ValueError("recovery_archive_provider_retention_invalid")
+        signed_retention = datetime.fromisoformat(payload["retention_until"])
+        if signed_retention.tzinfo is None or retention.astimezone(timezone.utc) < signed_retention.astimezone(timezone.utc):
+            return {"valid": False, "reason": "archive_retention_metadata_mismatch"}
+        content = self.archive.get(object_key=payload["object_key"], version_id=payload["version_id"])
+        if not isinstance(content, bytes) or hashlib.sha256(content).hexdigest() != payload["content_sha256"]:
+            return {"valid": False, "reason": "archive_object_digest_mismatch"}
+        try:
+            bundle = json.loads(content.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return {"valid": False, "reason": "archive_object_invalid_json"}
+        records = bundle.get("records") if isinstance(bundle, dict) else None
+        if not isinstance(records, list) or len(records) != payload["record_count"]:
+            return {"valid": False, "reason": "archive_record_count_mismatch"}
+        records_digest = hashlib.sha256(self._canonical(records)).hexdigest()
+        if (records_digest != payload["records_sha256"]
+                or bundle.get("records_sha256") != records_digest
+                or bundle.get("version") != 1):
+            return {"valid": False, "reason": "archive_records_digest_mismatch"}
+        return {
+            "valid": True, "object_key": payload["object_key"],
+            "version_id": payload["version_id"], "record_count": len(records),
+            "has_more": payload["has_more"], "retention_until": signed_retention.astimezone(timezone.utc).isoformat(),
+            "automatic_restore_performed": False,
+        }
+
+    def assess_archives(self, receipts: list[dict]) -> dict:
+        if not isinstance(receipts, list) or not 1 <= len(receipts) <= 25:
+            raise ValueError("recovery_archive_assessment_requires_1_to_25_receipts")
+        verified, rejected = [], []
+        seen = {}
+        for receipt in receipts:
+            try:
+                result = self.verify_archive(receipt)
+                if result.get("valid"):
+                    for record in self.archive.get(object_key=result["object_key"], version_id=result["version_id"]):
+                        pass
+                    verified.append(result)
+                else:
+                    rejected.append(result.get("reason", "archive_invalid"))
+            except (ValueError, TypeError, KeyError, LookupError):
+                rejected.append("archive_invalid")
+        return {
+            "read_only": True, "automatic_restore_performed": False,
+            "candidate_count": len(verified), "rejected_count": len(rejected),
+            "verified_archives": verified, "rejected_reasons": rejected,
+            "recommendation": "manual_operator_review_required" if verified else "no_authenticated_archive",
+        }
