@@ -1,0 +1,38 @@
+# Agent orchestration
+
+## Status
+
+`core/agent_orchestration.py` provides a bounded orchestration primitive. It is **not yet wired into the default Yuki runtime, CLI, desktop UI, or model-guided task loop**. Registered handlers are trusted in-process Python callbacks, not isolated agents or independently running LLMs.
+
+## Contracts
+
+- `AgentRegistry` registers named specialists with one or more explicit capabilities.
+- A capability may have only one owner when it is resolved. Ambiguous ownership fails closed.
+- One specialist must provide every capability requested by a task. The orchestrator does not silently split a task across handlers.
+- `AgentOrchestrator` accepts only `PlanTask` objects validated by `Planner.validate_tasks`.
+- Plans are limited to ten tasks by default, have unique IDs, and must form an acyclic dependency graph.
+- Tasks run sequentially in stable plan order. No background workers, parallel fan-out, recursive agent spawning, or hidden model calls are started.
+- Each task marked `requires_approval=True` needs a fresh positive `PermissionGate` decision immediately before its handler is invoked. Missing approvers and denied requests fail closed.
+- A task can consume results only from its declared completed dependencies.
+- A missing specialist, ambiguous capability, denied approval, or handler exception stops the plan. Exception details are sanitized in the result.
+
+## Security boundaries
+
+Agent registration is a trust decision: a handler executes Python in Yuki's process with Yuki's permissions. This module is not a sandbox. Do not register downloaded, user-supplied, or otherwise unreviewed code.
+
+The approval gate is a policy checkpoint, not process isolation. High-risk handlers still require their own least-privilege interfaces and operating-system isolation. The orchestrator does not grant a capability merely because a task requests it.
+
+The handler result is returned to the caller and may contain arbitrary Python objects. Callers must validate and safely serialize results before persisting them, displaying them, or passing them to another trust boundary.
+
+## Integration gates
+
+Before connecting this primitive to the runtime:
+
+1. Add an explicit configuration allow-list for agent registrations and capability ownership.
+2. Bind approvals to a stable task/agent/action summary and record decisions in the existing audit system.
+3. Add result size/type limits and structured, schema-validated outputs.
+4. Add cancellation and execution deadlines for handlers that support cooperative cancellation.
+5. Add a durable task store only when restart recovery is required; do not introduce a queue service for an in-process MVP without measured need.
+6. Test the complete runtime path, CLI/desktop parity, denial behavior, audit persistence, and clean installation.
+
+The intended scaling model is a catalogue of many lightweight specialist definitions with a small number of active executions—not 100 permanently running heavyweight model processes.
