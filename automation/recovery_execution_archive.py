@@ -48,12 +48,12 @@ class RecoveryEvidenceArchiver:
     def _canonical(value) -> bytes:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
-    def archive_prepared_evidence(self, *, limit: int = 100, now: datetime | None = None) -> dict:
+    def archive_prepared_evidence(self, *, limit: int = 100, after: dict | None = None, now: datetime | None = None) -> dict:
         current = now or datetime.now(timezone.utc)
         if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
             raise ValueError("recovery_archive_time_must_be_aware")
         current = current.astimezone(timezone.utc)
-        bundle = self.store.export_prepared_evidence_archive(limit=limit)
+        bundle = self.store.export_prepared_evidence_archive(limit=limit, after=after)
         content = self._canonical(bundle)
         digest = hashlib.sha256(content).hexdigest()
         object_key = f"yuki/recovery-execution/{self.key_id}/{digest}.json"
@@ -92,6 +92,7 @@ class RecoveryEvidenceArchiver:
             "object_key": object_key, "version_id": version,
             "content_sha256": digest, "records_sha256": bundle["records_sha256"],
             "record_count": bundle["record_count"], "has_more": bundle["has_more"],
+            "after": bundle["after"], "next_cursor": bundle["next_cursor"],
             "retention_until": provider_retention.astimezone(timezone.utc).isoformat(),
             "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
         }
@@ -105,7 +106,7 @@ class RecoveryEvidenceArchiver:
         if not isinstance(payload, dict) or set(payload) != {
             "version", "algorithm", "key_id", "object_key", "version_id",
             "content_sha256", "records_sha256", "record_count", "has_more",
-            "retention_until", "archived_at",
+            "after", "next_cursor", "retention_until", "archived_at",
         }:
             raise ValueError("recovery_archive_payload_invalid")
         if payload["version"] != 1 or payload["algorithm"] != "HMAC-SHA256" or payload["key_id"] != self.key_id:
@@ -149,7 +150,11 @@ class RecoveryEvidenceArchiver:
         return {
             "valid": True, "object_key": payload["object_key"],
             "version_id": payload["version_id"], "record_count": len(records),
-            "has_more": payload["has_more"], "retention_until": signed_retention.astimezone(timezone.utc).isoformat(),
+            "has_more": payload["has_more"], "after": payload["after"],
+            "next_cursor": payload["next_cursor"],
+            "run_ids": [record["run_id"] for record in records],
+            "record_fingerprints": {record["run_id"]: record["receipt_sha256"] for record in records},
+            "retention_until": signed_retention.astimezone(timezone.utc).isoformat(),
             "automatic_restore_performed": False,
         }
 
