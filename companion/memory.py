@@ -179,11 +179,11 @@ class MemoryStore:
         negations = {"no", "not", "never", "don't", "doesn't", "didn't", "cannot", "can't"}
         candidates = []
         for left_index, left in enumerate(entries):
-            left_tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", left.get("text", ""), flags=re.UNICODE)}
+            left_tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", left.get("text", ""), flags=re.UNICODE)}
             for right in entries[left_index + 1:]:
                 if left.get("category", "note") != right.get("category", "note"):
                     continue
-                right_tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", right.get("text", ""), flags=re.UNICODE)}
+                right_tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", right.get("text", ""), flags=re.UNICODE)}
                 if not left_tokens or not right_tokens:
                     continue
                 left_base = left_tokens - conflict_words - negations
@@ -197,8 +197,8 @@ class MemoryStore:
                     if (positive in left_tokens and negative in right_tokens) or (negative in left_tokens and positive in right_tokens):
                         signals.append("opposing_terms")
                         break
-                left_numbers = set(re.findall(r"(?<!\\w)\\d+(?:\\.\\d+)?(?!\\w)", left.get("text", "")))
-                right_numbers = set(re.findall(r"(?<!\\w)\\d+(?:\\.\\d+)?(?!\\w)", right.get("text", "")))
+                left_numbers = set(re.findall(r"(?<!\w)\d+(?:\.\d+)?(?!\w)", left.get("text", "")))
+                right_numbers = set(re.findall(r"(?<!\w)\d+(?:\.\d+)?(?!\w)", right.get("text", "")))
                 if left_numbers and right_numbers and left_numbers != right_numbers:
                     signals.append("different_numeric_values")
                 if signals and overlap >= min_overlap:
