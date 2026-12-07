@@ -4,6 +4,7 @@ import unittest
 from core.agent_execution_loop import AgentExecutionError, AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.task_harness import HarnessComponentRef, TaskBudget, TaskHarness
 
 
 class AllowPolicy:
@@ -184,6 +185,53 @@ class AgentExecutionLoopTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises((TypeError, ValueError)):
                 AgentExecutionLoop(lambda **kw: {}, self.protocol, **kwargs)
 
+
+
+    def test_task_harness_filters_schemas_and_rejects_out_of_scope_calls(self):
+        harness = TaskHarness(
+            task_id="loop-task",
+            goal="Use only scoped tools.",
+            domain="engineering",
+            base_harness_id="baseline-v1",
+            component_refs=(
+                HarnessComponentRef("system_prompt", "v1", "a" * 64),
+            ),
+            tool_scope=(),
+            verifier_ids=("verify",),
+            budget=TaskBudget(max_model_turns=2, max_tool_calls=2, max_duration_seconds=10),
+        )
+        observed = []
+        def model(*, messages, tools, tool_choice):
+            observed.append(tools)
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "out_of_scope", "name": "echo", "arguments": {"value": "no"}}
+            ]}}
+        with self.assertRaises(AgentExecutionError):
+            AgentExecutionLoop(model, self.protocol, harness=harness).run(
+                "Try a tool", tools=self.tools
+            )
+        self.assertEqual(observed, [()])
+        self.assertEqual(self.invocations, [])
+
+    def test_task_harness_budget_can_only_reduce_loop_limits(self):
+        harness = TaskHarness(
+            task_id="budget-task",
+            goal="Answer without exceeding the harness budget.",
+            domain="research",
+            base_harness_id="baseline-v1",
+            component_refs=(),
+            tool_scope=(),
+            verifier_ids=("verify",),
+            budget=TaskBudget(max_model_turns=1, max_tool_calls=1, max_duration_seconds=10),
+        )
+        result = AgentExecutionLoop(
+            lambda **kwargs: {"text": "answer", "tool_calls": {"tool_calls": []}},
+            self.protocol,
+            max_model_turns=8,
+            harness=harness,
+        ).run("Answer", tools=[])
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.model_turns, 1)
 
     def test_stream_model_emits_validated_incremental_text(self):
         deltas = []

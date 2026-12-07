@@ -1,0 +1,27 @@
+[Unit]
+Description=Yuki tenant-bound specialist workers
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=yuki
+Group=yuki
+WorkingDirectory=/opt/yuki
+EnvironmentFile=-/etc/yuki/tenant-specialist-workers.env
+ExecStart=/opt/yuki/.venv/bin/yuki-tenant-specialist-workers
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+UMask=0077
+StateDirectory=yuki
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/yuki
+
+[Install]
+WantedBy=multi-user.target
