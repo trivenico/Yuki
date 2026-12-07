@@ -15,7 +15,6 @@ from urllib.parse import parse_qs
 
 
 _PREFIX = "/v1/memory"
-_MEMORY_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _MAX_BODY = 8_192
 
 
@@ -60,12 +59,15 @@ class AuthenticatedMemoryManagementAPI:
                     entries = await asyncio.to_thread(memory.list_memories, limit=limit)
                 except (ValueError, TypeError):
                     return await self._respond(send, 400, {"error": "invalid_limit"})
+                await self._audit(owner_id, "list", "completed", {"entry_count": len(entries)})
                 return await self._respond(send, 200, {"memories": entries})
             if operation == "export":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
                 payload = await asyncio.to_thread(memory.export_json)
-                return await self._respond(send, 200, json.loads(payload.decode("utf-8")))
+                document = json.loads(payload.decode("utf-8"))
+                await self._audit(owner_id, "export", "completed", {"entry_count": len(document["memories"]), "bytes": len(payload)})
+                return await self._respond(send, 200, document)
             if operation == "consent":
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
