@@ -62,6 +62,22 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertNotIn("key", exported)
         self.assertNotIn("ciphertext", exported)
 
+    def test_duplicate_candidates_are_bounded_read_only_and_category_scoped(self):
+        facade = CompanionMemory(self.store)
+        facade.enable()
+        first = facade.remember("User prefers concise technical explanations", category="preference")
+        second = facade.remember("User prefers concise technical explanations please", category="preference")
+        facade.remember("User prefers concise technical explanations", category="note")
+        before = self.store.export_all()
+        candidates = facade.duplicate_candidates(threshold=0.75, limit=20)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual({candidates[0]["left_id"], candidates[0]["right_id"]}, {first["id"], second["id"]})
+        self.assertGreaterEqual(candidates[0]["similarity"], 0.75)
+        self.assertEqual(self.store.export_all(), before)
+        with self.assertRaises(ValueError):
+            facade.duplicate_candidates(threshold=0.49)
+        with self.assertRaises(ValueError):
+            facade.duplicate_candidates(limit=1)
     def test_memory_correction_requires_explicit_consent(self):
         facade = CompanionMemory(self.store)
         created = self.store.add("Original")
