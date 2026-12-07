@@ -2,33 +2,64 @@
 
 Yuki's recurring automation foundation is split into two safe layers:
 
-- automation.recurrence calculates deterministic daily, weekly, and monthly
+- `automation.recurrence` calculates deterministic daily, weekly, and monthly
   wall-clock occurrences using IANA time zones.
-- automation.recurring_job_store persists schedule definitions and creates
+- `automation.recurring_job_store` persists schedule definitions and creates
   unique due-occurrence records. It never executes workflow actions.
 
 ## Store lifecycle
 
-Create a RecurringJobStore with a private SQLite path, then create a job with a
-validated RecurrenceRule and a workflow definition accepted by WorkflowEngine.
-The store calculates the next due instant in UTC.
+Create a `RecurringJobStore` with a private SQLite path, then create a job with a
+validated `RecurrenceRule` and a workflow definition accepted by
+`WorkflowEngine`. The store calculates the next due instant in UTC.
 
-A scheduler process calls claim_due(worker_id, now, lease_seconds, limit).
+A scheduler process calls `claim_due(worker_id, now, lease_seconds, limit)`.
 Within one SQLite write transaction it:
 
 1. Recovers expired occurrence leases to pending.
-2. Creates due occurrence records with a unique (job_id, scheduled_for)
-   constraint and a stable recurring:<job_id>:<scheduled_for> idempotency key.
-3. Advances each schedule's next_run_at.
+2. Creates due occurrence records with a unique `(job_id, scheduled_for)`
+   constraint and a stable `recurring:<job_id>:<scheduled_for>` idempotency key.
+3. Advances each schedule's `next_run_at`.
 4. Claims pending occurrences with a bounded lease.
 
 A reclaimed occurrence retains the same occurrence ID and idempotency key.
-RecurringTaskDispatcher implements this hand-off: it passes that key to
-WorkflowRunStore.create, then marks the occurrence dispatched only after the
+`RecurringTaskDispatcher` implements this hand-off: it passes that key to
+`WorkflowRunStore.create`, then marks the occurrence dispatched only after the
 workflow run is durably created. If the process crashes between those writes,
 the next lease retry receives the same workflow run through idempotent create.
 The existing workflow store continues to enforce explicit approvals and
 worker leases. A recurring schedule does not imply approval.
+
+## Dedicated service process
+
+Run the worker as a dedicated process, not from API startup or an ASGI lifespan.
+This avoids starting one scheduler in every API replica. The entrypoint is:
+
+```sh
+python -m automation.recurring_scheduler_service
+```
+
+Configure it with a protected environment file. The required setting is
+`YUKI_RECURRING_DATABASE_PATH`; optional settings are
+`YUKI_RECURRING_WORKER_ID`, `YUKI_RECURRING_POLL_SECONDS`,
+`YUKI_RECURRING_LEASE_SECONDS`, and `YUKI_RECURRING_BATCH_LIMIT`.
+See `deploy/systemd/recurring-scheduler.env.example` and
+`deploy/systemd/yuki-recurring-scheduler.service.example` for a single-host
+systemd deployment pattern. The service handles SIGTERM/SIGINT and exits
+between bounded dispatch cycles. Logs are newline-delimited JSON.
+
+Both durable stores use the same SQLite file in this service. SQLite is
+appropriate here only when the worker and API processes access that database
+on the same host and local filesystem. Do not put this SQLite file on a
+network filesystem or share it between hosts. For multi-host scheduling,
+move both stores to a shared transactional database and introduce an explicit
+single-active scheduler/lease strategy before scaling worker replicas. Running
+multiple independent SQLite copies would split schedules and workflow
+idempotency state.
+
+The worker only creates queued workflow runs. It never executes workflow
+steps, auto-approves actions, or guarantees exactly-once downstream side
+effects; downstream handlers still need their own idempotency controls.
 
 ## Controls and recovery
 
@@ -42,17 +73,15 @@ worker leases. A recurring schedule does not imply approval.
   through missed occurrences without an unbounded batch.
 - schedule definitions and occurrence history survive process restarts.
 
-RecurringSchedulerWorker provides the supervised polling lifecycle around
-RecurringTaskDispatcher. It exposes a bounded run_once cycle, a synchronous
-run_forever loop controlled by an externally-owned stop event, interruptible
+`RecurringSchedulerWorker` provides a bounded `run_once` cycle, a synchronous
+`run_forever` loop controlled by an externally-owned stop event, interruptible
 poll waits, and a thread-safe immutable health snapshot with cycle counts,
 dispatch totals, timestamps, and the last error class. It never creates its own
-thread or executes workflow steps. A process manager or application lifespan
-must own the worker thread/process and monitor its health.
+thread or executes workflow steps. A process manager owns the process lifecycle
+and should monitor process exit status and structured logs.
 
 The worker continues after transient cycle exceptions and records a degraded
 health state; successful later cycles restore healthy status. Shutdown is
 graceful between cycles, so a currently executing bounded hand-off is allowed
 to finish. An authenticated API, tenant ownership model, notification policy,
-and production process-manager configuration remain separate integration
-work.
+and multi-host PostgreSQL deployment remain separate integration work.
