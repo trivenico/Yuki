@@ -146,6 +146,13 @@ class RecoveryEvidenceArchiveTests(unittest.TestCase):
         )
         self.assertFalse(other.verify_archive(receipt)["valid"])
 
+    def test_duplicate_archive_object_is_rejected_and_not_complete(self):
+        receipt = self.archiver.archive_prepared_evidence()
+        assessment = self.archiver.assess_archives([receipt, receipt])
+        self.assertFalse(assessment["coverage_complete"])
+        self.assertEqual(assessment["rejected_count"], 1)
+        self.assertIn("duplicate_archive_object_version", assessment["rejected_reasons"])
+
     def test_assessment_is_bounded(self):
         with self.assertRaisesRegex(ValueError, "1_to_25"):
             self.archiver.assess_archives([])
