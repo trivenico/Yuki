@@ -24,6 +24,10 @@ class ImmutableRecoveryEvidenceArchive(Protocol):
     def get_retention_until(self, *, object_key: str, version_id: str) -> datetime: ...
 
 
+class ImmutableRecoveryArchiveInventory(Protocol):
+    def list_versions(self, *, prefix: str, limit: int, cursor: str | None = None) -> dict: ...
+
+
 class RecoveryEvidenceArchiver:
     def __init__(self, *, store, archive: ImmutableRecoveryEvidenceArchive,
                  signing_key: bytes, key_id: str, retention_days: int = 365):
@@ -58,10 +62,18 @@ class RecoveryEvidenceArchiver:
         digest = hashlib.sha256(content).hexdigest()
         object_key = f"yuki/recovery-execution/{self.key_id}/{digest}.json"
         requested_retention = current + timedelta(days=self.retention_days)
+        archived_at_requested = current.isoformat()
         raw = self.archive.put_immutable(
             object_key=object_key, content=content, retention_until=requested_retention,
             content_sha256=digest,
-            metadata={"key_id": self.key_id, "records_sha256": bundle["records_sha256"]},
+            metadata={
+                "key_id": self.key_id, "records_sha256": bundle["records_sha256"],
+                "content_sha256": digest, "record_count": str(bundle["record_count"]),
+                "has_more": str(bundle["has_more"]).lower(),
+                "after": json.dumps(bundle["after"], sort_keys=True, separators=(",", ":")),
+                "next_cursor": json.dumps(bundle["next_cursor"], sort_keys=True, separators=(",", ":")),
+                "archived_at": archived_at_requested,
+            },
         )
         if not isinstance(raw, dict) or set(raw) != {
             "object_key", "version_id", "content_sha256", "retention_until", "archived_at",
@@ -98,6 +110,57 @@ class RecoveryEvidenceArchiver:
         }
         signature = hmac.new(self.signing_key, self._canonical(payload), hashlib.sha256).hexdigest()
         return {"payload": payload, "signature": signature}
+
+    def discover_archive_receipts(self, *, limit: int = 100, cursor: str | None = None) -> dict:
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("recovery_archive_inventory_limit_invalid")
+        if cursor is not None and (not isinstance(cursor, str) or not cursor or len(cursor) > 2048):
+            raise ValueError("recovery_archive_inventory_cursor_invalid")
+        listing = getattr(self.archive, "list_versions", None)
+        if not callable(listing):
+            raise TypeError("recovery_archive_inventory_not_supported")
+        page = listing(prefix=f"yuki/recovery-execution/{self.key_id}/", limit=limit, cursor=cursor)
+        if not isinstance(page, dict) or set(page) != {"items", "next_cursor"} or not isinstance(page["items"], list) or len(page["items"]) > limit:
+            raise ValueError("recovery_archive_inventory_page_invalid")
+        next_cursor = page["next_cursor"]
+        if next_cursor is not None and (not isinstance(next_cursor, str) or not next_cursor or len(next_cursor) > 2048):
+            raise ValueError("recovery_archive_inventory_next_cursor_invalid")
+        receipts = []
+        for item in page["items"]:
+            if not isinstance(item, dict) or set(item) != {"object_key", "version_id", "metadata"}:
+                raise ValueError("recovery_archive_inventory_item_invalid")
+            key, version, metadata = item["object_key"], item["version_id"], item["metadata"]
+            required = {"key_id", "records_sha256", "content_sha256", "record_count", "has_more", "after", "next_cursor", "archived_at"}
+            if (not isinstance(key, str) or not key.startswith(f"yuki/recovery-execution/{self.key_id}/")
+                    or not isinstance(version, str) or not version or len(version) > 512
+                    or not isinstance(metadata, dict) or not required.issubset(metadata)
+                    or metadata["key_id"] != self.key_id):
+                raise ValueError("recovery_archive_inventory_metadata_invalid")
+            try:
+                retention = self.archive.get_retention_until(object_key=key, version_id=version)
+                after = json.loads(metadata["after"])
+                page_next = json.loads(metadata["next_cursor"])
+                count = int(metadata["record_count"])
+                archived_at = datetime.fromisoformat(metadata["archived_at"])
+            except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                raise ValueError("recovery_archive_inventory_metadata_invalid") from None
+            if (not isinstance(retention, datetime) or retention.tzinfo is None
+                    or metadata["has_more"] not in ("true", "false") or count < 0
+                    or archived_at.tzinfo is None):
+                raise ValueError("recovery_archive_inventory_metadata_invalid")
+            payload = {
+                "version": 1, "algorithm": "HMAC-SHA256", "key_id": self.key_id,
+                "object_key": key, "version_id": version,
+                "content_sha256": metadata["content_sha256"],
+                "records_sha256": metadata["records_sha256"], "record_count": count,
+                "has_more": metadata["has_more"] == "true", "after": after,
+                "next_cursor": page_next,
+                "retention_until": retention.astimezone(timezone.utc).isoformat(),
+                "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
+            }
+            signature = hmac.new(self.signing_key, self._canonical(payload), hashlib.sha256).hexdigest()
+            receipts.append({"payload": payload, "signature": signature})
+        return {"receipts": receipts, "next_cursor": next_cursor, "count": len(receipts)}
 
     def verify_archive(self, receipt: dict) -> dict:
         if not isinstance(receipt, dict) or set(receipt) != {"payload", "signature"}:
