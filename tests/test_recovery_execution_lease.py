@@ -33,14 +33,30 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
         self.assertEqual(self.store.health["state"], "quarantined")
         with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
             self.store.acquire(worker_host_id="worker-b", now=self.now + timedelta(seconds=62))
-        with self.assertRaisesRegex(ValueError, "recovery_previous_process_termination_required"):
+        with self.assertRaisesRegex(TypeError, "verified_sandbox_termination_required"):
             self.store.clear_quarantine(
-                actor_id="operator-1", evidence_ref="incident/123",
-                process_terminated=False, now=self.now + timedelta(seconds=63),
+                actor_id="operator-1", termination_evidence=True,
+                now=self.now + timedelta(seconds=63),
             )
+        from automation.recovery_sandbox_termination import RecoverySandboxTerminationVerifier
+        import hashlib, hmac, json
+        key = b"supervisor-termination-key-material-32-bytes"
+        payload = {
+            "version": 1, "algorithm": "HMAC-SHA256", "key_id": "worker-key-v1",
+            "worker_host_id": "worker-a",
+            "lease_token_sha256": hashlib.sha256(lease["lease_token"].encode()).hexdigest(),
+            "run_id": "run-123", "evidence_ref": "supervisor/logs/123",
+            "observed_at": (self.now + timedelta(seconds=64)).isoformat(),
+            "no_matching_processes": True, "no_matching_containers": True,
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        receipt = {"payload": payload, "signature": hmac.new(key, canonical.encode(), hashlib.sha256).hexdigest()}
+        verified = RecoverySandboxTerminationVerifier(
+            worker_host_id="worker-a", signing_keys={"worker-key-v1": key},
+        ).verify(receipt, lease_token=lease["lease_token"], expected_run_id="run-123")
         self.store.clear_quarantine(
-            actor_id="operator-1", evidence_ref="incident/123",
-            process_terminated=True, now=self.now + timedelta(seconds=64),
+            actor_id="operator-1", termination_evidence=verified,
+            now=self.now + timedelta(seconds=65),
         )
         self.assertEqual(self.store.health["state"], "released")
         self.assertEqual(self.store.list_events()[-1]["event_type"], "acquired")
