@@ -226,9 +226,11 @@ class RecoveryArchiveRetentionMonitor:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM recovery_archive_retention_schedule WHERE singleton_id=1").fetchone()
-            if not row["lease_token"] or row["lease_token"] != lease_token:
+            if (not row["lease_token"] or row["lease_token"] != lease_token
+                    or not row["lease_expires_at"]
+                    or datetime.fromisoformat(row["lease_expires_at"]) <= current):
                 db.rollback()
-                raise RuntimeError("retention_schedule_lease_not_owned")
+                raise RuntimeError("retention_schedule_lease_not_owned_or_expired")
             next_run = current + timedelta(seconds=row["interval_seconds"])
             db.execute("""UPDATE recovery_archive_retention_schedule SET last_run_at=?,
                 next_run_at=?,lease_token=NULL,lease_expires_at=NULL,consecutive_failures=0,
@@ -241,9 +243,11 @@ class RecoveryArchiveRetentionMonitor:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM recovery_archive_retention_schedule WHERE singleton_id=1").fetchone()
-            if not row["lease_token"] or row["lease_token"] != lease_token:
+            if (not row["lease_token"] or row["lease_token"] != lease_token
+                    or not row["lease_expires_at"]
+                    or datetime.fromisoformat(row["lease_expires_at"]) <= current):
                 db.rollback()
-                raise RuntimeError("retention_schedule_lease_not_owned")
+                raise RuntimeError("retention_schedule_lease_not_owned_or_expired")
             failures = row["consecutive_failures"] + 1
             backoff = min(row["interval_seconds"], 60 * (2 ** min(failures - 1, 10)))
             next_run = current + timedelta(seconds=backoff)
