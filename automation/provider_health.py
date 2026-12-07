@@ -128,19 +128,22 @@ class ProviderHealthStore:
                 INSERT INTO provider_task_outcomes(provider_id, agent_id, succeeded,
                     latency_ms, error_code, created_at) VALUES (?, ?, ?, ?, ?, ?)
             """, (provider_id, agent_id, int(succeeded), float(latency_ms), error_code, now))
-            row = db.execute(
-                "SELECT consecutive_failures FROM provider_health WHERE provider_id=?",
+            current = db.execute(
+                "SELECT consecutive_failures, circuit_opened_at, probe_available, probed_at "
+                "FROM provider_health WHERE provider_id=?",
                 (provider_id,),
             ).fetchone()
-            failures = 0 if succeeded else (row["consecutive_failures"] if row else 0) + 1
-            opened_at = None
-            probe_available = 0
-            probed_at = now
-            if row and not succeeded:
-                current = db.execute("SELECT circuit_opened_at, probe_available, probed_at FROM provider_health WHERE provider_id=?", (provider_id,)).fetchone()
-                opened_at = current["circuit_opened_at"]
-                probe_available = current["probe_available"]
-                probed_at = current["probed_at"]
+            failures = (current["consecutive_failures"] if current else 0)
+            opened_at = current["circuit_opened_at"] if current else None
+            probe_available = current["probe_available"] if current else 0
+            probed_at = current["probed_at"] if current else now
+            # Task success may reset a closed circuit's consecutive-failure
+            # counter, but it must never substitute for an explicit probe to
+            # recover an open circuit.
+            if succeeded and opened_at is None:
+                failures = 0
+            elif not succeeded:
+                failures += 1
             if failures >= self.failure_threshold:
                 opened_at = opened_at or now
                 probe_available = 0
@@ -204,6 +207,28 @@ class ProviderHealthStore:
                     "median_latency_ms": median,
                 })
         return tuple(result)
+
+    def agent_metrics(self, agent_id: str) -> dict:
+        """Return bounded rolling success/latency metrics for one agent."""
+        self._validate_agent(agent_id)
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT succeeded, latency_ms FROM provider_task_outcomes
+                WHERE agent_id=? ORDER BY outcome_id DESC LIMIT ?
+            """, (agent_id, self.outcome_window)).fetchall()
+        count = len(rows)
+        successes = sum(row["succeeded"] == 1 for row in rows)
+        latencies = sorted(row["latency_ms"] for row in rows)
+        median = None if not latencies else (
+            latencies[(count - 1) // 2] if count % 2 else
+            (latencies[count // 2 - 1] + latencies[count // 2]) / 2
+        )
+        return {
+            "agent_id": agent_id,
+            "outcome_count": count,
+            "success_rate": None if not count else successes / count,
+            "median_latency_ms": median,
+        }
 
     def provider_available(self, provider_id: str) -> bool:
         """Fail closed unless a fresh positive probe and closed breaker are present."""
