@@ -5,8 +5,10 @@ on:
     branches: [main, feat/durable-event-inbox]
     paths:
       - 'automation/event_inbox.py'
+      - 'automation/event_dispatcher_worker.py'
       - 'automation/workflow_store.py'
       - 'tests/test_event_inbox.py'
+      - 'tests/test_event_dispatcher_worker.py'
       - '.github/workflows/event-inbox.yml'
   pull_request:
     paths:
@@ -34,3 +36,5 @@ jobs:
           python-version: '3.11'
       - name: Durable event inbox tests
         run: python -m unittest discover -s tests -p 'test_event_inbox.py' -v
+      - name: Event dispatcher worker tests
+        run: python -m unittest discover -s tests -p 'test_event_dispatcher_worker.py' -v
