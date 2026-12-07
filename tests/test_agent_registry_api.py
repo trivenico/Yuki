@@ -385,10 +385,14 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.assertEqual(self.request(
             "PUT", "/v1/agent-incident-subscriptions", token="user",
             body={"agent_id": "owned-specialist", "enabled": False},
-        )[0], 404)
+        )[0], 200)
         self.assertEqual(self.incident_subscriptions.subscribers_for_agent(
             agent_id="owned-specialist",
-        ), ("user-1",))
+        ), ())
+        self.assertEqual(self.incident_subscriptions.authorized_subscribers_for_agent(
+            agent_id="owned-specialist",
+            authorization_check=self.catalog.owner_can_observe_agent,
+        ), ())
 
     def test_notification_preferences_are_owner_scoped_and_require_host_binding(self):
         status, result, _ = self.request("GET", "/v1/notifications/preferences", token="operator")
