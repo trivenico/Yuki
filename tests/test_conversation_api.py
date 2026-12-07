@@ -311,6 +311,12 @@ class ConversationAPITests(unittest.TestCase):
 
             async def send(message):
                 sent.append(message)
+                # Model a transport whose consumer is temporarily slower than
+                # the producer. Without this stall the in-memory test client
+                # drains the bounded queue immediately and never exercises
+                # the backpressure cancellation contract.
+                if message.get("type") == "http.response.body" and message.get("more_body"):
+                    await asyncio.sleep(0.05)
 
             await self.app(
                 {"type": "http", "method": "POST",
