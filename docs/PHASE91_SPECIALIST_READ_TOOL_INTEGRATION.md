@@ -464,3 +464,10 @@ leaves quarantine intact. The operator-clearance event and lease-state change
 are committed together. This is an additional local integrity/binding check;
 the trusted coordinator must still verify the supervisor signature and
 freshness immediately before calling the store.
+
+
+#### Signed immutable archive for interrupted execution evidence
+
+The host may construct a `RecoveryEvidenceArchiver` with the recovery lease store, an immutable versioned archive adapter, and a dedicated HMAC-SHA256 signing key. `archive_prepared_evidence` exports a bounded, token-free bundle, writes it with create-only semantics, verifies the exact returned object version by readback, and checks provider-reported retention metadata for that version. The returned receipt signs the object key, exact version ID, object digest, records digest, record count, retention deadline and archive timestamp. A dedicated archive key should be distinct from the supervisor termination signing key and rotated using a documented key-ID policy.
+
+`verify_archive` re-fetches the exact object version, checks the receipt signature, content digest, record digest, count and provider retention metadata. `assess_archives` accepts at most 25 receipts and is read-only; it reports authenticated archive candidates for human review. It does not import records into the live lease store, clear a quarantine, restore production state, or replay any execution. The adapter must implement immutable retention, version-addressed reads and provider retention inspection; the provider's guarantees must be independently configured and verified. This archival path does not replace local SQLite evidence and does not make SQLite multi-host safe.
