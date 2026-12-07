@@ -12,6 +12,7 @@ import threading
 from typing import Callable, Iterable
 
 from core.proactive_alerts import ProactiveAlertStore
+from core.notification_preferences import NotificationPreferenceStore
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ class ProactiveNotificationWorker:
         for owner in owners:
             if not isinstance(owner, str) or not owner.strip() or len(owner) > 200 or "\x00" in owner:
                 raise ValueError("owner_ids contains an invalid owner.")
-        if not callable(consent_for_owner) or not callable(deliver):
+        if preference_store is not None and not isinstance(preference_store, NotificationPreferenceStore):\n            raise TypeError("preference_store must be a NotificationPreferenceStore.")\n        if channel not in {"email", "push", "in_app"}:\n            raise ValueError("unsupported notification channel.")\n        if not callable(consent_for_owner) or not callable(deliver):
             raise TypeError("consent_for_owner and deliver must be callable.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError("worker_id must be non-empty bounded text.")
@@ -75,7 +76,7 @@ class ProactiveNotificationWorker:
             raise ValueError("max_attempts must be between 1 and 20.")
         self.store = store
         self.owner_ids = owners
-        self.consent_for_owner = consent_for_owner
+        self.consent_for_owner = consent_for_owner\n        self.preference_store = preference_store\n        self.channel = channel
         self.deliver = deliver
         self.worker_id = worker_id.strip()
         self.lease_seconds = lease_seconds
@@ -186,7 +187,7 @@ class ProactiveNotificationWorker:
                 continue
             claimed += 1
             try:
-                consented = self.consent_for_owner(owner_id) is True
+                consented = (\n                    self.preference_store.is_enabled(owner_id=owner_id, channel=self.channel)\n                    if self.preference_store is not None\n                    else self.consent_for_owner(owner_id) is True\n                )
             except Exception:
                 consented = False
             if not consented:
