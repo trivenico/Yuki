@@ -57,6 +57,25 @@ class MemoryStore:
         with self._lock, file_lock(self.path):
             return [dict(item) for item in self._load()[-limit:]]
 
+    def update(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
+        """Correct one existing entry without changing its stable ID or creation time."""
+        if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
+            raise ValueError("memory_id must be non-empty bounded text.")
+        if not isinstance(text, str) or not text.strip() or len(text) > self.MAX_TEXT:
+            raise ValueError(f"Memory text must be 1-{self.MAX_TEXT} characters.")
+        if category not in {"note", "preference", "lesson"}:
+            raise ValueError("category must be note, preference, or lesson.")
+        with self._lock, file_lock(self.path):
+            entries = self._load()
+            for item in entries:
+                if item["id"] == memory_id:
+                    item["text"] = text.strip()
+                    item["category"] = category
+                    item["updated_at"] = datetime.now(timezone.utc).isoformat()
+                    self._save(entries)
+                    return dict(item)
+            return None
+
     def delete(self, memory_id: str) -> bool:
         if not isinstance(memory_id, str) or not memory_id.strip():
             return False
