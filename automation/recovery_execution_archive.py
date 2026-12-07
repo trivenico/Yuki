@@ -142,7 +142,9 @@ class RecoveryEvidenceArchiver:
         records_digest = hashlib.sha256(self._canonical(records)).hexdigest()
         if (records_digest != payload["records_sha256"]
                 or bundle.get("records_sha256") != records_digest
-                or bundle.get("version") != 1):
+                or bundle.get("version") != 1
+                or bundle.get("record_count") != payload["record_count"]
+                or bundle.get("has_more") != payload["has_more"]):
             return {"valid": False, "reason": "archive_records_digest_mismatch"}
         return {
             "valid": True, "object_key": payload["object_key"],
@@ -160,8 +162,6 @@ class RecoveryEvidenceArchiver:
             try:
                 result = self.verify_archive(receipt)
                 if result.get("valid"):
-                    for record in self.archive.get(object_key=result["object_key"], version_id=result["version_id"]):
-                        pass
                     verified.append(result)
                 else:
                     rejected.append(result.get("reason", "archive_invalid"))
