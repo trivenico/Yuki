@@ -140,8 +140,6 @@ class AgentOrchestrator:
         validated = Planner.validate_tasks(tasks, max_steps=self._max_tasks)
         completed: dict[str, object] = {}
         executions: list[TaskExecution] = []
-        task_by_id = {task.task_id: task for task in validated}
-
         # Stable topological scheduling: preserve plan order whenever tasks are
         # independently runnable, without introducing background concurrency.
         pending = list(validated)
@@ -156,10 +154,10 @@ class AgentOrchestrator:
                 except ValueError as exc:
                     executions.append(TaskExecution(task.task_id, None, "blocked", reason=str(exc)))
                     return OrchestrationResult(tuple(executions))
-                if agent is None:
+                if agent is None or not set(task.required_capabilities).issubset(agent.capabilities):
                     executions.append(TaskExecution(
-                        task.task_id, None, "unavailable",
-                        reason=f"No registered agent provides capability '{capability}'.",
+                        task.task_id, agent.name if agent is not None else None, "unavailable",
+                        reason="No single registered agent provides every required task capability.",
                     ))
                     return OrchestrationResult(tuple(executions))
                 if task.requires_approval and not self._permission_gate.request(
