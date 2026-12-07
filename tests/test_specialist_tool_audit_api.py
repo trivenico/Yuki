@@ -2,6 +2,7 @@ import asyncio
 import json
 import sqlite3
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -307,6 +308,69 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             )[0]["evidence_ref"],
             "provider-receipt-789",
         )
+
+    def test_notification_reconciliation_chain_verifies_and_detects_tampering(self):
+        created = datetime.now(timezone.utc) - timedelta(minutes=5)
+        self.alert_store.observe(
+            owner_id="private-owner", category="specialist_incident",
+            subject="secret-agent:opened", message="private notification body",
+            notifications_enabled=True, now=created,
+        )
+        claimed = self.alert_store.claim_notification(owner_id="private-owner", now=created)
+        self.alert_store.reconcile_expired_notification(
+            notification_id=claimed["notification_id"], actor_id="operator-123",
+            decision="confirmed_delivered", evidence_ref="provider-receipt-789",
+            now=datetime.now(timezone.utc),
+        )
+        integrity = self.alert_store.verify_notification_reconciliation_chain()
+        self.assertTrue(integrity["valid"])
+        self.assertEqual(integrity["verified_entries"], 1)
+        with self.alert_store._connect() as db:
+            db.execute("DROP TRIGGER trg_notification_reconciliation_chain_no_update")
+            db.execute("""
+                UPDATE proactive_notification_reconciliation_chain
+                SET canonical_entry='{}' WHERE sequence=1
+            """)
+        integrity = self.alert_store.verify_notification_reconciliation_chain()
+        self.assertFalse(integrity["valid"])
+        self.assertEqual(integrity["failure"], "source_record_mismatch")
+
+    def test_concurrent_notification_reconciliation_has_one_winner(self):
+        created = datetime.now(timezone.utc) - timedelta(minutes=5)
+        self.alert_store.observe(
+            owner_id="private-owner", category="specialist_incident",
+            subject="secret-agent:opened", message="private notification body",
+            notifications_enabled=True, now=created,
+        )
+        claimed = self.alert_store.claim_notification(owner_id="private-owner", now=created)
+
+        def decide(actor):
+            try:
+                return self.alert_store.reconcile_expired_notification(
+                    notification_id=claimed["notification_id"], actor_id=actor,
+                    decision="confirmed_delivered", evidence_ref="provider-receipt-789",
+                    now=datetime.now(timezone.utc),
+                )
+            except ValueError as exc:
+                return str(exc)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(decide, ("operator-a", "operator-b")))
+        self.assertEqual(sum(isinstance(item, dict) for item in results), 1)
+        self.assertEqual(len(self.alert_store.notification_reconciliation_history(
+            notification_id=claimed["notification_id"],
+        )), 1)
+        self.assertTrue(self.alert_store.verify_notification_reconciliation_chain()["valid"])
+
+    def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
+        path = "/v1/specialist-tool-audit/notification-reconciliation/integrity"
+        status, result = self.request("GET", path, token="admin")
+        self.assertEqual(status, 200)
+        self.assertTrue(result["integrity"]["valid"])
+        self.assertEqual(result["integrity"]["verified_entries"], 0)
+        self.assertEqual(self.request("GET", path, token="operator")[0], 403)
+        self.assertEqual(self.request("POST", path, token="admin")[0], 405)
+        self.assertEqual(self.request("GET", path, token="admin", query=b"limit=1")[0], 400)
 
     def test_authentication_permissions_and_read_only_methods(self):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="bad")[0], 401)
