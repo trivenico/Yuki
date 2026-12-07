@@ -19,7 +19,10 @@ that a worker is alive; a fresh positive provider probe is required before
 ## Health-aware selection
 
 `automation.health_aware_router.HealthAwareAgentRouter` provides a bounded
-selection decision using trusted `provider_by_agent` configuration. It filters
+selection decision using trusted `provider_by_agent` configuration. Install it
+at trusted application startup with `SpecialistAgentCoordinator.set_health_router`
+to make coordinator planning use the health-aware selection policy. Without an
+installed router, the coordinator retains its existing capability-only routing. It filters
 out disabled agents, capability or permission mismatches, agents without a
 fresh running worker heartbeat, and agents whose provider lacks a fresh
 positive probe or has an open/half-open circuit.
@@ -30,9 +33,10 @@ observed median latency (unknown sorts last), then stable agent ID. The returned
 immutable decision includes the selected provider, worker count, bounded
 outcome metrics, and reason codes.
 
-The router is a selection component, not a dispatcher. The caller must continue
-through the coordinator's normal authorization, dependency, approval and
-worker execution paths. Provider associations are trusted configuration, never
+The router is a selection component, not a dispatcher. When installed, it is
+consulted by the coordinator during plan creation; the coordinator still
+performs its normal actor authorization, dependency checks, approval gating,
+and worker task creation. Workers remain the only execution path. Provider associations are trusted configuration, never
 model- or task-supplied values. The router does not grant permissions, schedule
 probes, retry tasks, or replay uncertain side effects. No fallback is safe once
 an invocation may have begun; this component does not attempt fallback.
