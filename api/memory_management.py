@@ -96,6 +96,25 @@ class AuthenticatedMemoryManagementAPI:
                     "already_dismissed": not changed,
                 })
                 return await self._respond(send, 200, {"dismissed": True, "scope": "owner_persistent"})
+            if operation == "restore":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                body = await self._body(receive)
+                if body:
+                    return await self._respond(send, 400, {"error": "invalid_restoration"})
+                left_id, right_id = memory_id
+                pair = await asyncio.to_thread(memory.inspect_pair, left_id, right_id)
+                if pair is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                await self._audit(owner_id, "restore_review_suggestion", "started", {
+                    "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
+                })
+                changed = await asyncio.to_thread(memory.restore_review_pair, left_id, right_id)
+                await self._audit(owner_id, "restore_review_suggestion", "completed", {
+                    "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
+                    "was_dismissed": changed,
+                })
+                return await self._respond(send, 200, {"restored": changed, "scope": "owner_persistent"})
             if operation == "inspect":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -197,6 +216,9 @@ class AuthenticatedMemoryManagementAPI:
         match = re.fullmatch(re.escape(_PREFIX) + r"/review/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})/dismiss", path)
         if match:
             return "dismiss", (match.group(1), match.group(2))
+        match = re.fullmatch(re.escape(_PREFIX) + r"/review/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})/restore", path)
+        if match:
+            return "restore", (match.group(1), match.group(2))
         match = re.fullmatch(re.escape(_PREFIX) + r"/review/([A-Za-z0-9_-]{1,128})/([A-Za-z0-9_-]{1,128})", path)
         if match:
             return "inspect", (match.group(1), match.group(2))
