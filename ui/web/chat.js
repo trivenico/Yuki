@@ -178,6 +178,63 @@
       list.append(message);
     }
   };
+  const loadProviderHealth = async () => {
+    const list = $("provider-health-list");
+    if (!list || !state.user) return;
+    list.replaceChildren(recurringNode("p", "integration-empty", "Loading provider health…"));
+    try {
+      const data = await api("/v1/providers/health");
+      const providers = Array.isArray(data.providers) ? data.providers : [];
+      list.replaceChildren();
+      if (!providers.length) {
+        list.append(recurringNode("p", "integration-empty", "No provider health records yet."));
+        return;
+      }
+      const alerts = [];
+      providers.forEach((provider) => {
+        const failures = Number.isInteger(provider.consecutive_failures) ? provider.consecutive_failures : 0;
+        if (provider.probe_fresh !== true) alerts.push({ provider, message: "Probe missing or stale", severity: "warning" });
+        if (provider.circuit_state === "open" || provider.circuit_state === "half_open") {
+          alerts.push({ provider, message: "Circuit " + provider.circuit_state, severity: "critical" });
+        }
+        if (failures >= 3) alerts.push({ provider, message: failures + " consecutive failures", severity: "warning" });
+      });
+      if (alerts.length) {
+        list.append(recurringNode("p", "integration-subheading", "ALERTS · " + alerts.length));
+        alerts.forEach((alert) => {
+          const row = recurringNode("div", "provider-health-row provider-health-alert");
+          row.dataset.severity = alert.severity;
+          row.append(
+            recurringNode("strong", "", alert.provider.provider_id),
+            recurringNode("span", "", alert.message)
+          );
+          list.append(row);
+        });
+      } else {
+        list.append(recurringNode("p", "integration-empty", "No current provider health alerts."));
+      }
+      list.append(recurringNode("p", "integration-subheading", "PROVIDERS"));
+      providers.forEach((provider) => {
+        const row = recurringNode("div", "provider-health-row");
+        const status = provider.available === true ? "Available" :
+          provider.circuit_state === "open" ? "Circuit open" :
+          provider.circuit_state === "half_open" ? "Half-open" : "Probe stale / unavailable";
+        row.append(
+          recurringNode("strong", "", provider.provider_id),
+          recurringNode("span", "", status + " · " + (provider.outcome_count || 0) +
+            " outcomes · " + (provider.success_rate == null ? "no success data" :
+              Math.round(provider.success_rate * 100) + "% success"))
+        );
+        list.append(row);
+      });
+      list.append(recurringNode("p", "provider-health-note",
+        "Read-only diagnostics. Alerts never trigger probes, retries, task replay, or circuit resets."));
+    } catch (error) {
+      list.replaceChildren(recurringNode("p", "integration-empty",
+        error.message === "forbidden" ? "Provider health requires agents:read permission." :
+          "Provider health unavailable: " + error.message));
+    }
+  };
   const handleOAuthCallback = async () => {
     const segments = window.location.pathname.split("/");
     const provider = segments.length === 4 && segments[1] === "oauth" &&
@@ -446,7 +503,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -474,6 +531,7 @@
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
   $("refresh-recurring").addEventListener("click", () => loadRecurring());
+  $("refresh-provider-health").addEventListener("click", () => loadProviderHealth());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
@@ -490,7 +548,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };
