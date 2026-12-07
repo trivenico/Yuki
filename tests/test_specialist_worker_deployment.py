@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
@@ -8,6 +9,7 @@ from automation.agent_health import AgentHealthStore
 from automation.specialist_worker_deployment import (
     SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,
 )
+from automation.worker_host_bootstrap import start_posix_worker_fleet
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -160,6 +162,39 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         second = self._build_deployment("research-a")
         with self.assertRaisesRegex(ValueError, "worker_fleet_duplicate_id"):
             SpecialistWorkerFleet((first, second))
+
+    def test_posix_bootstrap_rejects_non_posix_adapter_before_start(self):
+        deployment = self._build_deployment("research-a")
+        fleet = SpecialistWorkerFleet((deployment,))
+        with self.assertRaisesRegex(TypeError, "posix_worker_adapter_required"):
+            start_posix_worker_fleet(fleet)
+        self.assertEqual(self.adapter.started, [])
+
+    def test_posix_bootstrap_rejects_multithreaded_host_before_start(self):
+        from automation.posix_multiprocessing_worker_adapter import PosixMultiprocessingWorkerAdapter
+        deployment = build_specialist_worker_deployment(
+            runtime=self.runtime, worker_id="research-a",
+            service_actor_id="worker", handlers={"research": lambda value: value},
+            activation_registry=self.registry, agent_health_store=self.health,
+            process_adapter=PosixMultiprocessingWorkerAdapter(),
+        )
+        fleet = SpecialistWorkerFleet((deployment,))
+        with patch("automation.worker_host_bootstrap.threading.active_count", return_value=2):
+            with self.assertRaisesRegex(RuntimeError, "single_threaded_main"):
+                start_posix_worker_fleet(fleet)
+        self.assertEqual(deployment.health()["status"], "not_managed")
+
+    def test_fleet_preflight_prevents_partial_start_when_activation_revoked(self):
+        first = self._build_deployment("research-a")
+        second = self._build_deployment("research-b")
+        self.registry.deactivate(
+            actor_id="admin", agent_id="research", expected_version="1.0.0",
+            expected_digest=self.catalog.get(agent_id="research", version="1.0.0")["digest"],
+        )
+        fleet = SpecialistWorkerFleet((first, second))
+        with self.assertRaisesRegex(ValueError, "agent_not_activatable"):
+            fleet.start_all()
+        self.assertEqual(self.adapter.started, [])
 
     def test_composition_rejects_inactive_agent_before_adapter_is_called(self):
         self.registry.deactivate(
