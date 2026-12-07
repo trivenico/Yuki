@@ -61,6 +61,17 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
         self.assertEqual(self.store.health["state"], "released")
         self.assertEqual(self.store.list_events()[-1]["event_type"], "acquired")
 
+    def test_host_supervisor_can_read_only_quarantined_execution_binding(self):
+        lease = self.store.acquire(worker_host_id="worker-a", run_id="run-supervised", now=self.now)
+        self.store.quarantine(lease_token=lease["lease_token"], now=self.now + timedelta(seconds=1))
+        binding = self.store.quarantined_execution_identity_for_host_supervisor()
+        self.assertEqual(binding["worker_host_id"], "worker-a")
+        self.assertEqual(binding["run_id"], "run-supervised")
+        self.assertEqual(binding["lease_token"], lease["lease_token"])
+        self.assertNotIn("lease_token", self.store.health)
+        with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_not_quarantined"):
+            self.store.release(lease_token=lease["lease_token"])
+
     def test_heartbeat_extends_only_owned_unexpired_lease(self):
         lease = self.store.acquire(worker_host_id="worker-a", now=self.now)
         result = self.store.heartbeat(
