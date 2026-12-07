@@ -656,6 +656,18 @@ class ProactiveAlertStore:
             return False
         if payload.get("version") != 1 or payload.get("algorithm") != "HMAC-SHA256":
             return False
+        if not isinstance(payload.get("key_id"), str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", payload["key_id"],
+        ):
+            return False
+        if not isinstance(payload.get("generated_at"), str):
+            return False
+        try:
+            generated_at = datetime.fromisoformat(payload["generated_at"])
+        except ValueError:
+            return False
+        if generated_at.tzinfo is None or generated_at.utcoffset() is None:
+            return False
         if type(payload.get("sequence")) is not int or payload["sequence"] < 0:
             return False
         if not isinstance(payload.get("head_hash"), str) or not re.fullmatch(r"[a-f0-9]{64}", payload["head_hash"]):
