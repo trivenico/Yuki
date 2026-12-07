@@ -102,3 +102,10 @@ the Specialist Tool Audit filters and loads the matching audit history. This
 connects the task lifecycle and tool evidence without treating a task event as
 proof of tool success. Both views remain read-only; workflow history is
 administrator-only under the current workflow API authorization policy.
+
+
+## Automatic task-to-invocation correlation
+
+The manifest-authorized read-tool handler returns a trusted string result carrying its internally generated audit correlation ID as out-of-band Python metadata. The specialist worker recognizes only this host-defined result type, stops its lease heartbeat, creates a task journal against the current lease/version, and writes a metadata-only checkpoint containing the registered specialist ID and canonical correlation UUID. The task result text remains unchanged; model output and tool evidence are never used as correlation metadata.
+
+The worker records the checkpoint before completing the task. If the journal write fails after the specialist invocation has run, the task is failed visibly and is not automatically replayed: the audit ledger may contain the invocation while the task timeline lacks the link. This is an observable partial outcome, not an exactly-once guarantee. The worker service principal must have task read/progress permissions for the checkpoint operation.
