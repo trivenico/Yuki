@@ -163,6 +163,54 @@ class MemoryStore:
                     })
         candidates.sort(key=lambda item: (-item["similarity"], item["left_id"], item["right_id"]))
         return candidates[:100]
+    def contradiction_candidates(self, *, min_overlap: float = 0.5, limit: int = 100) -> list[dict]:
+        """Return conservative, read-only conflict signals; never decide which entry is true."""
+        if isinstance(min_overlap, bool) or not isinstance(min_overlap, (int, float)) or not 0.25 <= min_overlap <= 1.0:
+            raise ValueError("min_overlap must be between 0.25 and 1.0.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 2 <= limit <= 200:
+            raise ValueError("limit must be between 2 and 200.")
+        with self._lock, file_lock(self.path):
+            entries = self._load()[-limit:]
+
+        opposites = (("like", "dislike"), ("love", "hate"), ("prefer", "avoid"),
+                     ("allow", "forbid"), ("enable", "disable"), ("want", "reject"),
+                     ("supports", "opposes"), ("increase", "decrease"))
+        conflict_words = {word for pair in opposites for word in pair}
+        negations = {"no", "not", "never", "don't", "doesn't", "didn't", "cannot", "can't"}
+        candidates = []
+        for left_index, left in enumerate(entries):
+            left_tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", left.get("text", ""), flags=re.UNICODE)}
+            for right in entries[left_index + 1:]:
+                if left.get("category", "note") != right.get("category", "note"):
+                    continue
+                right_tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", right.get("text", ""), flags=re.UNICODE)}
+                if not left_tokens or not right_tokens:
+                    continue
+                left_base = left_tokens - conflict_words - negations
+                right_base = right_tokens - conflict_words - negations
+                union = left_base | right_base
+                overlap = len(left_base & right_base) / len(union) if union else 0.0
+                signals = []
+                if bool(left_tokens & negations) != bool(right_tokens & negations):
+                    signals.append("negation_polarity")
+                for positive, negative in opposites:
+                    if (positive in left_tokens and negative in right_tokens) or (negative in left_tokens and positive in right_tokens):
+                        signals.append("opposing_terms")
+                        break
+                left_numbers = set(re.findall(r"(?<!\\w)\\d+(?:\\.\\d+)?(?!\\w)", left.get("text", "")))
+                right_numbers = set(re.findall(r"(?<!\\w)\\d+(?:\\.\\d+)?(?!\\w)", right.get("text", "")))
+                if left_numbers and right_numbers and left_numbers != right_numbers:
+                    signals.append("different_numeric_values")
+                if signals and overlap >= min_overlap:
+                    candidates.append({
+                        "left_id": left["id"], "right_id": right["id"],
+                        "category": left.get("category", "note"),
+                        "shared_context_overlap": round(overlap, 4),
+                        "signals": sorted(set(signals)),
+                    })
+        candidates.sort(key=lambda item: (-item["shared_context_overlap"], item["left_id"], item["right_id"]))
+        return candidates[:100]
+
     def update(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
         """Correct one existing entry without changing its stable ID or creation time."""
         if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
