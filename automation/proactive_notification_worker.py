@@ -37,6 +37,10 @@ def _timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class PermanentNotificationDeliveryError(Exception):
+    """Adapter signal that a notification cannot succeed with another attempt."""
+
+
 class ProactiveNotificationWorker:
     """Deliver only explicitly consented alerts for configured owners."""
 
@@ -211,6 +215,15 @@ class ProactiveNotificationWorker:
                 )
                 if result is False:
                     raise RuntimeError("DeliveryNotAccepted")
+            except PermanentNotificationDeliveryError as exc:
+                settled = self.store.settle_notification(
+                    owner_id=owner_id, notification_id=item["notification_id"],
+                    lease_token=item["lease_token"], delivered=False, error=exc,
+                    max_attempts=1, now=now,
+                )
+                failed += 1
+                last_error = type(exc).__name__ if settled else "lease_settlement_rejected"
+                continue
             except Exception as exc:
                 settled = self.store.settle_notification(
                     owner_id=owner_id, notification_id=item["notification_id"],
