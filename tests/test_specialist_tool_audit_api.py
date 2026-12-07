@@ -374,6 +374,42 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertFalse(integrity["valid"])
         self.assertEqual(integrity["failure"], "entry_hash_mismatch")
 
+    def test_signed_reconciliation_checkpoint_round_trip_and_tampering(self):
+        key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
+        checkpoint = self.alert_store.create_notification_reconciliation_checkpoint(
+            signing_key=key, key_id="test-key-v1",
+            now=datetime(2026, 12, 7, 12, tzinfo=timezone.utc),
+        )
+        self.assertTrue(ProactiveAlertStore.verify_notification_reconciliation_checkpoint(
+            checkpoint, signing_key=key,
+        ))
+        self.assertEqual(checkpoint["payload"]["sequence"], 0)
+        altered = json.loads(json.dumps(checkpoint))
+        altered["payload"]["head_hash"] = "f" * 64
+        self.assertFalse(ProactiveAlertStore.verify_notification_reconciliation_checkpoint(
+            altered, signing_key=key,
+        ))
+        self.assertFalse(ProactiveAlertStore.verify_notification_reconciliation_checkpoint(
+            checkpoint, signing_key=b"z" * 48,
+        ))
+        with self.assertRaises(ValueError):
+            self.alert_store.create_notification_reconciliation_checkpoint(
+                signing_key=b"short", key_id="test-key-v1",
+            )
+
+    def test_checkpoint_creation_refuses_corrupt_reconciliation_chain(self):
+        key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
+        with self.alert_store._connect() as db:
+            db.execute("DROP TRIGGER trg_notification_reconciliation_chain_no_update")
+            db.execute("""
+                UPDATE proactive_notification_reconciliation_chain
+                SET entry_hash=? WHERE sequence=1
+            """, ("f" * 64,))
+        checkpoint = self.alert_store.create_notification_reconciliation_checkpoint(
+            signing_key=key, key_id="test-key-v1",
+        )
+        self.assertEqual(checkpoint["payload"]["sequence"], 0)
+
     def test_concurrent_notification_reconciliation_has_one_winner(self):
         created = datetime.now(timezone.utc) - timedelta(minutes=5)
         self.alert_store.observe(
