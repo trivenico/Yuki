@@ -7,6 +7,8 @@ on:
       - "providers/openai_compatible.py"
       - "providers/ollama.py"
       - "core/agent_execution_loop.py"
+      - "api/conversations.py"
+      - "tests/test_conversation_api.py"
       - "tests/test_provider_agent_adapter.py"
       - "tests/test_openai_compatible_tool_calls.py"
       - "tests/test_agent_execution_loop.py"
@@ -39,5 +41,6 @@ jobs:
           python -m unittest discover -s tests -p 'test_provider_agent_adapter.py'
           python -m unittest discover -s tests -p 'test_openai_compatible_tool_calls.py'
           python -m unittest discover -s tests -p 'test_agent_execution_loop.py'
+          python -m unittest discover -s tests -p 'test_conversation_api.py'
           python -m unittest discover -s tests -p 'test_provider_smoke_test.py'
           python -m unittest discover -s tests -p 'test_provider_smoke_cli.py'
