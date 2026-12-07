@@ -379,3 +379,26 @@ host-only identity accessor and runtime supervisor must remain inaccessible to
 untrusted task code, plugins and API handlers. The producer binds labels at
 command invocation time rather than when the worker command is initially
 constructed, because the durable lease does not exist until then.
+
+#### Two-stage interrupted-execution recovery coordinator
+
+The dedicated worker host may inject a
+`RecoveryExecutionRecoveryCoordinator`. Its `prepare` stage reads the
+currently quarantined lease binding through the host-only store interface,
+asks the exact-identity supervisor to terminate and attest, and verifies the
+signed receipt. Preparation returns only the receipt and non-secret run
+metadata; it does not clear quarantine or make the worker ready.
+
+An operator must separately invoke `approve_and_clear` with an authenticated
+actor ID and the prepared evidence. At approval time the coordinator reloads
+the current quarantined binding, checks the worker and run IDs, verifies the
+signed receipt again against the live lease token, enforces a bounded receipt
+age, and only then calls the store's typed `clear_quarantine` gate. The
+append-only lease event records the operator actor and evidence digest.
+Neither stage replays a rehearsal, restores production state, nor attempts
+provider delivery. If evidence is missing, stale, mismatched or unverifiable,
+the lease remains quarantined.
+
+The coordinator is host-only and must not be exposed through the public API.
+The caller must derive actor_id from a trusted authenticated operator session,
+not accept it from an untrusted client payload.
