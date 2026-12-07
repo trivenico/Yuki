@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_catalog import AgentManifestStore
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
@@ -43,6 +44,7 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.provider_health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite"))
         self.alerts = ProactiveAlertStore(str(Path(self.tmp.name) / "alerts.sqlite"))
         self.preferences = NotificationPreferenceStore(str(Path(self.tmp.name) / "preferences.sqlite"))
+        self.catalog = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite"))
         self.preferences.bind_authorized_channel(
             owner_id="operator-1", channel="email", destination_ref="mailbox:verified",
         )
@@ -121,6 +123,68 @@ class AgentRegistryAPITests(unittest.TestCase):
         )[0], 404)
         self.assertEqual(self.request("GET", "/v1/agents", token="invalid")[0], 401)
 
+
+    def test_catalog_submission_review_discovery_and_revocation(self):
+        manifest = {
+            "agent_id": "translator", "name": "Translator", "version": "1.0.0",
+            "capabilities": ["translate"], "action": "emit", "permissions": [],
+        }
+        status, result, _ = self.request(
+            "POST", "/v1/agent-manifests", token="user", body={"manifest": manifest},
+        )
+        self.assertEqual(status, 201)
+        pending = result["manifest"]
+        self.assertEqual(pending["state"], "pending")
+        self.assertEqual(
+            self.request("GET", "/v1/agent-manifests", token="operator")[1]["manifests"], [],
+        )
+        status, result, _ = self.request("GET", "/v1/agent-manifests/pending", token="admin")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["manifests"][0]["owner_id"], "user-1")
+        self.assertEqual(self.request("GET", "/v1/agent-manifests/pending", token="operator")[0], 403)
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-manifests/translator/1.0.0/review",
+            token="operator", body={"digest": pending["digest"], "approve": True},
+        )[0], 403)
+        status, result, _ = self.request(
+            "POST", "/v1/agent-manifests/translator/1.0.0/review",
+            token="admin", body={"digest": pending["digest"], "approve": True},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["manifest"]["state"], "approved")
+        self.assertEqual(
+            self.request("GET", "/v1/agent-manifests", token="operator")[1]["manifests"][0]["manifest"]["agent_id"],
+            "translator",
+        )
+        status, result, _ = self.request(
+            "POST", "/v1/agent-manifests/translator/1.0.0/revoke",
+            token="admin", body={"digest": pending["digest"]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["manifest"]["state"], "revoked")
+        self.assertEqual(self.request("GET", "/v1/agent-manifests", token="operator")[1]["manifests"], [])
+
+    def test_catalog_review_requires_digest_and_exact_request_shape(self):
+        manifest = {
+            "agent_id": "summarizer", "name": "Summarizer", "version": "1.0.0",
+            "capabilities": ["summarize"], "action": "emit", "permissions": [],
+        }
+        status, result, _ = self.request(
+            "POST", "/v1/agent-manifests", token="user", body={"manifest": manifest},
+        )
+        self.assertEqual(status, 201)
+        digest = result["manifest"]["digest"]
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-manifests/summarizer/1.0.0/review",
+            token="admin", body={"digest": digest, "approve": True, "owner_id": "admin-1"},
+        )[0], 400)
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-manifests/summarizer/1.0.0/review",
+            token="admin", body={"digest": "0" * 64, "approve": True},
+        )[0], 409)
+        self.assertEqual(self.request(
+            "GET", "/v1/agent-manifests/summarizer/1.0.0", token="operator",
+        )[0], 404)
 
     def test_provider_health_endpoint_is_read_only_and_permission_gated(self):
         self.provider_health.record_probe(provider_id="provider-a", available=True)
