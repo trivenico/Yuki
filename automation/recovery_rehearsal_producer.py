@@ -155,6 +155,7 @@ class RecoveryRehearsalEvidenceProducer:
             now=now,
         )
         try:
+            self._bind_execution_identity(lease_token=lease["lease_token"], run_id=run_id)
             result = self._produce_under_existing_controls(review=review, now=now, run_id=run_id)
         except BaseException:
             # The runner may have started an external process before raising.
@@ -171,6 +172,20 @@ class RecoveryRehearsalEvidenceProducer:
             raise
         self.execution_lease_store.release(lease_token=lease["lease_token"])
         return result
+
+    def _bind_execution_identity(self, *, lease_token: str, run_id: str) -> None:
+        worker_id = self.worker_host.config.worker_host_id
+        commands = []
+        for adapter in (self.backup_verifier, self.rehearsal_runner):
+            command = getattr(adapter, "command", None)
+            if command is None or not callable(getattr(command, "bind_execution_identity", None)):
+                raise TypeError("recovery_sandbox_command_identity_binding_required")
+            if all(command is not existing for existing in commands):
+                commands.append(command)
+        for command in commands:
+            command.bind_execution_identity(
+                worker_host_id=worker_id, lease_token=lease_token, run_id=run_id,
+            )
 
     def _produce_under_existing_controls(self, *, review: dict, now: datetime | None = None, run_id: str | None = None) -> dict:
         self._require_worker_ready()
