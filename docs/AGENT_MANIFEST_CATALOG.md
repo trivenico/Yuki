@@ -149,3 +149,26 @@ environment construction, and platform-specific signal behavior. A thread or
 in-process fake adapter is suitable for tests only, not production isolation.
 The manager is not wired into API startup; deployment composition must
 explicitly construct it and supply a trusted production adapter.
+
+
+## Specialist worker deployment composition
+
+`build_specialist_worker_deployment` is the explicit composition boundary for a
+supervised specialist worker. The deployment host injects the shared task
+runtime, activation registry, agent heartbeat store, trusted handler mapping,
+and process adapter. Composition rejects any configured agent that does not
+currently resolve through the activation registry, then wires the same
+activation registry into the worker and the same heartbeat store into its
+supervisor.
+
+Construction does not launch a process. The caller must explicitly call
+`deployment.start()`; `deployment.stop()` requests cooperative shutdown.
+The deployment's `health()` reports process liveness only. Provider health,
+task success, and security attestation remain separate signals.
+
+This factory does not create credentials, environment variables, database
+paths, or OS isolation policy. The host deployment must provide those through
+its trusted process adapter and secret/configuration manager. The adapter must
+be compatible with the host's process model and must not serialize secrets
+into command-line arguments or logs. A production adapter and API startup
+integration remain host responsibilities.
