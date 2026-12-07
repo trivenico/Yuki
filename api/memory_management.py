@@ -61,6 +61,25 @@ class AuthenticatedMemoryManagementAPI:
                     return await self._respond(send, 400, {"error": "invalid_limit"})
                 await self._audit(owner_id, "list", "completed", {"entry_count": len(entries)})
                 return await self._respond(send, 200, {"memories": entries})
+            if operation == "retention_pin":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                body = await self._body(receive)
+                if not isinstance(body, dict) or set(body) != {"pinned"} or type(body["pinned"]) is not bool:
+                    return await self._respond(send, 400, {"error": "invalid_retention_pin"})
+                memory_id = memory_id
+                await self._audit(owner_id, "retention_pin", "started", {
+                    "memory_id_digest": self._digest(memory_id), "pinned": body["pinned"],
+                })
+                updated = await asyncio.to_thread(memory.set_retention_pinned, memory_id, body["pinned"])
+                if updated is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                await self._audit(owner_id, "retention_pin", "completed", {
+                    "memory_id_digest": self._digest(memory_id), "pinned": body["pinned"],
+                })
+                return await self._respond(send, 200, {
+                    "memory_id": memory_id, "retention_pinned": body["pinned"],
+                })
             if operation == "retention":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -262,6 +281,9 @@ class AuthenticatedMemoryManagementAPI:
             return "list", None
         if path == _PREFIX + "/retention":
             return "retention", None
+        match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{1,128})/retention-pin", path)
+        if match:
+            return "retention_pin", match.group(1)
         if path == _PREFIX + "/retention/cleanup":
             return "retention_cleanup", None
         if path == _PREFIX + "/review":
