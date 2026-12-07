@@ -38,6 +38,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_recovery_sandbox_supervisor.py' -v
       - name: Test signed supervisor termination receipt
         run: python -m unittest discover -s tests -p 'test_recovery_sandbox_termination.py' -v
+      - name: Test signed immutable recovery evidence archive
+        run: python -m unittest discover -s tests -p 'test_recovery_execution_archive.py' -v
       - name: Test durable recovery execution lease
         run: python -m unittest discover -s tests -p 'test_recovery_execution_lease.py' -v
       - name: Test bounded recovery sandbox adapter
