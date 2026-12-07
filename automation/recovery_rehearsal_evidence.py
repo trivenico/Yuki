@@ -20,6 +20,8 @@ class ImmutableRehearsalEvidenceArchive(Protocol):
 
     def get(self, *, object_key: str, version_id: str) -> bytes: ...
 
+    def get_retention_until(self, *, object_key: str, version_id: str) -> str | datetime: ...
+
 
 @dataclass(frozen=True)
 class VerifiedRecoveryRehearsalEvidence:
@@ -51,7 +53,9 @@ class RecoveryRehearsalEvidenceVerifier:
                  signing_keys: dict[str, bytes], minimum_retention_days: int = 30):
         if getattr(archive, "supports_immutable_retention", False) is not True:
             raise ValueError("rehearsal_archive_must_enforce_immutable_retention")
-        if not callable(getattr(archive, "get", None)):
+        if not callable(getattr(archive, "get", None)) or not callable(
+            getattr(archive, "get_retention_until", None)
+        ):
             raise TypeError("rehearsal_archive_adapter_invalid")
         if not isinstance(signing_keys, dict) or not signing_keys:
             raise ValueError("rehearsal_signing_keys_required")
@@ -97,7 +101,17 @@ class RecoveryRehearsalEvidenceVerifier:
             raise ValueError("rehearsal_version_id_invalid")
         if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise ValueError("rehearsal_digest_invalid")
-        retention = self._timestamp(receipt["retention_until"], "retention_until")
+        receipt_retention = self._timestamp(receipt["retention_until"], "retention_until")
+        provider_retention_value = self.archive.get_retention_until(
+            object_key=object_key, version_id=version_id,
+        )
+        if isinstance(provider_retention_value, datetime):
+            provider_retention = self._timestamp(provider_retention_value.isoformat(), "provider_retention_until")
+        else:
+            provider_retention = self._timestamp(provider_retention_value, "provider_retention_until")
+        if provider_retention != receipt_retention:
+            raise ValueError("rehearsal_retention_receipt_mismatch")
+        retention = provider_retention
         current = now or datetime.now(timezone.utc)
         current = self._timestamp(current.isoformat(), "now")
         if (retention - current).total_seconds() < self.minimum_retention_days * 86400:
