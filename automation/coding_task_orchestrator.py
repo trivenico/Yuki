@@ -82,4 +82,11 @@ class CodingTaskOrchestrator:
             idempotency_key=idempotency_key,
             subtasks=subtasks,
         )
+        # Do not dispatch a stale snapshot if the owner edited or cancelled the
+        # draft while the coordinator plan was being persisted.
+        latest = self.coding_tasks.get_for_owner(task_id, owner_id=actor_id)
+        if latest.version != task.version or latest.state != "draft":
+            raise CodingTaskOrchestrationError(
+                "Coding task changed during delegation; reload and delegate the latest version."
+            )
         return self.coordinator.advance(actor_id=actor_id, plan_id=plan.plan_id)
