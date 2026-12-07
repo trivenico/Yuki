@@ -241,3 +241,30 @@ creating a separate store would fragment operational history. Health is
 process liveness only. Audit verification is local tamper detection, not proof
 against a full database rewrite. This API is not a distributed multi-host
 control plane; SQLite and the injected fleet are single-host.
+
+
+## Worker fleet operator dashboard
+
+When the host explicitly injects both a validated `SpecialistWorkerFleet` and
+its `WorkerFleetAuditStore` into `build_conversation_runtime`, Yuki mounts
+the authenticated `/v1/worker-fleet` operator API and exposes a worker-fleet
+panel in the existing web workspace. Supplying only one dependency is rejected.
+Hosts that do not configure a fleet keep the API unavailable; no worker is
+created, started, or stopped by dashboard rendering.
+
+The panel displays a point-in-time process-liveness snapshot, per-worker
+states, audit-chain verification, and a user-triggered page of recent lifecycle
+events. Refresh and history reads are explicit; the panel does not poll or
+start workers. The cooperative stop control is shown only to an administrator
+in the current UI, while the API independently enforces `workers:manage`
+and an exact `{"confirm":true}` request. The read endpoints independently
+enforce `workers:read` or `workers:manage`. UI visibility is not an
+authorization boundary.
+
+The stop confirmation warns that shutdown is cooperative and does not cancel
+or replay tasks. A stop response may report `audit_recorded=false` if audit
+persistence failed after the lifecycle operation; the UI surfaces that
+condition and does not retry the stop. Audit verification is tamper-evident,
+not immutable. Fleet lifecycle and SQLite audit storage remain single-host
+features; multi-host operation requires shared transactional storage and
+distributed coordination.

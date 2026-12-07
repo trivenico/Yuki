@@ -13,6 +13,9 @@ from automation.task_runtime import TaskRuntime
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
+from api.worker_fleet import AuthenticatedWorkerFleetAPI
+from automation.specialist_worker_deployment import SpecialistWorkerDeployment, SpecialistWorkerFleet
+from automation.worker_fleet_audit import WorkerFleetAuditStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_store import ConversationStore
@@ -85,6 +88,40 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.coordinator, coordinator)
             self.assertIs(runtime.app.health_store, health)
             runtime.close()
+
+    def test_runtime_mounts_worker_fleet_api_only_with_matching_audit_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            deployment = SpecialistWorkerDeployment(
+                worker=SimpleNamespace(worker_id="worker-a"),
+                supervisor=object(), process_manager=object(),
+            )
+            fleet = SpecialistWorkerFleet((deployment,))
+            audit = WorkerFleetAuditStore(str(root / "worker-audit.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                worker_fleet=fleet, worker_fleet_audit_store=audit,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedWorkerFleetAPI)
+            self.assertIs(runtime.app.fleet, fleet)
+            self.assertIs(runtime.app.audit_store, audit)
+            runtime.close()
+
+    def test_runtime_rejects_worker_fleet_without_audit_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            deployment = SpecialistWorkerDeployment(
+                worker=SimpleNamespace(worker_id="worker-a"),
+                supervisor=object(), process_manager=object(),
+            )
+            fleet = SpecialistWorkerFleet((deployment,))
+            with self.assertRaisesRegex(ValueError, "worker_fleet and worker_fleet_audit_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), worker_fleet=fleet,
+                )
 
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
