@@ -281,3 +281,37 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_advance_enforces_per_call_dispatch_budget_and_resumes(self):
+        plan = self.coordinator.submit(
+            actor_id="alice",
+            idempotency_key="dispatch-budget-1",
+            subtasks=[
+                SubtaskSpec("a-research", "Research public evidence", ("research",), requires_approval=False),
+                SubtaskSpec("b-write", "Write a short summary", ("write",), requires_approval=False),
+            ],
+        )
+        first = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id, max_dispatch=1,
+        )
+        first_by_id = {item.subtask_id: item for item in first.subtasks}
+        self.assertIsNotNone(first_by_id["a-research"].task_id)
+        self.assertIsNone(first_by_id["b-write"].task_id)
+        self.assertEqual(first_by_id["b-write"].status, "pending")
+
+        second = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id, max_dispatch=1)
+        second_by_id = {item.subtask_id: item for item in second.subtasks}
+        self.assertEqual(second_by_id["a-research"].task_id, first_by_id["a-research"].task_id)
+        self.assertIsNotNone(second_by_id["b-write"].task_id)
+
+    def test_advance_rejects_invalid_dispatch_budget_before_authorization(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-budget-invalid",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        for value in (0, -1, self.coordinator.max_subtasks + 1, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.coordinator.advance(
+                    actor_id="alice", plan_id=plan.plan_id, max_dispatch=value,
+                )
+
