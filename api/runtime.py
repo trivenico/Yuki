@@ -19,6 +19,7 @@ from api.coding_tasks import AuthenticatedCodingTaskAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.workflow_store import WorkflowRunStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
+from automation.agent_catalog import AgentManifestStore
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
 from core.coding_task_execution import CodingTaskExecutionStore
@@ -102,6 +103,7 @@ def build_conversation_runtime(
     provider_health_store: ProviderHealthStore | None = None,
     proactive_alert_store: ProactiveAlertStore | None = None,
     notification_preference_store: NotificationPreferenceStore | None = None,
+    agent_manifest_store: AgentManifestStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -155,6 +157,8 @@ def build_conversation_runtime(
         raise TypeError("proactive_alert_store must be a ProactiveAlertStore")
     if notification_preference_store is not None and not isinstance(notification_preference_store, NotificationPreferenceStore):
         raise TypeError("notification_preference_store must be a NotificationPreferenceStore")
+    if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
+        raise TypeError("agent_manifest_store must be an AgentManifestStore")
     if provider_health_store is not None and agent_coordinator is None:
         raise ValueError("provider health API requires an agent coordinator")
     if proactive_alert_store is not None and provider_health_store is None:
@@ -218,6 +222,7 @@ def build_conversation_runtime(
                 provider_health_store=provider_health_store,
                 proactive_alert_store=proactive_alert_store,
                 notification_preference_store=notification_preference_store,
+                agent_manifest_store=agent_manifest_store,
             )
         return ConversationRuntime(app, application)
     except Exception:
