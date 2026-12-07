@@ -144,6 +144,13 @@ class CompanionMemory:
             raise RuntimeError("Durable review dismissal requires encrypted owner memory.")
         return self._store.dismiss_review_pair(left_id, right_id)
 
+    def restore_review_pair(self, left_id: str, right_id: str) -> bool:
+        """Restore a dismissed pair to the queue on explicit owner request."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Review restoration requires encrypted owner memory.")
+        return self._store.restore_review_pair(left_id, right_id)
+
     def inspect_pair(self, left_id: str, right_id: str) -> tuple[dict, dict] | None:
         """Load both original entries for review without changing either one."""
         if not isinstance(left_id, str) or not isinstance(right_id, str) or left_id == right_id:
