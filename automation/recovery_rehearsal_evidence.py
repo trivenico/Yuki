@@ -45,7 +45,7 @@ class RecoveryRehearsalEvidenceVerifier:
     _FIELDS = {
         "version", "algorithm", "key_id", "run_id", "review_id",
         "candidate_sequence", "candidate_head_hash", "assessment_sha256",
-        "backup_verification_ref", "isolated_environment_ref",
+        "backup_verification_ref", "backup_verification_sha256", "isolated_environment_ref",
         "started_at", "completed_at", "result", "validation_sha256",
     }
 
@@ -148,7 +148,7 @@ class RecoveryRehearsalEvidenceVerifier:
             raise ValueError("rehearsal_review_binding_mismatch")
         if type(payload["candidate_sequence"]) is not int or payload["candidate_sequence"] != review["candidate_sequence"]:
             raise ValueError("rehearsal_candidate_sequence_mismatch")
-        for field in ("candidate_head_hash", "assessment_sha256", "validation_sha256"):
+        for field in ("candidate_head_hash", "assessment_sha256", "backup_verification_sha256", "validation_sha256"):
             if not isinstance(payload[field], str) or not re.fullmatch(r"[a-f0-9]{64}", payload[field]):
                 raise ValueError(f"rehearsal_{field}_invalid")
         if payload["candidate_head_hash"] != review["candidate_head_hash"]:
