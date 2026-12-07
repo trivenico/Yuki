@@ -34,7 +34,7 @@ class AuthenticatedWorkflowAPI:
         user, token = context
         return AuthenticatedPrincipal(
             actor_id=user.user_id, session_id=token,
-            permissions=user.permissions,
+            permissions=user.permissions, role=user.role,
         )
 
     async def __call__(self, scope, receive, send):
