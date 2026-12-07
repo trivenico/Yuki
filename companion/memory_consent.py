@@ -110,6 +110,10 @@ class CompanionMemory:
         """List saved entries; reading does not require write consent."""
         return self._store.list(limit=limit)
 
+    def delete_expired(self, memory_ids: list[str]) -> dict:
+        """Delete selected entries only if they remain expired at deletion time."""
+        return self._store.delete_expired(memory_ids)
+
     def retention_status(self) -> list[dict]:
         """Expose active/expired metadata for owner review; never delete entries."""
         return self._store.retention_status()
