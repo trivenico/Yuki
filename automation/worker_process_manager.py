@@ -89,6 +89,12 @@ class WorkerProcessManager:
                 if callable(join):
                     join(self.join_timeout_seconds)
                 raise TypeError("process_handle_invalid")
+            # A real process adapter must return only after the OS has created
+            # the process. If it is already dead, fail startup rather than
+            # reporting a healthy deployment that never began running.
+            if not handle.is_alive():
+                handle.join(0)
+                raise RuntimeError("worker_process_failed_to_start")
             self._handles[worker_id] = (handle, stop_event)
             return self.snapshot(worker_id=worker_id)
 
