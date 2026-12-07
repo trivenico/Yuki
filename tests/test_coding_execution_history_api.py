@@ -53,8 +53,10 @@ class CodingExecutionHistoryAPITests(unittest.IsolatedAsyncioTestCase):
         async def receive():
             return {"type": "http.request", "body": b"", "more_body": False}
         headers = [] if token is None else [(b"authorization", f"Bearer {token}".encode())]
+        async def send(message):
+            sent.append(message)
         await self.app({"type": "http", "path": path, "method": method,
-                        "query_string": query, "headers": headers}, receive, sent.append)
+                        "query_string": query, "headers": headers}, receive, send)
         status = sent[0]["status"]
         payload = json.loads(sent[1]["body"])
         return status, payload
