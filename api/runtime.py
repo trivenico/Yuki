@@ -230,7 +230,7 @@ def build_conversation_runtime(
         if recurring_jobs is not None:
             app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_jobs)
         if workflow_runs is not None:
-            app = AuthenticatedWorkflowAPI(app, auth_service, workflow_runs)
+            app = AuthenticatedWorkflowAPI(app, auth_service, workflow_runs, specialist_tool_audit_store)
         if coding_execution_store is not None:
             app = AuthenticatedCodingExecutionAPI(app, auth_service, coding_execution_store)
             app = AuthenticatedCodingExecutionHistoryAPI(app, auth_service, coding_execution_store)
