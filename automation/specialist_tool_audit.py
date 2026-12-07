@@ -55,6 +55,21 @@ class SpecialistToolAuditStore:
                 ON specialist_tool_incidents(agent_id) WHERE status = 'open'
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS specialist_incident_transitions (
+                    event_id TEXT PRIMARY KEY,
+                    incident_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    transition TEXT NOT NULL CHECK(transition IN ('opened','escalated','recovered')),
+                    severity TEXT NOT NULL CHECK(severity IN ('degradation','severe_degradation')),
+                    occurred_at TEXT NOT NULL,
+                    UNIQUE(incident_id, transition, severity, occurred_at)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS specialist_incident_transitions_agent
+                ON specialist_incident_transitions(agent_id, occurred_at DESC)
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_incident_scan_schedule (
                     schedule_id INTEGER PRIMARY KEY CHECK(schedule_id = 1),
                     enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
@@ -516,9 +531,17 @@ class SpecialistToolAuditStore:
         created, updated, recovered = [], [], []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+
+            def record_transition(incident_id, agent_id, transition, severity):
+                db.execute("""
+                    INSERT INTO specialist_incident_transitions
+                        (event_id, incident_id, agent_id, transition, severity, occurred_at)
+                    VALUES(?,?,?,?,?,?)
+                """, (str(uuid.uuid4()), incident_id, agent_id, transition, severity, now))
+
             for agent_id, evidence in observed.items():
                 existing = db.execute("""
-                    SELECT incident_id FROM specialist_tool_incidents
+                    SELECT incident_id, severity FROM specialist_tool_incidents
                     WHERE agent_id = ? AND status = 'open'
                 """, (agent_id,)).fetchone()
                 if evidence["signal"] == "within_threshold":
@@ -529,6 +552,14 @@ class SpecialistToolAuditStore:
                                 evidence_json=?
                             WHERE incident_id=?
                         """, (now, now, self._canonical(evidence), existing["incident_id"]))
+                        record_transition(
+                            existing["incident_id"], agent_id, "recovered",
+                            # Preserve the incident's last severity in the transition record.
+                            db.execute(
+                                "SELECT severity FROM specialist_tool_incidents WHERE incident_id=?",
+                                (existing["incident_id"],),
+                            ).fetchone()["severity"],
+                        )
                         recovered.append(existing["incident_id"])
                     continue
                 severity = evidence["signal"]
@@ -550,6 +581,10 @@ class SpecialistToolAuditStore:
                             last_observed_at=?, evidence_json=?
                         WHERE incident_id=?
                     """, (severity, rate, terminal, now, evidence_json, existing["incident_id"]))
+                    if existing["severity"] != severity:
+                        record_transition(
+                            existing["incident_id"], agent_id, "escalated", severity,
+                        )
                     updated.append(existing["incident_id"])
                 else:
                     incident_id = str(uuid.uuid4())
@@ -561,6 +596,7 @@ class SpecialistToolAuditStore:
                         ) VALUES(?,?,'open',?,?,?,?,?,NULL,?)
                     """, (incident_id, agent_id, severity, rate, terminal,
                           now, now, evidence_json))
+                    record_transition(incident_id, agent_id, "opened", severity)
                     created.append(incident_id)
         return {"created": created, "updated": updated, "recovered": recovered,
                 "evaluated_at": now, "window_days": 3, "window_date": today,
@@ -571,6 +607,40 @@ class SpecialistToolAuditStore:
                     "history_window_days": 3,
                     "recovery_requires_current_day_within_threshold": True,
                 }}
+
+
+    def list_incident_transitions(self, *, after_event_id: str | None = None,
+                                  limit: int = 100) -> tuple[dict, ...]:
+        """Return bounded durable incident lifecycle events in chronological order."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("incident_transition_limit_out_of_range")
+        if after_event_id is not None:
+            try:
+                uuid.UUID(after_event_id)
+            except (ValueError, TypeError, AttributeError):
+                raise ValueError("incident_transition_cursor_invalid") from None
+        with self._connect() as db:
+            if after_event_id is None:
+                rows = db.execute("""
+                    SELECT event_id, incident_id, agent_id, transition, severity, occurred_at
+                    FROM specialist_incident_transitions
+                    ORDER BY occurred_at ASC, event_id ASC LIMIT ?
+                """, (limit,)).fetchall()
+            else:
+                cursor = db.execute("""
+                    SELECT occurred_at, event_id FROM specialist_incident_transitions
+                    WHERE event_id=?
+                """, (after_event_id,)).fetchone()
+                if cursor is None:
+                    raise ValueError("incident_transition_cursor_unknown")
+                rows = db.execute("""
+                    SELECT event_id, incident_id, agent_id, transition, severity, occurred_at
+                    FROM specialist_incident_transitions
+                    WHERE occurred_at > ? OR (occurred_at = ? AND event_id > ?)
+                    ORDER BY occurred_at ASC, event_id ASC LIMIT ?
+                """, (cursor["occurred_at"], cursor["occurred_at"],
+                      cursor["event_id"], limit)).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def list_reliability_incidents(self, *, status: str = "open",
                                    limit: int = 100) -> tuple[dict, ...]:
