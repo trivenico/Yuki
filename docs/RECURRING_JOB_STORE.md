@@ -130,3 +130,21 @@ starter workflow is a bounded `note` step with `requires_approval: true`;
 creating a schedule therefore queues work for the existing approval flow and
 does not silently perform external actions. The recurring automation CI job
 also runs `node --check ui/web/chat.js` to catch client syntax errors.
+
+## Recurring automation audit history
+
+Schedule creation, pause, resume, cancellation, and successful occurrence
+dispatch append audit records in the same SQLite transaction as the associated
+state change. Audit records contain hashed owner and job identifiers, bounded
+event metadata, UTC timestamps, and a SHA-256 previous-event hash chain. Schedule
+names, workflow definitions, bearer tokens, and raw owner identifiers are not
+copied into audit metadata.
+
+Authenticated owners can inspect a schedule's recent audit events through
+`GET /v1/automation/recurring/{job_id}/audit?limit=50`. The endpoint verifies
+schedule ownership before returning events. The store exposes
+`verify_audit_chain()` for integrity checks and tests. The chain is
+**tamper-evident, not cryptographically immutable**: an attacker able to rewrite
+the entire SQLite database can recompute it. Production deployments requiring
+stronger non-repudiation should periodically export signed checkpoints to an
+independent append-only or WORM-backed system.
