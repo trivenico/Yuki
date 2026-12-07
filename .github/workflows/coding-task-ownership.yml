@@ -15,6 +15,7 @@ on:
       - "core/proactive_alerts.py"
       - "automation/proactive_notification_worker.py"
       - "tests/test_agent_registry_api.py"
+      - "ui/web/chat.js"
       - "tests/test_proactive_notification_worker.py"
       - "tests/test_proactive_alerts.py"
       - "automation/health_aware_router.py"
