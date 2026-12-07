@@ -428,13 +428,14 @@
     statusNode.replaceChildren(recurringNode("p", "integration-empty", "Checking audit ledger…"));
     if (metricsNode) metricsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading 24-hour reliability window…"));
     if (trendsNode) trendsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading daily reliability trends…"));
-    const [statusResult, integrityResult, metricsResult, trendsResult, incidentsResult, scheduleResult] = await Promise.allSettled([
+    const [statusResult, integrityResult, metricsResult, trendsResult, incidentsResult, scheduleResult, reconciliationIntegrityResult] = await Promise.allSettled([
       api("/v1/specialist-tool-audit/status"),
       api("/v1/specialist-tool-audit/integrity"),
       api("/v1/specialist-tool-audit/metrics?window_seconds=86400"),
       api("/v1/specialist-tool-audit/trends?days=7"),
       api("/v1/specialist-tool-audit/incidents?status=open&limit=100"),
-      api("/v1/specialist-tool-audit/incidents/schedule")
+      api("/v1/specialist-tool-audit/incidents/schedule"),
+      api("/v1/specialist-tool-audit/notification-reconciliation/integrity")
     ]);
     statusNode.replaceChildren();
     const addMetric = (container, label, value, detail, status) => {
@@ -553,6 +554,20 @@
           "Signals require at least " + (trends.minimum_terminal_events || 5) +
           " terminal events per day. Degradation ≥20% failures; severe degradation ≥50%. " +
           "Denied invocations count as failures. Low-volume days remain insufficient data."));
+      }
+    }
+    const reconciliationIntegrityNode = $("notification-reconciliation-integrity");
+    if (reconciliationIntegrityNode) {
+      if (reconciliationIntegrityResult.status === "fulfilled") {
+        const integrity = reconciliationIntegrityResult.value.integrity || {};
+        reconciliationIntegrityNode.textContent = integrity.valid === true
+          ? "Reconciliation ledger integrity valid · " + (integrity.verified_entries || 0) + " records verified"
+          : "Reconciliation ledger integrity FAILED · " + (integrity.failure || "unknown verification error");
+        reconciliationIntegrityNode.dataset.status = integrity.valid === true ? "good" : "warning";
+      } else {
+        reconciliationIntegrityNode.textContent =
+          "Reconciliation ledger integrity unavailable: " + reconciliationIntegrityResult.reason.message;
+        reconciliationIntegrityNode.dataset.status = "warning";
       }
     }
     const scheduleNode = $("specialist-incident-schedule-status");
