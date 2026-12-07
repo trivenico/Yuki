@@ -1,0 +1,25 @@
+name: Coding task ownership tests
+on:
+  pull_request:
+    paths:
+      - "core/coding_tasks.py"
+      - "tests/test_coding_tasks.py"
+      - ".github/workflows/coding-task-ownership.yml"
+  push:
+    branches: [main]
+    paths:
+      - "core/coding_tasks.py"
+      - "tests/test_coding_tasks.py"
+      - ".github/workflows/coding-task-ownership.yml"
+permissions:
+  contents: read
+jobs:
+  ownership:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run coding task ownership tests
+        run: python -m unittest tests.test_coding_tasks -v
