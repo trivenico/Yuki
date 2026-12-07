@@ -43,6 +43,7 @@ class RecoveryArchiveRetentionTests(unittest.TestCase):
         return self.archiver.archive_prepared_evidence(now=self.now)
 
     def test_warns_before_retention_expiry_and_deduplicates(self):
+        self.archiver.retention_days = 5
         receipt = self._receipt()
         self.archive.objects[(receipt["payload"]["object_key"], receipt["payload"]["version_id"])] = (
             self.archive.get(object_key=receipt["payload"]["object_key"], version_id=receipt["payload"]["version_id"]),
