@@ -92,14 +92,15 @@ class EventInboxStore:
     ) -> dict[str, Any]:
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
             raise ValueError("owner_id must be non-empty bounded text.")
-        if event_type not in ALLOWED_EVENT_TYPES:
+        if not isinstance(event_type, str) or event_type not in ALLOWED_EVENT_TYPES:
             raise ValueError("event_type is not allow-listed.")
         if (not isinstance(idempotency_key, str) or not idempotency_key.strip()
                 or len(idempotency_key) > 200 or "\x00" in idempotency_key):
             raise ValueError("idempotency_key must be non-empty bounded text.")
         if not isinstance(payload, dict):
             raise ValueError("payload must be an object.")
-        if not isinstance(workflow_name, str) or not workflow_name.strip() or len(workflow_name) > 100:
+        if (not isinstance(workflow_name, str) or not workflow_name.strip()
+                or len(workflow_name) > 100 or "\\x00" in workflow_name):
             raise ValueError("workflow_name must be non-empty text of at most 100 characters.")
 
         from automation.workflow_store import WorkflowRunStore
