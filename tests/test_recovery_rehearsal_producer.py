@@ -3,6 +3,7 @@ import hashlib
 import unittest
 from datetime import datetime, timedelta, timezone
 
+from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
 from automation.recovery_rehearsal_producer import (
     BackupVerificationResult, IsolatedRehearsalResult, RecoveryRehearsalEvidenceProducer,
 )
@@ -96,6 +97,14 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
             self.archive.get(object_key=receipt["object_key"], version_id=receipt["version_id"])
         ).hexdigest())
         self.assertEqual(set(receipt), {"object_key", "version_id", "content_sha256", "retention_until"})
+        verifier = RecoveryRehearsalEvidenceVerifier(
+            archive=self.archive,
+            signing_keys={"rehearsal-prod-v1": b"rehearsal-producer-key-material-32-bytes"},
+            minimum_retention_days=30,
+        )
+        verified = verifier.verify(receipt=receipt, review=self.review, now=self.now)
+        self.assertEqual(verified.run_id, result["run_id"])
+        self.assertEqual(verified.candidate_head_hash, self.review["candidate_head_hash"])
 
     def test_failed_backup_stops_before_rehearsal(self):
         self.backup.passed = False
