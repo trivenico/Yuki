@@ -43,3 +43,30 @@ enforced by the API/application boundary before calling `review`.
 The store uses private SQLite storage and is intended for a single host with
 local filesystem semantics. Multi-host deployments need a shared transactional
 database and distributed coordination before using this store across workers.
+
+## Authenticated API
+
+When an `AgentManifestStore` is supplied to `build_conversation_runtime`,
+the authenticated agent API exposes:
+
+- `POST /v1/agent-manifests`: any authenticated owner may submit a manifest.
+  The owner identity is taken from the session, never from request JSON.
+- `GET /v1/agent-manifests`: users with `agents:read` can discover approved
+  manifests only.
+- `GET /v1/agent-manifests/pending`: `agents:manage` administrators can
+  review the pending queue.
+- `GET /v1/agent-manifests/{agent_id}/{version}`: approved manifests are
+  readable to registry readers; pending/revoked records are visible only to
+  their submitter or an administrator.
+- `POST /v1/agent-manifests/{agent_id}/{version}/review`: administrators
+  approve or reject with the manifest digest.
+- `POST /v1/agent-manifests/{agent_id}/{version}/revoke`: administrators
+  revoke an approved version with the manifest digest.
+- `GET /v1/agent-manifests/{agent_id}/{version}/audit`: authorized readers
+  can inspect submission, review and revocation events.
+
+Governance writes and their audit events are committed in the same SQLite
+transaction. Audit entries record actor, action, manifest identity, digest and
+timestamp. They are append-only through the application API; SQLite is not a
+tamper-proof or externally anchored audit system. The catalog is optional and
+must be explicitly injected at runtime.
