@@ -1765,12 +1765,74 @@
       try { await openConversation(state.active); } catch (_) {}
     } finally { state.abort = null; state.requestId = null; setBusy(false); $("message-input").focus(); }
   };
+  const loadMemoryReview = async () => {
+    const list = $("memory-review-list");
+    const detail = $("memory-review-detail");
+    if (!list || !state.user) return;
+    list.replaceChildren();
+    detail.hidden = true;
+    detail.replaceChildren();
+    try {
+      const data = await api("/v1/memory/review?limit=100");
+      const groups = [
+        ["Possible contradictions", data.contradictions || []],
+        ["Possible duplicates", data.duplicates || []]
+      ];
+      let count = 0;
+      groups.forEach(([label, candidates]) => {
+        const heading = document.createElement("p");
+        heading.className = "integration-subheading";
+        heading.textContent = label + " · " + candidates.length;
+        list.append(heading);
+        candidates.forEach((candidate) => {
+          count += 1;
+          const row = document.createElement("div");
+          row.className = "integration-row";
+          const info = document.createElement("div");
+          info.className = "integration-detail";
+          const title = document.createElement("strong");
+          title.textContent = (candidate.signals || []).join(", ") || "Shared-content candidate";
+          const meta = document.createElement("span");
+          meta.textContent = "Overlap " + Number(candidate.shared_context_overlap || 0).toFixed(2) + " · " + candidate.category;
+          info.append(title, meta);
+          const inspect = document.createElement("button");
+          inspect.className = "integration-action";
+          inspect.type = "button";
+          inspect.textContent = "Inspect";
+          inspect.addEventListener("click", async () => {
+            inspect.disabled = true;
+            try {
+              const pair = await api("/v1/memory/review/" + encodeURIComponent(candidate.left_id) + "/" + encodeURIComponent(candidate.right_id));
+              detail.replaceChildren();
+              pair.memories.forEach((memory) => {
+                const article = document.createElement("article");
+                article.className = "memory-review-entry";
+                const heading = document.createElement("strong");
+                heading.textContent = memory.category + " · " + memory.id;
+                const content = document.createElement("p");
+                content.textContent = memory.text;
+                article.append(heading, content);
+                detail.append(article);
+              });
+              detail.hidden = false;
+            } catch (error) { toast(error.message); }
+            finally { inspect.disabled = false; }
+          });
+          row.append(info, inspect);
+          list.append(row);
+        });
+      });
+      if (!count) list.append(recurringNode("p", "integration-empty", "No review candidates found."));
+    } catch (error) {
+      list.append(recurringNode("p", "integration-empty", "Unable to load memory review: " + error.message));
+    }
+  };
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault(); $("login-error").textContent = "";
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await loadWorkflowTimeline(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadMemoryReview(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await loadWorkflowTimeline(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -1797,6 +1859,7 @@
   });
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
+  $("refresh-memory-review")?.addEventListener("click", () => loadMemoryReview());
   $("refresh-recurring").addEventListener("click", () => loadRecurring());
   $("refresh-provider-health").addEventListener("click", () => loadProviderHealth());
   $("refresh-notification-preferences").addEventListener("click", () => loadNotificationPreferences());
