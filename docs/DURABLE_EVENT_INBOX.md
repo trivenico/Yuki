@@ -21,3 +21,7 @@ Expired claims return to the pending queue on a later dispatch pass. Failed disp
 ## Current boundary
 
 This increment does not expose an HTTP ingestion route, trust arbitrary third-party webhook signatures, or run workflows. A future integration adapter must authenticate its provider, derive owner identity from trusted credentials, normalize provider events into the allowlist, and call this inbox. A separate supervised worker may call dispatch_pending; execution remains approval-gated.
+
+## Supervised dispatcher worker
+
+`automation.event_dispatcher_worker.EventDispatcherWorker` provides bounded `run_once()` and synchronous `run_forever(stop_event, on_health=...)` operations. It does not spawn threads or start on import; the service manager owns its lifecycle. Configuration bounds polling to 0.1–300 seconds, leases to 1–3600 seconds, and batches to 1–100 events. Immutable health snapshots expose cycle counts, dispatch totals, retryable failures, timestamps, and exception class only. A health callback can atomically persist snapshots using the existing scheduler health writer. Callback failures propagate so the supervisor can restart or alert; transient dispatch errors are recorded and the worker continues polling.
