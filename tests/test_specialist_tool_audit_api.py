@@ -296,10 +296,10 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
                     "WHERE reconciliation_id=?",
                     (result["reconciliation_id"],),
                 )
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.IntegrityError):
             with self.alert_store._connect() as db:
                 db.execute(
-                    "DELETE FROM proactive_notification_reconciliation WHERE reconciliation_id=?",
+                    "DELETE FROM proactive_notification_reconciliation WHERE reconciliation_id=?,
                     (result["reconciliation_id"],),
                 )
         self.assertEqual(
