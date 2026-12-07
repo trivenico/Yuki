@@ -446,6 +446,7 @@ class SpecialistAgentCoordinator:
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
              "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
+             "priority": i.priority, "deadline_at": i.deadline_at,
              "agent_id": assignments[i.subtask_id].agent_id,
              "action": assignments[i.subtask_id].action}
             for i in sorted(items, key=lambda x: x.subtask_id)
