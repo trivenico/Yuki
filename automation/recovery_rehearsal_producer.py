@@ -107,6 +107,8 @@ class RecoveryRehearsalEvidenceProducer:
                 raise ValueError("recovery_execution_lease_requires_worker_host")
             if not callable(getattr(execution_lease_store, "acquire", None)) or not callable(getattr(execution_lease_store, "release", None)) or not callable(getattr(execution_lease_store, "quarantine", None)):
                 raise TypeError("recovery_execution_lease_store_invalid")
+            if getattr(worker_host, "execution_lease_store", None) is not execution_lease_store:
+                raise ValueError("recovery_worker_and_producer_lease_store_mismatch")
         if type(execution_lease_seconds) is not int or not 60 <= execution_lease_seconds <= 86400:
             raise ValueError("recovery_execution_lease_seconds_out_of_range")
         self.execution_lease_store = execution_lease_store
