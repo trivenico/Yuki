@@ -41,6 +41,30 @@ class ProactiveAlertAcknowledgementTests(unittest.TestCase):
             self.assertEqual(history[0]["acknowledged_by"], "operator-a")
             self.assertEqual(store.recent(owner_id="operator-b"), [])
 
+    def test_existing_notification_outbox_schema_gets_retry_schedule_column(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy-outbox.sqlite"
+            with sqlite3.connect(path) as db:
+                db.execute("""
+                    CREATE TABLE proactive_notification_outbox (
+                        notification_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+                        fingerprint TEXT NOT NULL, category TEXT NOT NULL,
+                        subject TEXT NOT NULL, message TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK(status IN ('pending','claimed','delivered','failed')),
+                        attempts INTEGER NOT NULL DEFAULT 0, lease_token_hash TEXT,
+                        lease_expires_at TEXT, delivered_at TEXT, last_error_type TEXT
+                    )
+                """)
+            ProactiveAlertStore(path)
+            with sqlite3.connect(path) as db:
+                columns = {
+                    row[1] for row in db.execute(
+                        "PRAGMA table_info(proactive_notification_outbox)"
+                    )
+                }
+            self.assertIn("next_attempt_at", columns)
+
     def test_existing_alert_schema_is_migrated_for_acknowledgements(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "legacy.sqlite"
