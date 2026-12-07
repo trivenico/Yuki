@@ -170,6 +170,82 @@ class SpecialistToolAuditStore:
             "last_sequence": row["last_sequence"] or 0,
         }
 
+    def get_reliability_metrics(self, *, window_seconds: int = 86_400,
+                                sample_limit: int = 5_000) -> dict:
+        """Summarize invocation reliability over a bounded event-time window.
+
+        Counts are exact for the window. Latency statistics use the newest
+        bounded terminal-event sample and are explicitly marked when truncated.
+        """
+        if type(window_seconds) is not int or not 60 <= window_seconds <= 604_800:
+            raise ValueError("window_seconds_out_of_range")
+        if type(sample_limit) is not int or not 1 <= sample_limit <= 5_000:
+            raise ValueError("sample_limit_out_of_range")
+        now = datetime.now(timezone.utc)
+        window_start = now - __import__("datetime").timedelta(seconds=window_seconds)
+        cutoff = window_start.isoformat()
+        with self._connect() as db:
+            grouped = db.execute("""
+                SELECT json_extract(payload_json, '$.agent_id') AS agent_id,
+                       event_type, COUNT(*) AS event_count
+                FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND event_type IN
+                    ('invocation_started','invocation_completed','invocation_failed')
+                GROUP BY agent_id, event_type
+            """, (cutoff,)).fetchall()
+            total = db.execute("""
+                SELECT COUNT(*) FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND event_type IN
+                    ('invocation_started','invocation_completed','invocation_failed')
+            """, (cutoff,)).fetchone()[0]
+            rows = db.execute("""
+                SELECT sequence, event_type, payload_json
+                FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND event_type IN
+                    ('invocation_completed','invocation_failed')
+                ORDER BY sequence DESC LIMIT ?
+            """, (cutoff, sample_limit + 1)).fetchall()
+        agents = {}
+        for row in grouped:
+            agent_id = row["agent_id"]
+            if not isinstance(agent_id, str) or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", agent_id
+            ):
+                continue
+            item = agents.setdefault(agent_id, {
+                "agent_id": agent_id, "started": 0, "completed": 0, "failed": 0,
+                "latency_samples": 0, "latency_min_ms": None,
+                "latency_max_ms": None, "latency_avg_ms": None,
+            })
+            key = {"invocation_started": "started",
+                   "invocation_completed": "completed",
+                   "invocation_failed": "failed"}[row["event_type"]]
+            item[key] = row["event_count"]
+        latency_values = {agent_id: [] for agent_id in agents}
+        terminal_rows = rows[:sample_limit]
+        for row in terminal_rows:
+            payload = json.loads(row["payload_json"])
+            agent_id, duration = payload.get("agent_id"), payload.get("duration_ms")
+            if (agent_id in latency_values and type(duration) is int
+                    and 0 <= duration <= 86_400_000):
+                latency_values[agent_id].append(duration)
+        for agent_id, values in latency_values.items():
+            if values:
+                agents[agent_id]["latency_samples"] = len(values)
+                agents[agent_id]["latency_min_ms"] = min(values)
+                agents[agent_id]["latency_max_ms"] = max(values)
+                agents[agent_id]["latency_avg_ms"] = round(sum(values) / len(values), 2)
+        return {
+            "window_started_at": cutoff,
+            "window_ended_at": now.isoformat(),
+            "window_seconds": window_seconds,
+            "event_count": total,
+            "latency_sample_count": len(terminal_rows),
+            "sample_limit": sample_limit,
+            "sample_truncated": len(rows) > sample_limit,
+            "agents": [agents[key] for key in sorted(agents)],
+        }
+
     def verify_integrity(self) -> dict:
         with self._connect() as db:
             rows = db.execute("""
