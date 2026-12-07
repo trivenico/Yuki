@@ -509,6 +509,24 @@ class SpecialistAgentCoordinator:
                 continue
             if waiting:
                 continue
+            if self._health_router is not None:
+                # Re-evaluate only before a runtime task exists. Reassignment is
+                # safe here because no handler/provider invocation has begun.
+                spec = SubtaskSpec(
+                    subtask_id=row["subtask_id"],
+                    description=row["description"],
+                    required_capabilities=tuple(json.loads(row["capabilities_json"])),
+                    depends_on=tuple(json.loads(row["dependencies_json"])),
+                    requires_approval=bool(row["requires_approval"]),
+                    required_permissions=tuple(json.loads(row["permissions_json"])),
+                )
+                selected = self._route(spec)
+                if selected.agent_id != row["agent_id"]:
+                    self._set_subtask(
+                        plan_id, row["subtask_id"], status=row["status"],
+                        agent_id=selected.agent_id,
+                    )
+                    row["agent_id"] = selected.agent_id
             agent = self.agents.get(row["agent_id"])
             if agent is None or not agent.enabled:
                 self._set_subtask(plan_id, row["subtask_id"], status="failed")
@@ -620,17 +638,30 @@ class SpecialistAgentCoordinator:
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
-    def _set_subtask(self, plan_id: str, subtask_id: str, *, status: str, task_id: str | None = None) -> None:
+    def _set_subtask(
+        self, plan_id: str, subtask_id: str, *, status: str,
+        task_id: str | None = None, agent_id: str | None = None,
+    ) -> None:
         with self._connect() as db:
-            if task_id is None:
+            if task_id is not None and agent_id is not None:
                 db.execute(
-                    "UPDATE agent_plan_subtasks SET status=? WHERE plan_id=? AND subtask_id=?",
-                    (status, plan_id, subtask_id),
+                    "UPDATE agent_plan_subtasks SET task_id=?, agent_id=?, status=? WHERE plan_id=? AND subtask_id=?",
+                    (task_id, agent_id, status, plan_id, subtask_id),
                 )
-            else:
+            elif task_id is not None:
                 db.execute(
                     "UPDATE agent_plan_subtasks SET task_id=?, status=? WHERE plan_id=? AND subtask_id=?",
                     (task_id, status, plan_id, subtask_id),
+                )
+            elif agent_id is not None:
+                db.execute(
+                    "UPDATE agent_plan_subtasks SET agent_id=?, status=? WHERE plan_id=? AND subtask_id=?",
+                    (agent_id, status, plan_id, subtask_id),
+                )
+            else:
+                db.execute(
+                    "UPDATE agent_plan_subtasks SET status=? WHERE plan_id=? AND subtask_id=?",
+                    (status, plan_id, subtask_id),
                 )
 
     def get_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
