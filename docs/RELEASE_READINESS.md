@@ -18,6 +18,29 @@
 
 These workstream estimates are rounded and overlap in places; they should not be summed or treated as precise measurements. The overall estimate is rounded to the nearest five percentage points.
 
+## Integration checkpoint — 7 December 2026
+
+The 20 November estimate above is retained as a historical engineering estimate; it has **not** been recalculated from commit count or newly added modules. The current integration review still finds Gate A open. The latest specialist-operations work expands auditability and recovery controls, but it does not by itself make the personal-assistant MVP releasable.
+
+### Release blockers to close first
+
+1. **Green integration baseline.** The active specialist-operations change is a draft PR stacked on a feature branch rather than directly on `main`. Its complete dependency stack must be integrated deliberately, and all required checks must pass on the exact release candidate. A green isolated test job is not a green release.
+2. **Real provider acceptance.** Configure one supported provider on a clean target machine using environment/OS-backed credentials; verify model selection, request timeout, safe errors, streaming, and an actual end-to-end conversation. Mock-provider tests are not a substitute for this acceptance run.
+3. **Cancellation and task lifecycle.** Exercise cancellation from the CLI and desktop through provider request, task lease, persistence and UI. The streaming contract currently documents that client disconnect does not cancel an in-flight provider request; this remains a concrete follow-up.
+4. **One application runtime.** Prove CLI and desktop use the same application/service layer for chat, memory, tasks, approvals and settings, with no duplicate policy or provider routing.
+5. **Data safety.** Exercise backup, restore, export/deletion and private data-directory behavior on a clean install, including recovery from interrupted writes and upgrades.
+6. **Target-platform install.** Run documented installation and core acceptance workflows on the actual supported OS and hardware; unsigned CI bundles do not establish a production installer.
+
+### Shortest credible path
+
+- Stop adding specialist catalog breadth until the current stacked PR and required integration checks are understood and green.
+- Close provider setup and one real-provider conversation as a single acceptance milestone.
+- Close end-to-end cancellation, durable task recovery, and backup/restore next.
+- Run the clean-install matrix and record reproducible evidence against Gate A.
+- Release a restricted personal MVP only when every Gate A checkbox is supported by current test or operator evidence. Keep Gate B sandbox/security work and Gate C always-on voice work explicitly out of scope for that first release.
+
+The 100-specialist catalog is a capability roadmap, not a prerequisite for a useful first release and not a measure of release readiness. Do not claim the 100 specialist roles are all implemented or operational.
+
 ## What you can use now
 
 Yuki is a **restricted developer preview**, not a finished JARVIS-style assistant. The current repository documents a Python CLI and starter launchers. Basic local workflows—guarded skills, local notes/memory, planning proposals and selected read-only integrations—are available in the current codebase, subject to dependencies and configuration. Follow the setup instructions in [README](../README.md) and [portable SSD guide](PORTABLE_SSD.md).
