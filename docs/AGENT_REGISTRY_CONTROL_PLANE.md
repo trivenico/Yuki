@@ -344,3 +344,20 @@ catalog data. Refresh is explicit and the summary is not a live-health
 guarantee. Detailed review, revocation, activation, and lifecycle controls
 remain in their separate panels and continue to be enforced by server-side
 permissions.
+
+
+## Manifest-scoped effective authority
+
+Trusted host handler bindings define the maximum capabilities and permissions
+available to a specialist identity. Activation validates that the immutable
+approved manifest's requested grants are subsets of that host ceiling.
+Resolution then returns a new handler binding narrowed to exactly the
+manifest's declared capabilities and permissions; it does not expose the
+host's unused authority ceiling to the specialist. The approved manifest digest
+remains pinned and is revalidated at resolution time, so a changed or revoked
+version cannot retain effective authority. Host policy reductions therefore
+fail closed.
+
+This is an in-process authority boundary: handlers and any downstream tool
+adapters must still enforce the supplied effective grants at each privileged
+operation. It is not an OS sandbox or a substitute for per-tool authorization.

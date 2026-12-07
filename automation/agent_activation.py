@@ -131,11 +131,20 @@ class AgentActivationRegistry:
         if binding is None:
             raise AgentActivationConflict("trusted_handler_not_configured")
         manifest = record["manifest"]
-        if not set(manifest["capabilities"]).issubset(binding.capabilities):
+        requested_capabilities = frozenset(manifest["capabilities"])
+        requested_permissions = frozenset(manifest["permissions"])
+        if not requested_capabilities.issubset(binding.capabilities):
             raise AgentActivationConflict("manifest_capabilities_exceed_host_binding")
-        if not set(manifest["permissions"]).issubset(binding.permissions):
+        if not requested_permissions.issubset(binding.permissions):
             raise AgentActivationConflict("manifest_permissions_exceed_host_binding")
-        return record, binding
+        # The host binding is an authority ceiling, not the agent's effective
+        # grant. Narrow the resolved binding to this immutable manifest version.
+        effective_binding = TrustedHandlerBinding(
+            handler=binding.handler,
+            capabilities=requested_capabilities,
+            permissions=requested_permissions,
+        )
+        return record, effective_binding
 
     def activate(
         self, *, actor_id: str, agent_id: str, version: str,

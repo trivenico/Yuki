@@ -94,6 +94,23 @@ class AgentActivationRegistryTests(unittest.TestCase):
         )
         self.assertEqual(self.registry.get_active(agent_id="research")["version"], "1.1.0")
 
+    def test_resolved_authority_is_narrowed_to_manifest_grants(self):
+        approved = self.publish(
+            "1.0.0", capabilities=["research"], permissions=["web:read"],
+        )
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=approved["digest"], now=self.now,
+        )
+        resolved = self.registry.resolve(agent_id="research")
+        self.assertIsNotNone(resolved)
+        self.assertIs(resolved.handler, self.handler)
+        self.assertEqual(resolved.capabilities, frozenset({"research"}))
+        self.assertEqual(resolved.permissions, frozenset({"web:read"}))
+        self.assertNotIn("summarize", resolved.capabilities)
+        self.assertNotIn("admin", resolved.capabilities)
+        self.assertNotIn("secrets:read", resolved.permissions)
+
     def test_rollback_is_compare_and_set_and_audited(self):
         first = self.publish("1.0.0")
         second = self.publish("1.1.0")
