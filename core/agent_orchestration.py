@@ -97,12 +97,23 @@ class AgentRegistry:
         self._agents[agent.name] = agent
 
     def resolve(self, capability: str) -> Agent | None:
+        return self.resolve_all((capability,))
+
+    def resolve_all(self, capabilities: tuple[str, ...]) -> Agent | None:
+        """Resolve one specialist that owns every requested capability."""
+        if (
+            not isinstance(capabilities, tuple)
+            or not capabilities
+            or any(not isinstance(item, str) or not item for item in capabilities)
+            or len(set(capabilities)) != len(capabilities)
+        ):
+            raise ValueError("capabilities must be a non-empty tuple of unique identifiers.")
         matches = [
             agent for agent in self._agents.values()
-            if capability in agent.capabilities
+            if set(capabilities).issubset(agent.capabilities)
         ]
         if len(matches) > 1:
-            raise ValueError(f"Capability has ambiguous agent ownership: {capability}")
+            raise ValueError("Requested capabilities have ambiguous agent ownership.")
         return matches[0] if matches else None
 
     def describe(self) -> tuple[dict[str, object], ...]:
@@ -148,15 +159,14 @@ class AgentOrchestrator:
             for task in tuple(pending):
                 if not all(dependency in completed for dependency in task.depends_on):
                     continue
-                capability = task.required_capabilities[0]
                 try:
-                    agent = self._registry.resolve(capability)
+                    agent = self._registry.resolve_all(task.required_capabilities)
                 except ValueError as exc:
                     executions.append(TaskExecution(task.task_id, None, "blocked", reason=str(exc)))
                     return OrchestrationResult(tuple(executions))
-                if agent is None or not set(task.required_capabilities).issubset(agent.capabilities):
+                if agent is None:
                     executions.append(TaskExecution(
-                        task.task_id, agent.name if agent is not None else None, "unavailable",
+                        task.task_id, None, "unavailable",
                         reason="No single registered agent provides every required task capability.",
                     ))
                     return OrchestrationResult(tuple(executions))
