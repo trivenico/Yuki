@@ -382,10 +382,10 @@
                     ? { version: active.version, digest: active.digest }
                     : { version: manifest.version, digest: record.digest })
                 });
-                toast("Specialist " + action + "ion completed.");
+                toast("Specialist " + (selected ? "deactivation" : "activation") + " completed.");
                 await loadAgentActivations();
               } catch (error) {
-                toast("Specialist " + action + "ion failed: " + error.message);
+                toast("Specialist " + (selected ? "deactivation" : "activation") + " failed: " + error.message);
                 control.disabled = false;
               }
             });
