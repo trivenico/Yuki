@@ -111,6 +111,80 @@ class ConversationServiceTests(unittest.TestCase):
             lease_token="replacement-lease-token",
         )
 
+    def test_owner_scoped_memory_is_added_only_to_the_matching_owner_prompt(self):
+        from types import SimpleNamespace
+
+        selected = []
+        observed = []
+
+        def model(*, messages, tools, tool_choice):
+            observed.append(messages)
+            return {"text": "Scoped answer", "tool_calls": {"tool_calls": []}}
+
+        owner_loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+
+        class Memory:
+            context_enabled = True
+
+            def __init__(self, note):
+                self.note = note
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "preference", "text": self.note}]
+
+        memories = {
+            "owner-a": Memory("Owner A prefers concise answers."),
+            "owner-b": Memory("Owner B prefers detailed answers."),
+        }
+
+        def memory_for_owner(owner_id):
+            selected.append(owner_id)
+            return memories[owner_id]
+
+        service = ConversationService(
+            self.store, owner_loop, memory_for_owner=memory_for_owner,
+        )
+        result = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="How should you answer?", request_id="memory-owner-a",
+            expected_version=0, tools=[],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(selected, ["owner-a"])
+        system_prompt = observed[0][0]["content"]
+        self.assertIn("Owner A prefers concise answers.", system_prompt)
+        self.assertNotIn("Owner B prefers detailed answers.", system_prompt)
+
+    def test_memory_retrieval_failure_stops_before_model_call_or_user_persistence(self):
+        from core.memory_context import MemoryContextError
+
+        def fail_memory(owner_id):
+            class BrokenMemory:
+                context_enabled = True
+
+                def context_entries(self, *, query, limit):
+                    raise OSError("private storage details")
+
+            return BrokenMemory()
+
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=fail_memory,
+        )
+        with self.assertRaises(MemoryContextError):
+            service.reply(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                user_text="Use my saved context", request_id="memory-failure",
+                expected_version=0, tools=[],
+            )
+        self.assertEqual(self.observed, [])
+        self.assertEqual(
+            service.history(owner_id="owner-a",
+                            conversation_id=self.conversation["conversation_id"]),
+            [],
+        )
+
     def test_reply_persists_user_and_assistant_and_returns_version(self):
         result = self.send()
         self.assertEqual(result["status"], "completed")
