@@ -126,6 +126,29 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertEqual(self.memory.list_memories()[0]["text"], "Existing note")
 
 
+    def test_owner_correction_updates_memory_with_consent_and_audits_only_digest(self):
+        saved = self.memory._store.add("Old private note")
+        self.request("POST", "/v1/memory/consent", body={"enabled": True})
+        status, result = self.request(
+            "PATCH", "/v1/memory/" + saved["id"],
+            body={"text": "Corrected private note", "category": "lesson"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["memory"]["text"], "Corrected private note")
+        self.assertEqual(result["memory"]["category"], "lesson")
+        self.assertEqual(result["memory"]["provenance"], "owner_confirmed")
+        serialized = json.dumps([event["payload"] for event in self.audit.list_events(limit=20)])
+        self.assertNotIn("Old private note", serialized)
+        self.assertNotIn("Corrected private note", serialized)
+
+    def test_review_dismissal_rejects_unknown_pair(self):
+        status, result = self.request(
+            "POST", "/v1/memory/review/not-a-real-id/another-missing-id/dismiss"
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(result["error"], "not_found")
+
+
     def test_owner_confirmation_requires_consent_and_is_audited_without_text(self):
         saved = self.memory._store.add("A private fact to confirm")
         path = "/v1/memory/" + saved["id"] + "/confirm"
