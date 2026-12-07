@@ -102,92 +102,6 @@ class AuthenticatedDesktopConversation:
                 self._active_sends -= 1
                 self._lifecycle.notify_all()
 
-    def memory_enabled(self) -> bool:
-        """Report write consent only while the authenticated session remains live."""
-        self._require_live_session()
-        if self._memory is None:
-            return False
-        enabled = getattr(self._memory, "enabled", False)
-        if type(enabled) is not bool:
-            raise RuntimeError("The configured memory consent state is invalid.")
-        return enabled
-
-    def set_memory_enabled(self, enabled: bool) -> None:
-        """Enable or revoke explicit memory writes for this authenticated session."""
-        self._require_live_session()
-        if type(enabled) is not bool:
-            raise ValueError("enabled must be a boolean.")
-        if self._memory is None:
-            if enabled:
-                raise RuntimeError("No encrypted desktop memory store is configured.")
-            return
-        operation = getattr(self._memory, "enable" if enabled else "disable", None)
-        if not callable(operation):
-            raise RuntimeError("The configured memory facade does not support consent controls.")
-        operation()
-
-    def list_memories(self, *, limit: int = 50) -> list[dict[str, Any]]:
-        """List saved entries for the authenticated owner."""
-        self._require_live_session()
-        if self._memory is None:
-            return []
-        operation = getattr(self._memory, "list_memories", None)
-        if not callable(operation):
-            raise RuntimeError("The configured memory facade does not support listing.")
-        return operation(limit=limit)
-
-    def remember_memory(self, text: str, *, category: str = "note") -> dict[str, Any]:
-        """Persist an explicitly supplied memory only after write consent."""
-        self._require_live_session()
-        if self._memory is None:
-            raise RuntimeError("No encrypted desktop memory store is configured.")
-        operation = getattr(self._memory, "remember", None)
-        if not callable(operation):
-            raise RuntimeError("The configured memory facade does not support writes.")
-        return operation(text, category=category)
-
-    def correct_memory(self, memory_id: str, text: str, *, category: str = "note") -> dict[str, Any] | None:
-        """Correct one memory; the underlying facade enforces write consent."""
-        self._require_live_session()
-        if self._memory is None:
-            raise RuntimeError("No encrypted desktop memory store is configured.")
-        operation = getattr(self._memory, "correct", None)
-        if not callable(operation):
-            raise RuntimeError("The configured memory facade does not support correction.")
-        return operation(memory_id, text, category=category)
-
-    def forget_memory(self, memory_id: str) -> bool:
-        """Delete one entry only through an explicit user-initiated call."""
-        self._require_live_session()
-        if self._memory is None:
-            return False
-        operation = getattr(self._memory, "forget", None)
-        if not callable(operation):
-            raise RuntimeError("The configured memory facade does not support deletion.")
-        return operation(memory_id)
-
-    def export_memory(self) -> bytes:
-        """Export the authenticated owner's bounded, versioned memory document."""
-        self._require_live_session()
-        if self._memory is None:
-            raise RuntimeError("No encrypted desktop memory store is configured.")
-        operation = getattr(self._memory, "export_json", None)
-        if not callable(operation):
-            raise RuntimeError("The configured memory facade does not support export.")
-        return operation()
-
-    def clear_memories(self, *, confirmed: bool = False) -> int:
-        """Delete every saved entry only after an explicit confirmation."""
-        self._require_live_session()
-        if confirmed is not True:
-            raise PermissionError("Explicit confirmation is required to delete all memories.")
-        if self._memory is None:
-            return 0
-        operation = getattr(self._memory, "clear", None)
-        if not callable(operation):
-            raise RuntimeError("The configured memory facade does not support full deletion.")
-        return operation()
-
     def set_memory_context_enabled(self, enabled: bool) -> None:
         """Apply explicit, session-scoped consent to memory retrieval."""
         self._require_live_session()
@@ -237,11 +151,7 @@ class AuthenticatedDesktopConversation:
                 self._lifecycle.wait()
         errors = []
         try:
-            disable = getattr(self._memory, "disable", None) if self._memory is not None else None
-            if callable(disable):
-                disable()
-            else:
-                self.disable_memory_context()
+            self.disable_memory_context()
         except Exception as exc:
             errors.append(exc)
         try:
