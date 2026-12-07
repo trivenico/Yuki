@@ -308,12 +308,18 @@ def build_conversation_runtime(
             )
         if worker_fleet is not None:
             app = AuthenticatedWorkerFleetAPI(app, auth_service, worker_fleet, worker_fleet_audit_store)
-        if recovery_rehearsal_producer is not None and not isinstance(recovery_rehearsal_producer, RecoveryRehearsalEvidenceProducer):
-        raise TypeError('recovery_rehearsal_producer must be a RecoveryRehearsalEvidenceProducer')
-    if recovery_rehearsal_verifier is not None and not isinstance(recovery_rehearsal_verifier, RecoveryRehearsalEvidenceVerifier):
-            raise TypeError('recovery_rehearsal_verifier must be a RecoveryRehearsalEvidenceVerifier')
-    if recovery_archive_retention_monitor is not None and not isinstance(recovery_archive_retention_monitor, RecoveryArchiveRetentionMonitor):
-        raise TypeError('recovery_archive_retention_monitor must be a RecoveryArchiveRetentionMonitor')
+        if recovery_rehearsal_producer is not None and not isinstance(
+            recovery_rehearsal_producer, RecoveryRehearsalEvidenceProducer,
+        ):
+            raise TypeError("recovery_rehearsal_producer must be a RecoveryRehearsalEvidenceProducer")
+        if recovery_rehearsal_verifier is not None and not isinstance(
+            recovery_rehearsal_verifier, RecoveryRehearsalEvidenceVerifier,
+        ):
+            raise TypeError("recovery_rehearsal_verifier must be a RecoveryRehearsalEvidenceVerifier")
+        if recovery_archive_retention_monitor is not None and not isinstance(
+            recovery_archive_retention_monitor, RecoveryArchiveRetentionMonitor,
+        ):
+            raise TypeError("recovery_archive_retention_monitor must be a RecoveryArchiveRetentionMonitor")
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store, proactive_alert_store,
