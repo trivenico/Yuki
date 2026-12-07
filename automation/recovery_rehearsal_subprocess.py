@@ -200,10 +200,14 @@ class ContainerRuntimeSandbox:
     ):
         if not isinstance(profile, SandboxIsolationProfile):
             raise TypeError("sandbox_isolation_profile_required")
-        if not isinstance(image_reference, str) or "@"+profile.image_digest not in image_reference:
+        if (
+            not isinstance(image_reference, str)
+            or not image_reference.endswith("@" + profile.image_digest)
+            or image_reference.count("@") != 1
+            or not image_reference.split("@", 1)[0]
+            or any(character.isspace() for character in image_reference)
+        ):
             raise ValueError("sandbox_image_reference_digest_mismatch")
-        if not image_reference.split("@", 1)[0]:
-            raise ValueError("sandbox_image_reference_invalid")
         if not isinstance(container_argv, (list, tuple)) or not container_argv:
             raise ValueError("sandbox_container_argv_required")
         if any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in container_argv):
