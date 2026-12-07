@@ -98,6 +98,14 @@ class CompanionMemory:
         """List saved entries; reading does not require write consent."""
         return self._store.list(limit=limit)
 
+    def correct(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
+        """Correct an existing saved entry only after memory-write consent is enabled."""
+        if not self._enabled:
+            raise MemoryConsentError(
+                "Memory is off. Explicitly enable memory before correcting saved entries."
+            )
+        return self._store.update(memory_id, text, category=category)
+
     def forget(self, memory_id: str) -> bool:
         """Delete one saved entry at the user's explicit request."""
         return self._store.delete(memory_id)
