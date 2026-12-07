@@ -210,3 +210,26 @@ must use this method, never the raw opt-in subscriber list. It revalidates
 ownership at dispatch time so revocation removes notification eligibility.
 This is a single-host SQLite integration. Notification preferences and trusted
 channel bindings remain independent prerequisites for any future delivery.
+
+
+## Incident notification projection
+
+`SpecialistIncidentNotificationProjector` reads the durable incident lifecycle
+feed and creates in-app notification outbox entries only for owners who have
+an enabled specialist subscription, still own an approved manifest version,
+and have explicitly enabled the host-provisioned `in_app` notification
+channel. Ownership is rechecked at projection time. A missing channel binding,
+disabled consent, revoked manifest, or disabled subscription prevents enqueue.
+
+The projector stores a durable event cursor in the proactive alert database.
+Each outbox notification ID is derived from the owner and lifecycle event ID,
+so a crash after enqueue but before cursor advancement can replay safely
+without duplicating that owner's notification. Cursor advancement occurs only
+after all eligible owners for an event have been evaluated. Run one projector
+instance per SQLite database; the SQLite stores are single-host only.
+
+Projection does not send messages or resolve destinations. The existing
+outbox dispatcher must claim entries and use host-authorized channel adapters.
+External provider delivery remains at-least-once/uncertain across a crash
+between provider acceptance and local settlement; do not automatically replay
+an uncertain side effect without provider idempotency or reconciliation.
