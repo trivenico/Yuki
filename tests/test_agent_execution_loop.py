@@ -121,6 +121,27 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(model_calls, [])
 
+    def test_cancellation_arriving_during_model_call_discards_late_answer(self):
+        import threading
+
+        cancellation = threading.Event()
+        model_calls = []
+
+        def model(**kwargs):
+            model_calls.append(True)
+            cancellation.set()
+            return {"text": "Late answer must be discarded",
+                    "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(
+            model, self.protocol, cancellation_requested=cancellation.is_set,
+        ).run("Cancel while provider is responding", tools=[])
+
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.text, "")
+        self.assertEqual(result.model_turns, 1)
+        self.assertEqual(len(model_calls), 1)
+
     def test_cancellation_after_model_before_tool_dispatch(self):
         def model(**kwargs):
             return {"text": "", "tool_calls": {"tool_calls": [
