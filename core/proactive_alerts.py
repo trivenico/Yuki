@@ -171,6 +171,39 @@ class ProactiveAlertStore:
                     SELECT RAISE(ABORT, 'checkpoint_recovery_reviews_are_immutable');
                 END
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS proactive_checkpoint_recovery_gates (
+                    gate_id TEXT PRIMARY KEY,
+                    review_id TEXT NOT NULL UNIQUE,
+                    approver_id TEXT NOT NULL,
+                    backup_verification_ref TEXT NOT NULL,
+                    rehearsal_evidence_ref TEXT NOT NULL,
+                    isolated_environment_ref TEXT NOT NULL,
+                    candidate_sequence INTEGER NOT NULL,
+                    candidate_head_hash TEXT NOT NULL,
+                    assessment_sha256 TEXT NOT NULL,
+                    authorized_at TEXT NOT NULL,
+                    FOREIGN KEY(review_id) REFERENCES proactive_checkpoint_recovery_reviews(review_id)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_checkpoint_recovery_gates_history
+                ON proactive_checkpoint_recovery_gates(authorized_at DESC)
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_checkpoint_recovery_gates_no_update
+                BEFORE UPDATE ON proactive_checkpoint_recovery_gates
+                BEGIN
+                    SELECT RAISE(ABORT, 'checkpoint_recovery_gates_are_immutable');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_checkpoint_recovery_gates_no_delete
+                BEFORE DELETE ON proactive_checkpoint_recovery_gates
+                BEGIN
+                    SELECT RAISE(ABORT, 'checkpoint_recovery_gates_are_immutable');
+                END
+            """)
             # Backfill pre-chain reconciliation records once, in deterministic order.
             db.execute("BEGIN IMMEDIATE")
             previous_hash = "0" * 64
@@ -811,6 +844,79 @@ class ProactiveAlertStore:
                        candidate_sequence, candidate_head_hash, assessment_sha256, reviewed_at
                 FROM proactive_checkpoint_recovery_reviews
                 ORDER BY reviewed_at DESC, review_id DESC LIMIT ?
+            """, (limit,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def authorize_checkpoint_recovery_gate(
+        self, *, review_id: str, approver_id: str, backup_verification_ref: str,
+        rehearsal_evidence_ref: str, isolated_environment_ref: str,
+        rehearsal_passed: bool, now: datetime | None = None,
+    ) -> dict:
+        """Record independent four-eyes authorization after manual evidence checks.
+
+        Evidence references are operator attestations, not machine-verified proofs.
+        This method never restores, promotes, or replays application state.
+        """
+        review_id = self._validate_text(review_id, "review_id", 64)
+        approver_id = self._validate_text(approver_id, "approver_id", 200)
+        refs = {}
+        for field, value in (
+            ("backup_verification_ref", backup_verification_ref),
+            ("rehearsal_evidence_ref", rehearsal_evidence_ref),
+            ("isolated_environment_ref", isolated_environment_ref),
+        ):
+            value = self._validate_text(value, field, 300)
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}", value):
+                raise ValueError(f"{field}_invalid")
+            refs[field] = value
+        if type(rehearsal_passed) is not bool or not rehearsal_passed:
+            raise ValueError("isolated_rehearsal_must_pass")
+        authorized_at = self._parse_now(now).isoformat(timespec="seconds")
+        gate_id = str(uuid.uuid4())
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            review = db.execute("""
+                SELECT actor_id, decision, candidate_sequence, candidate_head_hash, assessment_sha256
+                FROM proactive_checkpoint_recovery_reviews WHERE review_id=?
+            """, (review_id,)).fetchone()
+            if review is None:
+                raise ValueError("recovery_review_not_found")
+            if review["decision"] != "approved_for_manual_recovery":
+                raise ValueError("recovery_review_not_approved")
+            if review["actor_id"] == approver_id:
+                raise ValueError("independent_approver_required")
+            if review["candidate_sequence"] is None or not review["candidate_head_hash"]:
+                raise ValueError("authenticated_recovery_candidate_required")
+            db.execute("""
+                INSERT INTO proactive_checkpoint_recovery_gates
+                    (gate_id, review_id, approver_id, backup_verification_ref,
+                     rehearsal_evidence_ref, isolated_environment_ref, candidate_sequence,
+                     candidate_head_hash, assessment_sha256, authorized_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (gate_id, review_id, approver_id, refs["backup_verification_ref"],
+                  refs["rehearsal_evidence_ref"], refs["isolated_environment_ref"],
+                  review["candidate_sequence"], review["candidate_head_hash"],
+                  review["assessment_sha256"], authorized_at))
+            db.commit()
+        return {
+            "gate_id": gate_id, "review_id": review_id, "approver_id": approver_id,
+            **refs, "candidate_sequence": review["candidate_sequence"],
+            "candidate_head_hash": review["candidate_head_hash"],
+            "assessment_sha256": review["assessment_sha256"],
+            "authorized_at": authorized_at, "manual_recovery_authorized": True,
+            "automatic_restore_performed": False,
+        }
+
+    def list_checkpoint_recovery_gates(self, *, limit: int = 50) -> list[dict]:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit_must_be_between_1_and_100")
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT gate_id, review_id, approver_id, backup_verification_ref,
+                       rehearsal_evidence_ref, isolated_environment_ref,
+                       candidate_sequence, candidate_head_hash, assessment_sha256, authorized_at
+                FROM proactive_checkpoint_recovery_gates
+                ORDER BY authorized_at DESC, gate_id DESC LIMIT ?
             """, (limit,)).fetchall()
         return [dict(row) for row in rows]
 
