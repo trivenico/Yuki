@@ -263,6 +263,59 @@
           "Provider health unavailable: " + error.message));
     }
   };
+  const loadNotificationPreferences = async () => {
+    const list = $("notification-preferences-list");
+    if (!list || !state.user) return;
+    list.replaceChildren(recurringNode("p", "integration-empty", "Loading notification settings…"));
+    try {
+      const data = await api("/v1/notifications/preferences");
+      const preferences = Array.isArray(data.preferences) ? data.preferences : [];
+      const byChannel = new Map(preferences.map((item) => [item.channel, item]));
+      list.replaceChildren();
+      ["email", "push", "in_app"].forEach((channel) => {
+        const preference = byChannel.get(channel);
+        const row = recurringNode("div", "notification-preference-row");
+        const detail = recurringNode("div", "integration-detail");
+        detail.append(
+          recurringNode("strong", "", channel === "in_app" ? "In-app notifications" :
+            channel === "email" ? "Email notifications" : "Push notifications"),
+          recurringNode("span", "", preference && preference.authorized
+            ? "Verified channel configured"
+            : "Not configured by your administrator")
+        );
+        const label = recurringNode("label", "notification-toggle");
+        const input = recurringNode("input", "");
+        input.type = "checkbox";
+        input.checked = Boolean(preference && preference.enabled);
+        input.disabled = !preference || !preference.authorized;
+        input.setAttribute("aria-label", "Enable " + channel + " notifications");
+        input.addEventListener("change", async () => {
+          input.disabled = true;
+          try {
+            await api("/v1/notifications/preferences", {
+              method: "PUT",
+              body: JSON.stringify({ channel, enabled: input.checked })
+            });
+            toast(input.checked ? "Notification channel enabled." : "Notification channel disabled.");
+            await loadNotificationPreferences();
+          } catch (error) {
+            input.checked = !input.checked;
+            input.disabled = !preference || !preference.authorized;
+            toast("Could not update notification settings: " + error.message);
+          }
+        });
+        label.append(input, recurringNode("span", "", input.checked ? "On" : "Off"));
+        row.append(detail, label);
+        list.append(row);
+      });
+      list.append(recurringNode("p", "provider-health-note",
+        "Only administrator-verified destinations can be enabled. Changing a destination requires fresh consent."));
+    } catch (error) {
+      list.replaceChildren(recurringNode("p", "integration-empty",
+        error.message === "forbidden" ? "Notification settings require agents:read permission." :
+          "Notification settings unavailable: " + error.message));
+    }
+  };
   const handleOAuthCallback = async () => {
     const segments = window.location.pathname.split("/");
     const provider = segments.length === 4 && segments[1] === "oauth" &&
@@ -531,7 +584,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -560,6 +613,7 @@
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
   $("refresh-recurring").addEventListener("click", () => loadRecurring());
   $("refresh-provider-health").addEventListener("click", () => loadProviderHealth());
+  $("refresh-notification-preferences").addEventListener("click", () => loadNotificationPreferences());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
