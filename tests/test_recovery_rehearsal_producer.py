@@ -222,9 +222,20 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
 
     def test_worker_readiness_health_errors_fail_closed(self):
         class BrokenWorker:
+            config = type("Config", (), {
+                "profile": object(),
+                "build_launcher": lambda _self: type("Launcher", (), {
+                    "build_argv": lambda _launcher: ("/usr/bin/container-runtime", "run", "pinned-image")
+                })(),
+            })()
             @property
             def health(self):
                 raise OSError("private runtime detail")
+        profile = BrokenWorker.config.profile
+        argv = BrokenWorker.config.build_launcher().build_argv()
+        command = type("Command", (), {"argv": argv, "profile": profile})()
+        self.backup.command = command
+        self.runner.command = command
         producer = RecoveryRehearsalEvidenceProducer(
             backup_verifier=self.backup, rehearsal_runner=self.runner,
             archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
