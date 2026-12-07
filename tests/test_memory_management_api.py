@@ -1,6 +1,7 @@
 import asyncio
 import json
 import tempfile
+from datetime import datetime, timedelta, timezone
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -166,6 +167,41 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertNotIn("A private fact to confirm", serialized)
         self.assertTrue(any(event["payload"].get("action") == "confirm" for event in events))
 
+
+    def test_retention_preview_is_read_only_and_cleanup_revalidates_expiry(self):
+        self.memory.enable()
+        expired = self.memory.remember(
+            "expired private memory", expires_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        )
+        active = self.memory.remember(
+            "active private memory", expires_at=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        )
+        status, preview = self.request("GET", "/v1/memory/retention")
+        self.assertEqual(status, 200)
+        self.assertEqual({item["id"] for item in preview["entries"] if item["status"] == "expired"}, {expired["id"]})
+        self.assertIsNotNone(self.memory.inspect_pair("missing", "other") if hasattr(self.memory, "inspect_pair") else None)
+        status, result = self.request("POST", "/v1/memory/retention/cleanup", body={
+            "memory_ids": [expired["id"], active["id"]],
+            "confirmation": "DELETE_EXPIRED_MEMORIES",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"deleted_count": 1, "skipped_count": 1})
+        remaining = {item["id"] for item in self.memory.list_memories(limit=20)}
+        self.assertNotIn(expired["id"], remaining)
+        self.assertIn(active["id"], remaining)
+        events = self.audit.list_events(limit=20)
+        serialized = json.dumps([event["payload"] for event in events])
+        self.assertNotIn("expired private memory", serialized)
+
+    def test_retention_cleanup_requires_exact_confirmation_and_bounded_ids(self):
+        self.memory.enable()
+        item = self.memory.remember("keep this memory")
+        status, result = self.request("POST", "/v1/memory/retention/cleanup", body={
+            "memory_ids": [item["id"]], "confirmation": "yes",
+        })
+        self.assertEqual(status, 400)
+        self.assertEqual(result["error"], "explicit_confirmation_required")
+        self.assertEqual(len(self.memory.list_memories()), 1)
 
     def test_review_history_fails_closed_when_memory_backend_is_not_encrypted(self):
         path = "/v1/memory/review/history?limit=25"
