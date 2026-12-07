@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sqlite3
 import uuid
 from urllib.parse import parse_qs
 
