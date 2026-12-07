@@ -156,6 +156,9 @@ class AgentRegistryAPITests(unittest.TestCase):
             self.request("GET", "/v1/agent-manifests", token="operator")[1]["manifests"][0]["manifest"]["agent_id"],
             "translator",
         )
+        user_catalog = self.request("GET", "/v1/agent-manifests", token="user")[1]["manifests"]
+        self.assertEqual(user_catalog[0]["manifest"]["agent_id"], "translator")
+        self.assertNotIn("owner_id", user_catalog[0])
         status, result, _ = self.request(
             "POST", "/v1/agent-manifests/translator/1.0.0/revoke",
             token="admin", body={"digest": pending["digest"]},
