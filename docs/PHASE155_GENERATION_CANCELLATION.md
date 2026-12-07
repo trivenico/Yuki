@@ -16,7 +16,7 @@ The response is `{"cancel_requested": true}` when that exact user's generation i
 
 ## Disconnect handling
 
-The streaming ASGI endpoint watches for `http.disconnect`. A disconnected client sets the same cancellation signal as the explicit cancel endpoint. The active request registry is keyed by authenticated owner, conversation and idempotency request ID, and is removed when the worker finishes.
+The streaming ASGI endpoint watches for `http.disconnect`. A disconnected client sets the same cancellation signal as the explicit cancel endpoint. The active request registry is keyed by authenticated owner, conversation and idempotency request ID, and is removed when the worker finishes. The SSE event queue is bounded; if a slow consumer fills it, the endpoint marks the consumer overloaded, signals generation cancellation, drains stale deltas, and emits a terminal `stream_consumer_too_slow` error. Further provider events are discarded and the worker's terminal sentinel is guaranteed queue capacity. This prevents a slow browser from causing unbounded memory growth or continuing provider work after backpressure has exceeded the supported buffer.
 
 ## Agent-loop behavior
 
