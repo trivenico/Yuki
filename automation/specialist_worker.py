@@ -5,6 +5,7 @@ run shell commands, perform implicit network access, or modify the workspace.
 """
 from __future__ import annotations
 
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore, Event, Lock, Thread
@@ -182,6 +183,7 @@ class SpecialistTaskWorker:
             heartbeat_interval_seconds = max(0.1, lease_seconds / 3)
         if (isinstance(heartbeat_interval_seconds, bool)
                 or not isinstance(heartbeat_interval_seconds, (int, float))
+                or not math.isfinite(heartbeat_interval_seconds)
                 or heartbeat_interval_seconds <= 0
                 or heartbeat_interval_seconds >= lease_seconds):
             raise ValueError("heartbeat_interval_seconds must be positive and shorter than the lease.")
