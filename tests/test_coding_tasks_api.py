@@ -80,6 +80,17 @@ class CodingTaskAPITests(unittest.TestCase):
             body={"expected_version": 3},
         )[0], 404)
 
+    def test_submit_requires_a_patch(self):
+        task = self.store.create(
+            idempotency_key="no-patch", goal="Incomplete", workspace="/workspace", owner_id="alice"
+        )
+        status, _ = self.request(
+            "POST", f"/v1/my/coding-tasks/{task.task_id}/submit",
+            body={"expected_version": 0},
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(self.store.get(task.task_id).state, "draft")
+
     def test_cross_owner_mutation_is_hidden_and_atomic_store_guarded(self):
         task = self.store.create(
             idempotency_key="alice-owned", goal="Private", workspace="/workspace", owner_id="alice"
@@ -89,6 +100,10 @@ class CodingTaskAPITests(unittest.TestCase):
             body={"expected_version": 0, "plan": [{"title": "Steal", "description": "No"}]},
         )
         self.assertEqual(status, 404)
+        self.assertEqual(self.request(
+            "DELETE", f"/v1/my/coding-tasks/{task.task_id}", token="bob",
+            body={"expected_version": 0},
+        )[0], 404)
         self.assertEqual(self.store.get(task.task_id).version, 0)
 
     def test_cancel_and_delete_require_expected_version(self):
