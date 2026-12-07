@@ -790,6 +790,30 @@
       button.disabled = false;
     }
   };
+  const runCheckpointRecoveryRehearsal = async () => {
+    const button = $("run-checkpoint-recovery-rehearsal");
+    const history = $("checkpoint-recovery-gate-history");
+    const reviewId = $("checkpoint-recovery-review-id")?.value.trim();
+    if (!button || !history || !reviewId || !state.user) return;
+    if (!window.confirm("This will verify the backup and execute an isolated recovery rehearsal using the configured host adapters. It will not restore production or replay notifications. Continue?")) return;
+    button.disabled = true;
+    try {
+      const result = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/rehearsals",
+        { method: "POST", body: JSON.stringify({ review_id: reviewId }) }
+      );
+      const evidence = result.rehearsal_evidence;
+      $("checkpoint-recovery-evidence-receipt").value = JSON.stringify(evidence.receipt, null, 2);
+      toast("Signed rehearsal evidence archived · run " + evidence.run_id);
+      history.replaceChildren(recurringNode("p", "integration-empty",
+        "Rehearsal passed and evidence was archived. A different admin must review and authorize the recovery gate."));
+    } catch (error) {
+      history.replaceChildren(recurringNode("p", "integration-empty",
+        "Recovery rehearsal failed closed: " + error.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
   const authorizeCheckpointRecoveryGate = async () => {
     const button = $("authorize-checkpoint-recovery-gate");
     const history = $("checkpoint-recovery-gate-history");
@@ -1782,6 +1806,7 @@
   $("evaluate-specialist-incidents")?.addEventListener("click", () => evaluateSpecialistIncidents());
   $("assess-checkpoint-recovery")?.addEventListener("click", () => assessCheckpointRecovery());
   $("record-checkpoint-recovery-review")?.addEventListener("click", () => recordCheckpointRecoveryReview());
+  $("run-checkpoint-recovery-rehearsal")?.addEventListener("click", () => runCheckpointRecoveryRehearsal());
   $("authorize-checkpoint-recovery-gate")?.addEventListener("click", () => authorizeCheckpointRecoveryGate());
   $("toggle-specialist-incident-schedule")?.addEventListener("click", () => toggleSpecialistIncidentSchedule());
   $("refresh-workflow-timeline")?.addEventListener("click", () => loadWorkflowTimeline());
