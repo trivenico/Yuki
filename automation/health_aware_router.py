@@ -55,7 +55,6 @@ class HealthAwareAgentRouter:
             raise ValueError("stale_after_seconds_out_of_range")
         mapping = dict(provider_by_agent)
         for agent_id, provider_id in mapping.items():
-            coordinator._validate_agent_id(agent_id) if hasattr(coordinator, "_validate_agent_id") else None
             provider_health._validate_agent(agent_id)
             provider_health._validate_provider(provider_id)
         self.coordinator = coordinator
