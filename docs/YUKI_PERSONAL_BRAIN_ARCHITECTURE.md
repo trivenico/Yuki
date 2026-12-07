@@ -1,0 +1,160 @@
+# Yuki Personal Brain Architecture
+
+## Product intent
+
+Yuki is a private, single-owner personal assistant: one coherent assistant with many specialized capabilities. The JARVIS analogy is a product direction for continuity, usefulness, context awareness, and controlled action—not a claim of human-level intelligence or unrestricted autonomy.
+
+The brain is a set of bounded, inspectable services around the existing Yuki core. It is not one giant prompt, one oversized model context, or 100 independent agents competing for attention.
+
+## Design principles
+
+1. **One identity, many specialists.** The user interacts with Yuki. Specialist agents are internal workers selected for a bounded task; they do not create competing user-facing identities.
+2. **Attention is scarce.** Retrieve only context that is relevant to the current task, rank it, cap it, and disclose when useful context was omitted or unavailable.
+3. **Memory is not authority.** Memory can inform a recommendation but cannot grant permissions, override policy, or authorize an action.
+4. **Explicit consent and ownership.** Memory categories, retention, deletion/export, and cross-device sync require owner-controlled policy. Sensitive content is not silently promoted to long-term memory.
+5. **Plan before acting.** Separate understanding, planning, approval, execution, and verification. Consequential actions use existing capability checks and approval gates.
+6. **Fail closed, degrade gracefully.** Core local workflows remain available without a model. Missing memory or provider services must not be disguised as success.
+7. **Evidence over anthropomorphism.** Measure retrieval quality, task completion, latency, reliability, and safety. Do not claim that Yuki thinks, learns, or understands like a human.
+
+## Cognitive layers
+
+| Layer | Responsibility | Yuki boundary |
+|---|---|---|
+| Identity and relationship | Stable assistant identity, owner preferences, communication style | Owner-scoped settings and consent; never infer identity from untrusted content |
+| Sensory/input adapters | Text, voice, files, desktop events, approved integrations | Normalize source, timestamp, provenance, and permissions before core processing |
+| Attention and context selection | Decide what matters now and how much context to spend | Bounded retrieval, relevance ranking, recency/importance signals, per-source limits |
+| Working memory | Short-lived state for the active conversation/task | Request/task scoped, TTL-bound, not silently persisted as long-term memory |
+| Episodic memory | Owner-approved events and prior task outcomes | Provenance, timestamps, retention, correction, export and deletion |
+| Semantic memory | Stable facts, preferences, concepts and relationships | Explicit categories, confidence/provenance, conflict handling and freshness |
+| Procedural memory | Approved workflows, reusable routines and skills | Versioned, reviewed, permission-declared, integrity checked; never execute arbitrary imported skills |
+| Executive function | Intent classification, decomposition, scheduling, specialist selection | Deterministic policy and workflow services remain authoritative; model suggestions are untrusted |
+| Specialist network | Domain workers for coding, research, calendar, files, operations, etc. | Least privilege, scoped task leases, budgets, deadlines, audit and isolated workspaces |
+| Action and motor layer | Tool execution and external side effects | Existing guarded tool runtime, approvals, idempotency strategy, cancellation and reconciliation |
+| Reflection and learning | Evaluate outcomes and propose memory/skill improvements | Proposals only; owner approval for durable changes; no autonomous policy mutation |
+| Health and self-monitoring | Detect provider, memory, worker and integration degradation | Observable health, explicit degraded state, bounded diagnostics and operator controls |
+
+## Memory model: remember without overloading
+
+Memory is divided by purpose, not dumped into every model request.
+
+- **Working:** active turn and task state; short-lived and automatically expires.
+- **Episodic:** selected owner-approved events, decisions, and outcomes.
+- **Semantic:** stable preferences and facts with provenance and freshness.
+- **Procedural:** reviewed instructions and routines with version, permissions, and test evidence.
+- **Reference:** user-provided files and connected sources; indexed separately and fetched only when relevant.
+
+Every durable memory item should carry a stable ID, owner scope, category, source/provenance, created/updated timestamps, confidence or verification state where meaningful, retention policy, and deletion/export semantics. Corrections should supersede stale facts rather than create silent contradictions.
+
+Do not store raw conversation history as a substitute for memory curation. Do not infer that a fact is safe to retain merely because it appeared in a conversation. Secrets, credentials, and highly sensitive content must not enter general memory.
+
+## Attention and context budget
+
+Context selection is a first-class service. A request receives a fixed budget divided among system policy, current conversation, task state, retrieved memory, and tool evidence. Defaults must be conservative and configurable by deployment.
+
+Selection order:
+1. Mandatory system policy and active authorization state.
+2. Current user request and immediate conversation context.
+3. Active task state and required tool evidence.
+4. Small number of high-relevance, owner-consented memories.
+5. Additional reference material only when the task requires it.
+
+Never evict mandatory policy or authorization state to fit more memories. Truncate or omit low-ranked context before increasing the budget. Track token/character usage, retrieval latency, source mix, and omission counts without logging private content by default.
+
+## Executive loop
+
+1. **Perceive:** normalize the request and source metadata.
+2. **Understand:** derive a typed intent hypothesis and uncertainty; ask one focused clarification when necessary.
+3. **Attend:** retrieve bounded relevant context under owner consent.
+4. **Plan:** create a typed plan with steps, dependencies, budgets, deadlines, and required capabilities.
+5. **Authorize:** check the current owner/session permissions and obtain explicit approval when policy requires it.
+6. **Delegate:** route only bounded subtasks to eligible specialists; pass minimum necessary context.
+7. **Execute:** use guarded tools and durable task state; propagate cancellation and enforce deadlines.
+8. **Verify:** inspect actual outcomes, tests, provider receipts, and state transitions.
+9. **Communicate:** present concise results, uncertainties, and decisions needed.
+10. **Reflect:** create optional memory/skill improvement proposals; do not silently alter policy or durable memory.
+
+A model may suggest intent, plan, or specialist routing. Yuki's deterministic services validate those suggestions and remain the source of truth.
+
+## Specialist network: 100 capabilities, not 100 always-running agents
+
+The target of 100 specialists is a catalog of task capabilities, not 100 resident model processes. Specialists should be loaded on demand and grouped into domains such as personal operations, knowledge/research, communication, planning, engineering, files/data, device/desktop, and system health.
+
+Each specialist manifest must declare:
+- stable specialist and version IDs;
+- purpose, allowed task types, and explicit exclusions;
+- input/output schema and maximum payload;
+- required capabilities and data scopes;
+- allowed tools and whether approval is required;
+- execution budget, deadline, concurrency and retry policy;
+- memory access policy and retention behavior;
+- cancellation, recovery, audit and evidence requirements;
+- evaluation suite and promotion status.
+
+A specialist is not eligible merely because it exists in the catalog. It must be approved, available, within budget, and authorized for the current owner/task. Avoid recursive delegation unless a bounded workflow explicitly permits it.
+
+## Open-source reuse strategy
+
+Reuse proven components at narrow seams rather than importing a second application runtime:
+
+- Typed contracts and dependency injection: study Pydantic AI patterns.
+- Durable state, checkpoints, interrupt/resume and human approval: compare LangGraph patterns with Yuki's workflow engine.
+- Memory lifecycle and recall: study Letta's memory concepts.
+- Retrieval pipelines and evaluation: study Haystack and established IR metrics.
+- Local model routing and hardware-aware inference: study OpenJarvis and Ollama patterns.
+- Tracing and evaluation: study Langfuse-style trace/evaluation separation.
+
+Before copying code, pin the exact upstream commit, verify repository and per-file licenses, inspect transitive dependencies, preserve notices, run security review, and add an adapter/conformance test. Architecture ideas may be independently reimplemented; source code must not be copied from incompatible or unclear-licensed paths.
+
+## Proposed internal contracts
+
+The first implementation should define narrow interfaces, not a monolithic Brain class:
+
+- `ContextAssembler.assemble(request, task_state, policy, budget) -> ContextBundle`
+- `MemoryRetriever.search(owner_id, query, filters, limit) -> RankedMemory[]`
+- `MemoryWriter.propose(owner_id, candidate, provenance) -> MemoryProposal`
+- `IntentResolver.resolve(request, context) -> IntentHypothesis`
+- `PlanValidator.validate(plan, capabilities, budgets) -> ValidatedPlan`
+- `SpecialistRouter.select(plan_step, eligible_manifests) -> SpecialistSelection`
+- `OutcomeEvaluator.evaluate(task, evidence) -> OutcomeAssessment`
+
+Contracts must be typed, versioned, bounded, and testable with fake adapters. Avoid embedding database, provider, or tool execution logic inside these interfaces.
+
+## Delivery sequence and acceptance gates
+
+### Phase 1 — Context and memory correctness
+- Rename or document lexical retrieval accurately; `core/vector_memory.py` currently uses token overlap, not vector embeddings.
+- Benchmark current lexical search on a fixed owner-supplied dataset.
+- Add a retrieval adapter contract and compare an optional embedding backend without changing the default.
+- Add memory provenance, retention, correction, and deletion/export acceptance tests.
+- Add a context budget estimator and tests that mandatory policy is never displaced.
+
+### Phase 2 — Executive loop
+- Define typed intent and plan schemas.
+- Validate plans against manifest capabilities and existing approval policy.
+- Route one bounded task to one specialist; add delegation only after single-worker recovery is proven.
+- Persist every state transition and propagate cancellation end-to-end.
+
+### Phase 3 — Personal continuity
+- Add owner-controlled preference and episodic memory flows.
+- Add explicit memory review and correction UI.
+- Add approved local integrations incrementally (files, calendar, email, desktop) with least privilege and visible status.
+- Keep proactive suggestions opt-in, rate-limited, and dismissible.
+
+### Phase 4 — Evaluation and controlled improvement
+- Build task suites for recall, planning, specialist routing, task completion, privacy, and cancellation.
+- Compare versions against fixed baselines; require evidence before promotion.
+- Generate proposed memory/skill updates from verified outcomes; require approval for durable changes.
+- Measure latency, cost, failure rate, context usage, and user interruption rate.
+
+### Release gates
+- No provider/model is required to start the core app.
+- No memory is injected without owner consent and strict context limits.
+- No model output can grant capabilities or bypass approval.
+- No specialist can access data or tools outside its manifest and task scope.
+- Cancellation and uncertain side effects have tested recovery behavior.
+- All integrations expose connection, permission, health, and failure status.
+- End-to-end tests demonstrate the user-facing journey; architecture documents alone do not count as implementation.
+
+## Current reality
+
+This document describes the target architecture. Existing Yuki code already provides pieces of memory, context assembly, specialist manifests, durable workflows, guarded tools, audit, cancellation and recovery. Those pieces are not yet proof of a complete integrated personal brain. The next work should close measurable gaps in small PRs rather than add more disconnected modules.
