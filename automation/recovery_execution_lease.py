@@ -17,11 +17,17 @@ from typing import Iterator
 
 
 class RecoveryExecutionLeaseStore:
-    def __init__(self, database_path: str):
+    def __init__(self, database_path: str, *, max_prepared_records: int = 1000, max_receipt_bytes: int = 262144):
         if not isinstance(database_path, str) or not database_path:
             raise ValueError("recovery_lease_database_path_required")
         if database_path != ":memory:" and not os.path.isabs(database_path):
             raise ValueError("recovery_lease_database_path_must_be_absolute")
+        if type(max_prepared_records) is not int or not 1 <= max_prepared_records <= 100000:
+            raise ValueError("recovery_prepared_record_limit_invalid")
+        if type(max_receipt_bytes) is not int or not 1024 <= max_receipt_bytes <= 1048576:
+            raise ValueError("recovery_receipt_size_limit_invalid")
+        self.max_prepared_records = max_prepared_records
+        self.max_receipt_bytes = max_receipt_bytes
         self.database_path = database_path
         if database_path != ":memory:":
             path = Path(database_path)
@@ -215,19 +221,11 @@ class RecoveryExecutionLeaseStore:
             if not row or row["lease_token"] != lease_token or row["state"] == "released":
                 db.rollback()
                 raise RuntimeError("recovery_execution_lease_not_owned")
-            # Only the holder can release its own token. A completed process is
-            # safe to clear even if its lease was quarantined after clock expiry.
-            prepared = db.execute(
-                "SELECT worker_host_id,lease_token_sha256,receipt_sha256,evidence_ref,observed_at FROM recovery_execution_prepared_evidence WHERE run_id=?",
-                (row["run_id"],),
-            ).fetchone()
-            if (not prepared or prepared["worker_host_id"] != row["worker_host_id"]
-                    or prepared["lease_token_sha256"] != token_hash
-                    or prepared["receipt_sha256"] != termination_evidence.receipt_sha256
-                    or prepared["evidence_ref"] != termination_evidence.evidence_ref
-                    or prepared["observed_at"] != termination_evidence.observed_at):
+            # Normal producer completion may release only its still-active lease.
+            # Quarantined executions require signed, operator-approved termination.
+            if row["state"] != "active":
                 db.rollback()
-                raise ValueError("persisted_prepared_recovery_evidence_required")
+                raise RuntimeError("quarantined_execution_requires_operator_clearance")
             db.execute("UPDATE recovery_execution_lease SET state='released',quarantine_reason=NULL WHERE singleton_id=1")
             db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
                        (lease_token, "released", row["worker_host_id"], None, current.isoformat()))
@@ -240,6 +238,8 @@ class RecoveryExecutionLeaseStore:
             raise ValueError("recovery_lease_actor_invalid")
         if not isinstance(termination_evidence, VerifiedSandboxTermination):
             raise TypeError("verified_sandbox_termination_required")
+        if len(receipt_json.encode("utf-8")) > self.max_receipt_bytes:
+            raise ValueError("recovery_termination_receipt_too_large")
         current = self._now(now)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -313,6 +313,10 @@ class RecoveryExecutionLeaseStore:
                     raise RuntimeError("prepared_recovery_evidence_conflict")
                 db.commit()
                 return {"run_id": row["run_id"], "receipt_sha256": digest, "persisted": False}
+            count = db.execute("SELECT COUNT(*) FROM recovery_execution_prepared_evidence").fetchone()[0]
+            if count >= self.max_prepared_records:
+                db.rollback()
+                raise RuntimeError("recovery_prepared_evidence_capacity_reached")
             db.execute(
                 "INSERT INTO recovery_execution_prepared_evidence(run_id,worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at,persisted_at) VALUES(?,?,?,?,?,?,?,?)",
                 (row["run_id"], row["worker_host_id"], token_hash, receipt_json, digest,
@@ -320,6 +324,46 @@ class RecoveryExecutionLeaseStore:
             )
             db.commit()
         return {"run_id": termination_evidence.run_id, "receipt_sha256": digest, "persisted": True}
+
+    def verify_prepared_evidence_integrity(self) -> dict:
+        import hashlib
+        import json
+        checked = 0
+        with self._connect() as db:
+            rows = db.execute("SELECT run_id,receipt_json,receipt_sha256 FROM recovery_execution_prepared_evidence ORDER BY run_id").fetchall()
+        for row in rows:
+            receipt = json.loads(row["receipt_json"])
+            payload = receipt.get("payload") if isinstance(receipt, dict) else None
+            if not isinstance(payload, dict):
+                return {"valid": False, "checked_records": checked, "failed_run_id": row["run_id"]}
+            canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            if hashlib.sha256(canonical.encode()).hexdigest() != row["receipt_sha256"]:
+                return {"valid": False, "checked_records": checked, "failed_run_id": row["run_id"]}
+            checked += 1
+        return {"valid": True, "checked_records": checked}
+
+    def export_prepared_evidence_archive(self, *, limit: int = 100) -> dict:
+        """Return a bounded, token-free integrity bundle for external immutable archival."""
+        import hashlib
+        import json
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("recovery_archive_export_limit_invalid")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT run_id,worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at,persisted_at "
+                "FROM recovery_execution_prepared_evidence ORDER BY persisted_at,run_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        records = [{
+            "run_id": row["run_id"], "worker_host_id": row["worker_host_id"],
+            "lease_token_sha256": row["lease_token_sha256"], "receipt": json.loads(row["receipt_json"]),
+            "receipt_sha256": row["receipt_sha256"], "evidence_ref": row["evidence_ref"],
+            "observed_at": row["observed_at"], "persisted_at": row["persisted_at"],
+        } for row in rows]
+        body = json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return {"version": 1, "record_count": len(records), "records": records,
+                "records_sha256": hashlib.sha256(body.encode()).hexdigest(),
+                "has_more": len(records) == limit}
 
     def load_prepared_recovery(self) -> dict:
         import hashlib
