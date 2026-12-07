@@ -18,13 +18,24 @@ class AuthenticatedSpecialistToolAuditAPI:
     """Expose bounded audit evidence and manage incident detection schedules."""
 
     def __init__(self, app, auth_service, audit_store: SpecialistToolAuditStore,
-                 proactive_alert_store: ProactiveAlertStore | None = None):
+                 proactive_alert_store: ProactiveAlertStore | None = None, *,
+                 reconciliation_checkpoint_signing_key: bytes | None = None,
+                 reconciliation_checkpoint_key_id: str | None = None):
         if not isinstance(audit_store, SpecialistToolAuditStore):
             raise TypeError("specialist_tool_audit_store_invalid")
         if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
             raise TypeError("proactive_alert_store_invalid")
         self.app, self.auth, self.audit_store = app, auth_service, audit_store
+        if reconciliation_checkpoint_signing_key is not None and (
+            not isinstance(reconciliation_checkpoint_signing_key, bytes)
+            or len(reconciliation_checkpoint_signing_key) < 32
+        ):
+            raise ValueError("reconciliation_checkpoint_signing_key_invalid")
+        if (reconciliation_checkpoint_signing_key is None) != (reconciliation_checkpoint_key_id is None):
+            raise ValueError("reconciliation_checkpoint_key_configuration_incomplete")
         self.proactive_alert_store = proactive_alert_store
+        self.reconciliation_checkpoint_signing_key = reconciliation_checkpoint_signing_key
+        self.reconciliation_checkpoint_key_id = reconciliation_checkpoint_key_id
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -94,6 +105,21 @@ class AuthenticatedSpecialistToolAuditAPI:
                     decision=payload["decision"], evidence_ref=payload["evidence_ref"],
                 )
                 return await self._respond(send, 200, {"reconciliation": result})
+            if path == _PREFIX + "/notification-reconciliation/checkpoint":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                if self.proactive_alert_store is None or self.reconciliation_checkpoint_signing_key is None:
+                    return await self._respond(send, 503, {"error": "checkpoint_signing_unavailable"})
+                checkpoint = await asyncio.to_thread(
+                    self.proactive_alert_store.create_notification_reconciliation_checkpoint,
+                    signing_key=self.reconciliation_checkpoint_signing_key,
+                    key_id=self.reconciliation_checkpoint_key_id,
+                )
+                return await self._respond(send, 200, {"checkpoint": checkpoint})
             if path == _PREFIX + "/notification-reconciliation/integrity":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
