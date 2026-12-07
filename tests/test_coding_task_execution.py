@@ -68,6 +68,12 @@ class CodingTaskExecutionTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
 
     @patch("core.coding_task_execution.run_sandboxed_task")
+    def test_execution_key_rejects_nul_before_runner_invocation(self, run):
+        with self.assertRaisesRegex(CodingTaskExecutionError, "execution_key"):
+            self.call(execution_key="coding-attempt-\\x00-01")
+        run.assert_not_called()
+
+    @patch("core.coding_task_execution.run_sandboxed_task")
     def test_runner_exception_leaves_non_replayable_uncertain_attempt(self, run):
         run.side_effect = RuntimeError("runner exited after process launch")
         with self.assertRaisesRegex(CodingTaskExecutionError, "outcome is uncertain"):
