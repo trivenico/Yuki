@@ -1,7 +1,11 @@
 import unittest
+import tempfile
+from pathlib import Path
+
+from core.vector_memory import VectorMemory
 
 from evaluation.retrieval_benchmark import (
-    RetrievalEvaluationError, evaluate_retriever,
+    RetrievalEvaluationError, evaluate_retriever, evaluate_vector_memory,
 )
 
 
@@ -32,6 +36,22 @@ class RetrievalBenchmarkTests(unittest.TestCase):
         self.assertEqual(report.mean_reciprocal_rank, 0.75)
         self.assertEqual(report.hit_rate, 1.0)
         self.assertEqual(len(report.report_sha256), 64)
+
+    def test_evaluates_the_real_yuki_lexical_memory_adapter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = VectorMemory(Path(directory) / "memory.json")
+            deployment = memory.remember("deployment guide describes safe release process", category="note")
+            memory.remember("recipe for vegetable soup", category="note")
+            report = evaluate_vector_memory(
+                memory,
+                [{"case_id": "deployment", "query": "deployment guide release",
+                  "relevant_ids": [deployment["id"]]}],
+                k=3,
+                evaluated_at="2026-12-07T10:00:00+00:00",
+            )
+            self.assertEqual(report.retriever_id, "yuki-lexical-memory")
+            self.assertEqual(report.mean_recall_at_k, 1.0)
+            self.assertEqual(report.hit_rate, 1.0)
 
     def test_misses_are_counted_without_fabricating_relevance(self):
         report = evaluate_retriever(
