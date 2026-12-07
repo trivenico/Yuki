@@ -141,6 +141,10 @@ def build_conversation_runtime(
         raise TypeError("coding_task_store must be a CodingTaskStore")
     if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
         raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
+    if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
+        raise TypeError("agent_health_store must be an AgentHealthStore")
+    if agent_health_store is not None and agent_coordinator is None:
+        raise ValueError("agent health API requires an agent coordinator")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
