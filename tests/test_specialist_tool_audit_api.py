@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from core.proactive_alerts import ProactiveAlertStore
 
 
 class FakeAuth:
@@ -26,7 +27,8 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.store = SpecialistToolAuditStore(str(Path(self.tmp.name) / "audit.sqlite"))
-        self.app = AuthenticatedSpecialistToolAuditAPI(None, FakeAuth(), self.store)
+        self.alert_store = ProactiveAlertStore(Path(self.tmp.name) / "alerts.sqlite")
+        self.app = AuthenticatedSpecialistToolAuditAPI(None, FakeAuth(), self.store, self.alert_store)
         self.correlation = str(uuid.uuid4())
         self.store.append(correlation_id=self.correlation, event_type="invocation_started",
                           outcome="started", payload={"agent_id": "research"})
@@ -50,6 +52,37 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "headers": [(b"authorization", f"Bearer {token}".encode())],
         }, receive, send))
         return sent[0]["status"], json.loads(sent[1].get("body", b"{}") or b"{}")
+
+    def test_notification_operations_are_admin_only_aggregate_and_read_only(self):
+        self.alert_store.observe(
+            owner_id="private-owner", category="specialist_incident",
+            subject="secret-agent:opened", message="private notification body",
+            notifications_enabled=True, now=datetime(2026, 12, 7, 11, tzinfo=timezone.utc),
+        )
+        status, result = self.request(
+            "GET", "/v1/specialist-tool-audit/notification-operations", token="admin",
+        )
+        self.assertEqual(status, 200)
+        metrics = result["notification_operations"]
+        self.assertEqual(metrics["counts_by_status"]["pending"], 1)
+        self.assertEqual(metrics["due_pending"], 1)
+        serialized = json.dumps(metrics)
+        for private_value in ("private-owner", "secret-agent", "private notification body"):
+            self.assertNotIn(private_value, serialized)
+        self.assertEqual(
+            self.request("GET", "/v1/specialist-tool-audit/notification-operations")[0], 403,
+        )
+        self.assertEqual(
+            self.request("POST", "/v1/specialist-tool-audit/notification-operations", token="admin")[0],
+            405,
+        )
+        self.assertEqual(
+            self.request("GET", "/v1/specialist-tool-audit/notification-operations",
+                         token="admin", query=b"limit=999")[0], 400,
+        )
+        self.assertEqual(
+            self.alert_store.notification_history(owner_id="private-owner")[0]["status"], "pending",
+        )
 
     def test_agent_filter_and_correlation_trace(self):
         status, result = self.request("GET", "/v1/specialist-tool-audit", query=b"agent_id=research")
