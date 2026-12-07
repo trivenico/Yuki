@@ -271,8 +271,14 @@ for durable dismissal rather than writing review metadata in plaintext.
 Dismissal is reversible through an explicit owner-initiated restore
 operation. The web review panel exposes an Undo dismissal action; it removes
 only that pair from the encrypted dismissal set and returns it to the review
-queue. Restore requires the same authenticated owner and encrypted backend,
-and emits an audit event with opaque pair-ID digests. Neither dismissal nor
+queue. A separate authenticated dismissal-history endpoint lists bounded
+pair IDs and dismissal timestamps, and the web panel can restore an item from
+that history after navigation or restart. History metadata is encrypted in
+the same purpose-bound sidecar; no memory text is included. Existing sidecar
+payloads migrate on read: legacy pair-only records remain active and are
+labelled with an unknown timestamp. Restore requires the same authenticated
+owner and encrypted backend, and emits an audit event with opaque pair-ID
+digests. Neither dismissal nor
 restoration merges, deletes, or resolves either memory. Review candidate
 generation filters dismissed pairs after restart. Audit events retain opaque
 pair-ID digests, never memory text.
