@@ -97,6 +97,7 @@ class SpecialistAgentCoordinator:
         self.authorize = authorize
         self.max_subtasks = max_subtasks
         self._agent_lock = RLock()
+        self._health_router = None
         agent_map: dict[str, SpecialistAgent] = {}
         for agent in agents:
             self._validate_agent(agent)
@@ -376,7 +377,26 @@ class SpecialistAgentCoordinator:
                 for agent in sorted(self.agents.values(), key=lambda item: item.agent_id)
             )
 
+    def set_health_router(self, router) -> None:
+        """Install a trusted, startup-configured health-aware selection policy."""
+        if router is not None and not callable(getattr(router, "select", None)):
+            raise TypeError("health_router_must_provide_select")
+        self._health_router = router
+
     def _route(self, subtask: SubtaskSpec) -> SpecialistAgent:
+        if self._health_router is not None:
+            decision = self._health_router.select(subtask)
+            agent_id = getattr(decision, "agent_id", None)
+            with self._agent_lock:
+                selected = self.agents.get(agent_id)
+                if selected is None or not selected.enabled:
+                    raise AgentPlanError("health router returned an ineligible specialist.")
+                if not set(subtask.required_capabilities) <= selected.capabilities:
+                    raise AgentPlanError("health router returned a capability-mismatched specialist.")
+                if not set(subtask.required_permissions) <= selected.permissions:
+                    raise AgentPlanError("health router returned a permission-mismatched specialist.")
+                return selected
+
         needed = set(subtask.required_capabilities)
         needed_permissions = set(subtask.required_permissions)
         with self._agent_lock:
