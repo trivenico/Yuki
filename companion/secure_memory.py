@@ -203,11 +203,11 @@ class EncryptedMemoryStore(MemoryStore):
             return {"schema_version": 1, "category_days": dict(days)}
         except FileNotFoundError:
             return {"schema_version": 1, "category_days": {
-            "note": None, "preference": None, "lesson": None,
+                "note": None, "preference": None, "lesson": None,
             }}
         except Exception as exc:
             if isinstance(exc, RuntimeError):
-            raise
+                raise
             raise RuntimeError("Encrypted retention policy could not be authenticated.") from exc
 
     def get_retention_policy(self) -> dict:
