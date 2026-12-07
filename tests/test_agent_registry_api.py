@@ -141,9 +141,8 @@ class AgentRegistryAPITests(unittest.TestCase):
             )
         status, result, _ = self.request("GET", "/v1/providers/alerts", token="operator")
         self.assertEqual(status, 200)
-        self.assertEqual(len(result["alerts"]), 1)
-        alert = result["alerts"][0]
-        self.assertEqual(alert["category"], "provider_circuit_open")
+        self.assertEqual(len(result["alerts"]), 3)
+        alert = next(item for item in result["alerts"] if item["category"] == "provider_circuit_open")
         self.assertIsNone(alert["acknowledged_at"])
         fingerprint = alert["fingerprint"]
         status, result, _ = self.request(
