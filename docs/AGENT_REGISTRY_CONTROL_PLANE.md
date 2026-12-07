@@ -46,3 +46,35 @@ health snapshots rather than infer health from the enabled flag.
 The registry currently uses SQLite and is suitable for one host with a local
 filesystem. Multi-host control planes need shared transactional storage and
 coordinated deployment/worker lifecycle management.
+
+## Worker liveness
+
+An optional `AgentHealthStore` records one heartbeat per worker/agent pair.
+Construct it with a private SQLite path, pass it to `WorkerSupervisor` as
+`agent_health_store`, and pass the same store to
+`build_conversation_runtime(agent_health_store=...)`. The API exposes
+`GET /v1/agents/health` to admin and operator principals.
+
+Health states:
+
+- `unknown`: no worker has ever reported a heartbeat for this registered agent
+- `healthy`: at least one worker has a fresh `running` heartbeat
+- `degraded`: no fresh running worker exists, but a fresh degraded heartbeat does
+- `stale`: heartbeat records exist but none are fresh (including a cleanly stopped worker)
+
+The default freshness window is 90 seconds. Multiple workers are aggregated:
+one fresh running worker is enough for healthy status. The API returns active
+worker count and a stable error code, never exception text or provider secrets.
+Stopped and stale records are retained for operational diagnosis.
+
+Telemetry persistence is best-effort and must not interrupt task execution.
+Consequently, absence of a heartbeat means unknown/stale, not proof that the
+worker process is down. The heartbeat reports supervisor process liveness only;
+it does not probe an LLM provider, prove a handler is usable, or provide
+per-agent task success metrics. Those require explicit provider probes and
+task outcome instrumentation before they can be reported accurately.
+
+This health signal does not automatically disable or reroute agents. Routing
+continues to use the coordinator's enabled/capability/permission registry.
+Automatic health-aware routing needs a separate policy with hysteresis and
+operator override to avoid oscillation during transient provider failures.
