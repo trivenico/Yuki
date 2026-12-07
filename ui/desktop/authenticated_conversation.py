@@ -166,6 +166,26 @@ class AuthenticatedDesktopConversation:
             raise RuntimeError("The configured memory facade does not support deletion.")
         return operation(memory_id)
 
+    def memory_review_candidates(self, *, limit: int = 100) -> dict[str, list[dict[str, Any]]]:
+        """List bounded review suggestions for this authenticated desktop owner."""
+        self._require_live_session()
+        if self._memory is None:
+            return {"duplicates": [], "contradictions": []}
+        operation = getattr(self._memory, "review_candidates", None)
+        if not callable(operation):
+            raise RuntimeError("The configured memory facade does not support review candidates.")
+        return operation(limit=limit)
+
+    def inspect_memory_pair(self, left_id: str, right_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Read original candidate entries for owner inspection; no mutation occurs."""
+        self._require_live_session()
+        if self._memory is None:
+            return None
+        operation = getattr(self._memory, "inspect_pair", None)
+        if not callable(operation):
+            raise RuntimeError("The configured memory facade does not support candidate inspection.")
+        return operation(left_id, right_id)
+
     def export_memory(self) -> bytes:
         """Export the authenticated owner's bounded, versioned memory document."""
         self._require_live_session()
