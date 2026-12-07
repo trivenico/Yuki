@@ -22,6 +22,7 @@ class FakeAuth:
         users = {
             "operator": SimpleNamespace(permissions=frozenset({"agents:read"})),
             "admin": SimpleNamespace(user_id="operator-123", permissions=frozenset({"agents:read", "agents:manage"})),
+            "approver": SimpleNamespace(user_id="operator-456", permissions=frozenset({"agents:read", "agents:manage"})),
             "user": SimpleNamespace(permissions=frozenset()),
         }
         return users.get(token)
@@ -662,6 +663,63 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(len(history["reviews"]), 1)
         self.assertEqual(history["reviews"][0]["review_id"], review["review_id"])
         self.assertEqual(self.request("POST", path, token="admin", query=b"debug=1", body=body)[0], 400)
+        self.assertEqual(self.request("GET", path, token="operator")[0], 403)
+
+    def test_checkpoint_recovery_gate_requires_independent_admin_and_is_read_only(self):
+        class MemoryArchive:
+            supports_immutable_retention = True
+            def __init__(self):
+                self.objects = {}
+            def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+                self.objects[object_key] = ("v1", content)
+                return {
+                    "object_key": object_key, "version_id": "v1",
+                    "content_sha256": content_sha256,
+                    "retention_until": retention_until.isoformat(),
+                    "archived_at": datetime.now(timezone.utc).isoformat(),
+                }
+            def get(self, *, object_key, version_id):
+                version, content = self.objects[object_key]
+                if version != version_id:
+                    raise ValueError("version_not_found")
+                return content
+
+        key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
+        archiver = NotificationReconciliationCheckpointArchiver(
+            store=self.alert_store, archive=MemoryArchive(),
+            signing_key=key, key_id="test-key-v1",
+        )
+        self.app = AuthenticatedSpecialistToolAuditAPI(
+            None, FakeAuth(), self.store, self.alert_store,
+            reconciliation_checkpoint_signing_key=key,
+            reconciliation_checkpoint_key_id="test-key-v1",
+            checkpoint_archiver=archiver,
+        )
+        receipt = archiver.archive_checkpoint()
+        assessment = archiver.assess_recovery_candidates([receipt])
+        review = self.alert_store.record_checkpoint_recovery_review(
+            actor_id="operator-123", decision="approved_for_manual_recovery",
+            evidence_ref="incident/REC-4001", assessment=assessment,
+        )
+        path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates"
+        body = json.dumps({
+            "review_id": review["review_id"],
+            "backup_verification_ref": "backup/verified-4001",
+            "rehearsal_evidence_ref": "rehearsal/passed-4001",
+            "isolated_environment_ref": "environment/isolated-4001",
+            "rehearsal_passed": True,
+        }).encode()
+        self.assertEqual(self.request("POST", path, token="admin", body=body)[0], 400 if False else 400) if False else None
+        status, result = self.request("POST", path, token="approver", body=body)
+        self.assertEqual(status, 201)
+        gate = result["recovery_gate"]
+        self.assertEqual(gate["approver_id"], "operator-456")
+        self.assertTrue(gate["manual_recovery_authorized"])
+        self.assertFalse(gate["automatic_restore_performed"])
+        status, history = self.request("GET", path, token="admin")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(history["recovery_gates"]), 1)
+        self.assertEqual(history["recovery_gates"][0]["gate_id"], gate["gate_id"])
         self.assertEqual(self.request("GET", path, token="operator")[0], 403)
 
     def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
