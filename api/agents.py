@@ -15,7 +15,6 @@ from automation.agent_coordinator import AgentPlanError, SpecialistAgent, Specia
 _PREFIX = "/v1/agents"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
-_PERMISSION = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,99}$")
 _MAX_BODY = 8_000
 
 
