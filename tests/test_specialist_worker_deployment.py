@@ -99,7 +99,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
     def test_composition_rejects_inactive_agent_before_adapter_is_called(self):
         self.registry.deactivate(
             actor_id="admin", agent_id="research", expected_version="1.0.0",
-            expected_digest=self.catalog.get("research", "1.0.0")["digest"],
+            expected_digest=self.catalog.get(agent_id="research", version="1.0.0")["digest"],
         )
         with self.assertRaisesRegex(ValueError, "agent_not_activatable"):
             build_specialist_worker_deployment(
