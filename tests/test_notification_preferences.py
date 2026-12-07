@@ -30,6 +30,19 @@ class NotificationPreferenceStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(LookupError, "authorized_channel_not_found"):
             self.store.set_enabled(owner_id="owner-a", channel="push", enabled=True)
 
+
+    def test_refreshing_same_authorized_destination_preserves_consent(self):
+        self.store.bind_authorized_channel(
+            owner_id="owner-a", channel="email", destination_ref="mailbox:verified",
+            now=self.now,
+        )
+        self.store.set_enabled(owner_id="owner-a", channel="email", enabled=True, now=self.now)
+        self.store.bind_authorized_channel(
+            owner_id="owner-a", channel="email", destination_ref="mailbox:verified",
+            now=self.now,
+        )
+        self.assertTrue(self.store.is_enabled(owner_id="owner-a", channel="email"))
+
     def test_rebinding_destination_revokes_previous_consent(self):
         self.store.bind_authorized_channel(
             owner_id="owner-a", channel="email", destination_ref="mailbox:one", now=self.now,
