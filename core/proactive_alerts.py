@@ -411,7 +411,7 @@ class ProactiveAlertStore:
         timestamp = self._parse_now(now).isoformat(timespec="seconds")
         with closing(self._connect()) as db:
             rows = db.execute("""
-                SELECT notification_id, owner_id, category, created_at,
+                SELECT notification_id, category, created_at,
                        attempts, lease_expires_at, last_error_type
                 FROM proactive_notification_outbox
                 WHERE status='claimed' AND lease_expires_at <= ?
@@ -430,6 +430,8 @@ class ProactiveAlertStore:
         notification_id = self._validate_text(notification_id, "notification_id", 64)
         actor_id = self._validate_text(actor_id, "actor_id", 200)
         evidence_ref = self._validate_text(evidence_ref, "evidence_ref", 300)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}", evidence_ref):
+            raise ValueError("evidence_ref must be a bounded non-secret reference identifier.")
         if decision not in {"confirmed_delivered", "confirmed_not_delivered"}:
             raise ValueError("decision must confirm delivered or not delivered.")
         observed_at = self._parse_now(now)
