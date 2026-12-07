@@ -91,12 +91,15 @@ class AuthenticatedAgentRegistryAPI:
                     )
                     return await self._respond(send, 200, {"manifests": list(records)})
                 if method == "GET":
-                    if not self._has(user, "agents:read"):
-                        return await self._respond(send, 403, {"error": "forbidden"})
                     records = await asyncio.to_thread(
                         self.agent_manifest_store.list, state="approved", limit=200,
                     )
-                    return await self._respond(send, 200, {"manifests": list(records)})
+                    public_records = [{
+                        "manifest": item["manifest"], "digest": item["digest"],
+                        "state": item["state"], "submitted_at": item["submitted_at"],
+                        "reviewed_at": item["reviewed_at"],
+                    } for item in records]
+                    return await self._respond(send, 200, {"manifests": public_records})
                 if method == "POST":
                     body = await self._body(receive)
                     if set(body) != {"manifest"}:
@@ -131,6 +134,8 @@ class AuthenticatedAgentRegistryAPI:
                     )
                     if not can_read:
                         return await self._respond(send, 404, {"error": "not_found"})
+                    if operation is None and record["state"] == "approved" and record["owner_id"] != user.user_id and not self._has(user, "agents:manage"):
+                        record = {key: value for key, value in record.items() if key != "owner_id"}
                     if operation == "audit":
                         events = await asyncio.to_thread(
                             self.agent_manifest_store.audit, agent_id=agent_id, version=version,
