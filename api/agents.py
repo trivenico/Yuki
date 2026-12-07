@@ -259,29 +259,34 @@ class AuthenticatedAgentRegistryAPI:
                     return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
                 # The authenticated submitter of an approved manifest is the
                 # only principal permitted to subscribe to that specialist.
-                owned = await asyncio.to_thread(
-                    self.agent_manifest_store.list, owner_id=user.user_id,
-                    state="approved", limit=200,
-                )
-                owned_agent_ids = {item["manifest"]["agent_id"] for item in owned}
                 if method == "GET":
                     subscriptions = await asyncio.to_thread(
                         self.specialist_incident_subscription_store.list_subscriptions,
                         owner_id=user.user_id,
                     )
-                    visible = [item for item in subscriptions
-                               if item["agent_id"] in owned_agent_ids]
-                    return await self._respond(send, 200, {"subscriptions": visible})
+                    return await self._respond(send, 200, {"subscriptions": subscriptions})
                 if method == "PUT":
                     body = await self._body(receive)
-                    if not isinstance(body, dict) or set(body) != {"agent_id", "enabled"}:
+                    if (not isinstance(body, dict) or set(body) != {"agent_id", "enabled"}
+                            or type(body.get("enabled")) is not bool):
                         return await self._respond(send, 400, {"error": "invalid_subscription"})
                     agent_id = body["agent_id"]
                     if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
                         return await self._respond(send, 400, {"error": "invalid_subscription"})
-                    if agent_id not in owned_agent_ids:
+                    can_observe = await asyncio.to_thread(
+                        self.agent_manifest_store.owner_can_observe_agent,
+                        owner_id=user.user_id, agent_id=agent_id,
+                    )
+                    if body["enabled"] and not can_observe:
                         # Do not reveal whether another owner has submitted it.
                         return await self._respond(send, 404, {"error": "not_found"})
+                    if not body["enabled"] and not can_observe:
+                        existing = await asyncio.to_thread(
+                            self.specialist_incident_subscription_store.list_subscriptions,
+                            owner_id=user.user_id,
+                        )
+                        if agent_id not in {item["agent_id"] for item in existing}:
+                            return await self._respond(send, 404, {"error": "not_found"})
                     subscription = await asyncio.to_thread(
                         self.specialist_incident_subscription_store.set_subscription,
                         owner_id=user.user_id, agent_id=agent_id, enabled=body["enabled"],
