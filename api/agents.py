@@ -147,6 +147,17 @@ class AuthenticatedAgentRegistryAPI:
                     )
                     return await self._respond(send, 200, {"activation": result})
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
+            if path == _AGENT_MANIFESTS_PATH + "/governance":
+                if self.agent_manifest_store is None:
+                    return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                records = await asyncio.to_thread(
+                    self.agent_manifest_store.list, limit=200,
+                )
+                return await self._respond(send, 200, {"manifests": list(records)})
             if path == _AGENT_MANIFESTS_PATH or path == _AGENT_MANIFESTS_PATH + "/pending":
                 if self.agent_manifest_store is None:
                     return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
