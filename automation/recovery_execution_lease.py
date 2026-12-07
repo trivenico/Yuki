@@ -251,6 +251,38 @@ class RecoveryExecutionLeaseStore:
                     or termination_evidence.run_id != row["run_id"]):
                 db.rollback()
                 raise ValueError("termination_receipt_lease_binding_mismatch")
+            # Clearance is bound to the exact immutable receipt prepared for this
+            # quarantined run, not merely to a caller-constructed typed object.
+            import hashlib
+            import json
+            prepared = db.execute(
+                "SELECT worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at "
+                "FROM recovery_execution_prepared_evidence WHERE run_id=?",
+                (row["run_id"],),
+            ).fetchone()
+            if not prepared:
+                db.rollback()
+                raise ValueError("persisted_prepared_recovery_evidence_required")
+            if (prepared["worker_host_id"] != row["worker_host_id"]
+                    or prepared["lease_token_sha256"] != token_hash
+                    or prepared["evidence_ref"] != termination_evidence.evidence_ref
+                    or prepared["observed_at"] != termination_evidence.observed_at
+                    or prepared["receipt_sha256"] != termination_evidence.receipt_sha256):
+                db.rollback()
+                raise ValueError("persisted_prepared_recovery_evidence_mismatch")
+            try:
+                stored_receipt = json.loads(prepared["receipt_json"])
+                stored_payload = stored_receipt.get("payload")
+                stored_canonical = json.dumps(
+                    stored_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                )
+                stored_digest = hashlib.sha256(stored_canonical.encode("utf-8")).hexdigest()
+            except (TypeError, ValueError, AttributeError):
+                db.rollback()
+                raise ValueError("persisted_prepared_recovery_evidence_corrupt") from None
+            if not isinstance(stored_payload, dict) or stored_digest != prepared["receipt_sha256"]:
+                db.rollback()
+                raise ValueError("persisted_prepared_recovery_evidence_corrupt")
             db.execute("UPDATE recovery_execution_lease SET state='released',quarantine_reason=NULL WHERE singleton_id=1")
             db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
                        (row["lease_token"], "operator_cleared", actor_id,
