@@ -56,6 +56,13 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.assertEqual(updated["confidence"], 1.0)
             self.assertIsNone(store.update("missing", "Not present"))
 
+    def test_encrypted_store_rejects_non_boolean_retention_pin_metadata(self):
+        with self.assertRaises(RuntimeError):
+            self.store._validate_entries([{
+                "id": "x", "created_at": "2026-01-01T00:00:00+00:00",
+                "text": "pinned", "retention_pinned": "yes",
+            }])
+
     def test_memory_export_is_versioned_and_excludes_key_material(self):
         facade = CompanionMemory(self.store)
         facade.enable()
