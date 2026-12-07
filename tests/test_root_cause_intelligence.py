@@ -20,13 +20,17 @@ class RootCauseIntelligenceTests(unittest.TestCase):
             "worker": "unhealthy",
             "cache": "healthy",
         })
-        result, = RootCauseIntelligence.analyze(report, {
-            "database": ["api", "worker"],
-            "cache": ["api", "worker"],
-        })
-        self.assertEqual(result.dependency, "database")
+        results = {
+            item.dependency: item
+            for item in RootCauseIntelligence.analyze(report, {
+                "database": ["api", "worker"],
+                "cache": ["api", "worker"],
+            })
+        }
+        result = results["database"]
         self.assertEqual(result.affected_checks, ("api", "worker"))
         self.assertEqual(result.confidence, "high")
+        self.assertEqual(results["cache"].confidence, "low")
 
     def test_unmonitored_shared_dependency_is_candidate_not_fact(self):
         result, = RootCauseIntelligence.analyze(
