@@ -50,7 +50,7 @@ class ProviderSmokeCLITests(unittest.TestCase):
             def generate_chat_stream(self, *, messages, tools, tool_choice):
                 self.stream_calls = (messages, tools, tool_choice)
                 yield {"type": "text_delta", "text": "SENSITIVE STREAM CONTENT"}
-                yield {"type": "response", "response": {"text": "SENSITIVE STREAM CONTENT"}}
+                yield {"type": "response", "response": {"text": "SENSITIVE STREAM CONTENT", "tool_calls": {"tool_calls": []}, "finish_reason": "stop"}}
         provider = StreamingProvider()
         stdout = io.StringIO()
         with patch("core.config.load_config", return_value={"provider": "openai"}), \
