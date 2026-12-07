@@ -290,7 +290,10 @@ class RecurringJobStore:
         timestamp = _iso(current)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if owner_id is None:
+                row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)).fetchone()
+            else:
+                row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=? AND owner_id=?", (job_id, owner_id)).fetchone()
             if row is None:
                 raise KeyError("recurring job not found.")
             if row["version"] != expected_version:
