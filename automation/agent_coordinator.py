@@ -455,8 +455,15 @@ class SpecialistAgentCoordinator:
                       json.dumps(list(item.depends_on)), int(item.requires_approval)))
             return self._read_plan(db, plan_id)
 
-    def advance(self, *, actor_id: str, plan_id: str) -> AgentPlan:
-        """Create only dependency-ready tasks; workers still execute them separately."""
+    def advance(self, *, actor_id: str, plan_id: str, max_dispatch: int = _MAX_SUBTASKS) -> AgentPlan:
+        """Create dependency-ready tasks within a per-call dispatch budget.
+
+        The budget limits newly enqueued runtime tasks, not total plan size. A
+        later authorized advance may continue the remaining work. Existing tasks
+        are reconciled normally and are never replayed by this limit.
+        """
+        if type(max_dispatch) is not int or not 1 <= max_dispatch <= self.max_subtasks:
+            raise ValueError(f"max_dispatch must be an integer from 1 to {self.max_subtasks}.")
         if not self._allowed(actor_id, "agent:dispatch", plan_id):
             raise PermissionError("agent dispatch is not authorized.")
         # Refresh persisted operator changes before dispatch. A coordinator that
@@ -474,6 +481,7 @@ class SpecialistAgentCoordinator:
                 "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id", (plan_id,)
             ).fetchall()]
         by_id = {row["subtask_id"]: row for row in rows}
+        dispatched_count = 0
 
         for row in rows:
             if row["task_id"] is not None or row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
@@ -552,6 +560,8 @@ class SpecialistAgentCoordinator:
                     remaining -= len(line) + 1
                 if context_lines:
                     argument += header + "\n".join(context_lines)
+            if dispatched_count >= max_dispatch:
+                continue
             task = self.runtime.enqueue(
                 actor_id=actor_id,
                 idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
@@ -565,6 +575,7 @@ class SpecialistAgentCoordinator:
             self._set_subtask(plan_id, row["subtask_id"], task_id=task.task_id, status=task.state)
             row["task_id"] = task.task_id
             row["status"] = task.state
+            dispatched_count += 1
 
         # Refresh runtime states outside coordinator DB transactions.
         with self._connect() as db:
