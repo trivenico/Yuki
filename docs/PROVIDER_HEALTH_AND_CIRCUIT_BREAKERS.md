@@ -155,7 +155,9 @@ worker records accepted delivery receipts and stable error type names only,
 not exception messages or credentials.
 
 Transient delivery failures use bounded exponential backoff (10 seconds
-initially, capped at five minutes) and a finite attempt limit. Consent revoked
+initially, capped at five minutes) and a finite attempt limit. Adapters can raise
+`PermanentNotificationDeliveryError` to stop retrying a known non-retryable
+failure immediately. Consent revoked
 or unavailable at delivery time permanently suppresses that outbox item.
 Expired claims can be reclaimed, but the stable idempotency key must make
 repeated adapter calls safe. The worker performs notification delivery only;
