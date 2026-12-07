@@ -249,6 +249,18 @@ class AgentManifestStore:
             """, (agent_id, version)).fetchone()
         return None if row is None else self._row_public(row)
 
+    def owner_can_observe_agent(self, *, owner_id: str, agent_id: str) -> bool:
+        """Return whether this owner currently owns an approved manifest version."""
+        owner_id = self._identity(owner_id, "owner_id")
+        if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+            raise ValueError("agent_id_invalid")
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT 1 FROM agent_manifest_versions
+                WHERE owner_id=? AND agent_id=? AND state='approved' LIMIT 1
+            """, (owner_id, agent_id)).fetchone()
+        return row is not None
+
     def list(self, *, owner_id: str | None = None, state: str | None = None,
              limit: int = 100) -> tuple[dict, ...]:
         if type(limit) is not int or not 1 <= limit <= 200:
