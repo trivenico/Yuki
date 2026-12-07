@@ -273,8 +273,8 @@ class ConversationService:
                 memory_text = build_memory_context_system_text(memory, user_text)
                 if memory_text is not None:
                     system_text = (system_text or "") + "\n\n" + memory_text
-                    if len(system_text) > 16_000:
-                        raise ValueError("combined system and memory context exceeds the supported limit.")
+                    if len(system_text) > 10_000:
+                        raise ValueError("combined system and memory context exceeds the agent-loop limit.")
             agent_loop = self.agent_loop
             if self.agent_loop_for_owner is not None:
                 agent_loop = self.agent_loop_for_owner(owner_id)
