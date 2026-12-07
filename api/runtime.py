@@ -153,6 +153,8 @@ def build_conversation_runtime(
         raise TypeError("proactive_alert_store must be a ProactiveAlertStore")
     if provider_health_store is not None and agent_coordinator is None:
         raise ValueError("provider health API requires an agent coordinator")
+    if proactive_alert_store is not None and provider_health_store is None:
+        raise ValueError("provider alert API requires a provider health store")
     if agent_health_store is not None and agent_coordinator is None:
         raise ValueError("agent health API requires an agent coordinator")
     if mcp_runtime is not None and oauth_connections is None:
