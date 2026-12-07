@@ -55,12 +55,12 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
             actor_id="admin", agent_id="research", version="1.0.0",
             expected_digest=self.approved["digest"],
         )
-        self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "starting")
+        self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "active_without_heartbeat")
         self.health.heartbeat(
             worker_id="worker-1", agent_ids=["research"], status="running",
         )
         state = self.supervisor.reconcile(agent_id="research")
-        self.assertEqual(state["status"], "ready")
+        self.assertEqual(state["status"], "active_with_heartbeat")
         self.assertEqual(state["actions"], [])
 
     def test_drift_and_degraded_health_are_distinguished(self):
