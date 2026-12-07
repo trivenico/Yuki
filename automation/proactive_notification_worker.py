@@ -84,6 +84,92 @@ class ProactiveNotificationWorker:
         with self._lock:
             return self._health
 
+    def run_forever(
+        self,
+        stop_event,
+        *,
+        idle_interval_seconds: float = 2.0,
+        error_backoff_initial_seconds: float = 1.0,
+        error_backoff_max_seconds: float = 30.0,
+        max_consecutive_errors: int = 8,
+        on_health: Callable[[NotificationDeliveryHealth], object] | None = None,
+    ) -> NotificationDeliveryHealth:
+        """Run bounded delivery cycles until stopped or the error limit is reached.
+
+        Shutdown is cooperative between cycles and waits. In-flight adapter
+        calls are not forcibly interrupted; their lease may expire if the host
+        terminates the process before settlement.
+        """
+        import math
+
+        for name, value, low, high in (
+            ("idle_interval_seconds", idle_interval_seconds, 0.05, 300.0),
+            ("error_backoff_initial_seconds", error_backoff_initial_seconds, 0.05, 60.0),
+            ("error_backoff_max_seconds", error_backoff_max_seconds, 0.05, 300.0),
+        ):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or not low <= value <= high):
+                raise ValueError(name + " is outside its supported bounds.")
+        if error_backoff_max_seconds < error_backoff_initial_seconds:
+            raise ValueError("error backoff maximum must be at least its initial value.")
+        if type(max_consecutive_errors) is not int or not 1 <= max_consecutive_errors <= 100:
+            raise ValueError("max_consecutive_errors must be an integer from 1 to 100.")
+        if not callable(getattr(stop_event, "is_set", None)) or not callable(
+            getattr(stop_event, "wait", None)
+        ):
+            raise TypeError("stop_event must provide is_set() and wait(timeout).")
+        if on_health is not None and not callable(on_health):
+            raise TypeError("on_health must be callable.")
+
+        consecutive_errors = 0
+        status = "running"
+
+        def publish():
+            if on_health is not None:
+                try:
+                    on_health(self.health)
+                except Exception:
+                    # Observability callbacks cannot stop notification delivery.
+                    pass
+
+        publish()
+        while not stop_event.is_set():
+            try:
+                cycle = self.run_once()
+                consecutive_errors = 0
+                publish()
+                if cycle.claimed == 0:
+                    stop_event.wait(float(idle_interval_seconds))
+            except Exception as exc:
+                consecutive_errors += 1
+                with self._lock:
+                    previous = self._health
+                    self._health = NotificationDeliveryHealth(
+                        "degraded", previous.cycles + 1, previous.delivered,
+                        previous.suppressed, previous.failed, _timestamp(),
+                        type(exc).__name__,
+                    )
+                publish()
+                if consecutive_errors >= max_consecutive_errors:
+                    status = "stopped"
+                    break
+                delay = min(
+                    float(error_backoff_max_seconds),
+                    float(error_backoff_initial_seconds) * (2 ** min(consecutive_errors - 1, 10)),
+                )
+                stop_event.wait(delay)
+
+        with self._lock:
+            previous = self._health
+            self._health = NotificationDeliveryHealth(
+                "stopped", previous.cycles, previous.delivered,
+                previous.suppressed, previous.failed, previous.last_finished_at,
+                previous.last_error_code if status == "stopped" and consecutive_errors else None,
+            )
+            result = self._health
+        publish()
+        return result
+
     def run_once(self, *, now: datetime | None = None) -> NotificationDeliveryCycle:
         claimed = delivered = suppressed = failed = 0
         last_error = None
