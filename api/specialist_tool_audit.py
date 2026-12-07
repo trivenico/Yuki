@@ -205,6 +205,63 @@ class AuthenticatedSpecialistToolAuditAPI:
                     )
                     return await self._respond(send, 201, {"recovery_review": review})
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
+            if path == _PREFIX + "/notification-reconciliation/checkpoint/restore/gates":
+                if method == "GET":
+                    if not self._has(user, "agents:manage"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                    if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    try:
+                        limit = int(query.get("limit", ["50"])[0])
+                        gates = await asyncio.to_thread(
+                            self.proactive_alert_store.list_checkpoint_recovery_gates, limit=limit,
+                        ) if self.proactive_alert_store is not None else None
+                    except (TypeError, ValueError):
+                        return await self._respond(send, 400, {"error": "invalid_limit"})
+                    if gates is None:
+                        return await self._respond(send, 503, {"error": "recovery_gates_unavailable"})
+                    return await self._respond(send, 200, {"recovery_gates": gates})
+                if method == "POST":
+                    if not self._has(user, "agents:manage"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    if scope.get("query_string", b""):
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    if self.proactive_alert_store is None:
+                        return await self._respond(send, 503, {"error": "recovery_gates_unavailable"})
+                    approver_id = getattr(user, "user_id", None) or getattr(user, "id", None)
+                    if not isinstance(approver_id, str) or not approver_id.strip():
+                        return await self._respond(send, 403, {"error": "operator_identity_required"})
+                    body = bytearray()
+                    while True:
+                        message = await receive()
+                        if message.get("type") != "http.request":
+                            continue
+                        body.extend(message.get("body", b""))
+                        if len(body) > 16384:
+                            return await self._respond(send, 413, {"error": "request_too_large"})
+                        if not message.get("more_body", False):
+                            break
+                    payload = json.loads(body.decode("utf-8"))
+                    expected = {
+                        "review_id", "backup_verification_ref", "rehearsal_evidence_ref",
+                        "isolated_environment_ref", "rehearsal_passed",
+                    }
+                    if not isinstance(payload, dict) or set(payload) != expected:
+                        return await self._respond(send, 400, {"error": "invalid_payload"})
+                    gate = await asyncio.to_thread(
+                        self.proactive_alert_store.authorize_checkpoint_recovery_gate,
+                        review_id=payload["review_id"], approver_id=approver_id,
+                        backup_verification_ref=payload["backup_verification_ref"],
+                        rehearsal_evidence_ref=payload["rehearsal_evidence_ref"],
+                        isolated_environment_ref=payload["isolated_environment_ref"],
+                        rehearsal_passed=payload["rehearsal_passed"],
+                    )
+                    return await self._respond(send, 201, {
+                        "recovery_gate": gate,
+                        "warning": "This records manual recovery authorization only; no restore or replay was performed.",
+                    })
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PREFIX + "/notification-reconciliation/checkpoint/restore/verify":
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
