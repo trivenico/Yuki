@@ -63,3 +63,14 @@
 .provider-alert-acknowledge:hover{border-color:#91a5bf}
 .provider-alert-acknowledge:disabled{opacity:.55;cursor:wait}
 .provider-alert-acknowledged{color:#9ab89f!important;font-size:9px!important}
+
+
+.notification-preferences-panel{margin-top:16px;border-top:1px solid var(--line);padding-top:8px;min-height:0}
+.notification-preferences-panel .integration-list{max-height:25vh}
+.notification-preference-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 8px;background:#1a1c22;border:1px solid #292d35;border-radius:9px}
+.notification-preference-row .integration-detail strong{font-size:11px}
+.notification-preference-row .integration-detail span{font-size:9px;color:var(--muted)}
+.notification-toggle{display:flex;align-items:center;gap:6px;flex:none;font-size:9px;color:var(--muted);cursor:pointer}
+.notification-toggle input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.notification-toggle input:disabled{cursor:not-allowed;opacity:.45}
+@media(max-width:720px){.notification-preferences-panel .integration-list{max-height:22vh}}
