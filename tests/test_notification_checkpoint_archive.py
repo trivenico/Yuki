@@ -64,6 +64,33 @@ class CheckpointArchiveTests(unittest.TestCase):
                 content_sha256=hashlib.sha256(b"overwrite").hexdigest(), metadata={},
             )
 
+
+    def test_restore_verification_checks_receipt_and_exact_object(self):
+        receipt = self.archiver.archive_checkpoint()
+        result = self.archiver.verify_archived_checkpoint(receipt)
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["checkpoint_sequence"], 0)
+        self.assertTrue(result["checkpoint_is_current_head"])
+        altered = dict(receipt)
+        altered["checkpoint_head_hash"] = "f" * 64
+        with self.assertRaisesRegex(ValueError, "head_hash_mismatch"):
+            self.archiver.verify_archived_checkpoint(altered)
+        altered = dict(receipt)
+        altered["content_sha256"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "digest_mismatch"):
+            self.archiver.verify_archived_checkpoint(altered)
+
+    def test_restore_verification_rejects_wrong_signing_key(self):
+        receipt = self.archiver.archive_checkpoint()
+        wrong = NotificationReconciliationCheckpointArchiver(
+            store=self.store, archive=self.archive,
+            signing_key=b"wrong-checkpoint-signing-key-material-32-bytes",
+            key_id="test-key-v1",
+        )
+        result = wrong.verify_archived_checkpoint(receipt)
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["reason"], "checkpoint_signature_invalid")
+
     def test_rejects_adapter_without_immutable_retention(self):
         class WeakArchive:
             supports_immutable_retention = False
