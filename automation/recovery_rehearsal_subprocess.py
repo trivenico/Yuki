@@ -2,18 +2,18 @@
 
 The launcher is the security boundary and must enforce the declared image,
 filesystem, network, credential and workload resource policies. This module
-adds a minimal environment, bounded launcher output, timeout and process-group
+adds a minimal environment, bounded nonblocking I/O, timeout and process-group
 cleanup. It is not itself a container or network sandbox.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
+import selectors
 import signal
 import subprocess
-import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Sequence
@@ -110,42 +110,69 @@ class SandboxedRecoveryCommand:
             "YUKI_SANDBOX_PIDS_LIMIT": str(self.profile.pids_limit),
             "YUKI_SANDBOX_SCRATCH_LIMIT_BYTES": str(self.profile.scratch_limit_bytes),
         }
-
-        def launcher_limits():
-            import resource
-            resource.setrlimit(resource.RLIMIT_FSIZE, (self.output_bytes + 1, self.output_bytes + 1))
-            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-            resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-            process = subprocess.Popen(
-                self.argv,
-                stdin=subprocess.PIPE,
-                stdout=stdout_file,
-                stderr=stderr_file,
-                env=env,
-                cwd="/",
-                close_fds=True,
-                start_new_session=True,
-                preexec_fn=launcher_limits,
-            )
-            try:
-                process.communicate(input=payload, timeout=self.timeout_seconds)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
-                raise TimeoutError("recovery_sandbox_timeout") from None
-            stdout_file.seek(0)
-            output = stdout_file.read(self.output_bytes + 1)
-            if len(output) > self.output_bytes:
-                raise ValueError("recovery_sandbox_output_too_large")
-            if process.returncode != 0:
-                raise RuntimeError("recovery_sandbox_failed_exit_" + str(process.returncode))
+        process = subprocess.Popen(
+            self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, cwd="/", close_fds=True, start_new_session=True,
+        )
+        selector = selectors.DefaultSelector()
+        stdout = bytearray()
+        stderr_size = 0
+        pending = memoryview(payload)
+        deadline = time.monotonic() + self.timeout_seconds
         try:
-            result = json.loads(output.decode("utf-8"))
+            for stream, event in (
+                (process.stdin, selectors.EVENT_WRITE),
+                (process.stdout, selectors.EVENT_READ),
+                (process.stderr, selectors.EVENT_READ),
+            ):
+                os.set_blocking(stream.fileno(), False)
+                selector.register(stream, event)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("recovery_sandbox_timeout")
+                events = selector.select(min(remaining, 0.25))
+                for key, _ in events:
+                    stream = key.fileobj
+                    if stream is process.stdin:
+                        try:
+                            written = os.write(stream.fileno(), pending[:65536])
+                        except BrokenPipeError:
+                            written = len(pending)
+                        pending = pending[written:]
+                        if not pending:
+                            selector.unregister(stream)
+                            stream.close()
+                    else:
+                        chunk = os.read(stream.fileno(), 65536)
+                        if not chunk:
+                            selector.unregister(stream)
+                            stream.close()
+                        elif stream is process.stdout:
+                            stdout.extend(chunk)
+                            if len(stdout) > self.output_bytes:
+                                raise ValueError("recovery_sandbox_output_too_large")
+                        else:
+                            stderr_size += len(chunk)
+                if process.poll() is not None and process.stdout.closed and process.stderr.closed:
+                    break
+            return_code = process.wait(timeout=max(0.01, deadline - time.monotonic()))
+            if return_code != 0:
+                raise RuntimeError("recovery_sandbox_failed_exit_" + str(return_code))
+        except (TimeoutError, ValueError, RuntimeError):
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise
+        finally:
+            selector.close()
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream and not stream.closed:
+                    stream.close()
+        try:
+            result = json.loads(bytes(stdout).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise ValueError("recovery_sandbox_response_invalid") from None
         if not isinstance(result, dict):
