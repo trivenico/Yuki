@@ -84,6 +84,35 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.get_reliability_trends(days=31)
 
+    def test_incidents_deduplicate_update_and_recover(self):
+        for index in range(5):
+            correlation = str(uuid.uuid4())
+            self.store.append(correlation_id=correlation, event_type="invocation_started",
+                              outcome="started", payload={"agent_id": "research"})
+            event_type = "invocation_failed" if index == 0 else "invocation_completed"
+            outcome = "failed" if index == 0 else "completed"
+            self.store.append(correlation_id=correlation, event_type=event_type,
+                              outcome=outcome, payload={"agent_id": "research"})
+        first = self.store.evaluate_reliability_incidents()
+        self.assertEqual(len(first["created"]), 1)
+        second = self.store.evaluate_reliability_incidents()
+        self.assertEqual(second["created"], [])
+        self.assertEqual(len(second["updated"]), 1)
+        incidents = self.store.list_reliability_incidents()
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["status"], "open")
+        self.assertEqual(incidents[0]["severity"], "degradation")
+        for index in range(30):
+            correlation = str(uuid.uuid4())
+            self.store.append(correlation_id=correlation, event_type="invocation_started",
+                              outcome="started", payload={"agent_id": "research"})
+            self.store.append(correlation_id=correlation, event_type="invocation_completed",
+                              outcome="completed", payload={"agent_id": "research"})
+        recovered = self.store.evaluate_reliability_incidents()
+        self.assertEqual(len(recovered["recovered"]), 1)
+        self.assertEqual(self.store.list_reliability_incidents(status="open"), ())
+        self.assertEqual(len(self.store.list_reliability_incidents(status="recovered")), 1)
+
     def test_tampered_payload_is_detected(self):
         self.append()
         with sqlite3.connect(self.path) as db:
