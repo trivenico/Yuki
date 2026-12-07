@@ -98,6 +98,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         item = result["expired_claims"][0]
         self.assertEqual(item["notification_id"], claimed["notification_id"])
         self.assertNotIn("message", item)
+        self.assertNotIn("owner_id", item)
         self.assertNotIn("lease_token", item)
         status, _ = self.request(
             "POST", "/v1/specialist-tool-audit/notification-reconciliation/"
