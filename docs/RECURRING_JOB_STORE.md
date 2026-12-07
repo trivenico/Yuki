@@ -121,3 +121,12 @@ silently assigned to the first authenticated user. The API returns 404 for
 unknown and other-user schedule IDs, rejects unknown request fields, and
 returns 409 for stale versions. Workflow steps remain allow-listed and
 approval-gated. The API does not execute workflows or approve them.
+
+The authenticated web workspace includes a recurring-automation panel. Users can
+create daily, weekly, and monthly schedules, review the next run, pause/resume,
+cancel, and inspect recent occurrence states. The form uses the browser's IANA
+time-zone setting as its initial value and allows the user to change it. Its
+starter workflow is a bounded `note` step with `requires_approval: true`;
+creating a schedule therefore queues work for the existing approval flow and
+does not silently perform external actions. The recurring automation CI job
+also runs `node --check ui/web/chat.js` to catch client syntax errors.
