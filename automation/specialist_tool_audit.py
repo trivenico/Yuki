@@ -408,7 +408,7 @@ class SpecialistToolAuditStore:
         self, *, worker_id: str, now: datetime | None = None,
         lease_seconds: int = 60,
     ) -> dict | None:
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\\x00" in worker_id:
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("incident_schedule_worker_id_invalid")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("incident_schedule_lease_invalid")
