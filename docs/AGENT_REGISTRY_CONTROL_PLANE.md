@@ -170,3 +170,21 @@ It requests cooperative stops in reverse fleet order and returns a result for
 every member. A `stopping` or `stop_failed` result is not a confirmed shutdown;
 the host must keep the process alive long enough for follow-up inspection and
 must not report a clean shutdown while workers remain unresolved.
+
+
+## Structured fleet lifecycle and health reports
+
+`automation.worker_fleet_observability` provides report-producing wrappers for
+explicit fleet start and stop operations, plus a point-in-time health summary.
+Lifecycle reports include an ISO-8601 UTC timestamp, operation, outcome,
+started/stopped worker IDs, unresolved worker IDs, and per-worker results.
+They can be converted to JSON-compatible dictionaries with `as_dict()`.
+
+The health summary reports running, not-managed/stopped, and unresolved
+process counts. A mixed running/stopped fleet is degraded; an exited or
+otherwise unexpected process state is unresolved. These are process-liveness
+signals only—not provider availability, task success, or business readiness.
+Reports are in-memory operation results, not a durable event log; persist them
+through the host's approved audit/telemetry pipeline if durable history is
+required. Never infer a clean shutdown from a requested stop: only a confirmed
+`stopped` result counts as stopped.
