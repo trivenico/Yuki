@@ -362,12 +362,13 @@
     statusNode.replaceChildren(recurringNode("p", "integration-empty", "Checking audit ledger…"));
     if (metricsNode) metricsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading 24-hour reliability window…"));
     if (trendsNode) trendsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading daily reliability trends…"));
-    const [statusResult, integrityResult, metricsResult, trendsResult, incidentsResult] = await Promise.allSettled([
+    const [statusResult, integrityResult, metricsResult, trendsResult, incidentsResult, scheduleResult] = await Promise.allSettled([
       api("/v1/specialist-tool-audit/status"),
       api("/v1/specialist-tool-audit/integrity"),
       api("/v1/specialist-tool-audit/metrics?window_seconds=86400"),
       api("/v1/specialist-tool-audit/trends?days=7"),
-      api("/v1/specialist-tool-audit/incidents?status=open&limit=100")
+      api("/v1/specialist-tool-audit/incidents?status=open&limit=100"),
+      api("/v1/specialist-tool-audit/incidents/schedule")
     ]);
     statusNode.replaceChildren();
     const addMetric = (container, label, value, detail, status) => {
@@ -488,6 +489,21 @@
           "Denied invocations count as failures. Low-volume days remain insufficient data."));
       }
     }
+    const scheduleNode = $("specialist-incident-schedule-status");
+    const scheduleButton = $("toggle-specialist-incident-schedule");
+    if (scheduleResult.status === "fulfilled") {
+      const schedule = scheduleResult.value.schedule || {};
+      if (scheduleNode) scheduleNode.textContent = schedule.enabled
+        ? "Scheduled scans enabled · every " + Math.round(schedule.interval_seconds / 60) +
+          " minutes · next " + (schedule.next_run_at || "pending")
+        : "Scheduled scans disabled";
+      if (scheduleButton) scheduleButton.textContent = schedule.enabled
+        ? "Disable schedule" : "Enable schedule";
+      const intervalSelect = $("specialist-incident-schedule-interval");
+      if (intervalSelect) intervalSelect.value = String(schedule.interval_seconds || 3600);
+    } else if (scheduleNode) {
+      scheduleNode.textContent = "Schedule status unavailable";
+    }
     if (incidentsNode) {
       incidentsNode.replaceChildren();
       if (incidentsResult.status !== "fulfilled") {
@@ -533,6 +549,24 @@
       await loadSpecialistAuditStatus();
     } catch (error) {
       toast("Incident evaluation failed: " + error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const toggleSpecialistIncidentSchedule = async () => {
+    const button = $("toggle-specialist-incident-schedule");
+    const interval = Number($("specialist-incident-schedule-interval")?.value || 3600);
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const current = await api("/v1/specialist-tool-audit/incidents/schedule");
+      const enabled = !(current.schedule && current.schedule.enabled);
+      await api("/v1/specialist-tool-audit/incidents/schedule?enabled=" +
+        (enabled ? "true" : "false") + "&interval_seconds=" + interval, { method: "PUT" });
+      toast(enabled ? "Scheduled incident scans enabled." : "Scheduled incident scans disabled.");
+      await loadSpecialistAuditStatus();
+    } catch (error) {
+      toast("Could not update incident schedule: " + error.message);
     } finally {
       button.disabled = false;
     }
@@ -1467,6 +1501,7 @@
   $("refresh-agent-operations").addEventListener("click", () => loadAgentOperationsOverview());
   $("refresh-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus());
   $("evaluate-specialist-incidents")?.addEventListener("click", () => evaluateSpecialistIncidents());
+  $("toggle-specialist-incident-schedule")?.addEventListener("click", () => toggleSpecialistIncidentSchedule());
   $("refresh-workflow-timeline")?.addEventListener("click", () => loadWorkflowTimeline());
   $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
   $("refresh-agent-activations").addEventListener("click", () => loadAgentActivations());
