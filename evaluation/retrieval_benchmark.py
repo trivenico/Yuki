@@ -237,5 +237,5 @@ def evaluate_retriever(
 
 __all__ = [
     "RetrievalCaseResult", "RetrievalEvaluationError", "RetrievalReport",
-    "evaluate_retriever",
+    "evaluate_retriever", "evaluate_vector_memory",
 ]
