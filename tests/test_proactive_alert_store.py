@@ -85,7 +85,7 @@ def test_retry_delay_grows_and_is_capped(tmp_path):
     assert history[0]["next_attempt_at"] == (start + timedelta(seconds=25)).isoformat(timespec="seconds")
 
 
-def test_retry_exhaustion_and_success_clear_schedule(tmp_path):
+def test_retry_success_clears_schedule(tmp_path):
     store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
     start = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
     item = store.observe(
