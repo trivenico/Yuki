@@ -136,6 +136,22 @@ class AuthenticatedWorkflowAPITests(unittest.TestCase):
         self.assertEqual(self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
                          token=self.two_session.token)[0], 404)
 
+    def test_specialist_trace_requires_matching_trusted_actor(self):
+        run = self.create(key="trace-actor-binding")
+        correlation = str(uuid.uuid4())
+        self.store.append_task_event(
+            run.run_id, kind="task.progress", actor_id="worker-one",
+            payload={"message": f"Specialist invocation: agent=research; correlation_id={correlation}",
+                     "percent": None},
+            expected_version=run.version,
+        )
+        self.audit.append(correlation_id=correlation, event_type="invocation_started",
+                          outcome="started", payload={"agent_id":"research","actor_id":"worker-two"})
+        status, body = self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
+                                    token=self.one_session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["traces"], [])
+
     def test_specialist_trace_rejects_untrusted_marker_and_bounds_page(self):
         run = self.create(key="trace-invalid")
         self.store.append_task_event(
