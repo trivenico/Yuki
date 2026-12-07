@@ -1,0 +1,112 @@
+"""Read-only operational intelligence that correlates health with recovery options.
+
+This coordinator observes registered health checks and recovery audit metadata.
+It never executes recovery callbacks; execution remains behind SelfHealingEngine's
+separate approval boundary.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Mapping
+
+from core.resilience import HealthReport, ResilienceMonitor
+from core.self_healing import RecoveryProposal, SelfHealingEngine
+
+
+@dataclass(frozen=True)
+class OperationalAssessment:
+    health: HealthReport
+    recommendations: tuple[RecoveryProposal, ...]
+    unmapped_failures: tuple[str, ...]
+    recent_recovery_events: tuple[dict[str, str], ...]
+    audit_status: str
+
+    def to_dict(self) -> dict:
+        return {
+            "health": self.health.to_dict(),
+            "recommendations": [
+                {"action": item.action, "reason": item.reason, "risk": item.risk}
+                for item in self.recommendations
+            ],
+            "unmapped_failures": list(self.unmapped_failures),
+            "recent_recovery_events": [
+                {"occurred_at": item["occurred_at"], "action": item["action"], "status": item["status"]}
+                for item in self.recent_recovery_events
+            ],
+            "audit_status": self.audit_status,
+        }
+
+
+class OperationalIntelligence:
+    """Correlate failed checks with explicitly configured recovery actions."""
+
+    def __init__(
+        self,
+        monitor: ResilienceMonitor,
+        recovery: SelfHealingEngine,
+        recovery_rules: Mapping[str, str],
+        *,
+        audit_log=None,
+        history_limit: int = 20,
+    ) -> None:
+        if not isinstance(monitor, ResilienceMonitor):
+            raise TypeError("monitor must be a ResilienceMonitor.")
+        if not isinstance(recovery, SelfHealingEngine):
+            raise TypeError("recovery must be a SelfHealingEngine.")
+        if not isinstance(recovery_rules, Mapping):
+            raise TypeError("recovery_rules must be a mapping.")
+        if isinstance(history_limit, bool) or not isinstance(history_limit, int) or not 1 <= history_limit <= 200:
+            raise ValueError("history_limit must be between 1 and 200.")
+        rules = {}
+        for check_name, action_name in recovery_rules.items():
+            if (
+                not isinstance(check_name, str) or not check_name.strip() or len(check_name) > 80
+                or not isinstance(action_name, str) or not action_name.strip() or len(action_name) > 80
+            ):
+                raise ValueError("Recovery rules must contain bounded non-empty names.")
+            rules[check_name] = action_name
+        if audit_log is not None and not callable(getattr(audit_log, "recent", None)):
+            raise TypeError("audit_log must provide recent(limit).")
+        self._monitor = monitor
+        self._recovery = recovery
+        self._rules = rules
+        self._audit_log = audit_log
+        self._history_limit = history_limit
+
+    def assess(self) -> OperationalAssessment:
+        health = self._monitor.run()
+        recommendations = []
+        unmapped = []
+        for check in health.checks:
+            if check.status == "healthy":
+                continue
+            action = self._rules.get(check.name)
+            if action is None:
+                unmapped.append(check.name)
+                continue
+            try:
+                recommendations.append(
+                    self._recovery.propose(
+                        action,
+                        f"Health check '{check.name}' reported {check.status}.",
+                    )
+                )
+            except KeyError:
+                unmapped.append(check.name)
+
+        events = ()
+        audit_status = "not_configured"
+        if self._audit_log is not None:
+            try:
+                events = tuple(self._audit_log.recent(self._history_limit))
+                audit_status = "available"
+            except Exception:
+                # Keep the assessment useful without leaking storage details.
+                audit_status = "unavailable"
+        return OperationalAssessment(
+            health=health,
+            recommendations=tuple(recommendations),
+            unmapped_failures=tuple(unmapped),
+            recent_recovery_events=events,
+            audit_status=audit_status,
+        )
