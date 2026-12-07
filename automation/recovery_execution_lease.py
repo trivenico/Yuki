@@ -76,6 +76,28 @@ class RecoveryExecutionLeaseStore:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(recovery_execution_lease)")}
         if "run_id" not in columns:
             connection.execute("ALTER TABLE recovery_execution_lease ADD COLUMN run_id TEXT NOT NULL DEFAULT 'legacy-unbound'")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS recovery_execution_prepared_evidence (
+                run_id TEXT PRIMARY KEY,
+                worker_host_id TEXT NOT NULL,
+                lease_token_sha256 TEXT NOT NULL,
+                receipt_json TEXT NOT NULL,
+                receipt_sha256 TEXT NOT NULL,
+                evidence_ref TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                persisted_at TEXT NOT NULL
+            )
+        """)
+        connection.executescript("""
+            CREATE TRIGGER IF NOT EXISTS recovery_execution_prepared_evidence_no_update
+            BEFORE UPDATE ON recovery_execution_prepared_evidence BEGIN
+                SELECT RAISE(ABORT, 'recovery_prepared_evidence_immutable');
+            END;
+            CREATE TRIGGER IF NOT EXISTS recovery_execution_prepared_evidence_no_delete
+            BEFORE DELETE ON recovery_execution_prepared_evidence BEGIN
+                SELECT RAISE(ABORT, 'recovery_prepared_evidence_immutable');
+            END;
+        """)
         connection.executescript("""
             CREATE TRIGGER IF NOT EXISTS recovery_execution_lease_events_no_update
             BEFORE UPDATE ON recovery_execution_lease_events BEGIN
@@ -244,6 +266,71 @@ class RecoveryExecutionLeaseStore:
             return {"state": row["state"] if row else "idle"}
 
     @property
+    def persist_prepared_recovery(self, *, termination_evidence, receipt: dict, now=None) -> dict:
+        from automation.recovery_sandbox_termination import VerifiedSandboxTermination
+        import hashlib
+        import json
+        if not isinstance(termination_evidence, VerifiedSandboxTermination):
+            raise TypeError("verified_sandbox_termination_required")
+        if not isinstance(receipt, dict):
+            raise ValueError("recovery_termination_receipt_invalid")
+        canonical = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        if digest != termination_evidence.receipt_sha256:
+            raise ValueError("recovery_termination_receipt_digest_mismatch")
+        current = self._now(now)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+            if not row or row["state"] != "quarantined":
+                db.rollback()
+                raise RuntimeError("recovery_execution_lease_not_quarantined")
+            token_hash = hashlib.sha256(row["lease_token"].encode()).hexdigest()
+            if (row["worker_host_id"] != termination_evidence.worker_host_id
+                    or row["run_id"] != termination_evidence.run_id
+                    or token_hash != termination_evidence.lease_token_sha256):
+                db.rollback()
+                raise ValueError("prepared_recovery_lease_binding_mismatch")
+            existing = db.execute("SELECT * FROM recovery_execution_prepared_evidence WHERE run_id=?", (row["run_id"],)).fetchone()
+            if existing:
+                if existing["receipt_sha256"] != digest or existing["lease_token_sha256"] != token_hash:
+                    db.rollback()
+                    raise RuntimeError("prepared_recovery_evidence_conflict")
+                db.commit()
+                return {"run_id": row["run_id"], "receipt_sha256": digest, "persisted": False}
+            db.execute(
+                "INSERT INTO recovery_execution_prepared_evidence(run_id,worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at,persisted_at) VALUES(?,?,?,?,?,?,?,?)",
+                (row["run_id"], row["worker_host_id"], token_hash, canonical, digest,
+                 termination_evidence.evidence_ref, termination_evidence.observed_at, current.isoformat()),
+            )
+            db.commit()
+        return {"run_id": termination_evidence.run_id, "receipt_sha256": digest, "persisted": True}
+
+    def load_prepared_recovery(self) -> dict:
+        import hashlib
+        import json
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+            if not row or row["state"] != "quarantined":
+                raise RuntimeError("recovery_execution_lease_not_quarantined")
+            token_hash = hashlib.sha256(row["lease_token"].encode()).hexdigest()
+            evidence = db.execute("SELECT * FROM recovery_execution_prepared_evidence WHERE run_id=?", (row["run_id"],)).fetchone()
+        if not evidence:
+            raise LookupError("prepared_recovery_evidence_not_found")
+        if (evidence["worker_host_id"] != row["worker_host_id"]
+                or evidence["lease_token_sha256"] != token_hash):
+            raise ValueError("prepared_recovery_evidence_binding_mismatch")
+        receipt = json.loads(evidence["receipt_json"])
+        canonical = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        if hashlib.sha256(canonical.encode()).hexdigest() != evidence["receipt_sha256"]:
+            raise ValueError("prepared_recovery_evidence_corrupt")
+        return {
+            "receipt": receipt, "worker_host_id": evidence["worker_host_id"],
+            "run_id": evidence["run_id"], "evidence_ref": evidence["evidence_ref"],
+            "observed_at": evidence["observed_at"],
+            "receipt_sha256": evidence["receipt_sha256"],
+        }
+
     def quarantined_execution_identity_for_host_supervisor(self) -> dict:
         """Return secret execution binding only to the trusted host supervisor."""
         with self._connect() as db:
