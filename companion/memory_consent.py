@@ -6,6 +6,7 @@ Disabling memory prevents future writes but does not silently erase existing dat
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -97,6 +98,17 @@ class CompanionMemory:
     def list_memories(self, *, limit: int = 50) -> list[dict]:
         """List saved entries; reading does not require write consent."""
         return self._store.list(limit=limit)
+
+    def export_json(self) -> bytes:
+        """Export memory entries only (never encryption keys) in a bounded versioned format."""
+        entries = self._store.list(limit=MemoryStore.MAX_ENTRIES)
+        payload = {"schema_version": 1, "memories": entries}
+        encoded = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        if len(encoded) > 2_000_000:
+            raise RuntimeError("Memory export exceeds the 2 MB safety limit.")
+        return encoded
 
     def correct(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
         """Correct an existing saved entry only after memory-write consent is enabled."""
