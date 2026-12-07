@@ -226,8 +226,8 @@ class SpecialistToolAuditStore:
         for row in terminal_rows:
             payload = json.loads(row["payload_json"])
             agent_id, duration = payload.get("agent_id"), payload.get("duration_ms")
-            if (agent_id in latency_values and type(duration) is int
-                    and 0 <= duration <= 86_400_000):
+            if (isinstance(agent_id, str) and agent_id in latency_values
+                    and type(duration) is int and 0 <= duration <= 86_400_000):
                 latency_values[agent_id].append(duration)
         for agent_id, values in latency_values.items():
             if values:
@@ -240,7 +240,7 @@ class SpecialistToolAuditStore:
             "window_ended_at": now.isoformat(),
             "window_seconds": window_seconds,
             "event_count": total,
-            "latency_sample_count": len(terminal_rows),
+            "terminal_event_sample_count": len(terminal_rows),
             "sample_limit": sample_limit,
             "sample_truncated": len(rows) > sample_limit,
             "agents": [agents[key] for key in sorted(agents)],
