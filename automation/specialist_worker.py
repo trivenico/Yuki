@@ -14,6 +14,7 @@ from typing import Callable, Mapping
 from uuid import uuid4
 
 from automation.task_runtime import TaskRuntime, TaskRecord
+from automation.agent_activation import AgentActivationRegistry
 from automation.specialist_result import SpecialistResult
 
 _MAX_INPUT_CHARS = 2_000
