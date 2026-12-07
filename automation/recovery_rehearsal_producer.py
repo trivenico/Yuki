@@ -91,6 +91,16 @@ class RecoveryRehearsalEvidenceProducer:
             raise ValueError("max_rehearsal_seconds_out_of_range")
         if worker_host is not None and not isinstance(worker_host, RecoverySandboxReadiness):
             raise TypeError("recovery_worker_host_readiness_invalid")
+        if worker_host is not None:
+            try:
+                expected_argv = worker_host.config.build_launcher().build_argv()
+                for adapter in (backup_verifier, rehearsal_runner):
+                    command = getattr(adapter, "command", None)
+                    if (command is None or tuple(command.argv) != tuple(expected_argv)
+                            or command.profile != worker_host.config.profile):
+                        raise ValueError("recovery_worker_command_configuration_mismatch")
+            except AttributeError:
+                raise TypeError("recovery_worker_host_configuration_invalid") from None
         self.worker_host = worker_host
         self.max_rehearsal_seconds = max_rehearsal_seconds
         self.backup_verifier = backup_verifier
@@ -150,6 +160,7 @@ class RecoveryRehearsalEvidenceProducer:
 
         self._require_worker_ready()
         rehearsal = self.rehearsal_runner.run_rehearsal(review=review, backup=backup)
+        self._require_worker_ready()
         if not isinstance(rehearsal, IsolatedRehearsalResult) or rehearsal.passed is not True:
             raise ValueError("isolated_rehearsal_failed")
         if (rehearsal.isolation_attested is not True
