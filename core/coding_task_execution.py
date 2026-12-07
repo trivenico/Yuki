@@ -112,12 +112,18 @@ class CodingTaskExecutionStore:
         return attempt_id
 
     def finish_attempt(self, attempt_id: str, *, state: str) -> None:
-        """Finalize a reserved attempt; uncertain outcomes remain non-replayable."""
+        """Finalize a reserved attempt; completed requires matching persisted evidence."""
         if state not in {"completed", "uncertain"}:
             raise ValueError("invalid execution attempt state")
         now = datetime.now(timezone.utc).isoformat()
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
+            db.execute("BEGIN IMMEDIATE")
+            if state == "completed":
+                evidence = db.execute("""SELECT 1 FROM coding_task_execution_evidence
+                    WHERE run_id=?""", (attempt_id,)).fetchone()
+                if evidence is None:
+                    raise CodingTaskExecutionError("completed attempts require persisted execution evidence")
             updated = db.execute("""UPDATE coding_task_execution_attempts
                 SET state=?, updated_at=? WHERE attempt_id=? AND state='reserved'""",
                 (state, now, attempt_id))
@@ -126,8 +132,16 @@ class CodingTaskExecutionStore:
             db.commit()
 
     def record(self, e: CodingTaskExecutionEvidence) -> None:
+        """Persist evidence only when it matches a live reserved attempt exactly."""
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
+            db.execute("BEGIN IMMEDIATE")
+            attempt = db.execute("""SELECT task_id, patch_sha256, command_sha256, state
+                FROM coding_task_execution_attempts WHERE attempt_id=?""", (e.run_id,)).fetchone()
+            if attempt is None or attempt[3] != "reserved":
+                raise CodingTaskExecutionError("evidence requires a reserved execution attempt")
+            if (attempt[0], attempt[1], attempt[2]) != (e.task_id, e.patch_sha256, e.command_sha256):
+                raise CodingTaskExecutionError("execution evidence does not match its reserved attempt")
             db.execute("INSERT INTO coding_task_execution_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (e.run_id,e.task_id,e.patch_sha256,e.command_sha256,e.output_sha256,e.output_bytes,
                  e.returncode,int(e.timed_out),int(e.output_truncated),e.duration_seconds,e.created_at))
