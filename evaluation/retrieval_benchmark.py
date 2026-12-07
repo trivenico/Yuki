@@ -94,6 +94,35 @@ def _digest(payload: dict[str, Any]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+
+def evaluate_vector_memory(
+    memory: Any,
+    cases: Iterable[Mapping[str, Any]],
+    *,
+    benchmark_id: str = "yuki-memory-baseline",
+    retriever_id: str = "yuki-lexical-memory",
+    k: int = 5,
+    evaluated_at: str | None = None,
+) -> RetrievalReport:
+    """Evaluate Yuki's existing lexical memory through its public search API.
+
+    The adapter deliberately accepts a memory object instead of importing a
+    concrete store, keeping the benchmark independent of persistence details.
+    It expects search(query, limit=...) rows with stable memory IDs.
+    """
+    search = getattr(memory, "search", None)
+    if not callable(search):
+        raise RetrievalEvaluationError("memory adapter must expose search()")
+    return evaluate_retriever(
+        cases,
+        search,
+        benchmark_id=benchmark_id,
+        retriever_id=retriever_id,
+        k=k,
+        evaluated_at=evaluated_at,
+    )
+
+
 def evaluate_retriever(
     cases: Iterable[Mapping[str, Any]],
     search: Callable[..., Iterable[Mapping[str, Any]]],
