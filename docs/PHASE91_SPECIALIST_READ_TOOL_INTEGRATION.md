@@ -402,3 +402,24 @@ the lease remains quarantined.
 The coordinator is host-only and must not be exposed through the public API.
 The caller must derive actor_id from a trusted authenticated operator session,
 not accept it from an untrusted client payload.
+
+#### Durable prepared recovery evidence across worker restarts
+
+A verified termination receipt is now persisted in the local recovery lease
+database before the prepare stage returns. The record is bound to the exact
+worker host, run ID and SHA-256 lease-token digest; the secret token is not
+copied into the evidence record. Receipt JSON is stored canonically, its
+signed-payload digest is checked on write and read, and SQLite triggers reject
+updates and deletes. Repeated persistence for the same run is idempotent only
+when the receipt digest and lease binding match; conflicting evidence fails
+closed.
+
+After a process restart, a new coordinator can call `load_prepared()` and
+resume the operator approval stage without launching or replaying any
+container. The lease store itself also requires a matching persisted evidence
+record inside the clearance transaction, preventing a caller from bypassing
+the durable preparation stage with an in-memory typed object alone. The
+operator approval path re-verifies the signature and live lease binding before
+the atomic clearance. This SQLite evidence store remains single-host/local
+filesystem only; multi-host recovery requires a shared transactional store
+with equivalent immutable-record and fencing semantics.
