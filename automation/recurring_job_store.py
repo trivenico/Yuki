@@ -28,6 +28,7 @@ class RecurringJobConflict(RecurringJobError):
 @dataclass(frozen=True)
 class RecurringJob:
     job_id: str
+    owner_id: str
     name: str
     rule: RecurrenceRule
     workflow_definition: list[dict[str, Any]]
@@ -100,6 +101,7 @@ class RecurringJobStore:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS recurring_jobs (
                     job_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL DEFAULT 'system',
                     name TEXT NOT NULL,
                     rule_json TEXT NOT NULL,
                     workflow_definition_json TEXT NOT NULL,
@@ -110,6 +112,10 @@ class RecurringJobStore:
                     version INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(recurring_jobs)")}
+            if "owner_id" not in columns:
+                db.execute("ALTER TABLE recurring_jobs ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'system'")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_recurring_jobs_owner_created ON recurring_jobs(owner_id, created_at)")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_recurring_jobs_due
                 ON recurring_jobs(enabled, next_run_at)
@@ -168,7 +174,7 @@ class RecurringJobStore:
     @staticmethod
     def _job(row: sqlite3.Row) -> RecurringJob:
         return RecurringJob(
-            job_id=row["job_id"], name=row["name"], rule=_rule_from_json(row["rule_json"]),
+            job_id=row["job_id"], owner_id=row["owner_id"], name=row["name"], rule=_rule_from_json(row["rule_json"]),
             workflow_definition=json.loads(row["workflow_definition_json"]),
             enabled=bool(row["enabled"]), next_run_at=row["next_run_at"],
             created_at=row["created_at"], updated_at=row["updated_at"], version=row["version"],
@@ -186,11 +192,15 @@ class RecurringJobStore:
     def create(
         self, *, name: str, rule: RecurrenceRule,
         workflow_definition: list[dict[str, Any]], now: datetime | None = None,
+        owner_id: str = "system",
     ) -> RecurringJob:
         if not isinstance(rule, RecurrenceRule):
             raise ValueError("rule must be a RecurrenceRule.")
         current = _utc(now or datetime.now(timezone.utc), "now")
         name = self._validate_name(name)
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
+            raise ValueError("owner_id must be non-empty bounded text.")
+        owner_id = owner_id.strip()
         definition = self._validate_definition(workflow_definition)
         encoded_definition = json.dumps(definition, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         next_run = rule.next_after(current)
@@ -200,40 +210,47 @@ class RecurringJobStore:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 INSERT INTO recurring_jobs (
-                    job_id, name, rule_json, workflow_definition_json, enabled,
+                    job_id, owner_id, name, rule_json, workflow_definition_json, enabled,
                     next_run_at, created_at, updated_at, version
-                ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, 0)
-            """, (job_id, name, _rule_json(rule), encoded_definition, _iso(next_run), timestamp, timestamp))
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0)
+            """, (job_id, owner_id, name, _rule_json(rule), encoded_definition, _iso(next_run), timestamp, timestamp))
             return self._job(db.execute(
                 "SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)
             ).fetchone())
 
-    def get(self, job_id: str) -> RecurringJob | None:
+    def get(self, job_id: str, *, owner_id: str | None = None) -> RecurringJob | None:
         if not isinstance(job_id, str) or not job_id:
             raise ValueError("job_id must be non-empty text.")
         with self._connect() as db:
-            row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if owner_id is None:
+                row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)).fetchone()
+            else:
+                row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=? AND owner_id=?", (job_id, owner_id)).fetchone()
             return self._job(row) if row else None
 
-    def list_jobs(self, *, enabled: bool | None = None, limit: int = 100) -> list[RecurringJob]:
+    def list_jobs(self, *, enabled: bool | None = None, limit: int = 100, owner_id: str | None = None) -> list[RecurringJob]:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         if enabled is not None and type(enabled) is not bool:
             raise ValueError("enabled must be a boolean or None.")
         with self._connect() as db:
-            if enabled is None:
-                rows = db.execute(
-                    "SELECT * FROM recurring_jobs ORDER BY created_at DESC LIMIT ?", (limit,)
-                ).fetchall()
-            else:
-                rows = db.execute(
-                    "SELECT * FROM recurring_jobs WHERE enabled=? ORDER BY created_at DESC LIMIT ?",
-                    (int(enabled), limit),
-                ).fetchall()
+            clauses, values = [], []
+            if owner_id is not None:
+                clauses.append("owner_id=?")
+                values.append(owner_id)
+            if enabled is not None:
+                clauses.append("enabled=?")
+                values.append(int(enabled))
+            where = " WHERE " + " AND ".join(clauses) if clauses else ""
+            rows = db.execute(
+                "SELECT * FROM recurring_jobs" + where + " ORDER BY created_at DESC LIMIT ?",
+                (*values, limit),
+            ).fetchall()
             return [self._job(row) for row in rows]
 
     def _set_enabled(
         self, job_id: str, *, enabled: bool, expected_version: int, now: datetime | None,
+        owner_id: str | None = None,
     ) -> RecurringJob:
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
@@ -241,7 +258,10 @@ class RecurringJobStore:
         timestamp = _iso(current)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if owner_id is None:
+                row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)).fetchone()
+            else:
+                row = db.execute("SELECT * FROM recurring_jobs WHERE job_id=? AND owner_id=?", (job_id, owner_id)).fetchone()
             if row is None:
                 raise KeyError("recurring job not found.")
             if row["version"] != expected_version:
@@ -257,13 +277,13 @@ class RecurringJobStore:
                 "SELECT * FROM recurring_jobs WHERE job_id=?", (job_id,)
             ).fetchone())
 
-    def pause(self, job_id: str, *, expected_version: int, now: datetime | None = None) -> RecurringJob:
-        return self._set_enabled(job_id, enabled=False, expected_version=expected_version, now=now)
+    def pause(self, job_id: str, *, expected_version: int, now: datetime | None = None, owner_id: str | None = None) -> RecurringJob:
+        return self._set_enabled(job_id, enabled=False, expected_version=expected_version, now=now, owner_id=owner_id)
 
-    def resume(self, job_id: str, *, expected_version: int, now: datetime | None = None) -> RecurringJob:
-        return self._set_enabled(job_id, enabled=True, expected_version=expected_version, now=now)
+    def resume(self, job_id: str, *, expected_version: int, now: datetime | None = None, owner_id: str | None = None) -> RecurringJob:
+        return self._set_enabled(job_id, enabled=True, expected_version=expected_version, now=now, owner_id=owner_id)
 
-    def cancel(self, job_id: str, *, expected_version: int, now: datetime | None = None) -> RecurringJob:
+    def cancel(self, job_id: str, *, expected_version: int, now: datetime | None = None, owner_id: str | None = None) -> RecurringJob:
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         current = _utc(now or datetime.now(timezone.utc), "now")
@@ -391,14 +411,22 @@ class RecurringJobStore:
                 "SELECT * FROM recurring_occurrences WHERE occurrence_id=?", (occurrence_id,)
             ).fetchone())
 
-    def list_occurrences(self, job_id: str, *, limit: int = 100) -> list[DueOccurrence]:
+    def list_occurrences(self, job_id: str, *, limit: int = 100, owner_id: str | None = None) -> list[DueOccurrence]:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         with self._connect() as db:
-            rows = db.execute("""
-                SELECT * FROM recurring_occurrences WHERE job_id=?
-                ORDER BY scheduled_for DESC LIMIT ?
-            """, (job_id, limit)).fetchall()
+            if owner_id is None:
+                rows = db.execute("""
+                    SELECT * FROM recurring_occurrences WHERE job_id=?
+                    ORDER BY scheduled_for DESC LIMIT ?
+                """, (job_id, limit)).fetchall()
+            else:
+                rows = db.execute("""
+                    SELECT o.* FROM recurring_occurrences o
+                    JOIN recurring_jobs j ON j.job_id=o.job_id
+                    WHERE o.job_id=? AND j.owner_id=?
+                    ORDER BY o.scheduled_for DESC LIMIT ?
+                """, (job_id, owner_id, limit)).fetchall()
             return [self._occurrence(row) for row in rows]
 
 
