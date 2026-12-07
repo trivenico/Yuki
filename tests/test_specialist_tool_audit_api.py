@@ -615,6 +615,55 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             self.request("POST", assess_path, token="admin", body=b'{"receipts": []}')[0], 400,
         )
 
+    def test_checkpoint_recovery_review_requires_admin_and_records_read_only_decision(self):
+        class MemoryArchive:
+            supports_immutable_retention = True
+            def __init__(self):
+                self.objects = {}
+            def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+                self.objects[object_key] = ("v1", content)
+                return {
+                    "object_key": object_key, "version_id": "v1",
+                    "content_sha256": content_sha256,
+                    "retention_until": retention_until.isoformat(),
+                    "archived_at": datetime.now(timezone.utc).isoformat(),
+                }
+            def get(self, *, object_key, version_id):
+                version, content = self.objects[object_key]
+                if version != version_id:
+                    raise ValueError("version_not_found")
+                return content
+
+        key = b"yuki-test-checkpoint-signing-key-material-32-bytes-min"
+        archiver = NotificationReconciliationCheckpointArchiver(
+            store=self.alert_store, archive=MemoryArchive(),
+            signing_key=key, key_id="test-key-v1",
+        )
+        self.app = AuthenticatedSpecialistToolAuditAPI(
+            None, FakeAuth(), self.store, self.alert_store,
+            reconciliation_checkpoint_signing_key=key,
+            reconciliation_checkpoint_key_id="test-key-v1",
+            checkpoint_archiver=archiver,
+        )
+        receipt = archiver.archive_checkpoint()
+        path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/reviews"
+        body = json.dumps({
+            "receipts": [receipt], "decision": "approved_for_manual_recovery",
+            "evidence_ref": "incident/REC-2001",
+        }).encode()
+        self.assertEqual(self.request("POST", path, token="operator", body=body)[0], 403)
+        status, result = self.request("POST", path, token="admin", body=body)
+        self.assertEqual(status, 201)
+        review = result["recovery_review"]
+        self.assertEqual(review["actor_id"], "admin-user")
+        self.assertFalse(review["automatic_restore_performed"])
+        status, history = self.request("GET", path, token="admin")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(history["reviews"]), 1)
+        self.assertEqual(history["reviews"][0]["review_id"], review["review_id"])
+        self.assertEqual(self.request("POST", path, token="admin", query=b"debug=1", body=body)[0], 400)
+        self.assertEqual(self.request("GET", path, token="operator")[0], 403)
+
     def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
         path = "/v1/specialist-tool-audit/notification-reconciliation/integrity"
         status, result = self.request("GET", path, token="admin")
