@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from companion.memory import MemoryStore
+from companion.memory_consent import CompanionMemory, MemoryConsentError
 from companion.secure_memory import EncryptedMemoryStore
 
 
@@ -49,6 +51,16 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.assertEqual(updated["category"], "preference")
             self.assertIn("updated_at", updated)
             self.assertIsNone(store.update("missing", "Not present"))
+
+    def test_memory_correction_requires_explicit_consent(self):
+        facade = CompanionMemory(self.store)
+        created = self.store.add("Original")
+        with self.assertRaises(MemoryConsentError):
+            facade.correct(created["id"], "Corrected")
+        facade.enable()
+        corrected = facade.correct(created["id"], "Corrected", category="lesson")
+        self.assertEqual(corrected["text"], "Corrected")
+        self.assertEqual(corrected["category"], "lesson")
 
     def test_round_trip_is_encrypted_and_key_is_outside_file(self):
         saved = self.store.add("private memory")
