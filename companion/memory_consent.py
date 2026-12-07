@@ -101,7 +101,7 @@ class CompanionMemory:
 
     def export_json(self) -> bytes:
         """Export memory entries only (never encryption keys) in a bounded versioned format."""
-        entries = self._store.list(limit=MemoryStore.MAX_ENTRIES)
+        entries = self._store.export_all()
         payload = {"schema_version": 1, "memories": entries}
         encoded = json.dumps(
             payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
