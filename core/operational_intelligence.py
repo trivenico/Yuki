@@ -27,6 +27,7 @@ class OperationalAssessment:
     incident_status: str
     recovery_insights: tuple[dict[str, object], ...]
     operational_risks: tuple[dict[str, object], ...]
+    root_cause_candidates: tuple[dict[str, object], ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -81,6 +82,7 @@ class OperationalIntelligence:
         audit_log=None,
         history_limit: int = 20,
         incident_store=None,
+        dependency_graph: Mapping[str, tuple[str, ...] | list[str]] | None = None,
     ) -> None:
         if not isinstance(monitor, ResilienceMonitor):
             raise TypeError("monitor must be a ResilienceMonitor.")
@@ -105,7 +107,21 @@ class OperationalIntelligence:
             for method in ("observe", "recent")
         ):
             raise TypeError("incident_store must provide observe(report) and recent(limit).")
-        if dependency_graph is None:\n            dependency_graph = {}\n        if not isinstance(dependency_graph, Mapping):\n            raise TypeError("dependency_graph must be a mapping.")\n        graph = {}\n        for dependency, dependents in dependency_graph.items():\n            if (\n                not isinstance(dependency, str) or not dependency.strip() or len(dependency) > 80\n                or not isinstance(dependents, (tuple, list)) or len(dependents) > 100\n                or any(not isinstance(name, str) or not name.strip() or len(name) > 80 for name in dependents)\n            ):\n                raise ValueError("Dependency graph entries must contain bounded names.")\n            graph[dependency] = tuple(dict.fromkeys(dependents))\n        self._dependency_graph = graph\n        self._monitor = monitor
+        if dependency_graph is None:
+            dependency_graph = {}
+        if not isinstance(dependency_graph, Mapping):
+            raise TypeError("dependency_graph must be a mapping.")
+        graph = {}
+        for dependency, dependents in dependency_graph.items():
+            if (
+                not isinstance(dependency, str) or not dependency.strip() or len(dependency) > 80
+                or not isinstance(dependents, (tuple, list)) or len(dependents) > 100
+                or any(not isinstance(name, str) or not name.strip() or len(name) > 80 for name in dependents)
+            ):
+                raise ValueError("Dependency graph entries must contain bounded names.")
+            graph[dependency] = tuple(dict.fromkeys(dependents))
+        self._dependency_graph = graph
+        self._monitor = monitor
         self._recovery = recovery
         self._rules = rules
         self._audit_log = audit_log
@@ -175,6 +191,9 @@ class OperationalIntelligence:
             incident_status=incident_status,
             recovery_insights=insights,
             operational_risks=risks,
+            root_cause_candidates=tuple(
+                item.to_dict() for item in RootCauseIntelligence.analyze(health, self._dependency_graph)
+            ),
         )
 
     def execute_and_verify(self, proposal: RecoveryProposal) -> RecoveryVerification:
