@@ -145,6 +145,19 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(result["evaluation"]["created"]), 1)
         status, result = self.request(
+            "GET", "/v1/specialist-tool-audit/incidents/transitions", token="operator",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result["transitions"]), 1)
+        self.assertEqual(result["transitions"][0]["transition"], "opened")
+        self.assertEqual(self.request(
+            "POST", "/v1/specialist-tool-audit/incidents/transitions", token="admin",
+        )[0], 405)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit/incidents/transitions",
+            query=b"limit=501", token="operator",
+        )[0], 400)
+        status, result = self.request(
             "GET", "/v1/specialist-tool-audit/incidents", token="operator",
         )
         self.assertEqual(status, 200)
