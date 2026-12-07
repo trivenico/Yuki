@@ -70,3 +70,34 @@ transaction. Audit entries record actor, action, manifest identity, digest and
 timestamp. They are append-only through the application API; SQLite is not a
 tamper-proof or externally anchored audit system. The catalog is optional and
 must be explicitly injected at runtime.
+
+
+## Explicit activation and trusted handler enforcement
+
+`AgentActivationRegistry` is an optional deployment control plane. It requires
+an explicit host-configured mapping from agent IDs to callable
+`TrustedHandlerBinding` values. A manifest cannot provide a Python import path,
+callable, shell command, file path, or secret. Activation is permitted only
+when the exact version and SHA-256 digest are approved, a trusted handler is
+configured, and the manifest's declared capabilities and permissions are
+subsets of that handler's host-defined authority ceiling.
+
+The registry stores one active version pin per agent ID. Activation, rollback,
+and deactivation require the caller to be authorized by the authenticated API
+(`agents:manage`); rollback is compare-and-set against the expected currently
+active version. Every transition writes an audit event in the same SQLite
+transaction. A revoked or digest-mismatched pin fails closed during handler
+resolution.
+
+When a `SpecialistTaskWorker` is constructed with this registry, it resolves
+the active approved pin immediately before invoking the handler. Without a
+valid active pin, the claimed task is failed with
+`agent_activation_required`; the worker does not execute the fallback handler.
+The worker uses the trusted callable from the host binding, not manifest
+content or an arbitrary runtime import.
+
+The registry and catalog use SQLite and are single-host/local-filesystem
+components. Multi-host operation requires a shared transactional database and
+distributed coordination. Existing workers not configured with an activation
+registry retain their prior explicit-handler behavior; deployments must inject
+the registry into every worker process that should enforce catalog activation.
