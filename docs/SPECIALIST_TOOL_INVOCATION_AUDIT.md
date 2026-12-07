@@ -68,3 +68,21 @@ console renders event fields as text, not HTML, and does not expose write,
 delete, reset, or archive controls. If the host has not injected the audit
 store, the panel reports the API as unavailable without blocking the rest of
 the application.
+
+## Linking specialist traces to task history
+
+A trusted orchestrator that receives the specialist handler's correlation UUID
+can call `AgentTaskJournal.record_specialist_invocation(agent_id=...,
+correlation_id=...)` while it still owns the active task lease. This appends a
+compare-and-swap task progress checkpoint containing only the validated
+specialist ID and correlation UUID. Operators can copy that UUID from the task
+timeline into the Specialist Tool Audit console to inspect the corresponding
+authorization and tool-execution events.
+
+The correlation value must come from the trusted invocation result, never from
+user task text or an untrusted request field. The journal rechecks the active
+worker lease and current task version before recording the link. It does not
+change task state, grant authority, replay work, or imply that an invocation
+succeeded; the audit trace remains the source of invocation outcome evidence.
+The orchestrator must explicitly call this method—the existing specialist
+handler and task journal are not automatically coupled.
