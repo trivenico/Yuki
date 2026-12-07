@@ -10,6 +10,10 @@ from automation.specialist_worker_deployment import (
     SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,
 )
 from automation.worker_host_bootstrap import start_posix_worker_fleet
+from automation.worker_fleet_observability import (
+    start_worker_fleet_with_report, stop_worker_fleet_with_report,
+    worker_fleet_health_report,
+)
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -195,6 +199,28 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "agent_not_activatable"):
             fleet.start_all()
         self.assertEqual(self.adapter.started, [])
+
+    def test_lifecycle_reports_capture_start_and_shutdown_outcomes(self):
+        fleet = SpecialistWorkerFleet((self._build_deployment("research-a"), self._build_deployment("research-b")))
+        started = start_worker_fleet_with_report(fleet)
+        self.assertEqual(started.outcome, "started")
+        self.assertEqual(started.started_worker_ids, ("research-a", "research-b"))
+        self.assertEqual(worker_fleet_health_report(fleet).status, "running")
+        stopped = stop_worker_fleet_with_report(fleet)
+        self.assertEqual(stopped.outcome, "stopped")
+        self.assertEqual(stopped.stopped_worker_ids, ("research-b", "research-a"))
+        self.assertEqual(worker_fleet_health_report(fleet).status, "stopped")
+        self.assertEqual(stopped.as_dict()["operation"], "stop")
+
+    def test_lifecycle_report_surfaces_unresolved_startup_rollback(self):
+        fleet = SpecialistWorkerFleet((self._build_deployment("research-a"), self._build_deployment("research-b")))
+        self.adapter.fail_worker_id = "research-b"
+        report = start_worker_fleet_with_report(fleet)
+        self.assertEqual(report.outcome, "failed_rolled_back")
+        self.assertEqual(report.started_worker_ids, ("research-a",))
+        self.assertEqual(report.stopped_worker_ids, ("research-a",))
+        self.assertEqual(report.unresolved_worker_ids, ())
+        self.assertEqual(report.as_dict()["outcome"], "failed_rolled_back")
 
     def test_composition_rejects_inactive_agent_before_adapter_is_called(self):
         self.registry.deactivate(
