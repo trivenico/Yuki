@@ -1811,7 +1811,23 @@
                 heading.textContent = memory.category + " · " + memory.id;
                 const content = document.createElement("p");
                 content.textContent = memory.text;
-                article.append(heading, content);
+                const actions = document.createElement("div");
+                actions.className = "memory-review-actions";
+                const confirmMemory = document.createElement("button");
+                confirmMemory.className = "integration-action";
+                confirmMemory.type = "button";
+                confirmMemory.textContent = "Confirm accurate";
+                confirmMemory.addEventListener("click", async () => {
+                  if (!window.confirm("Confirm this saved memory is accurate? This records your confirmation; it does not resolve the other candidate.")) return;
+                  confirmMemory.disabled = true;
+                  try {
+                    await api("/v1/memory/" + encodeURIComponent(memory.id) + "/confirm", { method: "POST", body: "{}" });
+                    confirmMemory.textContent = "Owner confirmed";
+                    toast("Memory confirmation recorded.");
+                  } catch (error) { toast(error.message); confirmMemory.disabled = false; }
+                });
+                actions.append(confirmMemory);
+                article.append(heading, content, actions);
                 detail.append(article);
               });
               detail.hidden = false;
