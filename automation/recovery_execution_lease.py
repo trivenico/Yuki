@@ -274,8 +274,12 @@ class RecoveryExecutionLeaseStore:
             raise TypeError("verified_sandbox_termination_required")
         if not isinstance(receipt, dict):
             raise ValueError("recovery_termination_receipt_invalid")
-        canonical = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        payload = receipt.get("payload") if isinstance(receipt, dict) else None
+        if not isinstance(payload, dict):
+            raise ValueError("recovery_termination_receipt_invalid")
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
+        receipt_json = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         if digest != termination_evidence.receipt_sha256:
             raise ValueError("recovery_termination_receipt_digest_mismatch")
         current = self._now(now)
@@ -300,7 +304,7 @@ class RecoveryExecutionLeaseStore:
                 return {"run_id": row["run_id"], "receipt_sha256": digest, "persisted": False}
             db.execute(
                 "INSERT INTO recovery_execution_prepared_evidence(run_id,worker_host_id,lease_token_sha256,receipt_json,receipt_sha256,evidence_ref,observed_at,persisted_at) VALUES(?,?,?,?,?,?,?,?)",
-                (row["run_id"], row["worker_host_id"], token_hash, canonical, digest,
+                (row["run_id"], row["worker_host_id"], token_hash, receipt_json, digest,
                  termination_evidence.evidence_ref, termination_evidence.observed_at, current.isoformat()),
             )
             db.commit()
@@ -321,7 +325,10 @@ class RecoveryExecutionLeaseStore:
                 or evidence["lease_token_sha256"] != token_hash):
             raise ValueError("prepared_recovery_evidence_binding_mismatch")
         receipt = json.loads(evidence["receipt_json"])
-        canonical = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        payload = receipt.get("payload") if isinstance(receipt, dict) else None
+        if not isinstance(payload, dict):
+            raise ValueError("prepared_recovery_evidence_corrupt")
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         if hashlib.sha256(canonical.encode()).hexdigest() != evidence["receipt_sha256"]:
             raise ValueError("prepared_recovery_evidence_corrupt")
         return {
