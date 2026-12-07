@@ -17,6 +17,7 @@ on:
       - "automation/posix_multiprocessing_worker_adapter.py"
       - "tests/test_posix_multiprocessing_worker_adapter.py"
       - "automation/specialist_worker_deployment.py"
+      - "automation/worker_host_bootstrap.py"
       - "automation/worker_supervisor.py"
       - "api/agents.py"
       - "api/runtime.py"
