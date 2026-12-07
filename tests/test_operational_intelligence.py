@@ -231,5 +231,25 @@ class OperationalIntelligenceTests(unittest.TestCase):
         self.assertIn("root_cause_candidates", assessment.to_dict())
 
 
+    def test_dependency_graph_rejects_unbounded_or_invalid_entries(self):
+        monitor = ResilienceMonitor([("ready", lambda: True)])
+        with self.assertRaises(TypeError):
+            OperationalIntelligence(monitor, SelfHealingEngine(), {}, dependency_graph=[])
+        with self.assertRaises(ValueError):
+            OperationalIntelligence(
+                monitor, SelfHealingEngine(), {},
+                dependency_graph={"database": ["api", ""]},
+            )
+
+    def test_assessment_has_empty_root_cause_candidates_without_graph(self):
+        assessment = OperationalIntelligence(
+            ResilienceMonitor([("ready", lambda: True)]),
+            SelfHealingEngine(),
+            {},
+        ).assess()
+        self.assertEqual(assessment.root_cause_candidates, ())
+        self.assertEqual(assessment.to_dict()["root_cause_candidates"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
