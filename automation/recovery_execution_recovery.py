@@ -54,14 +54,28 @@ class RecoveryExecutionRecoveryCoordinator:
         verified = self.supervisor.verify_receipt(
             receipt, lease_token=binding["lease_token"], run_id=binding["run_id"],
         )
+        self.lease_store.persist_prepared_recovery(
+            termination_evidence=verified, receipt=receipt,
+        )
         return PreparedRecovery(
             receipt=receipt, worker_host_id=verified.worker_host_id,
             run_id=verified.run_id, evidence_ref=verified.evidence_ref,
             observed_at=verified.observed_at,
         )
 
-    def approve_and_clear(self, *, prepared: PreparedRecovery, actor_id: str,
+    def load_prepared(self) -> PreparedRecovery:
+        """Resume a previously prepared receipt after worker/process restart."""
+        stored = self.lease_store.load_prepared_recovery()
+        return PreparedRecovery(
+            receipt=stored["receipt"], worker_host_id=stored["worker_host_id"],
+            run_id=stored["run_id"], evidence_ref=stored["evidence_ref"],
+            observed_at=stored["observed_at"],
+        )
+
+    def approve_and_clear(self, *, prepared: PreparedRecovery | None = None, actor_id: str,
                           now: datetime | None = None) -> dict:
+        if prepared is None:
+            prepared = self.load_prepared()
         if not isinstance(prepared, PreparedRecovery):
             raise TypeError("prepared_recovery_evidence_required")
         if not isinstance(actor_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,99}", actor_id):
