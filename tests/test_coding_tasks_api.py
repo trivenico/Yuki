@@ -118,9 +118,16 @@ class CodingTaskAPITests(unittest.TestCase):
         self.assertEqual(result["task"]["state"], "cancelled")
         self.assertEqual(self.request(
             "DELETE", f"/v1/my/coding-tasks/{task.task_id}", body={"expected_version": 1}
+        )[0], 409)
+        self.assertEqual(self.store.get_for_owner(task.task_id, owner_id="alice").state, "cancelled")
+        draft = self.store.create(
+            idempotency_key="delete-draft", goal="Temporary", workspace="/workspace", owner_id="alice"
+        )
+        self.assertEqual(self.request(
+            "DELETE", f"/v1/my/coding-tasks/{draft.task_id}", body={"expected_version": 0}
         )[0], 204)
         with self.assertRaises(KeyError):
-            self.store.get_for_owner(task.task_id, owner_id="alice")
+            self.store.get_for_owner(draft.task_id, owner_id="alice")
 
     def test_authentication_validation_and_query_bounds(self):
         self.assertEqual(self.request("GET", "/v1/my/coding-tasks", token="invalid")[0], 401)
