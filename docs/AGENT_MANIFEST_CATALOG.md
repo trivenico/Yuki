@@ -109,12 +109,16 @@ the registry into every worker process that should enforce catalog activation.
 (`active` with an exact version/digest pin, or `stopped`) with generation-based
 compare-and-set updates and an audit trail. Reconciliation compares that state
 with the activation registry and fresh worker heartbeats, reporting
-`activation_drift`, `activation_invalid`, `starting`, `degraded`, `ready`,
+`activation_drift`, `activation_invalid`, `active_without_heartbeat`,
+`active_with_degraded_heartbeat`, `active_with_heartbeat`,
 `deactivation_required`, or `stopped`.
 
 This component is deliberately a read/reconcile controller, not a process
 launcher. It never activates or deactivates an agent, restarts a process, or
-replays a task. It returns explicit operator/host actions when drift exists.
+replays a task. It returns explicit operator/host actions when drift exists. A worker heartbeat
+is only a liveness signal; `active_with_heartbeat` is not a readiness or
+security-attestation guarantee. The controller asks the host to verify that
+worker processes were configured with activation enforcement.
 An active pin whose manifest was revoked or whose host binding no longer
 satisfies policy is reported as `activation_invalid`, not healthy. A desired
 stop remains `deactivation_required` until an authorized operator performs
