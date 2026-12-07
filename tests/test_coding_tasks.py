@@ -106,6 +106,23 @@ class CodingTaskStoreTests(unittest.TestCase):
         self.assertEqual(len(task.owner_hash), 64)
         self.assertNotEqual(task.owner_hash, "alice")
 
+    def test_existing_database_migrates_legacy_rows_as_unowned(self):
+        import sqlite3
+        legacy_path = Path(self.tmp.name) / "legacy.sqlite3"
+        with sqlite3.connect(legacy_path) as db:
+            db.execute("""CREATE TABLE coding_tasks (
+                task_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE,
+                goal TEXT NOT NULL, workspace TEXT NOT NULL, state TEXT NOT NULL,
+                plan_json TEXT NOT NULL, patch TEXT, patch_sha256 TEXT, review TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                version INTEGER NOT NULL DEFAULT 0)""")
+            db.execute("INSERT INTO coding_tasks VALUES ('legacy-task','legacy-key','Old task','/tmp','draft','[]',NULL,NULL,NULL,'2026-01-01','2026-01-01',0)")
+        migrated = CodingTaskStore(str(legacy_path))
+        self.assertIsNone(migrated.get("legacy-task").owner_hash)
+        self.assertEqual(migrated.list_for_owner(owner_id="alice"), [])
+        with self.assertRaises(KeyError):
+            migrated.get_for_owner("legacy-task", owner_id="alice")
+
 
 if __name__ == "__main__":
     unittest.main()
