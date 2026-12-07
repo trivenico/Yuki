@@ -43,6 +43,26 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         self.assertEqual(len(tiny.list_events(limit=10)),1)
         self.assertTrue(tiny.verify_integrity()["valid"])
 
+    def test_reliability_metrics_bound_latency_sample_and_validate_window(self):
+        correlation = str(uuid.uuid4())
+        for duration in (5, 15, 25):
+            self.store.append(correlation_id=correlation, event_type="invocation_started",
+                              outcome="started", payload={"agent_id": "research"})
+            self.store.append(correlation_id=correlation, event_type="invocation_completed",
+                              outcome="completed", payload={"agent_id": "research",
+                                                             "duration_ms": duration})
+        metrics = self.store.get_reliability_metrics(window_seconds=3600, sample_limit=2)
+        research = next(item for item in metrics["agents"] if item["agent_id"] == "research")
+        self.assertEqual(research["started"], 3)
+        self.assertEqual(research["completed"], 3)
+        self.assertEqual(research["latency_samples"], 2)
+        self.assertEqual(research["latency_min_ms"], 15)
+        self.assertEqual(research["latency_max_ms"], 25)
+        self.assertTrue(metrics["sample_truncated"])
+        self.assertEqual(metrics["terminal_event_sample_count"], 2)
+        with self.assertRaises(ValueError):
+            self.store.get_reliability_metrics(window_seconds=59)
+
     def test_tampered_payload_is_detected(self):
         self.append()
         with sqlite3.connect(self.path) as db:
