@@ -164,11 +164,11 @@ class AgentDeploymentSupervisor:
                 stale_after_seconds=self.stale_after_seconds
             ) if row["agent_id"] == agent_id), None)
             if health is None or health["status"] == "stale":
-                status, actions = "starting", ["await_worker_heartbeat"]
+                status, actions = "active_without_heartbeat", ["await_worker_heartbeat"]
             elif health["status"] == "degraded":
-                status, actions = "degraded", ["inspect_worker_health"]
+                status, actions = "active_with_degraded_heartbeat", ["inspect_worker_health"]
             else:
-                status, actions = "ready", []
+                status, actions = "active_with_heartbeat", ["verify_worker_activation_enforcement"]
         return {
             "agent_id": agent_id, "desired_state": desired["desired_state"],
             "desired_version": desired["version"], "desired_digest": desired["digest"],
