@@ -39,6 +39,11 @@ class AuthenticatedSpecialistToolAuditAPI:
             raise TypeError("checkpoint_archiver_invalid")
         if checkpoint_archiver is not None and proactive_alert_store is not checkpoint_archiver.store:
             raise ValueError("checkpoint_archiver_store_mismatch")
+        if checkpoint_archiver is not None and (
+            checkpoint_archiver.signing_key != reconciliation_checkpoint_signing_key
+            or checkpoint_archiver.key_id != reconciliation_checkpoint_key_id
+        ):
+            raise ValueError("checkpoint_archiver_signing_configuration_mismatch")
         self.checkpoint_archiver = checkpoint_archiver
         self.proactive_alert_store = proactive_alert_store
         self.reconciliation_checkpoint_signing_key = reconciliation_checkpoint_signing_key
