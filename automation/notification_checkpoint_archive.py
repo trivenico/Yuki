@@ -193,12 +193,14 @@ class NotificationReconciliationCheckpointArchiver:
         )
         if not verified.get("valid"):
             return {
-                "valid": False, "reason": verified.get("reason", "checkpoint_verification_failed"),
+                "valid": False, "signature_verified": verified.get("reason") != "checkpoint_signature_invalid",
+                "reason": verified.get("reason", "checkpoint_verification_failed"),
                 "object_key": object_key, "checkpoint_sequence": payload.get("sequence"),
+                "checkpoint_head_hash": payload.get("head_hash"),
                 "local_chain_entries": verified.get("local_chain_entries"),
             }
         return {
-            "valid": True, "reason": None, "object_key": object_key,
+            "valid": True, "signature_verified": True, "reason": None, "object_key": object_key,
             "version_id": version_id, "content_sha256": digest,
             "checkpoint_sequence": payload["sequence"],
             "checkpoint_head_hash": payload["head_hash"],
@@ -206,4 +208,81 @@ class NotificationReconciliationCheckpointArchiver:
             "checkpoint_is_current_head": verified["checkpoint_is_current_head"],
             "retention_until": retention_until.astimezone(timezone.utc).isoformat(),
             "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
+        }
+
+    def assess_recovery_candidates(self, receipts: list[dict]) -> dict:
+        """Assess bounded archived checkpoints without mutating or restoring local state."""
+        if not isinstance(receipts, list) or not 1 <= len(receipts) <= 25:
+            raise ValueError("recovery_receipts_must_contain_1_to_25_items")
+        assessments = []
+        for index, receipt in enumerate(receipts):
+            try:
+                result = self.verify_archived_checkpoint(receipt)
+                assessments.append({
+                    "index": index,
+                    "valid": result["valid"],
+                    "signature_verified": result.get("signature_verified", False),
+                    "reason": result.get("reason"),
+                    "checkpoint_sequence": result.get("checkpoint_sequence"),
+                    "checkpoint_head_hash": result.get("checkpoint_head_hash"),
+                    "local_chain_entries": result.get("local_chain_entries"),
+                    "checkpoint_is_current_head": result.get("checkpoint_is_current_head", False),
+                    "object_key": result.get("object_key"),
+                    "version_id": result.get("version_id"),
+                    "retention_until": result.get("retention_until"),
+                })
+            except (KeyError, TypeError, ValueError) as exc:
+                assessments.append({
+                    "index": index, "valid": False, "signature_verified": False,
+                    "reason": str(exc)[:100], "checkpoint_sequence": None,
+                })
+            except Exception as exc:
+                assessments.append({
+                    "index": index, "valid": False, "signature_verified": False,
+                    "reason": "archive_object_unavailable",
+                    "error_class": type(exc).__name__,
+                    "checkpoint_sequence": None,
+                })
+        authenticated = [
+            item for item in assessments
+            if item["signature_verified"] and isinstance(item.get("checkpoint_sequence"), int)
+        ]
+        sequence_hashes = {}
+        for item in authenticated:
+            sequence_hashes.setdefault(item["checkpoint_sequence"], set()).add(
+                item.get("checkpoint_head_hash")
+            )
+        conflicts = sorted(sequence for sequence, hashes in sequence_hashes.items() if len(hashes) > 1)
+        if conflicts:
+            recommendation = "no_candidate_conflicting_signed_checkpoints"
+            candidate = None
+        elif not authenticated:
+            recommendation = "no_authenticated_recovery_candidate"
+            candidate = None
+        else:
+            candidate = max(
+                authenticated,
+                key=lambda item: (item["checkpoint_sequence"], item.get("retention_until") or ""),
+            )
+            if candidate["reason"] == "checkpoint_ahead_of_local_chain":
+                recommendation = "candidate_verified_but_local_history_is_missing"
+            elif candidate["reason"] in ("checkpoint_chain_prefix_mismatch", "checkpoint_sequence_missing"):
+                recommendation = "candidate_verified_but_local_history_diverges"
+            elif candidate["valid"]:
+                recommendation = (
+                    "candidate_matches_current_local_head"
+                    if candidate["checkpoint_is_current_head"]
+                    else "candidate_matches_historical_local_prefix"
+                )
+            else:
+                recommendation = "candidate_requires_operator_review"
+        return {
+            "read_only": True,
+            "automatic_restore_performed": False,
+            "receipts_assessed": len(assessments),
+            "authenticated_checkpoints": len(authenticated),
+            "conflicting_signed_sequences": conflicts,
+            "recommendation": recommendation,
+            "candidate": candidate,
+            "assessments": assessments,
         }
