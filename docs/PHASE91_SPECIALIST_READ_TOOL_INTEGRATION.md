@@ -496,3 +496,10 @@ The monitor never extends retention, deletes objects, modifies provider metadata
 Each scan claims a transactional SQLite lease, requests a bounded receipt inventory, verifies and records alerts, then advances the next run. Failures use capped exponential retry backoff; an expired lease may be reclaimed because scans are read-only and alert insertion is deduplicated. Stale lease holders cannot complete a newer lease. Health reports completed cycles, last bounded result, last error class and persisted schedule without exposing lease tokens.
 
 The schedule and alert ledger use local SQLite and are single-host/local-filesystem only. Do not share these databases across hosts or network filesystems. For multi-host deployments, replace the lease/schedule persistence with a shared transactional database and distributed lease/fencing design. The host must ensure the receipts callback itself is bounded to 1–500 entries; no provider-wide discovery is assumed by this component.
+
+
+#### Provider-neutral immutable archive inventory
+
+Archive adapters may additionally implement `list_versions(prefix, limit, cursor)`, returning exact immutable object-version IDs and the creation-time metadata recorded by the archiver. The archiver stores the signed-manifest inputs needed to reconstruct receipts, then verifies every discovered version by checking its content-addressed object key, content digest, record digest, pagination fields, exact version read and provider-reported retention. Inventory cursors are opaque, bounded and passed back unchanged.
+
+The retention scheduler can now use this inventory directly when no custom receipt callback is supplied. It paginates in bounded pages, caps each scan at 500 versions, detects cursor cycles, and fails the scan rather than treating malformed inventory as empty or healthy. The adapter must implement provider-native version listing; no specific cloud vendor or SDK is assumed. Existing archives created before inventory metadata was added may require an operator-supplied receipt inventory and are not silently reconstructed.
