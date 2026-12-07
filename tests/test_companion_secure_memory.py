@@ -310,6 +310,42 @@ class EncryptedMemoryTests(unittest.TestCase):
             {tuple(sorted((left["id"], right["id"])))},
         )
 
+    def test_review_dismissal_history_is_encrypted_timestamped_and_persistent(self):
+        left = self.store.add("history left memory")
+        right = self.store.add("history right memory")
+        self.store.dismiss_review_pair(left["id"], right["id"])
+        history = self.store.review_dismissal_history()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(set(history[0]), {"left_id", "right_id", "dismissed_at"})
+        self.assertNotEqual(history[0]["dismissed_at"], "unknown")
+        sidecar = self.path.with_name(self.path.name + ".review.enc")
+        serialized = sidecar.read_text(encoding="utf-8")
+        self.assertNotIn(left["id"], serialized)
+        self.assertNotIn(right["id"], serialized)
+        reopened = EncryptedMemoryStore(
+            self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm,
+        )
+        self.assertEqual(reopened.review_dismissal_history(), history)
+
+    def test_review_dismissal_history_reads_legacy_entries_without_timestamp(self):
+        left = self.store.add("legacy left")
+        right = self.store.add("legacy right")
+        pair = sorted((left["id"], right["id"]))
+        nonce = os.urandom(12)
+        ciphertext = self.store._aesgcm(self.store._key).encrypt(
+            nonce, json.dumps([pair]).encode("utf-8"),
+            _AAD + b":review-dismissals:v1",
+        )
+        envelope = {
+            "version": 1,
+            "nonce": base64.b64encode(nonce).decode("ascii"),
+            "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+        }
+        sidecar = self.path.with_name(self.path.name + ".review.enc")
+        sidecar.write_text(json.dumps(envelope), encoding="utf-8")
+        self.assertEqual(self.store.review_dismissal_history()[0]["dismissed_at"], "unknown")
+        self.assertIn(tuple(pair), self.store.dismissed_review_pairs())
+
     def test_review_dismissal_can_be_restored_after_restart(self):
         left = self.store.add("left review candidate")
         right = self.store.add("right review candidate")
