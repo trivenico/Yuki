@@ -134,12 +134,14 @@ class RecoveryEvidenceArchiver:
                 raise ValueError("recovery_archive_inventory_item_invalid")
             key, version, metadata = item["object_key"], item["version_id"], item["metadata"]
             required = {"key_id", "records_sha256", "content_sha256", "record_count", "has_more", "after", "next_cursor", "archived_at"}
-            identity = (key, version)
-            if (identity in seen_versions or not isinstance(key, str) or not key.startswith(f"yuki/recovery-execution/{self.key_id}/")
+            if (not isinstance(key, str) or not key.startswith(f"yuki/recovery-execution/{self.key_id}/")
                     or not isinstance(version, str) or not version or len(version) > 512
                     or not isinstance(metadata, dict) or not required.issubset(metadata)
                     or metadata["key_id"] != self.key_id):
                 raise ValueError("recovery_archive_inventory_metadata_invalid")
+            identity = (key, version)
+            if identity in seen_versions:
+                raise ValueError("recovery_archive_inventory_duplicate_version")
             seen_versions.add(identity)
             try:
                 retention = self.archive.get_retention_until(object_key=key, version_id=version)
