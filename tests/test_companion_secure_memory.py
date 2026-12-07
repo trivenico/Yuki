@@ -414,5 +414,19 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.store.dismissed_review_pairs()
 
 
+    def test_portable_backup_file_reader_rejects_symlink_sidecar(self):
+        from companion.secure_memory import _read_bounded_regular_file
+
+        sidecar = self.path.with_name(self.path.name + ".retention.enc")
+        external = self.path.with_name("external-retention.enc")
+        external.write_text("not a sidecar", encoding="utf-8")
+        try:
+            sidecar.symlink_to(external)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises((OSError, ValueError)):
+            _read_bounded_regular_file(sidecar, 16_384)
+
+
 if __name__ == "__main__":
     unittest.main()
