@@ -18,6 +18,7 @@ from core.proactive_alerts import ProactiveAlertStore
 _PREFIX = "/v1/agents"
 _PROVIDER_HEALTH_PATH = "/v1/providers/health"
 _PROVIDER_ALERTS_PATH = "/v1/providers/alerts"
+_PROVIDER_NOTIFICATIONS_PATH = "/v1/providers/notifications"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
 _MAX_BODY = 8_000
@@ -54,7 +55,7 @@ class AuthenticatedAgentRegistryAPI:
         if (
             path != _PREFIX
             and not path.startswith(_PREFIX + "/")
-            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH}
+            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH}
             and not path.startswith(_PROVIDER_ALERTS_PATH + "/")
         ):
             await self.app(scope, receive, send)
@@ -64,6 +65,18 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == _PROVIDER_NOTIFICATIONS_PATH:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if self.proactive_alert_store is None:
+                    return await self._respond(send, 503, {"error": "provider_notifications_unavailable"})
+                history = await asyncio.to_thread(
+                    self.proactive_alert_store.notification_history,
+                    owner_id=user.user_id, limit=100,
+                )
+                return await self._respond(send, 200, {"notifications": history})
             if path == _PROVIDER_ALERTS_PATH:
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
