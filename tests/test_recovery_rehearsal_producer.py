@@ -275,7 +275,7 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
             producer = RecoveryRehearsalEvidenceProducer(
                 backup_verifier=self.backup, rehearsal_runner=self.runner,
                 archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
-                key_id="rehearsal-prod-v1", worker_host=Worker(),
+                key_id="rehearsal-prod-v1", worker_host=worker,
                 execution_lease_store=store,
             )
             result = producer.produce(review=self.review, now=self.now)
