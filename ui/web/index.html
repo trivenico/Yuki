@@ -103,6 +103,15 @@
             <p class="integration-empty">Incident history loads on refresh.</p>
           </div>
           <p id="notification-reconciliation-integrity" class="provider-health-note" aria-live="polite">Reconciliation ledger integrity loads on sign-in.</p>
+          <div class="agent-operations-subheading">CHECKPOINT RECOVERY READINESS</div>
+          <p class="provider-health-note">Paste 1–25 previously exported archive receipts as JSON. This assessment verifies archived evidence and local ledger history only; it never restores data or retries notifications.</p>
+          <label class="provider-health-note" for="checkpoint-recovery-receipts">Archive receipts JSON</label>
+          <textarea id="checkpoint-recovery-receipts" class="checkpoint-recovery-input" rows="5" maxlength="262144" spellcheck="false" placeholder='{"receipts":[{"object_key":"…","version_id":"…","content_sha256":"…"}]}'></textarea>
+          <button id="assess-checkpoint-recovery" class="quiet-button" type="button">Assess recovery readiness</button>
+          <div id="checkpoint-recovery-results" class="integration-list" aria-live="polite">
+            <p class="integration-empty">No recovery assessment has been run.</p>
+          </div>
+
           <div class="agent-operations-subheading">QUARANTINED NOTIFICATION CLAIMS</div>
           <div id="notification-reconciliation-list" class="integration-list" aria-live="polite">
             <p class="integration-empty">Expired claims load for authorized operators.</p>
