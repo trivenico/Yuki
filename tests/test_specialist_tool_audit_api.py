@@ -598,6 +598,23 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(response["verification"]["checkpoint_sequence"], 0)
         self.assertNotIn("signing_key", json.dumps(response))
 
+        assess_path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/assess"
+        self.assertEqual(self.request("POST", assess_path, token="operator",
+                                      body=json.dumps({"receipts": [receipt]}).encode())[0], 403)
+        status, assessment = self.request(
+            "POST", assess_path, token="admin",
+            body=json.dumps({"receipts": [receipt]}).encode(),
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            assessment["recovery_assessment"]["recommendation"],
+            "candidate_matches_current_local_head",
+        )
+        self.assertFalse(assessment["recovery_assessment"]["automatic_restore_performed"])
+        self.assertEqual(
+            self.request("POST", assess_path, token="admin", body=b'{"receipts": []}')[0], 400,
+        )
+
     def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
         path = "/v1/specialist-tool-audit/notification-reconciliation/integrity"
         status, result = self.request("GET", path, token="admin")
