@@ -31,7 +31,7 @@ class AgentIdentityRegistry:
             raise TypeError("trusted_authorizer_and_clock_required")
         self.database_path = prepare_private_sqlite_path(database_path)
         self._authorize, self._clock = authorize, clock
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA busy_timeout=5000")
@@ -145,7 +145,7 @@ class AgentIdentityRegistry:
             raise AgentIdentityError("identity_registration_not_authorized")
         now = self._now()
         try:
-            with sqlite3.connect(self.database_path, timeout=5.0) as db:
+            with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
                 db.execute("PRAGMA busy_timeout=5000")
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
@@ -181,7 +181,7 @@ class AgentIdentityRegistry:
         if self._authorize(actor_id, owner_id, "agent:identity:activate") is not True:
             raise AgentIdentityError("identity_activation_not_authorized")
         now = self._now()
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
@@ -259,7 +259,7 @@ class AgentIdentityRegistry:
         expires_at = (now_dt.astimezone(timezone.utc) + timedelta(seconds=ttl_seconds)).isoformat()
         challenge = secrets.token_urlsafe(32)
         digest = hashlib.sha256(challenge.encode("ascii")).hexdigest()
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
@@ -321,7 +321,7 @@ class AgentIdentityRegistry:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         now = self._now()
         digest = hashlib.sha256(challenge.encode("ascii")).hexdigest()
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
@@ -378,7 +378,7 @@ class AgentIdentityRegistry:
             raise AgentIdentityError("explicit_confirmation_required")
         if self._authorize(actor_id, owner_id, "agent:identity:revoke") is not True:
             raise AgentIdentityError("identity_revocation_not_authorized")
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("BEGIN IMMEDIATE")
@@ -405,7 +405,7 @@ class AgentIdentityRegistry:
     def resolve_public_key(self, owner_id: str, agent_id: str, key_id: str):
         """Return active/retired public keys; revoked keys are never trusted."""
         self._ids(owner_id, agent_id, key_id)
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             row = db.execute(
                 "SELECT public_key,state FROM agent_signing_keys "
                 "WHERE owner_id=? AND agent_id=? AND key_id=?",
@@ -422,7 +422,7 @@ class AgentIdentityRegistry:
     def resolve_active_public_key(self, owner_id: str, agent_id: str, key_id: str):
         """Resolve only the current signing key for new delegated work."""
         self._ids(owner_id, agent_id, key_id)
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             row = db.execute(
                 "SELECT public_key FROM agent_signing_keys "
                 "WHERE owner_id=? AND agent_id=? AND key_id=? AND state='active'",
@@ -441,7 +441,7 @@ class AgentIdentityRegistry:
             raise AgentIdentityError("invalid_owner_id")
         if not isinstance(agent_id, str) or not _ID.fullmatch(agent_id):
             raise AgentIdentityError("invalid_agent_id")
-        with sqlite3.connect(self.database_path, timeout=5.0) as db:
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db, db:
             rows = db.execute(
                 "SELECT key_id,state,created_at,updated_at FROM agent_signing_keys "
                 "WHERE owner_id=? AND agent_id=? ORDER BY created_at,key_id",
