@@ -73,6 +73,15 @@ class RecoveryEvidenceArchiveTests(unittest.TestCase):
         self.assertEqual({first["payload"]["version_id"], second["payload"]["version_id"]},
                          {page["receipts"][0]["payload"]["version_id"], next_page["receipts"][0]["payload"]["version_id"]})
 
+    def test_provider_inventory_rejects_metadata_that_does_not_match_content_address(self):
+        now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+        self._insert_inventory_record("tamper-run", "2026-12-07T10:00:00+00:00")
+        receipt = self.archiver.archive_prepared_evidence(now=now)
+        identity = (receipt["payload"]["object_key"], receipt["payload"]["version_id"])
+        self.archive.metadata[identity]["content_sha256"] = "0" * 64
+        with self.assertRaises(ValueError):
+            self.archiver.discover_archive_receipts(limit=1)
+
     def test_provider_inventory_rejects_unbounded_or_malformed_pages(self):
         with self.assertRaises(ValueError):
             self.archiver.discover_archive_receipts(limit=501)
