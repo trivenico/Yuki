@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
 import uuid
@@ -287,7 +288,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             self.alert_store.notification_history(owner_id="private-owner")[0]["status"],
             "delivered",
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.IntegrityError):
             with self.alert_store._connect() as db:
                 db.execute(
                     "UPDATE proactive_notification_reconciliation SET evidence_ref='tampered' "
