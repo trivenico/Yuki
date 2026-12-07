@@ -111,6 +111,55 @@ class SharedDesktopChatController:
         finally:
             self._end_operation()
 
+    def memory_enabled(self) -> bool:
+        self._begin_operation()
+        try:
+            return self._conversation.memory_enabled()
+        finally:
+            self._end_operation()
+
+    def set_memory_enabled(self, enabled: bool) -> None:
+        self._begin_operation()
+        try:
+            self._conversation.set_memory_enabled(enabled)
+        finally:
+            self._end_operation()
+
+    def list_memories(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        self._begin_operation()
+        try:
+            return self._conversation.list_memories(limit=limit)
+        finally:
+            self._end_operation()
+
+    def correct_memory(self, memory_id: str, text: str, *, category: str = "note") -> Any:
+        self._begin_operation()
+        try:
+            return self._conversation.correct_memory(memory_id, text, category=category)
+        finally:
+            self._end_operation()
+
+    def forget_memory(self, memory_id: str) -> bool:
+        self._begin_operation()
+        try:
+            return self._conversation.forget_memory(memory_id)
+        finally:
+            self._end_operation()
+
+    def export_memory(self) -> bytes:
+        self._begin_operation()
+        try:
+            return self._conversation.export_memory()
+        finally:
+            self._end_operation()
+
+    def clear_memories(self, *, confirmed: bool = False) -> int:
+        self._begin_operation()
+        try:
+            return self._conversation.clear_memories(confirmed=confirmed)
+        finally:
+            self._end_operation()
+
     def logout(self) -> None:
         """Invalidate the authenticated facade and close its runtime exactly once."""
         with self._condition:
