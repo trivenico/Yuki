@@ -188,3 +188,29 @@ Reports are in-memory operation results, not a durable event log; persist them
 through the host's approved audit/telemetry pipeline if durable history is
 required. Never infer a clean shutdown from a requested stop: only a confirmed
 `stopped` result counts as stopped.
+
+
+## Durable worker-fleet lifecycle audit
+
+For durable lifecycle history, construct
+`WorkerFleetAuditStore(database_path)` from
+`automation.worker_fleet_audit` and pass it as `audit_store` to
+`start_worker_fleet_with_report` and `stop_worker_fleet_with_report`.
+Each completed lifecycle operation is appended transactionally with a
+monotonic local sequence, event ID, UTC timestamp, bounded JSON payload,
+previous-entry hash, and SHA-256 entry hash. Use `list_events()` for paginated
+operator history and `verify_integrity()` to validate the local chain.
+
+The chain is **tamper-evident, not immutable**. A party able to rewrite the
+entire database can recompute the chain, and deletion of the complete history
+cannot be detected from that database alone. For stronger forensic guarantees,
+export signed checkpoints or ship events to separately controlled immutable
+retention. This SQLite store is single-host/local-filesystem only.
+
+Audit persistence happens after the worker lifecycle action. If the audit
+write fails, the report returns `audit_recorded=false` and the sanitized
+`audit_write_failed` code. The lifecycle operation is never repeated or
+automatically retried because the audit write failed; operators must treat
+the audit gap as an operational incident. The audit store records only
+bounded lifecycle metadata and must not be used to persist secrets, handler
+inputs, provider responses, or credentials.
