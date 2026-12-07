@@ -325,3 +325,22 @@ administrator separately deactivates or replaces it. The UI explicitly warns
 when the version being revoked is the currently pinned version and refreshes
 the activation view after revocation. SQLite catalog and activation state are
 single-host stores; this workflow does not claim distributed atomicity.
+
+
+## Unified specialist operations overview
+
+The web workspace includes a point-in-time overview combining approved
+manifest versions, distinct specialist identities, activation pins, pending
+reviews and revoked versions (administrator only), worker process counts, and
+worker fleet audit integrity. The summary uses existing authenticated read
+endpoints; it does not introduce a privileged aggregate API or broaden role
+permissions. Activation reads are issued in bounded batches of eight to avoid
+unbounded fan-out as the catalog grows.
+
+The overview degrades per subsystem: unavailable catalog, activation, fleet,
+or audit reads are shown as unavailable rather than represented as healthy or
+zero. Non-administrators do not request pending-review or full governance
+catalog data. Refresh is explicit and the summary is not a live-health
+guarantee. Detailed review, revocation, activation, and lifecycle controls
+remain in their separate panels and continue to be enforced by server-side
+permissions.

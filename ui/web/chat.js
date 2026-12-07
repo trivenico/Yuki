@@ -316,6 +316,101 @@
           "Notification settings unavailable: " + error.message));
     }
   };
+  const loadAgentOperationsOverview = async () => {
+    const summary = $("agent-operations-summary");
+    const footnote = $("agent-operations-footnote");
+    if (!summary || !state.user) return;
+    summary.replaceChildren(recurringNode("p", "integration-empty", "Refreshing specialist operations…"));
+    const addMetric = (label, value, detail, status = "neutral") => {
+      const card = recurringNode("article", "agent-operations-metric");
+      card.dataset.status = status;
+      card.append(
+        recurringNode("span", "agent-operations-label", label),
+        recurringNode("strong", "agent-operations-value", String(value)),
+        recurringNode("span", "agent-operations-detail", detail)
+      );
+      summary.append(card);
+    };
+    const settled = await Promise.allSettled([
+      api("/v1/agent-manifests"),
+      api("/v1/worker-fleet"),
+      api("/v1/worker-fleet/audit/verify")
+    ]);
+    summary.replaceChildren();
+    const [manifestResult, fleetResult, auditResult] = settled;
+    let approvedRecords = [];
+    let activationStatus = "unavailable";
+    let activeCount = 0;
+    if (manifestResult.status === "fulfilled") {
+      approvedRecords = manifestResult.value.manifests || [];
+      const agentIds = [...new Set(approvedRecords.map((record) =>
+        record.manifest && record.manifest.agent_id).filter(Boolean))];
+      let failed = 0;
+      for (let offset = 0; offset < agentIds.length; offset += 8) {
+        const batch = agentIds.slice(offset, offset + 8);
+        const results = await Promise.allSettled(batch.map((agentId) =>
+          api("/v1/agent-activations/" + encodeURIComponent(agentId))));
+        results.forEach((result) => {
+          if (result.status === "fulfilled") {
+            if (result.value.activation) activeCount += 1;
+          } else if (!result.reason || result.reason.message !== "not_found") {
+            failed += 1;
+          }
+        });
+      }
+      activationStatus = failed ? "partial" : "available";
+    }
+    const uniqueAgents = new Set(approvedRecords.map((record) =>
+      record.manifest && record.manifest.agent_id).filter(Boolean));
+    addMetric("APPROVED VERSIONS", manifestResult.status === "fulfilled" ? approvedRecords.length : "—",
+      manifestResult.status === "fulfilled" ? uniqueAgents.size + " specialist identities" : "Catalog unavailable",
+      manifestResult.status === "fulfilled" ? "good" : "warning");
+    addMetric("ACTIVE PINS", activationStatus === "unavailable" ? "—" : activeCount,
+      activationStatus === "partial" ? "Some activation records unavailable" :
+        activationStatus === "available" ? "Current approved-version pins" : "Activation status unavailable",
+      activationStatus === "available" ? "good" : "warning");
+    if (state.user.role === "admin") {
+      const governance = await Promise.allSettled([
+        api("/v1/agent-manifests/pending"),
+        api("/v1/agent-manifests/governance")
+      ]);
+      const pending = governance[0].status === "fulfilled"
+        ? governance[0].value.manifests || [] : null;
+      const catalog = governance[1].status === "fulfilled"
+        ? governance[1].value.manifests || [] : null;
+      addMetric("PENDING REVIEWS", pending === null ? "—" : pending.length,
+        pending === null ? "Governance endpoint unavailable" : "Awaiting administrator decision",
+        pending === null ? "warning" : pending.length ? "warning" : "good");
+      const revoked = catalog === null ? null : catalog.filter((record) => record.state === "revoked").length;
+      addMetric("REVOKED VERSIONS", revoked === null ? "—" : revoked,
+        revoked === null ? "Catalog history unavailable" : "Terminal catalog records",
+        revoked === null ? "warning" : "neutral");
+    } else {
+      addMetric("GOVERNANCE", "Restricted", "Review and revocation are administrator-only", "neutral");
+    }
+    if (fleetResult.status === "fulfilled") {
+      const fleet = fleetResult.value.fleet || {};
+      addMetric("WORKERS", fleet.running_count || 0,
+        (fleet.stopped_count || 0) + " stopped · " + (fleet.unresolved_count || 0) + " unresolved",
+        fleet.unresolved_count ? "warning" : "good");
+    } else {
+      addMetric("WORKERS", "—", "Worker fleet status unavailable", "warning");
+    }
+    if (auditResult.status === "fulfilled") {
+      const integrity = auditResult.value.integrity || {};
+      addMetric("FLEET AUDIT", integrity.valid === true ? "Verified" : "Failed",
+        (integrity.event_count || 0) + " events checked",
+        integrity.valid === true ? "good" : "warning");
+    } else {
+      addMetric("FLEET AUDIT", "—", "Audit integrity status unavailable", "warning");
+    }
+    if (footnote) {
+      footnote.textContent = "Point-in-time summary · refreshed on demand · " +
+        (state.user.role === "admin"
+          ? "review, revocation, activation, and worker lifecycle remain separate controls."
+          : "governance decisions and management controls remain restricted by server permissions.");
+    }
+  };
   const loadAgentActivations = async () => {
     const list = $("agent-activation-list");
     if (!list || !state.user) return;
@@ -932,7 +1027,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -963,6 +1058,7 @@
   $("refresh-provider-health").addEventListener("click", () => loadProviderHealth());
   $("refresh-notification-preferences").addEventListener("click", () => loadNotificationPreferences());
   $("refresh-worker-fleet").addEventListener("click", () => loadWorkerFleet());
+  $("refresh-agent-operations").addEventListener("click", () => loadAgentOperationsOverview());
   $("refresh-agent-activations").addEventListener("click", () => loadAgentActivations());
   $("refresh-agent-governance").addEventListener("click", () => loadAgentGovernance());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
@@ -981,7 +1077,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };
