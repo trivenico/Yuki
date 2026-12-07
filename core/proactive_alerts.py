@@ -678,6 +678,42 @@ class ProactiveAlertStore:
         expected = hmac.new(signing_key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature)
 
+    def verify_notification_reconciliation_checkpoint_against_store(
+        self, checkpoint: dict, *, signing_key: bytes,
+    ) -> dict:
+        """Verify both the checkpoint signature and its referenced local chain prefix."""
+        if not self.verify_notification_reconciliation_checkpoint(
+            checkpoint, signing_key=signing_key,
+        ):
+            return {"valid": False, "reason": "checkpoint_signature_invalid"}
+        payload = checkpoint["payload"]
+        integrity = self.verify_notification_reconciliation_chain()
+        if not integrity["valid"]:
+            return {"valid": False, "reason": "local_chain_invalid"}
+        sequence = payload["sequence"]
+        if sequence > integrity["verified_entries"]:
+            return {"valid": False, "reason": "checkpoint_ahead_of_local_chain"}
+        if sequence == 0:
+            local_hash = "0" * 64
+        else:
+            with closing(self._connect()) as db:
+                row = db.execute(
+                    "SELECT entry_hash FROM proactive_notification_reconciliation_chain WHERE sequence=?",
+                    (sequence,),
+                ).fetchone()
+            if row is None:
+                return {"valid": False, "reason": "checkpoint_sequence_missing"}
+            local_hash = row["entry_hash"]
+        if not hmac.compare_digest(local_hash, payload["head_hash"]):
+            return {"valid": False, "reason": "checkpoint_chain_prefix_mismatch"}
+        return {
+            "valid": True,
+            "reason": None,
+            "checkpoint_sequence": sequence,
+            "local_chain_entries": integrity["verified_entries"],
+            "checkpoint_is_current_head": sequence == integrity["verified_entries"],
+        }
+
     def notification_reconciliation_history(self, *, notification_id: str) -> list[dict]:
         notification_id = self._validate_text(notification_id, "notification_id", 64)
         with closing(self._connect()) as db:
