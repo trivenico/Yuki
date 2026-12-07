@@ -364,7 +364,7 @@ class ProactiveAlertStore:
         severity = self._validate_text(event.get("severity"), "severity", 32)
         if transition not in {"opened", "severity_changed", "recovered"}:
             raise ValueError("incident_transition_invalid")
-        if severity not in {"low", "medium", "high", "critical"}:
+        if severity not in {"degradation", "severe_degradation"}:
             raise ValueError("incident_severity_invalid")
         timestamp = self._parse_now(now).isoformat(timespec="seconds")
         notification_id = hashlib.sha256(
