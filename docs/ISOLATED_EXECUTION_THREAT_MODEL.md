@@ -98,6 +98,21 @@ A container is not automatically a sufficient security boundary. The selected ru
 - A container image alone, a subprocess timeout, a cleared environment, or a path allow-list does not prove sandbox isolation.
 - No production sandbox backend is claimed by this document.
 
+## 5.1 Gate-first executor host-preflight enforcement
+
+The gate-first executor now invokes its operator-owned host preflight from the
+`execute()` entry point, after task/spec/policy validation and before creating
+private execution state or contacting Docker. A missing, throwing, or incomplete
+preflight report rejects the run. This prevents callers from accidentally
+bypassing the deployment check by invoking the executor directly rather than
+through the expected service-startup sequence.
+
+The report must be an exact built-in dictionary with the expected keys and literal boolean `True` values; truthy integers such as `1` are rejected. The callback remains part of the trusted computing base: its report is not
+independent cryptographic attestation, and its booleans must be derived by
+operator-controlled host checks rather than model, task, or worker input. This
+change closes an invocation-order bypass; it does not establish production
+sandbox isolation or satisfy the independent acceptance gates below.
+
 ## 6. Sandbox backend acceptance gates
 
 A backend is not eligible for regression workflow integration until all gates pass:

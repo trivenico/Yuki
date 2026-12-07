@@ -107,24 +107,31 @@ class GateFirstDockerSandboxExecutor:
             report = self.host_preflight()
         except Exception as exc:
             raise GateFirstExecutionError("gate-first host preflight failed") from exc
-        required = {
-            "platform": "linux",
-            "user_namespace_mapping_verified": True,
-            "release_publisher_ownership_verified": True,
-            "trusted_observer_configuration_verified": True,
-            "host_procfs_visibility_verified": True,
-            "host_capabilities_verified": True,
-            "trusted_identity_callbacks": True,
-            "trusted_supervisor_collector": True,
-            "trusted_evidence_builder": True,
+        required_booleans = (
+            "user_namespace_mapping_verified",
+            "release_publisher_ownership_verified",
+            "trusted_observer_configuration_verified",
+            "host_procfs_visibility_verified",
+            "host_capabilities_verified",
+            "trusted_identity_callbacks",
+            "trusted_supervisor_collector",
+            "trusted_evidence_builder",
+        )
+        expected_keys = {
+            "platform", *required_booleans, "service_uid", "docker_binary", "docker_socket",
         }
-        if not isinstance(report, dict) or any(report.get(key) != value for key, value in required.items()):
+        # Require an exact built-in dict and literal booleans. Equality alone is
+        # insufficient here because Python considers 1 == True.
+        if type(report) is not dict or set(report) != expected_keys:
             raise GateFirstExecutionError("gate-first host preflight report is incomplete or untrusted")
-        if report.get("service_uid") != self.expected_gate_host_uid:
+        if report.get("platform") != "linux" or any(report.get(key) is not True for key in required_booleans):
+            raise GateFirstExecutionError("gate-first host preflight report is incomplete or untrusted")
+        if type(report.get("service_uid")) is not int or report["service_uid"] != self.expected_gate_host_uid:
             raise GateFirstExecutionError("gate-first host preflight service UID does not match executor identity")
-        if report.get("docker_binary") != self.docker_binary:
+        if type(report.get("docker_binary")) is not str or report["docker_binary"] != self.docker_binary:
             raise GateFirstExecutionError("gate-first host preflight Docker executable does not match executor")
-        if report.get("docker_socket") != self.docker_client.docker_host.removeprefix("unix://"):
+        expected_socket = self.docker_client.docker_host.removeprefix("unix://")
+        if type(report.get("docker_socket")) is not str or report["docker_socket"] != expected_socket:
             raise GateFirstExecutionError("gate-first host preflight Docker socket does not match lifecycle client")
         return report
 
@@ -162,6 +169,10 @@ class GateFirstDockerSandboxExecutor:
         ):
             raise GateFirstExecutionError("sandbox profile does not satisfy the execution budget")
         profile.policy.validate()
+        # Do not rely on an operator remembering to call the deployment check
+        # during startup. Revalidate the trusted host boundary at the execution
+        # entry point, before creating private state or contacting Docker.
+        self.validate_deployment_host()
 
         private_dir = tempfile.mkdtemp(prefix="yuki-gate-", dir=self.private_directory_root)
         os.chmod(private_dir, 0o700)
