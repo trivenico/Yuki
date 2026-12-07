@@ -110,6 +110,20 @@ class CompanionMemory:
         """List saved entries; reading does not require write consent."""
         return self._store.list(limit=limit)
 
+    def get_retention_policy(self) -> dict:
+        """Read category defaults; encrypted storage is required for owner policy."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Owner retention profiles require encrypted memory storage.")
+        return self._store.get_retention_policy()
+
+    def set_retention_policy(self, category: str, days: int | None) -> dict:
+        """Update one category default; does not rewrite existing memory expiry."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Owner retention profiles require encrypted memory storage.")
+        return self._store.set_retention_policy(category, days)
+
     def set_retention_pinned(self, memory_id: str, pinned: bool) -> dict | None:
         """Set or clear an explicit owner retention pin."""
         return self._store.set_retention_pinned(memory_id, pinned)
