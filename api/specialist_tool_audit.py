@@ -132,6 +132,32 @@ class AuthenticatedSpecialistToolAuditAPI:
                     key_id=self.reconciliation_checkpoint_key_id,
                 )
                 return await self._respond(send, 200, {"checkpoint": checkpoint})
+            if path == _PREFIX + "/notification-reconciliation/checkpoint/restore/verify":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                if self.checkpoint_archiver is None:
+                    return await self._respond(send, 503, {"error": "checkpoint_archive_unavailable"})
+                body = bytearray()
+                while True:
+                    message = await receive()
+                    if message.get("type") != "http.request":
+                        continue
+                    body.extend(message.get("body", b""))
+                    if len(body) > 8192:
+                        return await self._respond(send, 413, {"error": "request_too_large"})
+                    if not message.get("more_body", False):
+                        break
+                receipt = json.loads(body.decode("utf-8"))
+                if not isinstance(receipt, dict):
+                    return await self._respond(send, 400, {"error": "invalid_archive_receipt"})
+                result = await asyncio.to_thread(
+                    self.checkpoint_archiver.verify_archived_checkpoint, receipt,
+                )
+                return await self._respond(send, 200, {"verification": result})
             if path == _PREFIX + "/notification-reconciliation/checkpoint/archive":
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
