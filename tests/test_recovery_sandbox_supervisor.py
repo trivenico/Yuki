@@ -14,7 +14,7 @@ class FakeRuntime:
         self.calls.append(argv[1:])
         command = argv[1]
         if command == "ps":
-            return type("Result", (), {"returncode": 0, "stdout": "abcdef123456\n" if self.running else ""})()
+            return type("Result", (), {"returncode": 0, "stdout": "abcdef123456\n"})()
         if command == "inspect":
             record = {
                 "Id": "abcdef123456",
