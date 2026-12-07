@@ -35,6 +35,10 @@ class MemoryStore:
         for item in raw:
             if not isinstance(item, dict) or not all(k in item for k in ("id", "created_at", "text")):
                 raise RuntimeError("Memory file contains an invalid entry.")
+            self._validate_importance(item.get("importance", 0.5))
+            self._validate_confidence(item.get("confidence"))
+            self._validate_provenance(item.get("provenance", "legacy_unknown"))
+            self._parse_expiry(item.get("expires_at"))
         return raw
 
     def _save(self, entries: list[dict]) -> None:
