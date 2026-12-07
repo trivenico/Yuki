@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -8,7 +9,7 @@ from unittest.mock import MagicMock
 
 from companion.memory import MemoryStore
 from companion.memory_consent import CompanionMemory, MemoryConsentError
-from companion.secure_memory import EncryptedMemoryStore
+from companion.secure_memory import EncryptedMemoryStore, _AAD
 
 
 class FakeKeyring:
