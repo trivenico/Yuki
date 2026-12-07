@@ -268,10 +268,14 @@ data and the same owner-scoped key; the sidecar contains no plaintext IDs and
 uses restrictive file permissions and atomic replacement. Existing memory
 ciphertext format is unchanged. Legacy plaintext memory backends fail closed
 for durable dismissal rather than writing review metadata in plaintext.
-Dismissal is reversible only through future explicit owner controls; it does
-not merge, delete, or resolve either memory. Review candidate generation
-filters dismissed pairs after restart. Audit events retain opaque pair-ID
-digests, never memory text.
+Dismissal is reversible through an explicit owner-initiated restore
+operation. The web review panel exposes an Undo dismissal action; it removes
+only that pair from the encrypted dismissal set and returns it to the review
+queue. Restore requires the same authenticated owner and encrypted backend,
+and emits an audit event with opaque pair-ID digests. Neither dismissal nor
+restoration merges, deletes, or resolves either memory. Review candidate
+generation filters dismissed pairs after restart. Audit events retain opaque
+pair-ID digests, never memory text.
 
 
 ## Time-aware memory metadata
