@@ -117,6 +117,10 @@ class CompanionMemory:
     def duplicate_candidates(self, *, threshold: float = 0.85, limit: int = 100) -> list[dict]:
         """Inspect a bounded snapshot and return suggestions without changing stored data."""
         return self._store.duplicate_candidates(threshold=threshold, limit=limit)
+    def contradiction_candidates(self, *, min_overlap: float = 0.5, limit: int = 100) -> list[dict]:
+        """Inspect related entries for possible conflicts; results are suggestions only."""
+        return self._store.contradiction_candidates(min_overlap=min_overlap, limit=limit)
+
     def export_json(self) -> bytes:
         """Export memory entries only (never encryption keys) in a bounded versioned format."""
         entries = self._store.export_all()
