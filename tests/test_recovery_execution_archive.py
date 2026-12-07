@@ -14,6 +14,7 @@ class MemoryArchive:
 
     def __init__(self):
         self.objects = {}
+        self.metadata = {}
 
     def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
         if object_key in self.objects:
@@ -22,9 +23,20 @@ class MemoryArchive:
             raise ValueError("digest_mismatch")
         version = "v1"
         self.objects[(object_key, version)] = (content, retention_until)
+        self.metadata[(object_key, version)] = dict(metadata)
         return {"object_key": object_key, "version_id": version,
                 "content_sha256": content_sha256, "retention_until": retention_until.isoformat(),
                 "archived_at": datetime.now(timezone.utc).isoformat()}
+
+    def list_versions(self, *, prefix, limit, cursor=None):
+        entries = [
+            {"object_key": key, "version_id": version, "metadata": self.metadata[(key, version)]}
+            for key, version in sorted(self.objects) if key.startswith(prefix)
+        ]
+        offset = int(cursor or "0")
+        page = entries[offset:offset + limit]
+        next_cursor = str(offset + len(page)) if offset + len(page) < len(entries) else None
+        return {"items": page, "next_cursor": next_cursor}
 
     def get(self, *, object_key, version_id):
         return self.objects[(object_key, version_id)][0]
