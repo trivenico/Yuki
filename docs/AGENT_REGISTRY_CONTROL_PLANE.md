@@ -214,3 +214,30 @@ automatically retried because the audit write failed; operators must treat
 the audit gap as an operational incident. The audit store records only
 bounded lifecycle metadata and must not be used to persist secrets, handler
 inputs, provider responses, or credentials.
+
+
+## Authenticated worker-fleet operator API
+
+`AuthenticatedWorkerFleetAPI` in `api.worker_fleet` is an optional ASGI
+wrapper. The host must explicitly inject the configured fleet, the same
+`WorkerFleetAuditStore` used by lifecycle reporting, and the authentication
+service. It exposes:
+
+- `GET /v1/worker-fleet` — point-in-time process-liveness summary and per-worker state.
+- `GET /v1/worker-fleet/audit?after_sequence=0&limit=100` — bounded audit history.
+- `GET /v1/worker-fleet/audit/verify` — local hash-chain integrity verification.
+- `POST /v1/worker-fleet/stop` — cooperative fleet stop, requiring
+  `workers:manage` and exact JSON body `{"confirm":true}`.
+
+Read operations require `workers:read` or `workers:manage`; stop requires
+`workers:manage`. Startup is deliberately not exposed over HTTP: it remains
+a single-threaded trusted host-bootstrap action. Stop is a consequential
+operation and is never invoked by GET. A failed shutdown returns HTTP 409
+with per-worker unresolved outcomes. All responses are non-cacheable.
+
+The API wrapper is not active until the host composes it into the ASGI stack.
+The audit store and fleet must be shared with the host lifecycle integration;
+creating a separate store would fragment operational history. Health is
+process liveness only. Audit verification is local tamper detection, not proof
+against a full database rewrite. This API is not a distributed multi-host
+control plane; SQLite and the injected fleet are single-host.
