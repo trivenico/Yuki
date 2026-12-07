@@ -166,3 +166,21 @@ components. Run one supervised worker instance per host-local store; a
 multi-host deployment requires a shared transactional database and distributed
 leases. The host owns process supervision, recipient policy, channel secrets,
 and consent persistence.
+
+## Notification worker lifecycle and operator history
+
+The host can supervise `ProactiveNotificationWorker.run_forever(stop_event)`
+inside its own process manager. The loop runs bounded cycles, waits when the
+outbox is idle, uses capped exponential backoff for consecutive infrastructure
+errors, publishes immutable health snapshots, and exits after a configured
+consecutive-error limit. Shutdown is cooperative between cycles and waits;
+an in-flight delivery adapter call is not forcibly interrupted. If a process
+is terminated before settling a claimed item, its lease must expire before
+another worker can reclaim it, and the adapter's stable idempotency key remains
+required.
+
+Authenticated operators with `agents:read` can inspect their own delivery
+history through `GET /v1/providers/notifications`. The response contains
+bounded delivery metadata and status, not recipient addresses, message bodies,
+adapter credentials, or raw exception text. History is owner-scoped and
+read-only. It does not trigger delivery, retry, or task execution.
