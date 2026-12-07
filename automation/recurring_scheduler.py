@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from automation.recurring_dispatcher import RecurringTaskDispatcher
 
@@ -131,10 +131,12 @@ class RecurringSchedulerWorker:
                 )
             raise
 
-    def run_forever(self, stop_event: Any) -> None:
+    def run_forever(self, stop_event: Any, on_health: Callable[[SchedulerHealth], None] | None = None) -> None:
         """Poll until stop is requested; waiting is interruptible and no thread is spawned."""
         if not callable(getattr(stop_event, "wait", None)) or not callable(getattr(stop_event, "is_set", None)):
             raise TypeError("stop_event must provide wait(timeout) and is_set().")
+        if on_health is not None and not callable(on_health):
+            raise TypeError("on_health must be callable when provided.")
         with self._lock:
             previous = self._health
             self._health = SchedulerHealth(
@@ -147,6 +149,8 @@ class RecurringSchedulerWorker:
                 last_error_code=previous.last_error_code,
             )
         try:
+            if on_health is not None:
+                on_health(self.health)
             while not stop_event.is_set():
                 try:
                     self.run_once()
@@ -154,6 +158,8 @@ class RecurringSchedulerWorker:
                     # Health records the exception class; the host can alert.
                     # Keep polling so transient storage errors can recover.
                     pass
+                if on_health is not None:
+                    on_health(self.health)
                 if stop_event.wait(self.poll_interval_seconds):
                     break
         finally:
