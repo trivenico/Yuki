@@ -354,13 +354,16 @@
   const loadSpecialistAuditStatus = async () => {
     const statusNode = $("specialist-audit-status");
     const metricsNode = $("specialist-reliability-metrics");
+    const trendsNode = $("specialist-reliability-trends");
     if (!statusNode || !state.user) return;
     statusNode.replaceChildren(recurringNode("p", "integration-empty", "Checking audit ledger…"));
     if (metricsNode) metricsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading 24-hour reliability window…"));
-    const [statusResult, integrityResult, metricsResult] = await Promise.allSettled([
+    if (trendsNode) trendsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading daily reliability trends…"));
+    const [statusResult, integrityResult, metricsResult, trendsResult] = await Promise.allSettled([
       api("/v1/specialist-tool-audit/status"),
       api("/v1/specialist-tool-audit/integrity"),
-      api("/v1/specialist-tool-audit/metrics?window_seconds=86400")
+      api("/v1/specialist-tool-audit/metrics?window_seconds=86400"),
+      api("/v1/specialist-tool-audit/trends?days=7")
     ]);
     statusNode.replaceChildren();
     const addMetric = (container, label, value, detail, status) => {
@@ -419,7 +422,6 @@
     if (!agents.length) {
       metricsNode.append(recurringNode("p", "integration-empty",
         "No valid specialist invocation events were recorded in this window."));
-      return;
     }
     agents.forEach((agent) => {
       const card = recurringNode("article", "agent-operations-metric");
@@ -441,6 +443,45 @@
       );
       metricsNode.append(card);
     });
+    if (trendsNode) {
+      trendsNode.replaceChildren();
+      if (trendsResult.status !== "fulfilled") {
+        trendsNode.append(recurringNode("p", "integration-empty",
+          "Trend history unavailable: " + (trendsResult.reason?.message || "request failed")));
+      } else {
+        const trends = trendsResult.value.trends || {};
+        const agentsWithHistory = Array.isArray(trends.agents) ? trends.agents : [];
+        trendsNode.append(recurringNode("p", "provider-health-note",
+          "Daily UTC buckets · " + (trends.window_started_date || "—") + " → " +
+          (trends.window_ended_date || "—") + " · " + (trends.event_count ?? 0) +
+          " invocation events · exact aggregation"));
+        if (!agentsWithHistory.length) {
+          trendsNode.append(recurringNode("p", "integration-empty",
+            "No specialist trend history is available for this window."));
+        }
+        agentsWithHistory.forEach((agent) => {
+          const card = recurringNode("article", "agent-operations-metric");
+          card.append(recurringNode("span", "agent-operations-label", agent.agent_id || "Unknown specialist"));
+          (agent.days || []).slice(-7).forEach((day) => {
+            const signal = day.signal || "insufficient_data";
+            const status = signal === "severe_degradation" || signal === "degradation"
+              ? "warning" : signal === "within_threshold" ? "good" : "neutral";
+            const row = recurringNode("div", "agent-operations-detail");
+            row.dataset.status = status;
+            const rate = day.failure_rate == null ? "not enough data" :
+              (Number(day.failure_rate) * 100).toFixed(1) + "% failure";
+            row.textContent = day.date + " · " + rate + " · " + signal.replaceAll("_", " ") +
+              " · " + day.terminal_events + " terminal";
+            card.append(row);
+          });
+          trendsNode.append(card);
+        });
+        trendsNode.append(recurringNode("p", "provider-health-note",
+          "Signals require at least " + (trends.minimum_terminal_events || 5) +
+          " terminal events per day. Degradation ≥20% failures; severe degradation ≥50%. " +
+          "Denied invocations count as failures. Low-volume days remain insufficient data."));
+      }
+    }
   };
   const searchSpecialistAudit = async () => {
     const results = $("specialist-audit-results");
