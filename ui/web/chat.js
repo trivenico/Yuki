@@ -431,7 +431,8 @@
         api("/v1/agent-manifests/governance")
       ]);
       const pending = pendingData.manifests || [];
-      const records = catalogData.manifests || [];
+      const records = (catalogData.manifests || []).filter((record) =>
+        record.state === "approved" || record.state === "revoked");
       list.replaceChildren();
       historyList.replaceChildren();
       if (!pending.length) {
