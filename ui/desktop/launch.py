@@ -1307,6 +1307,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 self.memory_category.setText(entry.get("category", "note"))
             except Exception as exc:
                 self.memory_status.setText("Could not open memory (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
 
         def _correct_selected_memory(self):
             memory_id = self._selected_memory_id()
@@ -1336,6 +1338,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 self._refresh_memories()
             except Exception as exc:
                 self.memory_status.setText("Deletion failed (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
 
         def _export_memories(self):
             if self.controller is None:
@@ -1348,6 +1352,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 self.memory_status.setText("Memory export written to the selected file.")
             except Exception as exc:
                 self.memory_status.setText("Export failed (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
 
         def _clear_all_memories(self):
             if self.controller is None:
@@ -1361,6 +1367,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 self._refresh_memories()
             except Exception as exc:
                 self.memory_status.setText("Bulk deletion failed (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
         def _set_memory_context(self, enabled: bool):
             if self.controller is None:
                 return
