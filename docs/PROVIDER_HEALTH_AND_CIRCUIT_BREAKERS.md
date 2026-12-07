@@ -89,3 +89,22 @@ bounded outcome/latency metrics. It does not expose prompts, task payloads,
 exception text, credentials, or a control to probe/reset a provider. Missing
 configuration returns 503; unauthorized callers receive 403. The endpoint is
 diagnostic only and cannot change provider routing or grant execution rights.
+
+## Dashboard diagnostics and alert interpretation
+
+The authenticated web dashboard can read `GET /v1/providers/health` when the signed-in
+user has `agents:read`. Its Provider Health panel is intentionally read-only and
+evaluates the returned snapshot when the user signs in or manually refreshes it.
+
+The panel highlights:
+- a missing or stale positive probe (`probe_fresh=false`);
+- an open or half-open circuit;
+- three or more consecutive task failures as an early-warning threshold.
+
+These are operator-facing indicators, not a paging or durable notification service.
+The failure-warning threshold is a dashboard heuristic and does not change the
+provider circuit breaker's configured threshold. No dashboard alert initiates a
+probe, retry, replay, provider switch, or circuit reset. An operator must use the
+existing separately authorized operational procedures to investigate and recover
+a provider. The API response intentionally excludes prompts, task payloads,
+credentials, and exception text.
