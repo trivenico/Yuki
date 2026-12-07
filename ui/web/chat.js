@@ -1876,9 +1876,18 @@
           dismiss.textContent = "Hide this suggestion";
           dismiss.addEventListener("click", async () => {
             dismiss.disabled = true;
+            const pairPath = "/v1/memory/review/" + encodeURIComponent(candidate.left_id) + "/" + encodeURIComponent(candidate.right_id);
             try {
-              await api("/v1/memory/review/" + encodeURIComponent(candidate.left_id) + "/" + encodeURIComponent(candidate.right_id) + "/dismiss", { method: "POST", body: "{}" });
-              row.remove();
+              if (dismiss.dataset.dismissed === "true") {
+                await api(pairPath + "/restore", { method: "POST", body: "{}" });
+                toast("Suggestion restored to the review queue.");
+                await loadMemoryReview();
+                return;
+              }
+              await api(pairPath + "/dismiss", { method: "POST", body: "{}" });
+              dismiss.textContent = "Undo dismissal";
+              dismiss.disabled = false;
+              dismiss.dataset.dismissed = "true";
               toast("Suggestion dismissed for this owner. The decision is stored encrypted.");
             } catch (error) { toast(error.message); dismiss.disabled = false; }
           });
