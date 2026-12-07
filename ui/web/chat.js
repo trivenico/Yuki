@@ -1793,7 +1793,7 @@
           const title = document.createElement("strong");
           title.textContent = (candidate.signals || []).join(", ") || "Shared-content candidate";
           const meta = document.createElement("span");
-          meta.textContent = "Overlap " + Number(candidate.shared_context_overlap || 0).toFixed(2) + " · " + candidate.category;
+          meta.textContent = "Match " + Number(candidate.shared_context_overlap ?? candidate.similarity ?? 0).toFixed(2) + " · " + candidate.category;
           info.append(title, meta);
           const inspect = document.createElement("button");
           inspect.className = "integration-action";
