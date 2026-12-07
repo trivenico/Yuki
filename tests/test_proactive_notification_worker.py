@@ -210,11 +210,12 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         self.preferences.set_enabled(
             owner_id="owner-a", channel="in_app", enabled=True, now=self.now,
         )
+        incident_store = ProactiveAlertStore(Path(self.temp.name) / "incident-alerts.sqlite")
         event = {
             "event_id": "incident-event-1", "agent_id": "research-specialist",
             "transition": "opened", "severity": "degradation",
         }
-        self.assertTrue(self.store.enqueue_incident_event(
+        self.assertTrue(incident_store.enqueue_incident_event(
             owner_id="owner-a", event=event, now=self.now,
         ))
         authorizer = SpecialistIncidentDeliveryAuthorizer(
@@ -222,7 +223,7 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         )
         calls = []
         worker = ProactiveNotificationWorker(
-            self.store, owner_ids=("owner-a",), deliver=lambda **kwargs: calls.append(kwargs) or True,
+            incident_store, owner_ids=("owner-a",), deliver=lambda **kwargs: calls.append(kwargs) or True,
             worker_id="incident-worker", preference_store=self.preferences,
             authorize_delivery=authorizer,
         )
@@ -256,7 +257,8 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         self.preferences.set_enabled(
             owner_id="owner-a", channel="in_app", enabled=True, now=self.now,
         )
-        self.assertTrue(self.store.enqueue_incident_event(
+        incident_store = ProactiveAlertStore(Path(self.temp.name) / "revoked-alerts.sqlite")
+        self.assertTrue(incident_store.enqueue_incident_event(
             owner_id="owner-a",
             event={"event_id": "incident-event-2", "agent_id": "research-specialist",
                    "transition": "opened", "severity": "degradation"},
@@ -268,7 +270,7 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         )
         calls = []
         worker = ProactiveNotificationWorker(
-            self.store, owner_ids=("owner-a",), deliver=lambda **kwargs: calls.append(kwargs) or True,
+            incident_store, owner_ids=("owner-a",), deliver=lambda **kwargs: calls.append(kwargs) or True,
             worker_id="incident-worker", preference_store=self.preferences,
             authorize_delivery=SpecialistIncidentDeliveryAuthorizer(
                 subscription_store=subscriptions, manifest_store=catalog,
