@@ -109,6 +109,51 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
                                     {"expected_version": version}, self.one.token)
         self.assertEqual((status, body["error"]), (409, "version_conflict"))
 
+    def test_audit_history_is_owner_scoped_and_records_lifecycle(self):
+        status, body = self.create()
+        self.assertEqual(status, 201)
+        job = body["job"]
+        job_id = job["job_id"]
+        status, body = self.request(
+            "GET", f"/v1/automation/recurring/{job_id}/audit", token=self.one.token
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([event["event_type"] for event in body["events"]], ["created"])
+        status, body = self.request(
+            "GET", f"/v1/automation/recurring/{job_id}/audit", token=self.two.token
+        )
+        self.assertEqual((status, body["error"]), (404, "not_found"))
+        status, body = self.request(
+            "POST", f"/v1/automation/recurring/{job_id}/pause",
+            {"expected_version": job["version"]}, self.one.token
+        )
+        self.assertEqual(status, 200)
+        status, body = self.request(
+            "POST", f"/v1/automation/recurring/{job_id}/resume",
+            {"expected_version": body["job"]["version"]}, self.one.token
+        )
+        self.assertEqual(status, 200)
+        status, body = self.request(
+            "POST", f"/v1/automation/recurring/{job_id}/cancel",
+            {"expected_version": body["job"]["version"]}, self.one.token
+        )
+        self.assertEqual(status, 200)
+        status, body = self.request(
+            "GET", f"/v1/automation/recurring/{job_id}/audit", token=self.one.token
+        )
+        self.assertEqual(
+            [event["event_type"] for event in reversed(body["events"])],
+            ["created", "paused", "resumed", "cancelled"],
+        )
+        self.assertTrue(self.store.verify_audit_chain())
+        self.assertNotIn(self.one.user.user_id, json.dumps(body["events"]))
+
+    def test_audit_chain_detects_database_tampering(self):
+        self.create()
+        with self.store._connect() as db:
+            db.execute("UPDATE recurring_audit_events SET event_type='cancelled' WHERE event_id=1")
+        self.assertFalse(self.store.verify_audit_chain())
+
     def test_unknown_route_delegated(self):
         status, body = self.request("GET", "/healthz")
         self.assertEqual((status, body["delegated"]), (200, True))
