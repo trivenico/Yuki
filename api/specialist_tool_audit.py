@@ -13,6 +13,7 @@ from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
 from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
 from automation.recovery_rehearsal_producer import RecoveryRehearsalEvidenceProducer
+from automation.recovery_archive_retention import RecoveryArchiveRetentionMonitor
 
 _PREFIX = "/v1/specialist-tool-audit"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -27,7 +28,8 @@ class AuthenticatedSpecialistToolAuditAPI:
                  reconciliation_checkpoint_key_id: str | None = None,
                  checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None,
                  recovery_rehearsal_verifier: RecoveryRehearsalEvidenceVerifier | None = None,
-                 recovery_rehearsal_producer: RecoveryRehearsalEvidenceProducer | None = None):
+                 recovery_rehearsal_producer: RecoveryRehearsalEvidenceProducer | None = None,
+                 recovery_archive_retention_monitor: RecoveryArchiveRetentionMonitor | None = None):
         if not isinstance(audit_store, SpecialistToolAuditStore):
             raise TypeError("specialist_tool_audit_store_invalid")
         if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
@@ -54,6 +56,9 @@ class AuthenticatedSpecialistToolAuditAPI:
         self.recovery_rehearsal_verifier = recovery_rehearsal_verifier
         if recovery_rehearsal_producer is not None and not isinstance(recovery_rehearsal_producer, RecoveryRehearsalEvidenceProducer):
             raise TypeError('recovery_rehearsal_producer_invalid')
+        if recovery_archive_retention_monitor is not None and not isinstance(recovery_archive_retention_monitor, RecoveryArchiveRetentionMonitor):
+            raise TypeError("recovery_archive_retention_monitor_invalid")
+        self.recovery_archive_retention_monitor = recovery_archive_retention_monitor
         self.recovery_rehearsal_producer = recovery_rehearsal_producer
         self.checkpoint_archiver = checkpoint_archiver
         self.proactive_alert_store = proactive_alert_store
@@ -128,6 +133,46 @@ class AuthenticatedSpecialistToolAuditAPI:
                     decision=payload["decision"], evidence_ref=payload["evidence_ref"],
                 )
                 return await self._respond(send, 200, {"reconciliation": result})
+            if path == _PREFIX + "/recovery-archives/retention":
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if self.recovery_archive_retention_monitor is None:
+                    return await self._respond(send, 503, {"error": "recovery_archive_retention_monitor_unavailable"})
+                if method == "GET":
+                    query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                    if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    try:
+                        limit = int(query.get("limit", ["100"])[0])
+                        alerts = await asyncio.to_thread(self.recovery_archive_retention_monitor.list_alerts, limit=limit)
+                    except ValueError:
+                        return await self._respond(send, 400, {"error": "invalid_limit"})
+                    return await self._respond(send, 200, {"alerts": alerts})
+                if method == "POST":
+                    if scope.get("query_string", b""):
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    body = bytearray()
+                    while True:
+                        message = await receive()
+                        if message.get("type") != "http.request":
+                            continue
+                        body.extend(message.get("body", b""))
+                        if len(body) > 262144:
+                            return await self._respond(send, 413, {"error": "request_too_large"})
+                        if not message.get("more_body", False):
+                            break
+                    try:
+                        payload = json.loads(body.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        return await self._respond(send, 400, {"error": "invalid_json"})
+                    if not isinstance(payload, dict) or set(payload) != {"receipts"}:
+                        return await self._respond(send, 400, {"error": "invalid_payload"})
+                    try:
+                        result = await asyncio.to_thread(self.recovery_archive_retention_monitor.scan, payload["receipts"])
+                    except ValueError as exc:
+                        return await self._respond(send, 400, {"error": str(exc)})
+                    return await self._respond(send, 200, {"retention_scan": result})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PREFIX + "/notification-reconciliation/checkpoint":
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
