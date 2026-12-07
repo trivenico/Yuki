@@ -167,3 +167,24 @@ open/escalation/recovery transitions, project them only to subscribed owners,
 check each owner's enabled notification preference at dispatch time, and use
 the existing owner-scoped outbox with its lease and uncertain-delivery
 semantics. No provider destination or consent is inferred from a subscription.
+
+
+## Durable incident lifecycle transitions
+
+Incident creation, severity changes, and recovery now append compact lifecycle
+events in the same SQLite transaction as the incident state mutation. Each
+event has a UUID, incident ID, specialist ID, transition kind, severity, and
+timestamp; repeated evaluation of unchanged evidence does not create another
+transition. The bounded read-only
+`GET /v1/specialist-tool-audit/incidents/transitions?limit=100` endpoint
+supports a cursor using `after_event_id`. Reads require the existing
+`agents:read` or `agents:manage` permission.
+
+These events are a durable lifecycle projection, not part of the specialist
+tool audit hash chain. They contain no task text, prompts, tool arguments,
+provider destinations, or notification content. The current event feed is
+ordered by timestamp and UUID; use the returned event UUID as the next-page
+cursor. The feed is not yet connected to owner subscriptions or notification
+delivery. A future projector must establish owner visibility and channel
+consent before creating owner-scoped outbox entries. No automatic broadcast
+or delivery is implied.
