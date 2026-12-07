@@ -69,6 +69,18 @@ class AgentOrchestrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.resolve("research")
 
+    def test_task_requires_one_agent_to_cover_all_capabilities(self):
+        registry = AgentRegistry((
+            Agent("researcher", ("research",), lambda task, deps: "partial"),
+            Agent("coder", ("coding",), lambda task, deps: "partial"),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: True)
+        ).execute((
+            PlanTask("combined", "Research and code", ("research", "coding")),
+        ))
+        self.assertEqual(result.executions[0].status, "unavailable")
+
     def test_unapproved_summary_task_does_not_request_approval(self):
         approvals = []
         registry = AgentRegistry((
