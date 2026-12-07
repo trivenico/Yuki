@@ -157,6 +157,14 @@ class CompanionMemory:
             )
         return self._store.update(memory_id, text, category=category)
 
+    def confirm(self, memory_id: str) -> dict | None:
+        """Mark an entry owner-confirmed only with explicit write consent."""
+        if not self._enabled:
+            raise MemoryConsentError(
+                "Memory is off. Explicitly enable memory before confirming saved entries."
+            )
+        return self._store.confirm(memory_id)
+
     def forget(self, memory_id: str) -> bool:
         """Delete one saved entry at the user's explicit request."""
         return self._store.delete(memory_id)
