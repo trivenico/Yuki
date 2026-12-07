@@ -158,3 +158,28 @@ Contracts must be typed, versioned, bounded, and testable with fake adapters. Av
 ## Current reality
 
 This document describes the target architecture. Existing Yuki code already provides pieces of memory, context assembly, specialist manifests, durable workflows, guarded tools, audit, cancellation and recovery. Those pieces are not yet proof of a complete integrated personal brain. The next work should close measurable gaps in small PRs rather than add more disconnected modules.
+
+
+## Owner-scoped memory integration status
+
+The conversation service now accepts an explicit `memory_for_owner(owner_id)`
+dependency. It resolves that facade only after authenticated conversation
+ownership, optimistic-version, interrupted-generation and replay checks. Memory
+retrieval is consent-gated, bounded by the model system-prompt budget, and fails
+closed before the user turn is persisted if retrieval cannot be completed safely.
+
+`core/owner_scoped_memory.py` provides an opt-in local single-host provider:
+each authenticated owner ID maps to a deterministic opaque filename and a
+profile-specific OS-keyring account; the store is AES-256-GCM encrypted and
+session consent is reset when the provider is restarted or its session is
+cleared. Raw owner IDs are not written into filenames. Missing keyring or
+encryption dependencies cause the provider to fail closed. The API and desktop
+runtime expose injection seams, but production bootstrap must deliberately
+instantiate and pass this provider; it is not silently enabled by default.
+
+This provider is not a multi-host storage solution. A horizontally scaled
+deployment must replace it with a shared transactional encrypted store and
+distributed ownership/lease semantics before enabling persistent memory across
+instances. The provider's unit tests use a fake encrypted-store subclass to
+exercise isolation without requiring an OS keyring in CI; production encryption
+is provided by `EncryptedMemoryStore`.
