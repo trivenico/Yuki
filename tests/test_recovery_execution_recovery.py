@@ -97,6 +97,19 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(result["state"], "released")
         self.assertEqual(result["operator_actor_id"], "operator-after-restart")
 
+    def test_store_rejects_clearance_without_persisted_preparation(self):
+        from automation.recovery_sandbox_termination import VerifiedSandboxTermination
+        lease = self.store.quarantined_execution_identity_for_host_supervisor()
+        forged = VerifiedSandboxTermination(
+            worker_host_id="worker-a",
+            lease_token_sha256=hashlib.sha256(lease["lease_token"].encode()).hexdigest(),
+            run_id="run-1", evidence_ref="host/evidence/run-1",
+            observed_at=self.now.isoformat(), receipt_sha256="b" * 64,
+        )
+        with self.assertRaisesRegex(ValueError, "persisted_prepared_recovery_evidence_required"):
+            self.store.clear_quarantine(actor_id="operator-1", termination_evidence=forged)
+        self.assertEqual(self.store.health["state"], "quarantined")
+
     def test_prepared_evidence_is_immutable(self):
         self.coordinator.prepare(evidence_ref="host/evidence/run-1")
         import sqlite3
