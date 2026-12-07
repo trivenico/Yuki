@@ -12,6 +12,7 @@ import re
 
 from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestConflict, AgentManifestStore
+from automation.agent_activation import AgentActivationConflict, AgentActivationRegistry
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
 from core.proactive_alerts import ProactiveAlertStore
@@ -23,6 +24,7 @@ _PROVIDER_ALERTS_PATH = "/v1/providers/alerts"
 _PROVIDER_NOTIFICATIONS_PATH = "/v1/providers/notifications"
 _NOTIFICATION_PREFERENCES_PATH = "/v1/notifications/preferences"
 _AGENT_MANIFESTS_PATH = "/v1/agent-manifests"
+_AGENT_ACTIVATIONS_PATH = "/v1/agent-activations"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
 _MAX_BODY = 8_000
@@ -36,7 +38,8 @@ class AuthenticatedAgentRegistryAPI:
                  provider_health_store: ProviderHealthStore | None = None,
                  proactive_alert_store: ProactiveAlertStore | None = None,
                  notification_preference_store: NotificationPreferenceStore | None = None,
-                 agent_manifest_store: AgentManifestStore | None = None):
+                 agent_manifest_store: AgentManifestStore | None = None,
+                 agent_activation_registry: AgentActivationRegistry | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
         if health_store is not None and not isinstance(health_store, AgentHealthStore):
@@ -55,6 +58,9 @@ class AuthenticatedAgentRegistryAPI:
         if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
             raise TypeError("agent_manifest_store must be an AgentManifestStore")
         self.agent_manifest_store = agent_manifest_store
+        if agent_activation_registry is not None and not isinstance(agent_activation_registry, AgentActivationRegistry):
+            raise TypeError("agent_activation_registry must be an AgentActivationRegistry")
+        self.agent_activation_registry = agent_activation_registry
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -69,6 +75,8 @@ class AuthenticatedAgentRegistryAPI:
             and not path.startswith(_PREFIX + "/")
             and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH, _NOTIFICATION_PREFERENCES_PATH, _AGENT_MANIFESTS_PATH, _AGENT_MANIFESTS_PATH + "/pending"}
             and not path.startswith(_AGENT_MANIFESTS_PATH + "/")
+            and path != _AGENT_ACTIVATIONS_PATH
+            and not path.startswith(_AGENT_ACTIVATIONS_PATH + "/")
             and not path.startswith(_PROVIDER_ALERTS_PATH + "/")
         ):
             await self.app(scope, receive, send)
@@ -78,6 +86,60 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            activation_match = re.fullmatch(
+                re.escape(_AGENT_ACTIVATIONS_PATH) + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})(?:/(rollback|audit))?",
+                path,
+            )
+            if activation_match is not None:
+                if self.agent_activation_registry is None:
+                    return await self._respond(send, 503, {"error": "agent_activation_unavailable"})
+                agent_id, operation = activation_match.groups()
+                if method == "GET" and operation in (None, "audit"):
+                    if not self._has(user, "agents:read"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    if operation == "audit":
+                        events = await asyncio.to_thread(
+                            self.agent_activation_registry.audit, agent_id=agent_id,
+                        )
+                        return await self._respond(send, 200, {"events": list(events)})
+                    active = await asyncio.to_thread(
+                        self.agent_activation_registry.get_active, agent_id=agent_id,
+                    )
+                    return await self._respond(send, 200, {"activation": active})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if operation == "rollback" and method == "POST":
+                    body = await self._body(receive)
+                    if set(body) != {"version", "digest", "expected_active_version"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    result = await asyncio.to_thread(
+                        self.agent_activation_registry.rollback,
+                        actor_id=user.user_id, agent_id=agent_id,
+                        target_version=body["version"], expected_digest=body["digest"],
+                        expected_active_version=body["expected_active_version"],
+                    )
+                    return await self._respond(send, 200, {"activation": result})
+                if operation is None and method == "POST":
+                    body = await self._body(receive)
+                    if set(body) != {"version", "digest"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    result = await asyncio.to_thread(
+                        self.agent_activation_registry.activate,
+                        actor_id=user.user_id, agent_id=agent_id,
+                        version=body["version"], expected_digest=body["digest"],
+                    )
+                    return await self._respond(send, 200, {"activation": result})
+                if operation is None and method == "DELETE":
+                    body = await self._body(receive)
+                    if set(body) != {"version", "digest"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    result = await asyncio.to_thread(
+                        self.agent_activation_registry.deactivate,
+                        actor_id=user.user_id, agent_id=agent_id,
+                        expected_version=body["version"], expected_digest=body["digest"],
+                    )
+                    return await self._respond(send, 200, {"activation": result})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _AGENT_MANIFESTS_PATH or path == _AGENT_MANIFESTS_PATH + "/pending":
                 if self.agent_manifest_store is None:
                     return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
@@ -325,6 +387,8 @@ class AuthenticatedAgentRegistryAPI:
             return await self._respond(send, 404, {"error": "not_found"})
         except PermissionError:
             return await self._respond(send, 403, {"error": "forbidden"})
+        except AgentActivationConflict:
+            return await self._respond(send, 409, {"error": "activation_conflict"})
         except AgentPlanError:
             return await self._respond(send, 409, {"error": "registry_conflict"})
         except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
