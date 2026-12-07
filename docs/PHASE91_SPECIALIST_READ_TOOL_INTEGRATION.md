@@ -180,3 +180,29 @@ treat that endpoint as machine-verified rehearsal authorization until the follow
 integration replaces that legacy input with a verifier-issued result.
 
 The container runtime daemon/socket is highly privileged and is part of the trusted computing base. Do not expose it to the public API, user-controlled workflows, or untrusted plugins. Use a dedicated worker host/daemon with no production application credentials; restrict who can modify the pinned image, runtime path, entrypoint, and backup mount. The command builder makes the requested restrictions explicit but cannot independently prove daemon policy or kernel enforcement. Production rollout still requires host-level integration tests that inspect effective container settings and verify denied network access and read-only mounts.
+
+
+### Dedicated recovery sandbox worker host and effective-policy integration test
+
+`RecoverySandboxWorkerConfig` is a host-only configuration object for the
+recovery worker. It requires an explicit dedicated-worker-host declaration,
+stable worker host ID, absolute allowlisted runtime executable, digest-pinned
+image, typed isolation profile, fixed container entrypoint, and optional
+pre-provisioned backup directory. It constructs the existing fixed launcher;
+none of these fields are accepted from API requests or task payloads. The
+declaration is a deployment guard, not remote attestation: operators must
+actually isolate the worker host, keep the container daemon socket unavailable
+to the application/API host, and restrict who can change this configuration.
+
+`tests/test_recovery_sandbox_container_integration.py` is an opt-in test
+that creates a real container, inspects the daemon's effective HostConfig, and
+then runs in-container probes for outbound network denial, read-only root,
+read-only backup mount, and writable bounded scratch tmpfs. It also checks the
+effective CPU, memory, PID, capability-drop, no-new-privileges, and network
+settings. Ordinary CI skips this test unless
+`YUKI_RECOVERY_SANDBOX_INTEGRATION=1` is set on a dedicated worker runner
+with `YUKI_RECOVERY_SANDBOX_IMAGE` set to an already-present image reference
+pinned as `repository@sha256:<digest>`. `YUKI_CONTAINER_RUNTIME`
+may select an absolute Docker-compatible runtime executable. The test must be
+run on the actual production-equivalent worker host and image before enabling
+the recovery rehearsal pipeline; a skipped test is not evidence of isolation.
