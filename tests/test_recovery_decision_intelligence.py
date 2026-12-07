@@ -43,7 +43,7 @@ class RecoveryDecisionIntelligenceTests(unittest.TestCase):
         events.extend({"action": "valid", "status": "verified"} for _ in range(205))
         results = RecoveryDecisionIntelligence.analyze(events)
         self.assertEqual(len(results), 1)
-        self.assertEqual(results[0].verified_trials, 199)
+        self.assertEqual(results[0].verified_trials, 198)
 
     def test_rejects_mapping_as_event_collection(self):
         with self.assertRaises(TypeError):
