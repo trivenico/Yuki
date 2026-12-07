@@ -62,6 +62,32 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertNotIn("key", exported)
         self.assertNotIn("ciphertext", exported)
 
+    def test_time_aware_memory_metadata_and_expiry_are_non_destructive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            legacy = {"id": "legacy", "created_at": "2025-01-01T00:00:00+00:00", "text": "legacy entry"}
+            store._save([legacy])
+            fixed_now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            active = store.add("active preference", category="preference", importance=0.9, expires_at="2026-01-02T00:00:00Z")
+            expired = store.add("expired note", importance=0.2, expires_at="2025-12-31T23:59:59+00:00")
+            statuses = {item["id"]: item["status"] for item in store.retention_status(now=fixed_now)}
+            self.assertEqual(statuses["legacy"], "active")
+            self.assertEqual(statuses[active["id"]], "active")
+            self.assertEqual(statuses[expired["id"]], "expired")
+            before = store.export_all()
+            self.assertEqual(len(before), 3)
+            self.assertEqual(store.export_all(), before)
+
+    def test_expiry_validation_rejects_naive_and_invalid_timestamps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            for value in ("2026-01-01T00:00:00", "not-a-date"):
+                with self.assertRaises(ValueError):
+                    store.add("invalid expiry", expires_at=value)
+            for value in (float("nan"), float("inf"), -0.1, 1.1, True):
+                with self.assertRaises(ValueError):
+                    store.add("invalid importance", importance=value)
+
     def test_duplicate_candidates_are_bounded_read_only_and_category_scoped(self):
         facade = CompanionMemory(self.store)
         facade.enable()
