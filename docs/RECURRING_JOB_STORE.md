@@ -46,7 +46,7 @@ Configure it with a protected environment file. The required setting is
 See `deploy/systemd/recurring-scheduler.env.example` and
 `deploy/systemd/yuki-recurring-scheduler.service.example` for a single-host
 systemd deployment pattern. The service handles SIGTERM/SIGINT and exits
-between bounded dispatch cycles. Logs are newline-delimited JSON.
+between bounded dispatch cycles. Logs are newline-delimited JSON. A non-blocking host-local file lock prevents a\nsecond scheduler process from opening the same configured database on that\nhost. This is not a distributed lock and does not coordinate separate hosts.
 
 Both durable stores use the same SQLite file in this service. SQLite is
 appropriate here only when the worker and API processes access that database
