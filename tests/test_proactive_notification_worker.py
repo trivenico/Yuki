@@ -88,6 +88,44 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         self.assertEqual(history[0]["attempts"], 2)
         self.assertEqual(history[0]["status"], "delivered")
 
+    def test_supervised_lifecycle_stops_cooperatively_after_health_callback(self):
+        import threading
+        stop = threading.Event()
+        worker = self.worker()
+        snapshots = []
+        def publish(snapshot):
+            snapshots.append(snapshot)
+            if snapshot.cycles >= 1:
+                stop.set()
+        result = worker.run_forever(
+            stop, idle_interval_seconds=0.05, on_health=publish,
+        )
+        self.assertEqual(result.status, "stopped")
+        self.assertEqual(result.delivered, 1)
+        self.assertGreaterEqual(len(snapshots), 2)
+
+    def test_supervised_lifecycle_stops_after_bounded_consecutive_errors(self):
+        class StopSignal:
+            def __init__(self):
+                self.waits = 0
+            def is_set(self):
+                return False
+            def wait(self, timeout):
+                self.waits += 1
+                return False
+        stop = StopSignal()
+        worker = self.worker()
+        def fail_claim(**kwargs):
+            raise OSError("private database detail")
+        worker.store.claim_notification = fail_claim
+        result = worker.run_forever(
+            stop, error_backoff_initial_seconds=0.05,
+            error_backoff_max_seconds=0.05, max_consecutive_errors=2,
+        )
+        self.assertEqual(result.status, "stopped")
+        self.assertEqual(result.last_error_code, "OSError")
+        self.assertEqual(stop.waits, 1)
+
     def test_rejects_unbounded_or_invalid_owner_configuration(self):
         with self.assertRaises(ValueError):
             ProactiveNotificationWorker(
