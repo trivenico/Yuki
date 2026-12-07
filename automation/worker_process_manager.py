@@ -82,6 +82,12 @@ class WorkerProcessManager:
             if not callable(getattr(handle, "is_alive", None)) or not callable(
                 getattr(handle, "join", None)
             ):
+                # If an adapter violated its contract after starting a process,
+                # request cooperative shutdown before surfacing the error.
+                stop_event.set()
+                join = getattr(handle, "join", None)
+                if callable(join):
+                    join(self.join_timeout_seconds)
                 raise TypeError("process_handle_invalid")
             self._handles[worker_id] = (handle, stop_event)
             return self.snapshot(worker_id=worker_id)
