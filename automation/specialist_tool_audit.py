@@ -59,7 +59,7 @@ class SpecialistToolAuditStore:
                     event_id TEXT PRIMARY KEY,
                     incident_id TEXT NOT NULL,
                     agent_id TEXT NOT NULL,
-                    transition TEXT NOT NULL CHECK(transition IN ('opened','escalated','recovered')),
+                    transition TEXT NOT NULL CHECK(transition IN ('opened','severity_changed','recovered')),
                     severity TEXT NOT NULL CHECK(severity IN ('degradation','severe_degradation')),
                     occurred_at TEXT NOT NULL,
                     UNIQUE(incident_id, transition, severity, occurred_at)
@@ -583,7 +583,7 @@ class SpecialistToolAuditStore:
                     """, (severity, rate, terminal, now, evidence_json, existing["incident_id"]))
                     if existing["severity"] != severity:
                         record_transition(
-                            existing["incident_id"], agent_id, "escalated", severity,
+                            existing["incident_id"], agent_id, "severity_changed", severity,
                         )
                     updated.append(existing["incident_id"])
                 else:
