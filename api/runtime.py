@@ -59,6 +59,7 @@ class ConversationRuntime:
         self.store = application.store
         self._closed = False
         self.incident_scheduler_deployment = incident_scheduler_deployment
+        self._incident_scheduler_shutdown_error = None
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -89,6 +90,8 @@ class ConversationRuntime:
         try:
             if self.incident_scheduler_deployment is not None:
                 self.incident_scheduler_deployment.stop()
+        except Exception:
+            self._incident_scheduler_shutdown_error = "incident_scheduler_shutdown_failed"
         finally:
             self.application.close()
             self._closed = True
