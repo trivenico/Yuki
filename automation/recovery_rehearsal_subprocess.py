@@ -278,10 +278,16 @@ class ContainerRuntimeSandbox:
                 raise ValueError("sandbox_backup_mount_must_be_existing_directory")
             self.backup_directory = os.path.realpath(backup_directory)
 
-    def build_argv(self) -> tuple[str, ...]:
+    def build_argv(self, *, worker_host_id: str | None = None, lease_token: str | None = None, run_id: str | None = None) -> tuple[str, ...]:
         profile = self.profile
+        identity = (worker_host_id, lease_token, run_id)
+        if any(value is not None for value in identity):
+            if not all(isinstance(value, str) and value for value in identity):
+                raise ValueError("sandbox_execution_identity_incomplete")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", worker_host_id) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", run_id) or len(lease_token) < 32:
+                raise ValueError("sandbox_execution_identity_invalid")
         args = [
-            self.runtime_executable, "run", "--rm", "--pull=never",
+            self.runtime_executable, "run", "--pull=never",
             "--network=none", "--read-only", "--cap-drop=ALL",
             "--security-opt=no-new-privileges", "--pids-limit=" + str(profile.pids_limit),
             "--memory=" + str(profile.memory_limit_bytes),
@@ -289,6 +295,13 @@ class ContainerRuntimeSandbox:
             "--user=65532:65532", "--ipc=private", "--uts=private",
             "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=" + str(profile.scratch_limit_bytes),
         ]
+        if worker_host_id is not None:
+            import hashlib
+            args.extend([
+                "--label=io.yuki.recovery.worker=" + worker_host_id,
+                "--label=io.yuki.recovery.lease=" + hashlib.sha256(lease_token.encode()).hexdigest(),
+                "--label=io.yuki.recovery.run=" + run_id,
+            ])
         if self.backup_directory is not None:
             args.append(
                 "--mount=type=bind,src=" + self.backup_directory + ",dst=/backup,readonly"
