@@ -20,6 +20,8 @@ class OperationalAssessment:
     unmapped_failures: tuple[str, ...]
     recent_recovery_events: tuple[dict[str, str], ...]
     audit_status: str
+    recent_incidents: tuple[dict[str, object], ...]
+    incident_status: str
 
     def to_dict(self) -> dict:
         return {
@@ -34,6 +36,8 @@ class OperationalAssessment:
                 for item in self.recent_recovery_events
             ],
             "audit_status": self.audit_status,
+            "recent_incidents": [dict(item) for item in self.recent_incidents],
+            "incident_status": self.incident_status,
         }
 
 
@@ -68,6 +72,7 @@ class OperationalIntelligence:
         *,
         audit_log=None,
         history_limit: int = 20,
+        incident_store=None,
     ) -> None:
         if not isinstance(monitor, ResilienceMonitor):
             raise TypeError("monitor must be a ResilienceMonitor.")
@@ -87,11 +92,17 @@ class OperationalIntelligence:
             rules[check_name] = action_name
         if audit_log is not None and not callable(getattr(audit_log, "recent", None)):
             raise TypeError("audit_log must provide recent(limit).")
+        if incident_store is not None and not all(
+            callable(getattr(incident_store, method, None))
+            for method in ("observe", "recent")
+        ):
+            raise TypeError("incident_store must provide observe(report) and recent(limit).")
         self._monitor = monitor
         self._recovery = recovery
         self._rules = rules
         self._audit_log = audit_log
         self._history_limit = history_limit
+        self._incident_store = incident_store
 
     def assess(self) -> OperationalAssessment:
         health = self._monitor.run()
@@ -123,12 +134,23 @@ class OperationalIntelligence:
             except Exception:
                 # Keep the assessment useful without leaking storage details.
                 audit_status = "unavailable"
+        incidents = ()
+        incident_status = "not_configured"
+        if self._incident_store is not None:
+            try:
+                self._incident_store.observe(health)
+                incidents = tuple(self._incident_store.recent(self._history_limit))
+                incident_status = "available"
+            except Exception:
+                incident_status = "unavailable"
         return OperationalAssessment(
             health=health,
             recommendations=tuple(recommendations),
             unmapped_failures=tuple(unmapped),
             recent_recovery_events=events,
             audit_status=audit_status,
+            recent_incidents=incidents,
+            incident_status=incident_status,
         )
 
     def execute_and_verify(self, proposal: RecoveryProposal) -> RecoveryVerification:
