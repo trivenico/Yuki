@@ -29,3 +29,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_recurring_dispatcher.py" -v
       - name: Test supervised recurring scheduler
         run: python -m unittest discover -s tests -p "test_recurring_scheduler.py" -v
+      - name: Test recurring scheduler service
+        run: python -m unittest discover -s tests -p "test_recurring_scheduler_service.py" -v
