@@ -260,3 +260,15 @@ and retention review. The retention inspector reports active/expired state
 without deleting or rewriting data; deletion remains an explicit owner action.
 Expiry is metadata, not an automatic purge schedule. Memory content remains
 untrusted reference material and cannot affect authorization or policy.
+
+
+## Memory provenance and confidence
+
+New explicitly saved memories are tagged `owner_explicit`; a direct owner
+correction changes provenance to `owner_confirmed` and records confidence 1.0.
+Confidence is optional and bounded from 0 to 1; unknown confidence remains
+unknown rather than being fabricated. Imported records may be tagged
+`imported`, while historical records without provenance are treated as
+`legacy_unknown`. Model-inferred provenance is deliberately not accepted by
+the store: conversation content is not silently promoted into durable memory.
+Encrypted-store validation applies the same bounded metadata contract.
