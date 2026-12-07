@@ -224,10 +224,13 @@ class OperationalIntelligenceTests(unittest.TestCase):
                 "cache": ["api", "worker"],
             },
         ).assess()
-        candidate, = assessment.root_cause_candidates
-        self.assertEqual(candidate["dependency"], "database")
+        candidates = {
+            item["dependency"]: item for item in assessment.root_cause_candidates
+        }
+        candidate = candidates["database"]
         self.assertEqual(candidate["confidence"], "high")
         self.assertEqual(candidate["affected_checks"], ["api", "worker"])
+        self.assertEqual(candidates["cache"]["confidence"], "low")
         self.assertIn("root_cause_candidates", assessment.to_dict())
 
 
