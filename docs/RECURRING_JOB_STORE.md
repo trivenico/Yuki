@@ -42,11 +42,16 @@ python -m automation.recurring_scheduler_service
 Configure it with a protected environment file. The required setting is
 `YUKI_RECURRING_DATABASE_PATH`; optional settings are
 `YUKI_RECURRING_WORKER_ID`, `YUKI_RECURRING_POLL_SECONDS`,
-`YUKI_RECURRING_LEASE_SECONDS`, and `YUKI_RECURRING_BATCH_LIMIT`.
+`YUKI_RECURRING_LEASE_SECONDS`, `YUKI_RECURRING_BATCH_LIMIT`, and
+`YUKI_RECURRING_HEALTH_PATH`. The health path defaults to
+`<database path>.health.json`; the service atomically publishes a private
+heartbeat snapshot after each scheduler cycle. Monitoring can use
+`read_health_snapshot` to detect a stale heartbeat (default threshold 30 seconds)
+without exposing an unauthenticated API endpoint.
 See `deploy/systemd/recurring-scheduler.env.example` and
 `deploy/systemd/yuki-recurring-scheduler.service.example` for a single-host
 systemd deployment pattern. The service handles SIGTERM/SIGINT and exits
-between bounded dispatch cycles. Logs are newline-delimited JSON. A non-blocking host-local file lock prevents a second scheduler process from opening the same configured database on that\nhost. This is not a distributed lock and does not coordinate separate hosts.
+between bounded dispatch cycles. Logs are newline-delimited JSON. A non-blocking host-local file lock prevents a second scheduler process from opening the same configured database on that host. This is not a distributed lock and does not coordinate separate hosts.
 
 Both durable stores use the same SQLite file in this service. SQLite is
 appropriate here only when the worker and API processes access that database
