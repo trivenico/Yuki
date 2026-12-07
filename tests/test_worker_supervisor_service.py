@@ -103,7 +103,7 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
             wait=delays.append, max_consecutive_errors=1,
         )
         self.assertEqual(result.last_error_code, "authorization_denied")
-        self.assertEqual(result.stopped_reason, "consecutive_error_limit")
+        self.assertEqual(result.stopped_reason, "authorization_failed")
         self.assertEqual(delays, [])
 
     def test_stop_before_start_does_not_run_cycle(self):
