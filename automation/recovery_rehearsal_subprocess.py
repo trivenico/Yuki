@@ -96,9 +96,10 @@ class SandboxedRecoveryCommand:
                 raise ValueError("sandbox_execution_identity_invalid")
         if not isinstance(lease_token, str) or len(lease_token) < 32:
             raise ValueError("sandbox_execution_identity_invalid")
-        if any(item.startswith("--label=io.yuki.recovery.") for item in self.argv):
-            raise RuntimeError("sandbox_execution_identity_already_bound")
-        image_index = next((i for i, item in enumerate(self.argv) if "@sha256:" in item), None)
+        # A producer may be reused for later sequential runs after the durable
+        # lease store has released the prior run. Replace only our reserved labels.
+        base_argv = tuple(item for item in self.argv if not item.startswith("--label=io.yuki.recovery."))
+        image_index = next((i for i, item in enumerate(base_argv) if "@sha256:" in item), None)
         if image_index is None:
             raise RuntimeError("sandbox_image_argument_missing")
         labels = (
@@ -106,7 +107,7 @@ class SandboxedRecoveryCommand:
             "--label=io.yuki.recovery.lease=" + hashlib.sha256(lease_token.encode()).hexdigest(),
             "--label=io.yuki.recovery.run=" + run_id,
         )
-        self.argv = self.argv[:image_index] + labels + self.argv[image_index:]
+        self.argv = base_argv[:image_index] + labels + base_argv[image_index:]
 
     def execute(self, request: dict) -> dict:
         if not isinstance(request, dict):
