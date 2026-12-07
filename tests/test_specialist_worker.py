@@ -102,7 +102,12 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(inactive.error_code, "agent_activation_required")
         self.assertEqual(self.store.get(task_id).state, "failed")
 
-        task_id = self.create_task()
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="worker-task-activation-enabled",
+            subtasks=[SubtaskSpec("implement", "Propose an approved patch", ("coding",))],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = plan.subtasks[0].task_id
         activations.activate(
             actor_id="admin", agent_id="code-review", version="1.0.0",
             expected_digest=approved["digest"],
