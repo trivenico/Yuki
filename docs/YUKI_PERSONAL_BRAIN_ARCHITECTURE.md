@@ -16,6 +16,19 @@ The brain is a set of bounded, inspectable services around the existing Yuki cor
 6. **Fail closed, degrade gracefully.** Core local workflows remain available without a model. Missing memory or provider services must not be disguised as success.
 7. **Evidence over anthropomorphism.** Measure retrieval quality, task completion, latency, reliability, and safety. Do not claim that Yuki thinks, learns, or understands like a human.
 
+## Memory retention and deletion
+
+Memory expiry is metadata, not an automatic deletion trigger. The authenticated
+retention preview returns bounded status metadata without exposing memory text
+or changing stored entries. Cleanup accepts only an explicit owner-selected set
+of memory IDs and a dedicated confirmation value. The store rechecks each
+selected entry's expiry while holding its write lock immediately before saving;
+entries that are missing, active, or have no expiry are retained and counted as
+skipped. The API audit records counts and keyed ID digests, never memory text.
+This is a local-store cleanup primitive, not a distributed retention scheduler:
+a multi-host deployment must move the operation to a shared transactional
+backend with appropriate concurrency control.
+
 ## Cognitive layers
 
 | Layer | Responsibility | Yuki boundary |
