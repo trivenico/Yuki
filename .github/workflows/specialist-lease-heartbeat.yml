@@ -1,0 +1,44 @@
+name: Specialist task lease heartbeat
+
+on:
+  push:
+    branches: [fix/specialist-task-lease-heartbeat-v2]
+    paths:
+      - 'automation/specialist_worker.py'
+      - 'automation/task_runtime.py'
+      - 'automation/workflow_store.py'
+      - 'tests/test_specialist_worker.py'
+      - '.github/workflows/specialist-lease-heartbeat.yml'
+  pull_request:
+    paths:
+      - 'automation/specialist_worker.py'
+      - 'automation/task_runtime.py'
+      - 'automation/workflow_store.py'
+      - 'tests/test_specialist_worker.py'
+      - '.github/workflows/specialist-lease-heartbeat.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: specialist-lease-heartbeat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lease-heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile worker and tests
+        run: python -m compileall -q automation/specialist_worker.py automation/task_runtime.py automation/workflow_store.py tests/test_specialist_worker.py
+      - name: Specialist worker regression suite
+        run: python -m unittest discover -s tests -p 'test_specialist_worker.py' -v
+      - name: Worker supervisor regression suite
+        run: python -m unittest discover -s tests -p 'test_worker_supervisor.py' -v
+      - name: Lease renewal regression suite
+        run: python -m unittest discover -s tests -p 'test_task_lease_renewal.py' -v

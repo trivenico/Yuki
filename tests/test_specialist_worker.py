@@ -34,7 +34,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -56,10 +56,10 @@ class SpecialistWorkerTests(unittest.TestCase):
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         return plan.subtasks[0].task_id
 
-    def worker(self, handlers):
+    def worker(self, handlers, **kwargs):
         return SpecialistTaskWorker(
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
-            handlers=handlers,
+            handlers=handlers, **kwargs,
         )
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
@@ -115,6 +115,80 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.store.get(task_id).state, "cancelled")
         events = self.runtime.events(actor_id="worker-service", task_id=task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
+
+
+    def test_long_handler_renews_lease_until_completion(self):
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        outcome = {}
+        worker = self.worker(
+            {"code-review": lambda _: (started.set(), release.wait(timeout=5), "long result")[-1]},
+            lease_seconds=1, heartbeat_interval_seconds=0.1,
+        )
+        thread = Thread(target=lambda: outcome.setdefault("result", worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=3))
+        initial = self.store.get(task_id)
+        self.assertEqual(initial.state, "running")
+        import time
+        time.sleep(1.3)
+        renewed = self.store.get(task_id)
+        self.assertEqual(renewed.state, "running")
+        self.assertEqual(renewed.lease_owner, "worker-a")
+        self.assertGreater(renewed.lease_expires_at, initial.lease_expires_at)
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(outcome["result"].state, "succeeded")
+        self.assertEqual(self.store.get(task_id).state, "succeeded")
+
+
+    def test_heartbeat_failure_leaves_task_for_explicit_recovery(self):
+        task_id = self.create_task()
+        original_renew = self.store.renew_lease
+        self.store.renew_lease = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("db unavailable"))
+        worker = self.worker(
+            {"code-review": lambda _: (__import__("time").sleep(0.25), "result")[-1]},
+            lease_seconds=1, heartbeat_interval_seconds=0.05,
+        )
+        with self.assertRaisesRegex(RuntimeError, "lease was lost"):
+            worker.run_once()
+        self.assertEqual(self.store.get(task_id).state, "running")
+        self.store.renew_lease = original_renew
+
+
+    def test_heartbeat_requires_task_runtime_lease_permission(self):
+        task_id = self.create_task()
+        restricted = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, _task: (
+                actor in {"alice", "worker-service"}
+                and action in {"task:create", "task:read", "task:complete", "task:fail"}
+            ),
+        )
+        worker = SpecialistTaskWorker(
+            restricted, worker_id="restricted-worker",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda _: (__import__("time").sleep(0.25), "result")[-1]},
+            lease_seconds=1, heartbeat_interval_seconds=0.05,
+        )
+        with self.assertRaisesRegex(RuntimeError, "lease was lost"):
+            worker.run_once()
+        self.assertEqual(self.store.get(task_id).state, "running")
+
+    def test_lease_configuration_is_bounded(self):
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda _: "ok"}, lease_seconds=0)
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda _: "ok"}, lease_seconds=1,
+                        heartbeat_interval_seconds=1)
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda _: "ok"}, lease_seconds=1,
+                        heartbeat_interval_seconds=float("nan"))
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda _: "ok"}, lease_seconds=1,
+                        heartbeat_interval_seconds=float("inf"))
 
     def test_handler_failure_is_redacted_and_terminal(self):
         task_id = self.create_task()
