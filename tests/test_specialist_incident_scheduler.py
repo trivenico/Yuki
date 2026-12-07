@@ -82,11 +82,19 @@ class SpecialistIncidentSchedulerTests(unittest.TestCase):
         })
         self.assertEqual(deliveries, [])
 
-    def test_worker_rejects_partial_or_mismatched_notification_pipeline(self):
-        with self.assertRaisesRegex(TypeError, "notification_projector_invalid"):
+    def test_worker_rejects_partial_notification_pipeline(self):
+        root = Path(self.tmp.name)
+        projector = SpecialistIncidentNotificationProjector(
+            audit_store=self.store,
+            subscription_store=SpecialistIncidentSubscriptionStore(root / "partial-subscriptions.sqlite3"),
+            manifest_store=AgentManifestStore(root / "partial-manifests.sqlite3"),
+            preference_store=NotificationPreferenceStore(root / "partial-preferences.sqlite3"),
+            alert_store=ProactiveAlertStore(root / "partial-alerts.sqlite3"),
+        )
+        with self.assertRaisesRegex(ValueError, "configured together"):
             SpecialistIncidentSchedulerWorker(
                 self.store, worker_id="incident-scan-worker",
-                notification_projector=object(),
+                notification_projector=projector,
             )
 
     def test_worker_requires_valid_store_and_worker_id(self):
