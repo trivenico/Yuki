@@ -316,6 +316,94 @@
           "Notification settings unavailable: " + error.message));
     }
   };
+  const loadWorkerFleet = async () => {
+    const list = $("worker-fleet-list");
+    if (!list || !state.user) return;
+    list.replaceChildren(recurringNode("p", "integration-empty", "Loading worker fleet…"));
+    try {
+      const [snapshot, integrity] = await Promise.all([
+        api("/v1/worker-fleet"),
+        api("/v1/worker-fleet/audit/verify")
+      ]);
+      const fleet = snapshot.fleet || {};
+      const audit = integrity.integrity || {};
+      list.replaceChildren();
+      const summary = recurringNode("div", "worker-fleet-summary");
+      summary.append(
+        recurringNode("strong", "worker-fleet-state", String(fleet.status || "unknown").toUpperCase()),
+        recurringNode("span", "", (fleet.running_count || 0) + " running · " +
+          (fleet.stopped_count || 0) + " stopped · " + (fleet.unresolved_count || 0) + " unresolved")
+      );
+      list.append(summary);
+      const integrityRow = recurringNode("div", "worker-fleet-integrity");
+      integrityRow.dataset.valid = audit.valid === true ? "true" : "false";
+      integrityRow.append(
+        recurringNode("strong", "", audit.valid === true ? "Audit chain verified" : "Audit integrity check failed"),
+        recurringNode("span", "", audit.valid === true
+          ? (audit.event_count || 0) + " events verified"
+          : "Failure at sequence " + (audit.failed_sequence ?? "unknown"))
+      );
+      list.append(integrityRow);
+      list.append(recurringNode("p", "integration-subheading", "WORKERS"));
+      (fleet.workers || []).forEach((worker) => {
+        const row = recurringNode("div", "worker-fleet-row");
+        row.append(
+          recurringNode("strong", "", worker.worker_id || "Unnamed worker"),
+          recurringNode("span", "", String(worker.status || "unknown") +
+            (worker.process_id ? " · PID " + worker.process_id : ""))
+        );
+        list.append(row);
+      });
+      const auditHeading = recurringNode("div", "worker-fleet-audit-heading");
+      auditHeading.append(
+        recurringNode("span", "integration-subheading", "RECENT AUDIT EVENTS"),
+        recurringNode("button", "quiet-button", "Load history")
+      );
+      const historyButton = auditHeading.querySelector("button");
+      historyButton.type = "button";
+      historyButton.addEventListener("click", async () => {
+        historyButton.disabled = true;
+        try {
+          const history = await api("/v1/worker-fleet/audit?after_sequence=0&limit=10");
+          const output = list.querySelector(".worker-fleet-history");
+          if (output) output.remove();
+          const pre = recurringNode("pre", "worker-fleet-history",
+            (history.events || []).map((event) =>
+              "#" + event.sequence + " · " + event.operation + " · " + event.outcome +
+              " · " + event.occurred_at).join("\n") || "No audit events recorded.");
+          list.append(pre);
+        } catch (error) { toast("Could not load worker audit history: " + error.message); }
+        finally { historyButton.disabled = false; }
+      });
+      list.append(auditHeading);
+      if (state.user.role === "admin") {
+        const stop = recurringNode("button", "integration-action danger-action worker-fleet-stop",
+          "Stop all workers");
+        stop.type = "button";
+        stop.addEventListener("click", async () => {
+          if (!window.confirm("Stop every specialist worker in this Yuki process? Shutdown is cooperative; unresponsive workers may remain unresolved. This does not cancel or replay tasks.")) return;
+          stop.disabled = true;
+          try {
+            const report = await api("/v1/worker-fleet/stop", {
+              method: "POST", body: JSON.stringify({ confirm: true })
+            });
+            const outcome = report.report || {};
+            toast("Fleet stop: " + outcome.outcome +
+              (outcome.audit_recorded === false ? " · audit write failed" : ""));
+            await loadWorkerFleet();
+          } catch (error) { toast("Fleet stop was not confirmed: " + error.message); stop.disabled = false; }
+        });
+        list.append(stop);
+      }
+      list.append(recurringNode("p", "provider-health-note",
+        "Status is a point-in-time process-liveness view. Refresh to fetch a new snapshot; no workers are started automatically."));
+    } catch (error) {
+      list.replaceChildren(recurringNode("p", "integration-empty",
+        error.message === "forbidden" ? "Worker fleet access requires workers:read or workers:manage." :
+          error.message === "not_found" ? "Worker fleet operator API is not configured on this host." :
+            "Worker fleet unavailable: " + error.message));
+    }
+  };
   const handleOAuthCallback = async () => {
     const segments = window.location.pathname.split("/");
     const provider = segments.length === 4 && segments[1] === "oauth" &&
@@ -584,7 +672,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -614,6 +702,7 @@
   $("refresh-recurring").addEventListener("click", () => loadRecurring());
   $("refresh-provider-health").addEventListener("click", () => loadProviderHealth());
   $("refresh-notification-preferences").addEventListener("click", () => loadNotificationPreferences());
+  $("refresh-worker-fleet").addEventListener("click", () => loadWorkerFleet());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
