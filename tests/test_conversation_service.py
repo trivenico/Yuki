@@ -222,6 +222,51 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["version"], 2)
 
 
+    def test_late_provider_response_is_persisted_as_cancelled_and_replayable(self):
+        import threading
+
+        cancellation = threading.Event()
+        model_calls = []
+
+        def late_model(**kwargs):
+            model_calls.append(True)
+            cancellation.set()
+            return {"text": "This late answer must not be stored",
+                    "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            late_model,
+            StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing())),
+        )
+        service = ConversationService(self.store, loop)
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Cancel during provider response",
+            request_id="late-provider-request",
+            expected_version=0,
+            tools=[],
+            cancellation_requested=cancellation.is_set,
+        )
+
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["answer"], "Generation was stopped at your request.")
+        self.assertEqual(result["version"], 2)
+        self.assertEqual(len(model_calls), 1)
+
+        replay = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Cancel during provider response",
+            request_id="late-provider-request",
+            expected_version=0,
+            tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["status"], "replayed")
+        self.assertEqual(replay["answer"], result["answer"])
+        self.assertEqual(len(model_calls), 1)
+
     def test_keyboard_interrupt_releases_lease_and_recovers_without_replay(self):
         calls = []
 
