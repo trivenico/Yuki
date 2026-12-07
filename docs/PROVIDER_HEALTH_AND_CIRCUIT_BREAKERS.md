@@ -108,3 +108,32 @@ probe, retry, replay, provider switch, or circuit reset. An operator must use th
 existing separately authorized operational procedures to investigate and recover
 a provider. The API response intentionally excludes prompts, task payloads,
 credentials, and exception text.
+
+## Persistent provider alerts and acknowledgement
+
+When both `ProviderHealthStore` and `ProactiveAlertStore` are supplied to
+`build_conversation_runtime`, the authenticated provider-alert endpoints are
+enabled:
+
+- `GET /v1/providers/alerts` observes the current provider snapshot and returns
+  the signed-in operator's owner-scoped alert history.
+- `POST /v1/providers/alerts/{fingerprint}/acknowledge` acknowledges an alert
+  for that same authenticated owner. The actor identity is derived from the
+  authenticated session; request bodies cannot choose an owner or actor.
+
+Alert fingerprints deduplicate repeated observations by category and provider.
+Acknowledgement is idempotent and remains attached to the alert across repeated
+observations. The store migrates existing alert databases by adding nullable
+acknowledgement metadata. Alert history is bounded.
+
+The existing proactive notification outbox remains a separate, consent-gated
+delivery mechanism. Provider health observations currently set
+`notifications_enabled=false`; they do not send email, push, or external
+messages until a host explicitly wires a user-consented delivery policy and
+authorized recipient channel. No notification delivery is claimed by these
+endpoints. Acknowledgement changes alert metadata only; it does not resolve a
+provider condition, run a probe, reset a circuit, or retry a task.
+
+The proactive alert SQLite store is a single-host/local-filesystem component.
+Use a shared transactional database and distributed coordination before
+multi-host deployment.
