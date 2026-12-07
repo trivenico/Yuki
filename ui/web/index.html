@@ -77,6 +77,26 @@
           </div>
           <p id="agent-operations-footnote" class="provider-health-note">Point-in-time summary. Detailed controls remain in their respective sections below.</p>
         </section>
+        <section class="specialist-audit-panel" aria-labelledby="specialist-audit-heading">
+          <div class="integration-heading">
+            <span id="specialist-audit-heading" class="section-label">SPECIALIST TOOL AUDIT</span>
+            <button id="refresh-specialist-audit" class="quiet-button" type="button">Refresh status</button>
+          </div>
+          <div id="specialist-audit-status" class="agent-operations-grid" aria-live="polite">
+            <p class="integration-empty">Audit status has not been loaded.</p>
+          </div>
+          <div class="specialist-audit-filters">
+            <label for="specialist-audit-agent">Specialist ID</label>
+            <input id="specialist-audit-agent" type="text" maxlength="80" autocomplete="off" placeholder="e.g. research">
+            <label for="specialist-audit-correlation">Correlation UUID</label>
+            <input id="specialist-audit-correlation" type="text" maxlength="36" autocomplete="off" placeholder="Optional invocation trace">
+            <button id="search-specialist-audit" class="integration-action" type="button">Search audit history</button>
+          </div>
+          <div id="specialist-audit-results" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Audit history is loaded on request.</p>
+          </div>
+          <p class="provider-health-note">Read-only operational evidence. Full integrity verification may scan the complete ledger; avoid repeated checks on large histories.</p>
+        </section>
         <section class="agent-activation-panel" aria-labelledby="agent-activation-heading">
           <div class="integration-heading">
             <span id="agent-activation-heading" class="section-label">SPECIALIST AGENTS</span>
