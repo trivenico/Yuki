@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 from automation.recurrence import RecurrenceRule
@@ -34,12 +34,13 @@ class RecurringSchedulerWorkerTests(unittest.TestCase):
         root = Path(self.tmp.name)
         self.recurring = RecurringJobStore(root / "recurring.sqlite3")
         self.workflows = WorkflowRunStore(str(root / "workflows.sqlite3"))
-        now = datetime(2026, 1, 1, 8, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        future = now + timedelta(days=30)
         self.recurring.create(
             name="Future review",
             rule=RecurrenceRule(
-                frequency="daily", start_date=date(2026, 1, 2),
-                local_time=time(9), timezone_name="UTC",
+                frequency="daily", start_date=future.date(),
+                local_time=time(future.hour, future.minute), timezone_name="UTC",
             ),
             workflow_definition=[{
                 "name": "review", "action": "emit",
