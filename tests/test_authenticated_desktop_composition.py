@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 from core.conversation_store import ConversationStore
+from companion.memory import MemoryStore
+from companion.memory_consent import CompanionMemory, MemoryConsentError
 from ui.desktop.shared_conversation_session import build_authenticated_desktop_conversation
 
 
@@ -253,6 +255,32 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         self.assertEqual(len(send_errors), 1)
         self.assertIsInstance(send_errors[0], PermissionError)
         self.assertEqual(self.provider.close_count, 0)
+
+    def test_desktop_memory_controls_are_owner_session_checked_and_consent_gated(self):
+        memory = CompanionMemory(MemoryStore(Path(self.tempdir.name) / "desktop-memory.json"))
+        session = self.build(memory=memory)
+        try:
+            with self.assertRaises(MemoryConsentError):
+                session.conversation.remember_memory("not consented")
+            session.conversation.set_memory_enabled(True)
+            saved = session.conversation.remember_memory("Remember my local-first preference", category="preference")
+            self.assertTrue(session.conversation.memory_enabled())
+            self.assertEqual(session.conversation.list_memories()[0]["id"], saved["id"])
+            corrected = session.conversation.correct_memory(saved["id"], "Prefer local models")
+            self.assertEqual(corrected["text"], "Prefer local models")
+            exported = session.conversation.export_memory()
+            self.assertIn(b"Prefer local models", exported)
+            with self.assertRaises(PermissionError):
+                session.conversation.clear_memories()
+            self.assertTrue(session.conversation.forget_memory(saved["id"]))
+            session.conversation.remember_memory("Temporary entry")
+            self.assertEqual(session.conversation.clear_memories(confirmed=True), 1)
+        finally:
+            session.close()
+        self.assertFalse(memory.enabled)
+        self.assertFalse(memory.context_enabled)
+        with self.assertRaises(PermissionError):
+            session.conversation.list_memories()
 
     def test_memory_context_is_bound_to_verified_desktop_session(self):
         class Memory:
