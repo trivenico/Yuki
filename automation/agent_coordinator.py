@@ -49,6 +49,7 @@ class SubtaskSpec:
     requires_approval: bool = True
     required_permissions: tuple[str, ...] = ()
     priority: int = 50
+    deadline_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ class PlannedSubtask:
     task_id: str | None
     status: str
     priority: int = 50
+    deadline_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,7 @@ class SpecialistAgentCoordinator:
                     dependencies_json TEXT NOT NULL,
                     requires_approval INTEGER NOT NULL,
                     priority INTEGER NOT NULL DEFAULT 50,
+                    deadline_at TEXT,
                     task_id TEXT,
                     status TEXT NOT NULL,
                     PRIMARY KEY(plan_id, subtask_id),
@@ -138,6 +141,8 @@ class SpecialistAgentCoordinator:
                 db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN permissions_json TEXT NOT NULL DEFAULT "[]"')
             if "priority" not in columns:
                 db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
+            if "deadline_at" not in columns:
+                db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN deadline_at TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plan_subtasks_plan_status ON agent_plan_subtasks(plan_id, status)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
@@ -242,6 +247,15 @@ class SpecialistAgentCoordinator:
                 raise AgentPlanError("requires_approval must be a boolean.")
             if type(item.priority) is not int or not 0 <= item.priority <= 100:
                 raise AgentPlanError("priority must be an integer from 0 to 100.")
+            if item.deadline_at is not None:
+                if not isinstance(item.deadline_at, str) or len(item.deadline_at) > 64:
+                    raise AgentPlanError("deadline_at must be an ISO-8601 timestamp with a timezone.")
+                try:
+                    deadline = datetime.fromisoformat(item.deadline_at.replace("Z", "+00:00"))
+                    if deadline.tzinfo is None or deadline.utcoffset() is None:
+                        raise ValueError("timezone required")
+                except ValueError as exc:
+                    raise AgentPlanError("deadline_at must be an ISO-8601 timestamp with a timezone.") from exc
             if not isinstance(item.required_permissions, tuple) or any(
                 not isinstance(p, str) or not _PERMISSION.fullmatch(p)
                 for p in item.required_permissions
@@ -272,7 +286,7 @@ class SpecialistAgentCoordinator:
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
              "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
-             "priority": i.priority}
+             "priority": i.priority, "deadline_at": i.deadline_at}
             for i in sorted(items, key=lambda x: x.subtask_id)
         ]
         if len(json.dumps(canonical, ensure_ascii=False).encode("utf-8")) > _MAX_PLAN_BYTES:
@@ -455,12 +469,12 @@ class SpecialistAgentCoordinator:
                 db.execute("""
                     INSERT INTO agent_plan_subtasks(
                         plan_id, subtask_id, agent_id, description, capabilities_json, permissions_json,
-                        dependencies_json, requires_approval, priority, task_id, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending')
+                        dependencies_json, requires_approval, priority, deadline_at, task_id, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending')
                 """, (plan_id, item.subtask_id, agent.agent_id, item.description.strip(),
                       json.dumps(sorted(item.required_capabilities)),
                       json.dumps(sorted(item.required_permissions)),
-                      json.dumps(list(item.depends_on)), int(item.requires_approval), item.priority))
+                      json.dumps(list(item.depends_on)), int(item.requires_approval), item.priority, item.deadline_at))
             return self._read_plan(db, plan_id)
 
     def advance(self, *, actor_id: str, plan_id: str, max_dispatch: int = _MAX_SUBTASKS) -> AgentPlan:
@@ -492,7 +506,14 @@ class SpecialistAgentCoordinator:
         dispatched_count = 0
         # Explicit caller-supplied priority is a scheduling hint, never an
         # authorization signal. Dependencies still gate readiness.
-        rows.sort(key=lambda row: (-row["priority"], row["subtask_id"]))
+        def scheduling_key(row):
+            deadline = row["deadline_at"]
+            deadline_rank = (
+                datetime.fromisoformat(deadline.replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
+                if deadline is not None else float("inf")
+            )
+            return (deadline is None, deadline_rank, -row["priority"], row["subtask_id"])
+        rows.sort(key=scheduling_key)
 
         for row in rows:
             if row["task_id"] is not None or row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
@@ -538,7 +559,7 @@ class SpecialistAgentCoordinator:
                     depends_on=tuple(json.loads(row["dependencies_json"])),
                     requires_approval=bool(row["requires_approval"]),
                     required_permissions=tuple(json.loads(row["permissions_json"])),
-                    priority=row["priority"],
+                    priority=row["priority"], deadline_at=row["deadline_at"],
                 )
                 selected = self._route(spec)
                 if selected.agent_id != row["agent_id"]:
@@ -708,7 +729,7 @@ class SpecialistAgentCoordinator:
                 required_permissions=tuple(json.loads(s["permissions_json"])),
                 depends_on=tuple(json.loads(s["dependencies_json"])),
                 requires_approval=bool(s["requires_approval"]), task_id=s["task_id"], status=s["status"],
-                priority=s["priority"],
+                priority=s["priority"], deadline_at=s["deadline_at"],
             ) for s in subtasks),
         )
 
