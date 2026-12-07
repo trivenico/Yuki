@@ -340,6 +340,55 @@ class ProactiveAlertStore:
             db.commit()
         return True
 
+    def notification_operations(self, *, now: datetime | None = None, max_attempts: int = 5) -> dict:
+        """Return aggregate outbox diagnostics without owner or payload data.
+
+        Expired claimed leases are uncertain: the provider may have accepted
+        the side effect before the worker lost its lease. This is read-only.
+        """
+        if type(max_attempts) is not int or not 1 <= max_attempts <= 20:
+            raise ValueError("max_attempts must be between 1 and 20.")
+        timestamp = self._parse_now(now).isoformat(timespec="seconds")
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT status, COUNT(*) AS count,
+                       MIN(created_at) AS oldest_created_at,
+                       MIN(CASE WHEN status='pending' AND COALESCE(next_attempt_at,created_at)<=? THEN created_at END) AS oldest_due_pending_at,
+                       MIN(CASE WHEN status='claimed' AND lease_expires_at>? THEN lease_expires_at END) AS earliest_active_lease_expiry,
+                       MIN(CASE WHEN status='claimed' AND lease_expires_at<=? THEN created_at END) AS oldest_expired_lease_at,
+                       SUM(CASE WHEN status='claimed' AND lease_expires_at<=? THEN 1 ELSE 0 END) AS expired_leases,
+                       SUM(CASE WHEN status='claimed' AND lease_expires_at>? THEN 1 ELSE 0 END) AS active_leases,
+                       SUM(CASE WHEN status='pending' AND COALESCE(next_attempt_at,created_at)<=? THEN 1 ELSE 0 END) AS due_pending,
+                       SUM(CASE WHEN status='pending' AND COALESCE(next_attempt_at,created_at)>? THEN 1 ELSE 0 END) AS delayed_pending,
+                       SUM(CASE WHEN status='pending' AND attempts>=? THEN 1 ELSE 0 END) AS exhausted_pending
+                FROM proactive_notification_outbox GROUP BY status
+            """, (timestamp,timestamp,timestamp,timestamp,timestamp,timestamp,timestamp,max_attempts)).fetchall()
+        counts = {key: 0 for key in ("pending","claimed","delivered","failed")}
+        oldest = {key: None for key in counts}
+        result = {"due_pending":0,"delayed_pending":0,"active_leases":0,
+                  "expired_leases":0,"exhausted_pending":0,
+                  "oldest_due_pending_at":None,"oldest_expired_lease_at":None,
+                  "earliest_active_lease_expiry":None}
+        for row in rows:
+            status=row["status"]
+            if status not in counts:
+                continue
+            counts[status]=row["count"]
+            oldest[status]=row["oldest_created_at"]
+            if status=="pending":
+                for key in ("due_pending","delayed_pending","exhausted_pending"):
+                    result[key]=row[key] or 0
+                result["oldest_due_pending_at"]=row["oldest_due_pending_at"]
+            elif status=="claimed":
+                result["active_leases"]=row["active_leases"] or 0
+                result["expired_leases"]=row["expired_leases"] or 0
+                result["oldest_expired_lease_at"]=row["oldest_expired_lease_at"]
+                result["earliest_active_lease_expiry"]=row["earliest_active_lease_expiry"]
+        return {"observed_at":timestamp,"max_attempts":max_attempts,
+                "counts_by_status":counts,"oldest_created_at_by_status":oldest,
+                **result,
+                "expired_lease_semantics":"uncertain_provider_outcome"}
+
     def notification_history(self, *, owner_id: str, limit: int = 50) -> list[dict]:
         owner_id = self._validate_text(owner_id, "owner_id", 200)
         if type(limit) is not int or not 1 <= limit <= _MAX_HISTORY:
