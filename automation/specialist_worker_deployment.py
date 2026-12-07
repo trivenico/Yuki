@@ -118,11 +118,11 @@ class SpecialistWorkerFleet:
     def __post_init__(self) -> None:
         if not self.deployments:
             raise ValueError("worker_fleet_empty")
+        if any(not isinstance(item, SpecialistWorkerDeployment) for item in self.deployments):
+            raise TypeError("worker_fleet_deployment_invalid")
         worker_ids = [item.worker.worker_id for item in self.deployments]
         if len(set(worker_ids)) != len(worker_ids):
             raise ValueError("worker_fleet_duplicate_id")
-        if any(not isinstance(item, SpecialistWorkerDeployment) for item in self.deployments):
-            raise TypeError("worker_fleet_deployment_invalid")
 
     def health(self) -> tuple[dict, ...]:
         return tuple(item.health() for item in self.deployments)
