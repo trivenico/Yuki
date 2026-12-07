@@ -56,6 +56,27 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.assertEqual(updated["confidence"], 1.0)
             self.assertIsNone(store.update("missing", "Not present"))
 
+    def test_encrypted_retention_policy_persists_and_applies_only_to_new_memories(self):
+        policy = self.store.get_retention_policy()
+        self.assertEqual(policy["category_days"], {"note": None, "preference": None, "lesson": None})
+        updated = self.store.set_retention_policy("preference", 30)
+        self.assertEqual(updated["category_days"]["preference"], 30)
+        reopened = EncryptedMemoryStore(self.path, keyring_module=self.keyring, aesgcm_class=AESGCM)
+        persisted = reopened.get_retention_policy()
+        self.assertEqual(persisted["category_days"]["preference"], 30)
+        item = reopened.add("a preference with default expiry", category="preference")
+        expiry = datetime.fromisoformat(item["expires_at"])
+        self.assertGreater(expiry, datetime.now(timezone.utc) + timedelta(days=29))
+        explicit = reopened.add(
+            "explicit expiry overrides profile", category="preference",
+            expires_at=(datetime.now(timezone.utc) + timedelta(days=5)).isoformat(),
+        )
+        self.assertLess(datetime.fromisoformat(explicit["expires_at"]), expiry)
+        reopened.set_retention_policy("preference", None)
+        no_expiry = reopened.add("profile disabled", category="preference")
+        self.assertIsNone(no_expiry["expires_at"])
+        self.assertEqual(datetime.fromisoformat(item["created_at"]), datetime.fromisoformat(item["created_at"]))
+
     def test_encrypted_store_rejects_non_boolean_retention_pin_metadata(self):
         with self.assertRaises(RuntimeError):
             self.store._validate_entries([{
