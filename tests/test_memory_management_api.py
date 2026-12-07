@@ -74,6 +74,15 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertNotIn("owner-private-123", serialized)
         self.assertTrue(all("owner_digest" in event["payload"] for event in events))
 
+    def test_invalid_context_consent_is_rejected_before_state_change(self):
+        self.memory.enable()
+        status, _ = self.request(
+            "POST", "/v1/memory/consent",
+            body={"enabled": False, "context_enabled": True},
+        )
+        self.assertEqual(status, 400)
+        self.assertTrue(self.memory.enabled)
+
     def test_correction_requires_explicit_write_consent(self):
         saved = self.memory._store.add("Existing note")
         status, _ = self.request("PATCH", "/v1/memory/" + saved["id"], body={"text": "Changed"})
