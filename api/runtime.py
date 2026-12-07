@@ -13,7 +13,9 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
 from api.recurring import AuthenticatedRecurringAutomationAPI
 from api.workflows import AuthenticatedWorkflowAPI
+from api.coding_execution import AuthenticatedCodingExecutionAPI
 from automation.workflow_store import WorkflowRunStore
+from core.coding_task_execution import CodingTaskExecutionStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_application_runtime import (
@@ -84,6 +86,7 @@ def build_conversation_runtime(
     evaluation_service: EvaluationService | None = None,
     recurring_jobs: RecurringJobStore | None = None,
     workflow_runs: WorkflowRunStore | None = None,
+    coding_execution_store: CodingTaskExecutionStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -123,6 +126,8 @@ def build_conversation_runtime(
         raise TypeError("recurring_jobs must be a RecurringJobStore")
     if workflow_runs is not None and not isinstance(workflow_runs, WorkflowRunStore):
         raise TypeError("workflow_runs must be a WorkflowRunStore")
+    if coding_execution_store is not None and not isinstance(coding_execution_store, CodingTaskExecutionStore):
+        raise TypeError("coding_execution_store must be a CodingTaskExecutionStore")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -169,6 +174,8 @@ def build_conversation_runtime(
             app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_jobs)
         if workflow_runs is not None:
             app = AuthenticatedWorkflowAPI(app, auth_service, workflow_runs)
+        if coding_execution_store is not None:
+            app = AuthenticatedCodingExecutionAPI(app, auth_service, coding_execution_store)
         return ConversationRuntime(app, application)
     except Exception:
         application.close()
