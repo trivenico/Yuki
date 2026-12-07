@@ -51,6 +51,8 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.assertEqual(updated["text"], "Corrected note")
             self.assertEqual(updated["category"], "preference")
             self.assertIn("updated_at", updated)
+            self.assertEqual(updated["provenance"], "owner_confirmed")
+            self.assertEqual(updated["confidence"], 1.0)
             self.assertIsNone(store.update("missing", "Not present"))
 
     def test_memory_export_is_versioned_and_excludes_key_material(self):
@@ -78,6 +80,23 @@ class EncryptedMemoryTests(unittest.TestCase):
             before = store.export_all()
             self.assertEqual(len(before), 3)
             self.assertEqual(store.export_all(), before)
+
+    def test_provenance_and_confidence_are_explicit_and_legacy_safe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            legacy = {"id": "legacy", "created_at": "2025-01-01T00:00:00+00:00", "text": "old entry"}
+            store._save([legacy])
+            added = store.add("Owner supplied fact", confidence=0.8)
+            status = {row["id"]: row for row in store.retention_status()}
+            self.assertEqual(status["legacy"]["provenance"], "legacy_unknown")
+            self.assertIsNone(status["legacy"]["confidence"])
+            self.assertEqual(status[added["id"]]["provenance"], "owner_explicit")
+            self.assertEqual(status[added["id"]]["confidence"], 0.8)
+            for confidence in (float("nan"), -0.1, 1.1, True):
+                with self.assertRaises(ValueError):
+                    store.add("bad confidence", confidence=confidence)
+            with self.assertRaises(ValueError):
+                store.add("bad provenance", provenance="model_inferred")
 
     def test_expiry_validation_rejects_naive_and_invalid_timestamps(self):
         with tempfile.TemporaryDirectory() as directory:
