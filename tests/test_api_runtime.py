@@ -7,7 +7,8 @@ from api.workflows import AuthenticatedWorkflowAPI
 from api.coding_tasks import AuthenticatedCodingTaskAPI
 from core.coding_tasks import CodingTaskStore
 from automation.workflow_store import WorkflowRunStore
-from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator\nfrom automation.agent_health import AgentHealthStore
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
 from automation.task_runtime import TaskRuntime
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
@@ -79,7 +80,8 @@ class ConversationRuntimeTests(unittest.TestCase):
                 auth_service=auth, agent_loop=_loop(), agent_coordinator=coordinator,
             )
             self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
-            self.assertIs(runtime.app.coordinator, coordinator)\n            self.assertIs(runtime.app.health_store, health)
+            self.assertIs(runtime.app.coordinator, coordinator)
+            self.assertIs(runtime.app.health_store, health)
             runtime.close()
 
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
