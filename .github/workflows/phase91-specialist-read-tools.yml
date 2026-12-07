@@ -40,6 +40,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_specialist_incident_subscriptions.py' -v
       - name: Test agent registry API and owner-scoped subscriptions
         run: python -m unittest discover -s tests -p 'test_agent_registry_api.py' -v
+      - name: Test specialist incident notification projector
+        run: python -m unittest discover -s tests -p 'test_specialist_incident_projector.py' -v
       - name: Test specialist tool audit operations API
         run: python -m unittest discover -s tests -p 'test_specialist_tool_audit_api.py' -v
       - name: Test manifest-authorized specialist tools
