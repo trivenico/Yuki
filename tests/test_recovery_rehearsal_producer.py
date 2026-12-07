@@ -138,8 +138,10 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
         from dataclasses import replace
         backup = self.backup.verify_backup(review=self.review)
         result = self.runner.run_rehearsal(review=self.review, backup=backup)
+        s_started = datetime(2026, 12, 7, 10, tzinfo=timezone.utc)
+        s_completed = datetime(2026, 12, 7, 11, 30, tzinfo=timezone.utc)
         self.runner.run_rehearsal = lambda **kwargs: replace(
-            result, completed_at=result.started_at + timedelta(hours=2)
+            result, started_at=s_started, completed_at=s_completed
         )
         bounded = RecoveryRehearsalEvidenceProducer(
             backup_verifier=self.backup, rehearsal_runner=self.runner, archive=self.archive,
