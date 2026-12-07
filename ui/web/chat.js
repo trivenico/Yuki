@@ -426,15 +426,17 @@
     agents.forEach((agent) => {
       const card = recurringNode("article", "agent-operations-metric");
       card.dataset.status = Number(agent.failed || 0) > 0 ? "warning" : "good";
-      const terminal = Number(agent.completed || 0) + Number(agent.failed || 0);
+      const denied = Number(agent.denied || 0);
+      const failed = Number(agent.failed || 0) + denied;
+      const terminal = Number(agent.completed || 0) + failed;
       const failureRate = terminal > 0
-        ? (Number(agent.failed || 0) / terminal * 100).toFixed(1) + "%" : "—";
+        ? (failed / terminal * 100).toFixed(1) + "%" : "—";
       card.append(
         recurringNode("span", "agent-operations-label", agent.agent_id || "Unknown specialist"),
         recurringNode("strong", "agent-operations-value", failureRate + " failed"),
         recurringNode("span", "agent-operations-detail",
           (agent.started || 0) + " started · " + (agent.completed || 0) + " completed · " +
-          (agent.failed || 0) + " failed"),
+          (agent.failed || 0) + " failed · " + denied + " denied"),
         recurringNode("span", "agent-operations-detail",
           "Latency avg " + (agent.latency_avg_ms == null ? "—" : agent.latency_avg_ms + " ms") +
           " · min " + (agent.latency_min_ms == null ? "—" : agent.latency_min_ms + " ms") +
