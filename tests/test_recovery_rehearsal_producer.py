@@ -193,7 +193,7 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
 
         profile = object()
         argv = ("/usr/bin/container-runtime", "run", "pinned-image")
-        command = type("Command", (), {"argv": argv, "profile": profile})()
+        command = type("Command", (), {"argv": argv, "profile": profile, "bind_execution_identity": lambda self, **identity: setattr(self, "identity", identity)})()
         self.backup.command = command
         self.runner.command = command
         worker = Worker(profile, argv)
@@ -306,7 +306,8 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
             worker = Worker(store)
             profile = Worker.config.profile
             command = type("Command", (), {
-                "argv": Worker.config.build_launcher().build_argv(), "profile": profile
+                "argv": Worker.config.build_launcher().build_argv(), "profile": profile,
+                "bind_execution_identity": lambda self, **identity: setattr(self, "identity", identity),
             })()
             self.backup.command = command
             self.runner.command = command
