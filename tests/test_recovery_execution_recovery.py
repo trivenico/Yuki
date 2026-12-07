@@ -13,13 +13,22 @@ class FakeSupervisor:
     worker_host_id = "worker-a"
 
     def __init__(self):
-        self.receipt = {"signed": "receipt"}
+        self.receipt = None
         self.calls = 0
         self.token = None
         self.run_id = None
 
     def terminate_and_attest(self, *, lease_token, run_id, evidence_ref):
         self.token, self.run_id = lease_token, run_id
+        payload = {
+            "version": 1, "algorithm": "HMAC-SHA256", "key_id": "test",
+            "worker_host_id": self.worker_host_id,
+            "lease_token_sha256": hashlib.sha256(lease_token.encode()).hexdigest(),
+            "run_id": run_id, "evidence_ref": evidence_ref,
+            "observed_at": self.observed_at,
+            "no_matching_processes": True, "no_matching_containers": True,
+        }
+        self.receipt = {"payload": payload, "signature": "test-signature"}
         return self.receipt
 
     def verify_receipt(self, receipt, *, lease_token, run_id):
@@ -29,9 +38,9 @@ class FakeSupervisor:
         return VerifiedSandboxTermination(
             worker_host_id=self.worker_host_id,
             lease_token_sha256=hashlib.sha256(lease_token.encode()).hexdigest(),
-            run_id=run_id, evidence_ref="host/evidence/run-1",
+            run_id=run_id, evidence_ref=receipt["payload"]["evidence_ref"],
             observed_at=self.observed_at,
-            receipt_sha256="a" * 64,
+            receipt_sha256=hashlib.sha256(__import__("json").dumps(receipt["payload"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest(),
         )
 
 
@@ -58,6 +67,8 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(prepared.worker_host_id, "worker-a")
         self.assertEqual(self.store.health["state"], "quarantined")
         self.assertNotIn("lease_token", prepared.__dict__)
+        restored = self.coordinator.load_prepared()
+        self.assertEqual(restored, prepared)
 
     def test_explicit_operator_approval_reverifies_and_clears_exact_quarantine(self):
         prepared = self.coordinator.prepare(evidence_ref="host/evidence/run-1")
@@ -71,6 +82,27 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.supervisor.calls, 2)
         self.assertEqual(self.store.health["state"], "released")
         self.assertEqual(self.store.list_events()[0]["event_type"], "operator_cleared")
+
+    def test_new_coordinator_resumes_persisted_receipt_after_restart(self):
+        prepared = self.coordinator.prepare(evidence_ref="host/evidence/run-1")
+        restarted = RecoveryExecutionRecoveryCoordinator(
+            lease_store=RecoveryExecutionLeaseStore(self.temp.name + "/lease.sqlite3"),
+            supervisor=self.supervisor, worker_host_id="worker-a",
+        )
+        resumed = restarted.load_prepared()
+        self.assertEqual(resumed, prepared)
+        result = restarted.approve_and_clear(
+            actor_id="operator-after-restart", now=self.now + timedelta(seconds=10),
+        )
+        self.assertEqual(result["state"], "released")
+        self.assertEqual(result["operator_actor_id"], "operator-after-restart")
+
+    def test_prepared_evidence_is_immutable(self):
+        self.coordinator.prepare(evidence_ref="host/evidence/run-1")
+        import sqlite3
+        with sqlite3.connect(self.store.database_path) as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "recovery_prepared_evidence_immutable"):
+                db.execute("UPDATE recovery_execution_prepared_evidence SET evidence_ref='tampered' WHERE run_id='run-1'")
 
     def test_stale_receipt_cannot_clear_quarantine(self):
         prepared = self.coordinator.prepare(evidence_ref="host/evidence/run-1")
