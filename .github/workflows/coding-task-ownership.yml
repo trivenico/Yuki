@@ -19,6 +19,7 @@ on:
       - "api/runtime.py"
       - "docs/CODING_TASK_API.md"
       - "docs/CODING_TASK_SPECIALIST_ORCHESTRATION.md"
+      - "docs/AGENT_REGISTRY_CONTROL_PLANE.md"
       - ".github/workflows/coding-task-ownership.yml"
   push:
     branches: [main]
