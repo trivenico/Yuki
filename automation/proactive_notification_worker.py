@@ -13,6 +13,8 @@ from typing import Callable, Iterable
 
 from core.proactive_alerts import ProactiveAlertStore
 from core.notification_preferences import NotificationPreferenceStore
+from automation.agent_catalog import AgentManifestStore
+from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,37 @@ def _timestamp() -> str:
 
 class PermanentNotificationDeliveryError(Exception):
     """Adapter signal that a notification cannot succeed with another attempt."""
+
+
+class SpecialistIncidentDeliveryAuthorizer:
+    """Recheck opt-in and current approved-manifest ownership at dispatch time."""
+
+    def __init__(self, *, subscription_store: SpecialistIncidentSubscriptionStore,
+                 manifest_store: AgentManifestStore) -> None:
+        if not isinstance(subscription_store, SpecialistIncidentSubscriptionStore):
+            raise TypeError("subscription_store must be a SpecialistIncidentSubscriptionStore")
+        if not isinstance(manifest_store, AgentManifestStore):
+            raise TypeError("manifest_store must be an AgentManifestStore")
+        self.subscription_store = subscription_store
+        self.manifest_store = manifest_store
+
+    def __call__(self, *, owner_id: str, category: str, subject: str,
+                 notification_id: str) -> bool:
+        if category != "specialist_incident":
+            return True
+        if not isinstance(subject, str) or ":" not in subject:
+            return False
+        agent_id, transition = subject.rsplit(":", 1)
+        if transition not in {"opened", "severity_changed", "recovered"}:
+            return False
+        return (
+            self.subscription_store.is_enabled_for_owner(
+                owner_id=owner_id, agent_id=agent_id,
+            )
+            and self.manifest_store.owner_can_observe_agent(
+                owner_id=owner_id, agent_id=agent_id,
+            )
+        )
 
 
 class ProactiveNotificationWorker:
