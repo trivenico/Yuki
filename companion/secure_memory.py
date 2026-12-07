@@ -137,6 +137,49 @@ class EncryptedMemoryStore(MemoryStore):
             plaintext = AESGCM(key).decrypt(nonce, ciphertext, _AAD)
             entries = json.loads(plaintext.decode("utf-8"))
             EncryptedMemoryStore._validate_entries(entries)
+            # The retention profile is a separate encrypted sidecar and is
+            # included by the desktop backup inventory. Authenticate and
+            # validate it before installing the portable key into the OS keyring.
+            retention_path = memory_file.with_name(memory_file.name + ".retention.enc")
+            try:
+                retention_info = retention_path.lstat()
+            except FileNotFoundError:
+                retention_info = None
+            if retention_info is not None:
+                if (
+                    not stat.S_ISREG(retention_info.st_mode)
+                    or retention_info.st_nlink != 1
+                    or retention_info.st_size > 16_384
+                ):
+                    raise ValueError("invalid encrypted retention policy file")
+                retention_envelope = json.loads(retention_path.read_text(encoding="utf-8"))
+                if (
+                    not isinstance(retention_envelope, dict)
+                    or set(retention_envelope) != {"version", "nonce", "ciphertext"}
+                    or retention_envelope.get("version") != 1
+                    or not isinstance(retention_envelope.get("nonce"), str)
+                    or not isinstance(retention_envelope.get("ciphertext"), str)
+                ):
+                    raise ValueError("invalid encrypted retention policy envelope")
+                retention_nonce = base64.b64decode(retention_envelope["nonce"], validate=True)
+                retention_ciphertext = base64.b64decode(retention_envelope["ciphertext"], validate=True)
+                if len(retention_nonce) != 12 or len(retention_ciphertext) < 16:
+                    raise ValueError("invalid encrypted retention policy payload")
+                retention_plaintext = AESGCM(key).decrypt(
+                    retention_nonce, retention_ciphertext, _AAD + b":retention-policy:v1",
+                )
+                retention_policy = json.loads(retention_plaintext.decode("utf-8"))
+                if (
+                    not isinstance(retention_policy, dict)
+                    or set(retention_policy) != {"schema_version", "category_days"}
+                    or retention_policy.get("schema_version") != 1
+                    or not isinstance(retention_policy.get("category_days"), dict)
+                    or set(retention_policy["category_days"]) != {"note", "preference", "lesson"}
+                ):
+                    raise ValueError("invalid encrypted retention policy schema")
+                for days in retention_policy["category_days"].values():
+                    if days is not None and (type(days) is not int or not 1 <= days <= 3650):
+                        raise ValueError("invalid encrypted retention policy duration")
             backend = keyring_module.get_keyring()
             priority = getattr(backend, "priority", 0)
             if not isinstance(priority, (int, float)) or priority <= 0:
