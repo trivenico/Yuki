@@ -4,6 +4,8 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from api.workflows import AuthenticatedWorkflowAPI
+from api.coding_tasks import AuthenticatedCodingTaskAPI
+from core.coding_tasks import CodingTaskStore
 from automation.workflow_store import WorkflowRunStore
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
@@ -43,6 +45,19 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedWorkflowAPI)
             self.assertIs(runtime.app.store, workflows)
+            runtime.close()
+
+    def test_runtime_mounts_authenticated_coding_task_api_when_store_is_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = CodingTaskStore(str(root / "coding-tasks.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), coding_task_store=tasks,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedCodingTaskAPI)
+            self.assertIs(runtime.app.store, tasks)
             runtime.close()
 
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
