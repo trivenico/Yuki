@@ -1930,6 +1930,53 @@
       await loadProviderStatus();
     } finally { select.disabled = false; }
   });
+  const loadMemoryReviewHistory = async () => {
+    const panel = $("memory-review-history");
+    if (!panel || !state.user) return;
+    panel.hidden = false;
+    panel.replaceChildren();
+    try {
+      const data = await api("/v1/memory/review/history?limit=100");
+      const heading = document.createElement("p");
+      heading.className = "integration-subheading";
+      heading.textContent = "Dismissed suggestions · " + (data.history || []).length;
+      panel.append(heading);
+      if (!(data.history || []).length) {
+        panel.append(recurringNode("p", "integration-empty", "No dismissed suggestions."));
+        return;
+      }
+      data.history.forEach((entry) => {
+        const row = document.createElement("div");
+        row.className = "integration-row";
+        const info = document.createElement("div");
+        info.className = "integration-detail";
+        const title = document.createElement("strong");
+        title.textContent = entry.left_id + " · " + entry.right_id;
+        const meta = document.createElement("span");
+        meta.textContent = entry.dismissed_at === "unknown" ? "Dismissed before history timestamps were introduced" : "Dismissed " + new Date(entry.dismissed_at).toLocaleString();
+        info.append(title, meta);
+        const restore = document.createElement("button");
+        restore.className = "integration-action";
+        restore.type = "button";
+        restore.textContent = "Restore";
+        restore.addEventListener("click", async () => {
+          restore.disabled = true;
+          try {
+            const path = "/v1/memory/review/" + encodeURIComponent(entry.left_id) + "/" + encodeURIComponent(entry.right_id) + "/restore";
+            await api(path, { method: "POST", body: "{}" });
+            toast("Suggestion restored to the review queue.");
+            await loadMemoryReviewHistory();
+            await loadMemoryReview();
+          } catch (error) { toast(error.message); restore.disabled = false; }
+        });
+        row.append(info, restore);
+        panel.append(row);
+      });
+    } catch (error) {
+      panel.append(recurringNode("p", "integration-empty", "Unable to load dismissal history: " + error.message));
+    }
+  };
+  $("refresh-memory-review-history")?.addEventListener("click", () => loadMemoryReviewHistory());
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
   $("refresh-memory-review")?.addEventListener("click", () => loadMemoryReview());
