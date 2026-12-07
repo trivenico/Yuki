@@ -109,25 +109,33 @@ class AuthenticatedAgentRegistryAPI:
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
 
             manifest_match = re.fullmatch(
-                re.escape(_AGENT_MANIFESTS_PATH) + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})/([0-9]{1,5}(?:[.][0-9]{1,5}){2})(?:/(review|revoke))?",
+                re.escape(_AGENT_MANIFESTS_PATH) + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})/([0-9]{1,5}(?:[.][0-9]{1,5}){2})(?:/(review|revoke|audit))?",
                 path,
             )
             if manifest_match is not None:
                 if self.agent_manifest_store is None:
                     return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
                 agent_id, version, operation = manifest_match.groups()
-                if operation is None:
+                if operation is None or operation == "audit":
                     if method != "GET":
                         return await self._respond(send, 405, {"error": "method_not_allowed"})
-                    if not self._has(user, "agents:read"):
-                        return await self._respond(send, 403, {"error": "forbidden"})
                     record = await asyncio.to_thread(
                         self.agent_manifest_store.get, agent_id=agent_id, version=version,
                     )
                     if record is None:
                         return await self._respond(send, 404, {"error": "not_found"})
-                    if record["state"] != "approved" and record["owner_id"] != user.user_id and not self._has(user, "agents:manage"):
+                    can_read = (
+                        record["state"] == "approved"
+                        or record["owner_id"] == user.user_id
+                        or self._has(user, "agents:manage")
+                    )
+                    if not can_read:
                         return await self._respond(send, 404, {"error": "not_found"})
+                    if operation == "audit":
+                        events = await asyncio.to_thread(
+                            self.agent_manifest_store.audit, agent_id=agent_id, version=version,
+                        )
+                        return await self._respond(send, 200, {"events": list(events)})
                     return await self._respond(send, 200, {"manifest": record})
                 if method != "POST":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
