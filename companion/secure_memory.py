@@ -13,7 +13,7 @@ import stat
 import hmac
 import math
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from companion.memory import MemoryStore
@@ -171,11 +171,10 @@ class EncryptedMemoryStore(MemoryStore):
     def _retention_policy_path(self) -> Path:
         return self.path.with_name(self.path.name + ".retention.enc")
 
-    def get_retention_policy(self) -> dict:
-        """Read owner-specific category defaults from an authenticated encrypted sidecar."""
+    def _read_retention_policy_unlocked(self) -> dict:
+        """Read and authenticate the owner-specific category policy sidecar."""
         path = self._retention_policy_path
-        with self._lock, file_lock(self.path):
-            try:
+        try:
                 info = path.lstat()
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16_384:
                     raise RuntimeError("Retention policy has an unsafe file shape.")
@@ -202,14 +201,19 @@ class EncryptedMemoryStore(MemoryStore):
                     if value is not None and (type(value) is not int or not 1 <= value <= 3650):
                         raise ValueError("invalid retention policy duration")
                 return {"schema_version": 1, "category_days": dict(days)}
-            except FileNotFoundError:
-                return {"schema_version": 1, "category_days": {
-                    "note": None, "preference": None, "lesson": None,
-                }}
-            except Exception as exc:
-                if isinstance(exc, RuntimeError):
-                    raise
-                raise RuntimeError("Encrypted retention policy could not be authenticated.") from exc
+        except FileNotFoundError:
+            return {"schema_version": 1, "category_days": {
+                "note": None, "preference": None, "lesson": None,
+            }}
+        except Exception as exc:
+            if isinstance(exc, RuntimeError):
+                raise
+            raise RuntimeError("Encrypted retention policy could not be authenticated.") from exc
+
+    def get_retention_policy(self) -> dict:
+        """Read owner-specific category defaults from an authenticated encrypted sidecar."""
+        with self._lock, file_lock(self.path):
+            return self._read_retention_policy_unlocked()
 
     def set_retention_policy(self, category: str, days: int | None) -> dict:
         """Set one category's default expiry; existing memories are never rewritten."""
@@ -218,7 +222,7 @@ class EncryptedMemoryStore(MemoryStore):
         if days is not None and (type(days) is not int or not 1 <= days <= 3650):
             raise ValueError("days must be null or an integer from 1 to 3650.")
         with self._lock, file_lock(self.path):
-            current = self.get_retention_policy()
+            current = self._read_retention_policy_unlocked()
             current["category_days"][category] = days
             nonce = os.urandom(12)
             plaintext = json.dumps(current, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -260,7 +264,7 @@ class EncryptedMemoryStore(MemoryStore):
         if expires_at is None:
             days = self.get_retention_policy()["category_days"].get(category)
             if days is not None:
-                expires_at = (datetime.now(timezone.utc) + __import__("datetime").timedelta(days=days)).isoformat()
+                expires_at = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
         return super().add(
             text, category=category, importance=importance, expires_at=expires_at,
             provenance=provenance, confidence=confidence,
