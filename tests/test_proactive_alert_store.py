@@ -122,3 +122,38 @@ def test_retry_success_clears_schedule(tmp_path):
     history = store.notification_history(owner_id="owner-a")
     assert history[0]["status"] == "delivered"
     assert history[0]["next_attempt_at"] is None
+
+
+def test_expired_final_lease_is_terminalized_after_attempt_limit(tmp_path):
+    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
+    start = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+    item = store.observe(
+        owner_id="owner-a",
+        category="specialist.incident",
+        subject="research specialist unavailable",
+        message="The research specialist is unavailable.",
+        notifications_enabled=True,
+        now=start,
+    )
+    claim = store.claim_notification(
+        owner_id="owner-a", lease_seconds=10, max_attempts=1, now=start
+    )
+    assert claim is not None
+    assert store.claim_notification(
+        owner_id="owner-a",
+        lease_seconds=10,
+        max_attempts=1,
+        now=start + timedelta(seconds=10),
+    ) is None
+    history = store.notification_history(owner_id="owner-a")
+    assert history[0]["notification_id"] == item["notification_id"]
+    assert history[0]["status"] == "failed"
+    assert history[0]["last_error_type"] == "AttemptsExhausted"
+    assert history[0]["next_attempt_at"] is None
+    assert store.settle_notification(
+        owner_id="owner-a",
+        notification_id=claim["notification_id"],
+        lease_token=claim["lease_token"],
+        delivered=True,
+        now=start + timedelta(seconds=10),
+    ) is False
