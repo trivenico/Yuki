@@ -162,5 +162,23 @@ class OperationalIntelligenceTests(unittest.TestCase):
         self.assertEqual(assessment.recent_incidents, ())
 
 
+    def test_assessment_surfaces_verified_recovery_effectiveness(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = RecoveryAuditLog(Path(directory) / "audit.sqlite3")
+            audit.record("refresh_provider", "completed")
+            audit.record("refresh_provider", "verified")
+            audit.record("restart_provider", "verification_failed")
+            assessment = OperationalIntelligence(
+                ResilienceMonitor([("ready", lambda: True)]),
+                SelfHealingEngine(),
+                {},
+                audit_log=audit,
+            ).assess()
+        insights = {item["action"]: item for item in assessment.recovery_insights}
+        self.assertEqual(insights["refresh_provider"]["verified_successes"], 1)
+        self.assertEqual(insights["refresh_provider"]["unverified_completions"], 1)
+        self.assertEqual(insights["restart_provider"]["verification_failures"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
