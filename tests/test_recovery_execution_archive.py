@@ -57,6 +57,27 @@ class RecoveryEvidenceArchiveTests(unittest.TestCase):
             key_id="recovery-key-v1", retention_days=30,
         )
 
+    def test_provider_inventory_discovers_and_reconstructs_exact_signed_versions(self):
+        now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+        first = self.archiver.archive_prepared_evidence(now=now)
+        second = self.archiver.archive_prepared_evidence(now=now + timedelta(minutes=1))
+        page = self.archiver.discover_archive_receipts(limit=1)
+        self.assertEqual(page["count"], 1)
+        self.assertIsNotNone(page["next_cursor"])
+        self.assertTrue(self.archiver.verify_archive(page["receipts"][0])["valid"])
+        next_page = self.archiver.discover_archive_receipts(limit=1, cursor=page["next_cursor"])
+        self.assertEqual(next_page["count"], 1)
+        self.assertTrue(self.archiver.verify_archive(next_page["receipts"][0])["valid"])
+        self.assertEqual({first["payload"]["version_id"], second["payload"]["version_id"]},
+                         {page["receipts"][0]["payload"]["version_id"], next_page["receipts"][0]["payload"]["version_id"]})
+
+    def test_provider_inventory_rejects_unbounded_or_malformed_pages(self):
+        with self.assertRaises(ValueError):
+            self.archiver.discover_archive_receipts(limit=501)
+        self.archive.list_versions = lambda **kwargs: {"items": [{}] * 501, "next_cursor": None}
+        with self.assertRaises(ValueError):
+            self.archiver.discover_archive_receipts(limit=500)
+
     def test_empty_archive_roundtrip_and_read_only_assessment(self):
         now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
         receipt = self.archiver.archive_prepared_evidence(now=now)
