@@ -1,0 +1,102 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from api.agents import AuthenticatedAgentRegistryAPI
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
+
+
+class FakeAuth:
+    def resolve_session(self, token):
+        users = {
+            "admin": SimpleNamespace(user_id="admin-1", permissions=frozenset({"agents:read", "agents:manage"})),
+            "operator": SimpleNamespace(user_id="operator-1", permissions=frozenset({"agents:read"})),
+            "user": SimpleNamespace(user_id="user-1", permissions=frozenset()),
+        }
+        return users.get(token)
+
+
+class AgentRegistryAPITests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        db = str(Path(self.tmp.name) / "yuki.sqlite3")
+        store = WorkflowRunStore(db)
+        runtime = TaskRuntime(store, authorize=lambda *_: True)
+        self.coordinator = SpecialistAgentCoordinator(
+            runtime, db,
+            [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+            authorize=lambda actor, action, resource: (
+                actor in {"admin-1", "operator-1"} and action == "agent:read"
+            ) or (actor == "admin-1" and action in {"agent:register", "agent:manage"}),
+        )
+        self.app = AuthenticatedAgentRegistryAPI(None, FakeAuth(), self.coordinator)
+
+    def request(self, method, path, *, token="admin", body=None):
+        messages = [{"type": "http.request", "body": json.dumps(body).encode() if body is not None else b"", "more_body": False}]
+        sent = []
+        async def receive():
+            return messages.pop(0)
+        async def send(message):
+            sent.append(message)
+        asyncio.run(self.app(
+            {"type": "http", "method": method, "path": path,
+             "headers": [(b"authorization", f"Bearer {token}".encode())]},
+            receive, send,
+        ))
+        return sent[0]["status"], json.loads(sent[1].get("body", b"{}") or b"{}"), dict(sent[0]["headers"])
+
+    def test_admin_can_list_and_register_sanitized_agent(self):
+        status, result, headers = self.request("GET", "/v1/agents")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["agents"][0]["agent_id"], "research")
+        self.assertNotIn("permissions", result["agents"][0])
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        status, result, _ = self.request(
+            "POST", "/v1/agents",
+            body={"agent_id": "translator", "name": "Translator",
+                  "capabilities": ["translate"], "action": "emit", "enabled": True},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(result["agent"]["agent_id"], "translator")
+
+    def test_operator_is_read_only_and_user_is_denied(self):
+        self.assertEqual(self.request("GET", "/v1/agents", token="operator")[0], 200)
+        self.assertEqual(self.request(
+            "POST", "/v1/agents", token="operator",
+            body={"agent_id": "x", "name": "X", "capabilities": ["x"], "action": "emit", "enabled": True},
+        )[0], 403)
+        self.assertEqual(self.request("GET", "/v1/agents", token="user")[0], 403)
+
+    def test_admin_can_disable_and_reenable_agent(self):
+        status, result, _ = self.request(
+            "PATCH", "/v1/agents/research/enabled", body={"enabled": False},
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(result["agent"]["enabled"])
+        self.assertEqual(self.request(
+            "PATCH", "/v1/agents/research/enabled", body={"enabled": True},
+        )[1]["agent"]["enabled"], True)
+
+    def test_invalid_manifest_and_duplicate_registration_fail_safely(self):
+        bad = {"agent_id": "bad", "name": "Bad", "capabilities": ["../x"],
+               "action": "shell", "enabled": True}
+        self.assertEqual(self.request("POST", "/v1/agents", body=bad)[0], 400)
+        valid = {"agent_id": "research", "name": "Duplicate", "capabilities": ["research"],
+                 "action": "emit", "enabled": True}
+        self.assertEqual(self.request("POST", "/v1/agents", body=valid)[0], 409)
+
+    def test_unknown_agent_and_missing_auth(self):
+        self.assertEqual(self.request(
+            "PATCH", "/v1/agents/missing/enabled", body={"enabled": False},
+        )[0], 404)
+        self.assertEqual(self.request("GET", "/v1/agents", token="invalid")[0], 401)
+
+
+if __name__ == "__main__":
+    unittest.main()
