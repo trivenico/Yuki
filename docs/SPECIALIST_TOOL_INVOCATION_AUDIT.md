@@ -300,3 +300,34 @@ The outbox dispatcher now leases only due `pending` entries. It never reclaims a
 Operators with agents:manage can inspect expired notification claims through GET /v1/specialist-tool-audit/notification-reconciliation/expired?limit=100. The bounded response contains notification ID, category, creation time, attempt count, lease expiry and sanitized last-error class; it excludes owner IDs, message text, destination references, lease tokens and provider payloads.
 
 To resolve one item, submit POST /v1/specialist-tool-audit/notification-reconciliation/{notification_id} with exactly decision and evidence_ref. Decisions are confirmed_delivered or confirmed_not_delivered. Evidence references are bounded opaque identifiers, not free-form notes or secrets. The authenticated operator identity, decision, evidence reference and timestamp are persisted in a separate reconciliation ledger in the same transaction as the outbox state transition. SQLite triggers reject application-level UPDATE and DELETE operations against reconciliation rows, and regression coverage verifies both constraints. This provides database-enforced immutability for normal store access, not cryptographic tamper evidence against an administrator who can replace the database file or alter its schema. Each reconciliation is also written atomically to a separate SHA-256 chain with a canonical JSON record, previous-entry hash and sequence number. Existing records are deterministically backfilled when the chain is first initialized. `GET /v1/specialist-tool-audit/notification-reconciliation/integrity` verifies sequence continuity, each hash link, canonical serialization and equality with the reconciliation source rows; the operator console displays the verification result. The chain is tamper-evident, not externally anchored: an actor able to rewrite the whole database can rebuild it. A host may configure a checkpoint signing key (at least 32 random bytes) and stable key ID when constructing the runtime; the secret is injected separately and is never stored in SQLite or returned by an API. Authorized operators can request a portable signed checkpoint from POST /v1/specialist-tool-audit/notification-reconciliation/checkpoint. The checkpoint contains version, HMAC-SHA256 algorithm, key ID, generation time, chain sequence and head hash. Checkpoint creation refuses to sign a ledger that fails verification. The host/operator must promptly export each returned checkpoint to independently controlled, append-only storage; this endpoint does not itself provide remote retention. Offline signature verification uses ProactiveAlertStore.verify_notification_reconciliation_checkpoint() with the corresponding host-managed secret. When a local database is available, verify_notification_reconciliation_checkpoint_against_store() additionally checks that the checkpoint sequence exists in the verified local chain and that its head hash matches that exact prefix; it accepts an older valid checkpoint when the local chain has since grown, and rejects checkpoints ahead of or divergent from the local chain. HMAC verification requires protecting the shared secret and does not provide public-key non-repudiation; rotate keys by key ID and retain old verification keys for historical checkpoints. The API does not call the provider. Confirmed delivery marks the outbox item delivered; confirmed non-delivery returns it to pending for a subsequent normal worker cycle. The latter decision is an explicit authorization to retry and must only be made after the operator has verified provider-side non-delivery using the referenced evidence. Reconciliation rejects active leases, non-claimed items, and repeated decisions. This is an operator-trust boundary, not automated provider reconciliation; deployments should restrict agents:manage to trained operators and retain evidence references in their incident system.
+
+
+## Immutable checkpoint archival adapter
+
+A host may inject `NotificationReconciliationCheckpointArchiver` into
+`build_conversation_runtime` alongside the same `ProactiveAlertStore` and
+checkpoint signing key. The authenticated
+`POST /v1/specialist-tool-audit/notification-reconciliation/checkpoint/archive`
+operation requires `agents:manage` and returns a sanitized archive receipt.
+It performs signed checkpoint creation, immutable object write, exact-version
+read-back, SHA-256 content verification, signature verification, and local
+chain-prefix verification before returning success. It does not expose
+credentials or accept a client-selected object key or retention period.
+
+The provider-neutral adapter requires `supports_immutable_retention = True`,
+a create-only `put_immutable(...)` operation, and version-specific
+`get(...)`. The flag is a host assertion, not a security proof: the adapter
+must map it to provider-enforced retention/immutability and reject overwrites
+at the storage boundary. Receipts are checked for object key, content digest,
+version ID, timestamps, and retention no shorter than requested. A failed
+read-back or verification never produces a successful archive receipt.
+Repeating the same checkpoint key must be rejected by the provider rather
+than overwritten; ambiguous write outcomes require reconciliation, not blind
+overwrite/retry.
+
+No cloud SDK, credentials, or remote storage implementation is bundled.
+Archive receipts are returned to the caller and should themselves be retained
+in an independently controlled operations system. Restore verification
+requires the checkpoint signing key and a local chain containing the referenced
+prefix. Validate the adapter's immutable-retention guarantee during deployment
+review.
