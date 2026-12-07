@@ -276,6 +276,46 @@ class EncryptedMemoryStore(MemoryStore):
             except Exception as exc:
                 raise RuntimeError("Encrypted review state authentication failed.") from exc
 
+    def _read_dismissed_review_pairs_unlocked(self) -> set[tuple[str, str]]:
+        path = self._review_dismissal_path
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 1_000_000:
+                    raise RuntimeError("Encrypted review state has an unsafe file shape.")
+                envelope = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return set()
+            except (OSError, json.JSONDecodeError) as exc:
+                raise RuntimeError("Encrypted review state is unreadable.") from exc
+            try:
+                if not isinstance(envelope, dict) or envelope.get("version") != 1:
+                    raise ValueError("invalid review envelope")
+                nonce = base64.b64decode(envelope["nonce"], validate=True)
+                ciphertext = base64.b64decode(envelope["ciphertext"], validate=True)
+                if len(nonce) != 12 or len(ciphertext) < 16:
+                    raise ValueError("invalid review ciphertext")
+                raw = json.loads(self._aesgcm(self._key).decrypt(
+                    nonce, ciphertext, _AAD + b":review-dismissals:v1"
+                ).decode("utf-8"))
+                if not isinstance(raw, list) or len(raw) > 20_000:
+                    raise ValueError("invalid review dismissal list")
+                pairs = set()
+                for pair in raw:
+                    if (not isinstance(pair, list) or len(pair) != 2
+                            or not all(isinstance(value, str) and 1 <= len(value) <= 128 for value in pair)
+                            or pair[0] >= pair[1]):
+                        raise ValueError("invalid review dismissal pair")
+                    pairs.add((pair[0], pair[1]))
+                return pairs
+            except Exception as exc:
+                raise RuntimeError("Encrypted review state authentication failed.") from exc
+
+    def dismissed_review_pairs(self) -> set[tuple[str, str]]:
+        """Read owner-scoped dismissed pair IDs from a separately encrypted sidecar."""
+        from core.json_file_store import file_lock
+        with self._lock, file_lock(self._review_dismissal_path):
+            return self._read_dismissed_review_pairs_unlocked()
+
     def dismiss_review_pair(self, left_id: str, right_id: str) -> bool:
         """Persist a pair dismissal without exposing IDs in plaintext storage."""
         from core.json_file_store import file_lock
@@ -286,7 +326,7 @@ class EncryptedMemoryStore(MemoryStore):
         pair = tuple(sorted((left_id, right_id)))
         path = self._review_dismissal_path
         with self._lock, file_lock(path):
-            dismissed = self.dismissed_review_pairs()
+            dismissed = self._read_dismissed_review_pairs_unlocked()
             if pair in dismissed:
                 return False
             dismissed.add(pair)
