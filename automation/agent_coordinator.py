@@ -48,6 +48,7 @@ class SubtaskSpec:
     depends_on: tuple[str, ...] = ()
     requires_approval: bool = True
     required_permissions: tuple[str, ...] = ()
+    priority: int = 50
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class PlannedSubtask:
     requires_approval: bool
     task_id: str | None
     status: str
+    priority: int = 50
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,7 @@ class SpecialistAgentCoordinator:
                     permissions_json TEXT NOT NULL DEFAULT "[]",
                     dependencies_json TEXT NOT NULL,
                     requires_approval INTEGER NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 50,
                     task_id TEXT,
                     status TEXT NOT NULL,
                     PRIMARY KEY(plan_id, subtask_id),
@@ -133,6 +136,8 @@ class SpecialistAgentCoordinator:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plan_subtasks)")}
             if "permissions_json" not in columns:
                 db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN permissions_json TEXT NOT NULL DEFAULT "[]"')
+            if "priority" not in columns:
+                db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plan_subtasks_plan_status ON agent_plan_subtasks(plan_id, status)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
@@ -235,6 +240,8 @@ class SpecialistAgentCoordinator:
                 raise AgentPlanError("self-dependencies and duplicate dependencies are not allowed.")
             if type(item.requires_approval) is not bool:
                 raise AgentPlanError("requires_approval must be a boolean.")
+            if type(item.priority) is not int or not 0 <= item.priority <= 100:
+                raise AgentPlanError("priority must be an integer from 0 to 100.")
             if not isinstance(item.required_permissions, tuple) or any(
                 not isinstance(p, str) or not _PERMISSION.fullmatch(p)
                 for p in item.required_permissions
@@ -264,7 +271,8 @@ class SpecialistAgentCoordinator:
             {"subtask_id": i.subtask_id, "description": i.description.strip(),
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
-             "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval}
+             "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
+             "priority": i.priority}
             for i in sorted(items, key=lambda x: x.subtask_id)
         ]
         if len(json.dumps(canonical, ensure_ascii=False).encode("utf-8")) > _MAX_PLAN_BYTES:
@@ -447,12 +455,12 @@ class SpecialistAgentCoordinator:
                 db.execute("""
                     INSERT INTO agent_plan_subtasks(
                         plan_id, subtask_id, agent_id, description, capabilities_json, permissions_json,
-                        dependencies_json, requires_approval, task_id, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending')
+                        dependencies_json, requires_approval, priority, task_id, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending')
                 """, (plan_id, item.subtask_id, agent.agent_id, item.description.strip(),
                       json.dumps(sorted(item.required_capabilities)),
                       json.dumps(sorted(item.required_permissions)),
-                      json.dumps(list(item.depends_on)), int(item.requires_approval)))
+                      json.dumps(list(item.depends_on)), int(item.requires_approval), item.priority))
             return self._read_plan(db, plan_id)
 
     def advance(self, *, actor_id: str, plan_id: str, max_dispatch: int = _MAX_SUBTASKS) -> AgentPlan:
@@ -482,6 +490,9 @@ class SpecialistAgentCoordinator:
             ).fetchall()]
         by_id = {row["subtask_id"]: row for row in rows}
         dispatched_count = 0
+        # Explicit caller-supplied priority is a scheduling hint, never an
+        # authorization signal. Dependencies still gate readiness.
+        rows.sort(key=lambda row: (-row["priority"], row["subtask_id"]))
 
         for row in rows:
             if row["task_id"] is not None or row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
@@ -527,6 +538,7 @@ class SpecialistAgentCoordinator:
                     depends_on=tuple(json.loads(row["dependencies_json"])),
                     requires_approval=bool(row["requires_approval"]),
                     required_permissions=tuple(json.loads(row["permissions_json"])),
+                    priority=row["priority"],
                 )
                 selected = self._route(spec)
                 if selected.agent_id != row["agent_id"]:
@@ -696,6 +708,7 @@ class SpecialistAgentCoordinator:
                 required_permissions=tuple(json.loads(s["permissions_json"])),
                 depends_on=tuple(json.loads(s["dependencies_json"])),
                 requires_approval=bool(s["requires_approval"]), task_id=s["task_id"], status=s["status"],
+                priority=s["priority"],
             ) for s in subtasks),
         )
 
