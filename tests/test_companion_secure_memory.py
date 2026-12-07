@@ -52,6 +52,16 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.assertIn("updated_at", updated)
             self.assertIsNone(store.update("missing", "Not present"))
 
+    def test_memory_export_is_versioned_and_excludes_key_material(self):
+        facade = CompanionMemory(self.store)
+        facade.enable()
+        facade.remember("Export this note", category="preference")
+        exported = json.loads(facade.export_json().decode("utf-8"))
+        self.assertEqual(exported["schema_version"], 1)
+        self.assertEqual(exported["memories"][0]["text"], "Export this note")
+        self.assertNotIn("key", exported)
+        self.assertNotIn("ciphertext", exported)
+
     def test_memory_correction_requires_explicit_consent(self):
         facade = CompanionMemory(self.store)
         created = self.store.add("Original")
