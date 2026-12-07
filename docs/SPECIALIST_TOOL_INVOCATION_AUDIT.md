@@ -360,3 +360,29 @@ read-back proves the bytes returned for that version match the receipt digest;
 it does not independently prove the provider's retention policy remains in
 force. Preserve receipts in a separate trusted operations system and validate
 retention controls out of band.
+
+
+## Recovery readiness assessment
+
+Operators can compare a bounded set of exported archive receipts with
+`POST /v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/assess`.
+The request body is `{"receipts":[...]} `; 1–25 receipts are accepted. The
+assessment fetches and verifies each exact object version independently, then
+reports authenticated candidates, invalid receipts, local-prefix matches,
+missing local history, and divergence. Multiple authenticated checkpoints
+claiming different hashes at the same sequence are treated as a conflict and
+suppress candidate selection.
+
+The recommendation selects the highest-sequence authenticated checkpoint only
+when the signed checkpoints do not conflict. It distinguishes a candidate that
+matches the current local head, a historical local prefix, a checkpoint ahead
+of local history, and a divergent local chain. A candidate ahead of the local
+chain may be useful during recovery, but the assessment does not reconstruct
+missing ledger rows or prove that a restored database is safe to promote.
+Operators must preserve the original database, verify provider retention and
+key custody, investigate conflicts, and perform recovery through a separately
+reviewed backup/restore procedure.
+
+This endpoint is read-only and explicitly reports that no automatic restore
+was performed. It does not mutate the ledger, retry notifications, or trigger
+external side effects.
