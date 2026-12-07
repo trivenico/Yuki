@@ -55,6 +55,7 @@ class SpecialistIncidentNotificationProjector:
         projected = 0
         skipped_unsubscribed = 0
         skipped_no_consent = 0
+        deduplicated = 0
         for event in events:
             owners = self.subscription_store.authorized_subscribers_for_agent(
                 agent_id=event["agent_id"],
@@ -66,10 +67,13 @@ class SpecialistIncidentNotificationProjector:
                 ):
                     skipped_no_consent += 1
                     continue
-                self.alert_store.enqueue_incident_event(
+                inserted = self.alert_store.enqueue_incident_event(
                     owner_id=owner_id, event=event, now=now,
                 )
-                projected += 1
+                if inserted:
+                    projected += 1
+                else:
+                    deduplicated += 1
             if not owners:
                 skipped_unsubscribed += 1
             # Advance only after every eligible owner for this event has been
@@ -83,6 +87,7 @@ class SpecialistIncidentNotificationProjector:
         return {
             "events_seen": len(events),
             "notifications_enqueued": projected,
+            "notifications_deduplicated": deduplicated,
             "events_without_authorized_subscribers": skipped_unsubscribed,
             "owner_channel_consents_missing": skipped_no_consent,
             "last_event_id": events[-1]["event_id"] if events else cursor,
