@@ -1,0 +1,199 @@
+"""Bounded, approval-gated orchestration for explicitly registered specialist agents.
+
+Agents are trusted in-process handlers, not autonomous model instances. The
+orchestrator executes a validated plan sequentially, respects dependencies,
+and fails closed when an approval decision is unavailable or denied.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable, Mapping
+
+from core.permissions import PermissionGate
+from core.planner import PlanTask, Planner
+
+
+@dataclass(frozen=True)
+class Agent:
+    name: str
+    capabilities: tuple[str, ...]
+    handler: Callable[[PlanTask, Mapping[str, object]], object]
+    risk: str = "medium"
+
+
+@dataclass(frozen=True)
+class TaskExecution:
+    task_id: str
+    agent: str | None
+    status: str
+    result: object | None = None
+    reason: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "task_id": self.task_id,
+            "agent": self.agent,
+            "status": self.status,
+            "result": self.result,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
+class OrchestrationResult:
+    executions: tuple[TaskExecution, ...]
+
+    @property
+    def completed(self) -> bool:
+        return bool(self.executions) and all(
+            item.status == "completed" for item in self.executions
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "completed": self.completed,
+            "executions": [item.to_dict() for item in self.executions],
+        }
+
+
+class AgentRegistry:
+    """Registry of explicitly trusted local handlers and their capabilities."""
+
+    def __init__(self, agents: tuple[Agent, ...] = ()) -> None:
+        self._agents: dict[str, Agent] = {}
+        for agent in agents:
+            self.register(agent)
+
+    def register(self, agent: Agent) -> None:
+        if not isinstance(agent, Agent):
+            raise TypeError("agent must be an Agent.")
+        if (
+            not isinstance(agent.name, str)
+            or not agent.name.strip()
+            or len(agent.name) > 80
+            or not agent.name.replace("_", "").replace("-", "").isalnum()
+        ):
+            raise ValueError("Agent name must be a bounded simple identifier.")
+        if agent.name in self._agents:
+            raise ValueError(f"Duplicate agent name: {agent.name}")
+        if (
+            not isinstance(agent.capabilities, tuple)
+            or not 1 <= len(agent.capabilities) <= 8
+            or any(
+                not isinstance(item, str)
+                or not item
+                or len(item) > 64
+                or not item[0].islower()
+                or any(char not in "abcdefghijklmnopqrstuvwxyz0123456789_-" for char in item)
+                for item in agent.capabilities
+            )
+            or len(set(agent.capabilities)) != len(agent.capabilities)
+        ):
+            raise ValueError("Agent capabilities must be 1-8 unique bounded identifiers.")
+        if not callable(agent.handler):
+            raise TypeError("Agent handler must be callable.")
+        if agent.risk not in {"low", "medium", "high"}:
+            raise ValueError("Agent risk must be low, medium, or high.")
+        self._agents[agent.name] = agent
+
+    def resolve(self, capability: str) -> Agent | None:
+        matches = [
+            agent for agent in self._agents.values()
+            if capability in agent.capabilities
+        ]
+        if len(matches) > 1:
+            raise ValueError(f"Capability has ambiguous agent ownership: {capability}")
+        return matches[0] if matches else None
+
+    def describe(self) -> tuple[dict[str, object], ...]:
+        return tuple(
+            {
+                "name": agent.name,
+                "capabilities": list(agent.capabilities),
+                "risk": agent.risk,
+            }
+            for agent in sorted(self._agents.values(), key=lambda item: item.name)
+        )
+
+
+class AgentOrchestrator:
+    """Execute at most ten planned tasks with explicit approval per task."""
+
+    def __init__(
+        self,
+        registry: AgentRegistry,
+        permission_gate: PermissionGate,
+        *,
+        max_tasks: int = 10,
+    ) -> None:
+        if not isinstance(registry, AgentRegistry):
+            raise TypeError("registry must be an AgentRegistry.")
+        if not isinstance(permission_gate, PermissionGate):
+            raise TypeError("permission_gate must be a PermissionGate.")
+        if type(max_tasks) is not int or not 1 <= max_tasks <= 10:
+            raise ValueError("max_tasks must be between 1 and 10.")
+        self._registry = registry
+        self._permission_gate = permission_gate
+        self._max_tasks = max_tasks
+
+    def execute(self, tasks: tuple[PlanTask, ...]) -> OrchestrationResult:
+        validated = Planner.validate_tasks(tasks, max_steps=self._max_tasks)
+        completed: dict[str, object] = {}
+        executions: list[TaskExecution] = []
+        task_by_id = {task.task_id: task for task in validated}
+
+        # Stable topological scheduling: preserve plan order whenever tasks are
+        # independently runnable, without introducing background concurrency.
+        pending = list(validated)
+        while pending:
+            progressed = False
+            for task in tuple(pending):
+                if not all(dependency in completed for dependency in task.depends_on):
+                    continue
+                capability = task.required_capabilities[0]
+                try:
+                    agent = self._registry.resolve(capability)
+                except ValueError as exc:
+                    executions.append(TaskExecution(task.task_id, None, "blocked", reason=str(exc)))
+                    return OrchestrationResult(tuple(executions))
+                if agent is None:
+                    executions.append(TaskExecution(
+                        task.task_id, None, "unavailable",
+                        reason=f"No registered agent provides capability '{capability}'.",
+                    ))
+                    return OrchestrationResult(tuple(executions))
+                if task.requires_approval and not self._permission_gate.request(
+                    f"agent:{agent.name}",
+                    f"Approve task '{task.task_id}': {task.description}",
+                    agent.risk,
+                ):
+                    executions.append(TaskExecution(
+                        task.task_id, agent.name, "denied",
+                        reason="Approval was not granted; no agent handler was invoked.",
+                    ))
+                    return OrchestrationResult(tuple(executions))
+                dependency_results = {
+                    dependency: completed[dependency] for dependency in task.depends_on
+                }
+                try:
+                    result = agent.handler(task, dependency_results)
+                except Exception as exc:
+                    executions.append(TaskExecution(
+                        task.task_id, agent.name, "failed",
+                        reason=f"Agent handler failed ({type(exc).__name__}).",
+                    ))
+                    return OrchestrationResult(tuple(executions))
+                completed[task.task_id] = result
+                executions.append(TaskExecution(task.task_id, agent.name, "completed", result=result))
+                pending.remove(task)
+                progressed = True
+            if not progressed:
+                # Planner validation should make this unreachable, but keep the
+                # executor fail-closed if plan validation changes in the future.
+                blocked = pending[0]
+                executions.append(TaskExecution(
+                    blocked.task_id, None, "blocked",
+                    reason="Task dependencies could not be satisfied.",
+                ))
+                break
+        return OrchestrationResult(tuple(executions))
