@@ -162,7 +162,8 @@ class AgentExecutionLoop:
                     streamed_text = []
                     streamed_size = 0
                     stream_events = iter(self.stream_model(
-                        messages=list(messages), tools=list(tools), tool_choice="auto"
+                        messages=list(messages), tools=list(tools), tool_choice="auto",
+                        cancellation_requested=cancel_check,
                     ))
                     while True:
                         stop_reason = self._stop_reason(started, cancel_check)
