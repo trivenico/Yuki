@@ -1,0 +1,85 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from api.memory_management import AuthenticatedMemoryManagementAPI
+from automation.specialist_tool_audit import SpecialistToolAuditStore
+from companion.memory_consent import CompanionMemory
+from companion.memory import MemoryStore
+
+
+class FakeAuth:
+    def resolve_session(self, token):
+        if token == "owner":
+            return SimpleNamespace(user_id="owner-private-123")
+        return None
+
+
+class MemoryManagementAPITests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.memory = CompanionMemory(MemoryStore(Path(self.tmp.name) / "memory.json"))
+        self.audit = SpecialistToolAuditStore(str(Path(self.tmp.name) / "audit.sqlite"))
+        self.app = AuthenticatedMemoryManagementAPI(
+            None, FakeAuth(), lambda owner: self.memory if owner == "owner-private-123" else None,
+            self.audit,
+        )
+
+    def request(self, method, path, *, token="owner", body=None, query=b""):
+        messages = [{"type": "http.request", "body": json.dumps(body or {}).encode(), "more_body": False}]
+        sent = []
+        async def receive():
+            return messages.pop(0)
+        async def send(message):
+            sent.append(message)
+        asyncio.run(self.app({
+            "type": "http", "method": method, "path": path, "query_string": query,
+            "headers": [(b"authorization", f"Bearer {token}".encode())],
+        }, receive, send))
+        return sent[0]["status"], json.loads(sent[1].get("body", b"{}") or b"{}")
+
+    def test_owner_identity_consent_list_correct_export_and_delete(self):
+        self.assertEqual(self.request("GET", "/v1/memory", token="missing")[0], 401)
+        status, result = self.request("POST", "/v1/memory/consent", body={"enabled": True, "context_enabled": True})
+        self.assertEqual(status, 200)
+        saved = self.memory.remember("Private preference", category="preference")
+        status, result = self.request("GET", "/v1/memory")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["memories"][0]["text"], "Private preference")
+        status, result = self.request("PATCH", "/v1/memory/" + saved["id"], body={"text": "Corrected preference"})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["memory"]["text"], "Corrected preference")
+        status, result = self.request("GET", "/v1/memory/export")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["schema_version"], 1)
+        self.assertEqual(result["memories"][0]["text"], "Corrected preference")
+        status, result = self.request("DELETE", "/v1/memory/" + saved["id"] + "/delete")
+        self.assertEqual(status, 200)
+        self.assertTrue(result["deleted"])
+
+    def test_bulk_delete_requires_exact_confirmation_and_audits_only_digests(self):
+        self.memory.enable()
+        self.memory.remember("Highly private memory text")
+        self.assertEqual(self.request("POST", "/v1/memory/clear", body={"confirmation": "yes"})[0], 400)
+        status, result = self.request("POST", "/v1/memory/clear", body={"confirmation": "DELETE_ALL_MEMORIES"})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["deleted_count"], 1)
+        events = self.audit.list_events(limit=20)
+        serialized = json.dumps([event["payload"] for event in events])
+        self.assertNotIn("Highly private memory text", serialized)
+        self.assertNotIn("owner-private-123", serialized)
+        self.assertTrue(all("owner_digest" in event["payload"] for event in events))
+
+    def test_correction_requires_explicit_write_consent(self):
+        saved = self.memory._store.add("Existing note")
+        status, _ = self.request("PATCH", "/v1/memory/" + saved["id"], body={"text": "Changed"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.memory.list_memories()[0]["text"], "Existing note")
+
+
+if __name__ == "__main__":
+    unittest.main()
