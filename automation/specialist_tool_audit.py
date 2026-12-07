@@ -17,7 +17,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 
 _HASH = re.compile(r"^[a-f0-9]{64}$")
 _EVENTS = frozenset({"invocation_started", "invocation_completed", "invocation_failed",
-                     "invocation_denied", "tool_authorization", "tool_execution"})
+                     "invocation_denied", "tool_authorization", "tool_execution", "memory_management"})
 _OUTCOMES = frozenset({"started", "completed", "failed", "denied", "allowed"})
 _MAX_PAYLOAD_BYTES = 8_000
 _DEFAULT_MAX_ENTRIES = 100_000
