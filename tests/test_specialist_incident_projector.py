@@ -114,7 +114,8 @@ class SpecialistIncidentNotificationProjectorTests(unittest.TestCase):
         self.assertEqual(len(self.alerts.notification_history(owner_id="owner-a")), 1)
         self.alerts.advance_projection_cursor = original
         replay = self.projector.run_once(now=self.now)
-        self.assertEqual(replay["notifications_enqueued"], 1)
+        self.assertEqual(replay["notifications_enqueued"], 0)
+        self.assertEqual(replay["notifications_deduplicated"], 1)
         self.assertEqual(len(self.alerts.notification_history(owner_id="owner-a")), 1)
 
     def test_owner_without_channel_consent_is_not_enqueued(self):
