@@ -107,6 +107,17 @@ class AuthenticatedWorkflowAPI:
                         correlation_id=correlation_id, after_sequence=0,
                         limit=_MAX_TRACE_AUDIT_EVENTS,
                     )
+                    # Bind the cross-store join to the trusted worker actor and
+                    # registered agent as well as the UUID; a copied/forged
+                    # checkpoint must not expose another actor's audit trace.
+                    audit_events = tuple(
+                        item for item in audit_events
+                        if isinstance(item.get("payload"), dict)
+                        and item["payload"].get("agent_id") == agent_id
+                        and item["payload"].get("actor_id") == event.actor_id
+                    )
+                    if not any(item["event_type"] == "invocation_started" for item in audit_events):
+                        continue
                     traces.append({
                         "task_event_sequence": event.sequence,
                         "agent_id": agent_id,
