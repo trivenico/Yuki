@@ -66,13 +66,17 @@ class CodingTaskExecutionStore:
                 attempt_id TEXT PRIMARY KEY, execution_key_hash TEXT NOT NULL UNIQUE,
                 task_id TEXT NOT NULL, patch_sha256 TEXT NOT NULL, command_sha256 TEXT NOT NULL,
                 state TEXT NOT NULL CHECK(state IN ('reserved','completed','uncertain')),
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL, owner_hash TEXT)""")
             db.execute("""CREATE TABLE IF NOT EXISTS coding_task_execution_reconciliations (
                 reconciliation_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL,
                 operator_id TEXT NOT NULL, resolution TEXT NOT NULL CHECK(
                     resolution IN ('confirmed_completed','confirmed_not_executed','inconclusive')),
                 evidence_reference TEXT, notes TEXT NOT NULL, created_at TEXT NOT NULL)""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(coding_task_execution_attempts)")}
+            if "owner_hash" not in columns:
+                db.execute("ALTER TABLE coding_task_execution_attempts ADD COLUMN owner_hash TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_coding_attempts_created ON coding_task_execution_attempts(created_at DESC)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_coding_attempts_owner_created ON coding_task_execution_attempts(owner_hash, created_at DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_coding_reconciliations_attempt ON coding_task_execution_reconciliations(attempt_id, created_at DESC)")
             db.execute("""CREATE TABLE IF NOT EXISTS coding_task_execution_evidence (
                 run_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, patch_sha256 TEXT NOT NULL,
@@ -81,7 +85,7 @@ class CodingTaskExecutionStore:
                 duration_seconds REAL NOT NULL, created_at TEXT NOT NULL)""")
 
     def reserve_attempt(self, *, execution_key: str, task_id: str,
-                        patch_sha256: str, command_sha256: str) -> str:
+                        patch_sha256: str, command_sha256: str, owner_hash: str | None = None) -> str:
         """Durably reserve an attempt before side effects; keys are single-use."""
         if (not isinstance(execution_key, str) or not 8 <= len(execution_key) <= 200
                 or "\x00" in execution_key):
@@ -90,6 +94,8 @@ class CodingTaskExecutionStore:
                              (command_sha256, "command_sha256")):
             if not isinstance(value, str) or not value:
                 raise CodingTaskExecutionError(field + " is required")
+        if owner_hash is not None and (not isinstance(owner_hash, str) or len(owner_hash) != 64 or any(ch not in "0123456789abcdef" for ch in owner_hash)):
+            raise CodingTaskExecutionError("owner_hash must be a lowercase SHA-256 digest")
         key_hash = _digest(execution_key.encode("utf-8"))
         attempt_id = secrets.token_urlsafe(18)
         now = datetime.now(timezone.utc).isoformat()
@@ -98,10 +104,10 @@ class CodingTaskExecutionStore:
                 db.execute("PRAGMA busy_timeout=5000")
                 db.execute("""INSERT INTO coding_task_execution_attempts
                     (attempt_id, execution_key_hash, task_id, patch_sha256,
-                     command_sha256, state, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?)""",
+                     command_sha256, state, created_at, updated_at, owner_hash)
+                    VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?, ?)""",
                     (attempt_id, key_hash, task_id, patch_sha256,
-                     command_sha256, now, now))
+                     command_sha256, now, now, owner_hash))
                 db.commit()
         except sqlite3.IntegrityError as exc:
             raise CodingTaskExecutionError(
@@ -200,6 +206,62 @@ class CodingTaskExecutionStore:
         return CodingTaskExecutionAttempt(row["attempt_id"], row["task_id"], row["patch_sha256"],
             row["command_sha256"], row["state"], row["created_at"], row["updated_at"], evidence)
 
+    def list_attempts_for_owner(self, *, owner_hash: str, state: str | None = None,
+                                limit: int = 50) -> list[CodingTaskExecutionAttempt]:
+        """List only attempts belonging to an authenticated owner's digest."""
+        if not isinstance(owner_hash, str) or len(owner_hash) != 64 or any(ch not in "0123456789abcdef" for ch in owner_hash):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest")
+        if state is not None and state not in {"reserved", "completed", "uncertain"}:
+            raise ValueError("invalid attempt state")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA busy_timeout=5000")
+            query = """SELECT a.*, e.run_id AS evidence_run_id, e.task_id AS evidence_task_id,
+                e.patch_sha256 AS evidence_patch_sha256, e.command_sha256 AS evidence_command_sha256,
+                e.output_sha256, e.output_bytes, e.returncode, e.timed_out, e.output_truncated,
+                e.duration_seconds, e.created_at AS evidence_created_at
+                FROM coding_task_execution_attempts a
+                LEFT JOIN coding_task_execution_evidence e ON e.run_id=a.attempt_id
+                WHERE a.owner_hash=?"""
+            params: tuple = (owner_hash,)
+            if state is not None:
+                query += " AND a.state=?"
+                params += (state,)
+            query += " ORDER BY a.created_at DESC LIMIT ?"
+            rows = db.execute(query, (*params, limit)).fetchall()
+        return [self._attempt_from_row(row) for row in rows]
+
+    def get_attempt_for_owner(self, attempt_id: str, *, owner_hash: str) -> CodingTaskExecutionAttempt:
+        if not isinstance(owner_hash, str) or len(owner_hash) != 64 or any(ch not in "0123456789abcdef" for ch in owner_hash):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest")
+        with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA busy_timeout=5000")
+            row = db.execute("""SELECT a.*, e.run_id AS evidence_run_id, e.task_id AS evidence_task_id,
+                e.patch_sha256 AS evidence_patch_sha256, e.command_sha256 AS evidence_command_sha256,
+                e.output_sha256, e.output_bytes, e.returncode, e.timed_out, e.output_truncated,
+                e.duration_seconds, e.created_at AS evidence_created_at
+                FROM coding_task_execution_attempts a
+                LEFT JOIN coding_task_execution_evidence e ON e.run_id=a.attempt_id
+                WHERE a.attempt_id=? AND a.owner_hash=?""", (attempt_id, owner_hash)).fetchone()
+        if row is None:
+            raise KeyError("Execution attempt not found")
+        return self._attempt_from_row(row)
+
+    @staticmethod
+    def _attempt_from_row(row):
+        evidence = None
+        if row["evidence_run_id"] is not None:
+            evidence = CodingTaskExecutionEvidence(
+                row["evidence_run_id"], row["evidence_task_id"], row["evidence_patch_sha256"],
+                row["evidence_command_sha256"], row["output_sha256"], row["output_bytes"],
+                row["returncode"], bool(row["timed_out"]), bool(row["output_truncated"]),
+                row["duration_seconds"], row["evidence_created_at"])
+        return CodingTaskExecutionAttempt(row["attempt_id"], row["task_id"], row["patch_sha256"],
+            row["command_sha256"], row["state"], row["created_at"], row["updated_at"], evidence)
+
     def reconcile_attempt(self, attempt_id: str, *, operator_id: str, resolution: str,
                           evidence_reference: str | None = None, notes: str = "") -> CodingTaskExecutionReconciliation:
         """Append an operator decision atomically; never reopens or replays an attempt."""
@@ -295,6 +357,7 @@ def execute_approved_coding_task(
     attempt_id = evidence_store.reserve_attempt(
         execution_key=execution_key, task_id=task_id,
         patch_sha256=task.patch_sha256, command_sha256=command_digest,
+        owner_hash=task.owner_hash,
     )
     def bound_approval(request: SandboxExecutionRequest) -> bool:
         return approve(task_id, task.patch_sha256, request)
