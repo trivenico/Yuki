@@ -194,12 +194,16 @@ class ProactiveNotificationWorker:
             if item is None:
                 continue
             claimed += 1
+            destination_ref = None
             try:
-                consented = (
-                    self.preference_store.is_enabled(owner_id=owner_id, channel=self.channel)
-                    if self.preference_store is not None
-                    else self.consent_for_owner(owner_id) is True
-                )
+                if self.preference_store is not None:
+                    # One query binds consent to the exact authorized destination.
+                    destination_ref = self.preference_store.enabled_destination_ref(
+                        owner_id=owner_id, channel=self.channel,
+                    )
+                    consented = destination_ref is not None
+                else:
+                    consented = self.consent_for_owner(owner_id) is True
             except Exception:
                 consented = False
             if not consented:
@@ -218,13 +222,6 @@ class ProactiveNotificationWorker:
             try:
                 # notification_id is the stable idempotency key. The adapter
                 # must honor it across timeouts and worker lease recovery.
-                destination_ref = None
-                if self.preference_store is not None:
-                    destination_ref = self.preference_store.authorized_destination_ref(
-                        owner_id=owner_id, channel=self.channel,
-                    )
-                    if destination_ref is None:
-                        raise PermanentNotificationDeliveryError("AuthorizedChannelMissing")
                 result = self.deliver(
                     owner_id=owner_id,
                     channel=self.channel,
