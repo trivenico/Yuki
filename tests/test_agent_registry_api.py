@@ -208,10 +208,11 @@ class AgentRegistryAPITests(unittest.TestCase):
             )[0],
             409,
         )
-        self.assertEqual(
-            self.request("GET", "/v1/notifications/preferences", token="user")[0],
-            403,
+        status, result, _ = self.request(
+            "GET", "/v1/notifications/preferences", token="user",
         )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["preferences"], [])
         self.assertEqual(
             self.request(
                 "PUT", "/v1/notifications/preferences", token="operator",
