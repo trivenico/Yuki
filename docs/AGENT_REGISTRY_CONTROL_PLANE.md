@@ -287,3 +287,22 @@ it does not forcibly terminate an in-flight handler. Existing worker runtime
 checks remain authoritative before each handler invocation. The UI refreshes
 the catalog and activation state after a change and on explicit page refresh;
 it does not poll or automatically activate anything.
+
+
+## Specialist manifest governance review console
+
+Administrators can review pending submissions in the web workspace. The panel
+uses `GET /v1/agent-manifests/pending`, displays the immutable manifest's
+identity, version, declared capabilities, requested permissions, submitter,
+submission time and SHA-256 digest, and loads per-version audit events on
+explicit request. Approve and reject actions require a browser confirmation
+and submit the exact catalog digest to the existing review endpoint; the
+server independently enforces `agents:manage` and digest/state compare-and-set
+semantics. Non-administrators receive no pending-submission data.
+
+A review decision changes catalog governance state only. Approval does not
+activate a manifest, grant its requested permissions, install executable
+code, launch a worker, or bypass the separate activation and host capability
+controls. Audit history is displayed as text and is not treated as immutable
+or cryptographically tamper-proof. The panel refreshes explicitly and after
+a review; it does not poll or automatically decide submissions.
