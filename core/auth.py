@@ -23,9 +23,9 @@ _MAX_PASSWORD_LENGTH = 1024
 _SESSION_BYTES = 32
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@+-]{2,127}$")
 _ROLE_PERMISSIONS = {
-    "admin": frozenset({"workflow:read", "workflow:approve", "users:manage"}),
-    "operator": frozenset({"workflow:read", "workflow:approve"}),
-    "user": frozenset({"workflow:read"}),
+    "admin": frozenset({"workflow:read", "workflow:approve", "workflow:cancel", "workflow:retry", "users:manage"}),
+    "operator": frozenset({"workflow:read", "workflow:approve", "workflow:cancel", "workflow:retry"}),
+    "user": frozenset({"workflow:read", "workflow:cancel", "workflow:retry"}),
 }
 
 
