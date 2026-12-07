@@ -47,6 +47,22 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == _PREFIX + "/health":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if self.health_store is None:
+                    return await self._respond(send, 503, {"error": "health_unavailable"})
+                agents = await asyncio.to_thread(self.coordinator.list_agents, actor_id=user.user_id)
+                health = await asyncio.to_thread(self.health_store.snapshot)
+                by_id = {item["agent_id"]: item for item in health}
+                merged = []
+                for agent in agents:
+                    item = by_id.get(agent["agent_id"], {
+                        "agent_id": agent["agent_id"], "status": "unknown",
+                        "last_seen_at": None, "active_workers": 0, "last_error_code": None,
+                    })
+                    merged.append({**item, "enabled": agent["enabled"]})
+                return await self._respond(send, 200, {"agents": merged})
             if path == _PREFIX:
                 if method == "GET":
                     if not self._has(user, "agents:read"):
