@@ -15,10 +15,16 @@ class MemoryArchive:
         self.objects = {}
 
     def get(self, *, object_key, version_id):
-        version, content = self.objects[object_key]
+        version, content, retention = self.objects[object_key]
         if version != version_id:
             raise ValueError("version_not_found")
         return content
+
+    def get_retention_until(self, *, object_key, version_id):
+        version, content, retention = self.objects[object_key]
+        if version != version_id:
+            raise ValueError("version_not_found")
+        return retention
 
 
 class RecoveryRehearsalEvidenceTests(unittest.TestCase):
@@ -54,11 +60,12 @@ class RecoveryRehearsalEvidenceTests(unittest.TestCase):
         envelope = {"payload": payload, "signature": hmac.new(self.key, canonical, hashlib.sha256).hexdigest()}
         raw = json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode()
         key = "yuki/recovery-rehearsals/run-123/evidence.json"
-        self.archive.objects[key] = ("version-1", raw)
+        retention = (self.now + timedelta(days=90)).isoformat()
+        self.archive.objects[key] = ("version-1", raw, retention)
         return {
             "object_key": key, "version_id": "version-1",
             "content_sha256": hashlib.sha256(raw).hexdigest(),
-            "retention_until": (self.now + timedelta(days=90)).isoformat(),
+            "retention_until": retention,
         }
 
     def test_verifies_signed_immutable_evidence_bound_to_review(self):
@@ -70,7 +77,7 @@ class RecoveryRehearsalEvidenceTests(unittest.TestCase):
 
     def test_rejects_tampered_object_and_wrong_review(self):
         raw = self.archive.objects[self.receipt["object_key"]][1] + b"tamper"
-        self.archive.objects[self.receipt["object_key"]] = ("version-1", raw)
+        self.archive.objects[self.receipt["object_key"]] = ("version-1", raw, self.receipt["retention_until"])
         with self.assertRaisesRegex(ValueError, "readback_digest_mismatch"):
             self.verifier.verify(receipt=self.receipt, review=self.review, now=self.now)
         self.receipt = self._store_evidence()
