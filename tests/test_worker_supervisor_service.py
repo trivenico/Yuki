@@ -4,6 +4,7 @@ from pathlib import Path
 from threading import Event
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import SpecialistTaskWorker
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -34,7 +35,8 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
             self.runtime, worker_id="service-worker", service_actor_id="worker-service",
             handlers={"report-agent": lambda request: "Report: " + request},
         )
-        self.supervisor = WorkerSupervisor(self.runtime, self.worker)
+        self.health = AgentHealthStore(str(Path(self.tmp.name) / "agent-health.sqlite"))
+        self.supervisor = WorkerSupervisor(self.runtime, self.worker, agent_health_store=self.health)
 
     def create_task(self, key):
         plan = self.coordinator.submit(
@@ -63,6 +65,16 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
         self.assertEqual(result.succeeded_tasks, 1)
         self.assertGreaterEqual(len(snapshots), 3)
         self.assertEqual(snapshots[-1], result)
+
+    def test_supervised_lifecycle_publishes_agent_heartbeat_and_stopped_state(self):
+        stop = Event()
+        def wait(_seconds):
+            stop.set()
+        self.supervisor.run_forever(stop_event=stop, wait=wait)
+        row = self.health.snapshot()[0]
+        self.assertEqual(row["agent_id"], "report-agent")
+        self.assertEqual(row["status"], "stale")
+        self.assertEqual(row["active_workers"], 0)
 
     def test_idle_service_uses_interruptible_wait(self):
         stop = Event()

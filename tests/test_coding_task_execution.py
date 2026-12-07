@@ -82,4 +82,26 @@ class CodingTaskExecutionTests(unittest.TestCase):
             self.call()
         self.assertEqual(run.call_count, 1)
 
+    def test_execution_attempts_are_owner_scoped_and_legacy_attempts_excluded(self):
+        alice_hash = CodingTaskStore.owner_digest("alice")
+        bob_hash = CodingTaskStore.owner_digest("bob")
+        alice = self.evidence.reserve_attempt(execution_key="alice-exec-0001", task_id="task-alice",
+            patch_sha256="a" * 64, command_sha256="b" * 64, owner_hash=alice_hash)
+        bob = self.evidence.reserve_attempt(execution_key="bob-exec-0001", task_id="task-bob",
+            patch_sha256="c" * 64, command_sha256="d" * 64, owner_hash=bob_hash)
+        legacy = self.evidence.reserve_attempt(execution_key="legacy-exec-01", task_id="task-legacy",
+            patch_sha256="e" * 64, command_sha256="f" * 64)
+        self.assertEqual([item.attempt_id for item in self.evidence.list_attempts_for_owner(owner_hash=alice_hash)], [alice])
+        self.assertEqual([item.attempt_id for item in self.evidence.list_attempts_for_owner(owner_hash=bob_hash)], [bob])
+        self.assertEqual(self.evidence.get_attempt_for_owner(alice, owner_hash=alice_hash).attempt_id, alice)
+        with self.assertRaises(KeyError):
+            self.evidence.get_attempt_for_owner(alice, owner_hash=bob_hash)
+        with self.assertRaises(KeyError):
+            self.evidence.get_attempt_for_owner(legacy, owner_hash=alice_hash)
+
+    def test_owner_hash_validation_rejects_untrusted_values(self):
+        with self.assertRaises(CodingTaskExecutionError):
+            self.evidence.reserve_attempt(execution_key="bad-owner-0001", task_id="task",
+                patch_sha256="a" * 64, command_sha256="b" * 64, owner_hash="alice")
+
 if __name__ == "__main__": unittest.main()

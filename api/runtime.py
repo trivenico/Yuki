@@ -14,8 +14,14 @@ from api.web import YukiWebApplication
 from api.recurring import AuthenticatedRecurringAutomationAPI
 from api.workflows import AuthenticatedWorkflowAPI
 from api.coding_execution import AuthenticatedCodingExecutionAPI
+from api.coding_execution_history import AuthenticatedCodingExecutionHistoryAPI
+from api.coding_tasks import AuthenticatedCodingTaskAPI
+from api.agents import AuthenticatedAgentRegistryAPI
 from automation.workflow_store import WorkflowRunStore
+from automation.agent_coordinator import SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
 from core.coding_task_execution import CodingTaskExecutionStore
+from core.coding_tasks import CodingTaskStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_application_runtime import (
@@ -87,6 +93,9 @@ def build_conversation_runtime(
     recurring_jobs: RecurringJobStore | None = None,
     workflow_runs: WorkflowRunStore | None = None,
     coding_execution_store: CodingTaskExecutionStore | None = None,
+    coding_task_store: CodingTaskStore | None = None,
+    agent_coordinator: SpecialistAgentCoordinator | None = None,
+    agent_health_store: AgentHealthStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -128,6 +137,14 @@ def build_conversation_runtime(
         raise TypeError("workflow_runs must be a WorkflowRunStore")
     if coding_execution_store is not None and not isinstance(coding_execution_store, CodingTaskExecutionStore):
         raise TypeError("coding_execution_store must be a CodingTaskExecutionStore")
+    if coding_task_store is not None and not isinstance(coding_task_store, CodingTaskStore):
+        raise TypeError("coding_task_store must be a CodingTaskStore")
+    if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
+        raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
+    if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
+        raise TypeError("agent_health_store must be an AgentHealthStore")
+    if agent_health_store is not None and agent_coordinator is None:
+        raise ValueError("agent health API requires an agent coordinator")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -176,6 +193,13 @@ def build_conversation_runtime(
             app = AuthenticatedWorkflowAPI(app, auth_service, workflow_runs)
         if coding_execution_store is not None:
             app = AuthenticatedCodingExecutionAPI(app, auth_service, coding_execution_store)
+            app = AuthenticatedCodingExecutionHistoryAPI(app, auth_service, coding_execution_store)
+        if coding_task_store is not None:
+            app = AuthenticatedCodingTaskAPI(app, auth_service, coding_task_store)
+        if agent_coordinator is not None:
+            app = AuthenticatedAgentRegistryAPI(
+                app, auth_service, agent_coordinator, health_store=agent_health_store,
+            )
         return ConversationRuntime(app, application)
     except Exception:
         application.close()

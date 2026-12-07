@@ -1,0 +1,185 @@
+"""Authenticated specialist-agent registry control plane.
+
+Registry writes are administrator-only. Operator access is read-only. The
+registry remains owned by SpecialistAgentCoordinator; this API is an adapter,
+not a second source of truth.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
+
+_PREFIX = "/v1/agents"
+_AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
+_CAPABILITY = _AGENT_ID
+_MAX_BODY = 8_000
+
+
+class AuthenticatedAgentRegistryAPI:
+    """ASGI registry API with explicit role/permission checks and bounded input."""
+
+    def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
+                 health_store: AgentHealthStore | None = None):
+        if not isinstance(coordinator, SpecialistAgentCoordinator):
+            raise TypeError("coordinator must be a SpecialistAgentCoordinator")
+        if health_store is not None and not isinstance(health_store, AgentHealthStore):
+            raise TypeError("health_store must be an AgentHealthStore")
+        self.app, self.auth, self.coordinator = app, auth_service, coordinator
+        self.health_store = health_store
+
+    def __getattr__(self, name):
+        return getattr(self.app, name)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "/")
+        if path != _PREFIX and not path.startswith(_PREFIX + "/"):
+            await self.app(scope, receive, send)
+            return
+        try:
+            user = await self._user(scope)
+            if user is None:
+                return await self._respond(send, 401, {"error": "authentication_required"})
+            method = scope.get("method", "GET").upper()
+            if path == _PREFIX + "/health":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if self.health_store is None:
+                    return await self._respond(send, 503, {"error": "health_unavailable"})
+                agents = await asyncio.to_thread(self.coordinator.list_agents, actor_id=user.user_id)
+                health = await asyncio.to_thread(self.health_store.snapshot)
+                by_id = {item["agent_id"]: item for item in health}
+                merged = []
+                for agent in agents:
+                    item = by_id.get(agent["agent_id"], {
+                        "agent_id": agent["agent_id"], "status": "unknown",
+                        "last_seen_at": None, "active_workers": 0, "last_error_code": None,
+                    })
+                    merged.append({**item, "enabled": agent["enabled"]})
+                return await self._respond(send, 200, {"agents": merged})
+            if path == _PREFIX:
+                if method == "GET":
+                    if not self._has(user, "agents:read"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    agents = await asyncio.to_thread(self.coordinator.list_agents, actor_id=user.user_id)
+                    return await self._respond(send, 200, {"agents": list(agents)})
+                if method == "POST":
+                    if not self._has(user, "agents:manage"):
+                        return await self._respond(send, 403, {"error": "forbidden"})
+                    body = await self._body(receive)
+                    if set(body) != {"agent_id", "name", "capabilities", "action", "enabled"}:
+                        return await self._respond(send, 400, {"error": "invalid_body"})
+                    agent = self._agent(body)
+                    await asyncio.to_thread(
+                        self.coordinator.register_agent, actor_id=user.user_id, agent=agent
+                    )
+                    return await self._respond(send, 201, {"agent": self._agent_json(agent)})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
+
+            match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9][A-Za-z0-9_.-]{0,79})/enabled", path)
+            if match is None:
+                return await self._respond(send, 404, {"error": "not_found"})
+            if method != "PATCH":
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
+            if not self._has(user, "agents:manage"):
+                return await self._respond(send, 403, {"error": "forbidden"})
+            body = await self._body(receive)
+            if set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+                return await self._respond(send, 400, {"error": "invalid_body"})
+            updated = await asyncio.to_thread(
+                self.coordinator.set_agent_enabled, actor_id=user.user_id,
+                agent_id=match.group(1), enabled=body["enabled"],
+            )
+            return await self._respond(send, 200, {"agent": self._agent_json(updated)})
+        except KeyError:
+            return await self._respond(send, 404, {"error": "not_found"})
+        except PermissionError:
+            return await self._respond(send, 403, {"error": "forbidden"})
+        except AgentPlanError:
+            return await self._respond(send, 409, {"error": "registry_conflict"})
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+            return await self._respond(send, 400, {"error": "invalid_request"})
+        except Exception:
+            return await self._respond(send, 500, {"error": "internal_error"})
+
+    @staticmethod
+    def _has(user, permission):
+        return permission in getattr(user, "permissions", frozenset())
+
+    async def _user(self, scope):
+        headers = {k.lower(): v for k, v in scope.get("headers", [])
+                   if isinstance(k, bytes) and isinstance(v, bytes)}
+        raw = headers.get(b"authorization", b"").decode("latin-1")
+        scheme, sep, token = raw.partition(" ")
+        if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
+            return None
+        return await asyncio.to_thread(self.auth.resolve_session, token)
+
+    @staticmethod
+    def _agent(body):
+        agent_id, name, action = body["agent_id"], body["name"], body["action"]
+        capabilities = body["capabilities"]
+        enabled = body["enabled"]
+        if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+            raise ValueError("invalid agent_id")
+        if not isinstance(name, str) or not name.strip() or len(name) > 100 or "\x00" in name:
+            raise ValueError("invalid name")
+        if not isinstance(action, str) or action != "emit":
+            raise ValueError("only emit action is supported")
+        if (not isinstance(capabilities, list) or not 1 <= len(capabilities) <= 32
+                or any(not isinstance(item, str) or not _CAPABILITY.fullmatch(item) for item in capabilities)
+                or len(set(capabilities)) != len(capabilities)):
+            raise ValueError("invalid capabilities")
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be boolean")
+        return SpecialistAgent(
+            agent_id=agent_id, name=name.strip(), capabilities=frozenset(capabilities),
+            action=action, permissions=frozenset(), enabled=enabled,
+        )
+
+    @staticmethod
+    def _agent_json(agent):
+        return {
+            "agent_id": agent.agent_id, "name": agent.name, "action": agent.action,
+            "capabilities": sorted(agent.capabilities), "enabled": agent.enabled,
+        }
+
+    @staticmethod
+    async def _body(receive):
+        chunks, size = [], 0
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                continue
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > _MAX_BODY:
+                raise ValueError("request body too large")
+            chunks.append(chunk)
+            if not message.get("more_body", False):
+                break
+        raw = b"".join(chunks)
+        if not raw:
+            raise ValueError("request body required")
+        value = json.loads(raw.decode("utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("JSON object required")
+        return value
+
+    @staticmethod
+    async def _respond(send, status, payload):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        headers = [
+            (b"content-type", b"application/json; charset=utf-8"),
+            (b"content-length", str(len(body)).encode("ascii")),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
+        ]
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": body})

@@ -4,7 +4,13 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from api.workflows import AuthenticatedWorkflowAPI
+from api.coding_tasks import AuthenticatedCodingTaskAPI
+from core.coding_tasks import CodingTaskStore
 from automation.workflow_store import WorkflowRunStore
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
+from automation.task_runtime import TaskRuntime
+from api.agents import AuthenticatedAgentRegistryAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
@@ -43,6 +49,41 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedWorkflowAPI)
             self.assertIs(runtime.app.store, workflows)
+            runtime.close()
+
+    def test_runtime_mounts_authenticated_coding_task_api_when_store_is_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = CodingTaskStore(str(root / "coding-tasks.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), coding_task_store=tasks,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedCodingTaskAPI)
+            self.assertIs(runtime.app.store, tasks)
+            runtime.close()
+
+    def test_runtime_mounts_authenticated_agent_registry_when_coordinator_is_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            workflows = WorkflowRunStore(str(root / "agent-workflows.sqlite"))
+            task_runtime = TaskRuntime(workflows, authorize=lambda *_: True)
+            coordinator = SpecialistAgentCoordinator(
+                task_runtime, str(root / "agents.sqlite"),
+                [SpecialistAgent("research", "Research", frozenset({"research"}), "emit")],
+                authorize=lambda *_: True,
+            )
+            health = AgentHealthStore(str(root / "agent-health.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), agent_coordinator=coordinator,
+                agent_health_store=health,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIs(runtime.app.coordinator, coordinator)
+            self.assertIs(runtime.app.health_store, health)
             runtime.close()
 
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
