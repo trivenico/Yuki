@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from contextlib import closing
 import hashlib, json, secrets, sqlite3
 from pathlib import Path
+from core.sqlite_file_security import prepare_private_sqlite_path
 from typing import Callable, FrozenSet
 from core.coding_task_runner import SandboxExecutionError, SandboxExecutionRequest, SandboxExecutionResult, run_sandboxed_task
 from core.coding_tasks import CodingTaskError, CodingTaskStore
@@ -35,8 +36,7 @@ class CodingTaskExecutionStore:
     def __init__(self, database_path: str):
         if not isinstance(database_path, str) or not database_path.strip():
             raise ValueError("database_path must be a non-empty path")
-        self.database_path = str(Path(database_path).expanduser())
-        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.database_path = prepare_private_sqlite_path(database_path)
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("""CREATE TABLE IF NOT EXISTS coding_task_execution_attempts (
