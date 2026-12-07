@@ -57,6 +57,34 @@ will succeed. Any future restore executor must be a distinct, explicitly
 authorized workflow with its own backups, dry-run, validation, and approval gates.
 
 
+## Controlled recovery rehearsal evidence producer
+
+The host can inject a `RecoveryRehearsalEvidenceProducer` into
+`build_conversation_runtime`. Admins invoke
+`POST /v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/rehearsals`
+with an approved `review_id`. The producer first calls the configured backup
+verifier and requires a typed successful result, then passes that result and the
+approved candidate to the isolated rehearsal runner. It produces no PASS manifest
+if either stage fails.
+
+On success, the producer creates a run-unique HMAC-SHA256 manifest binding the
+review ID, candidate sequence/hash, full assessment digest, backup verification
+reference and digest, isolated environment reference, rehearsal validation digest,
+and start/completion times. It archives the manifest through an immutable-retention
+adapter, compares exact-version provider retention metadata, reads back the exact
+version, and verifies its digest before returning a verifier-compatible receipt.
+The UI can trigger this flow and populate the receipt field for the independent
+approver.
+
+The backup verifier, isolated runner, archive adapter, and signing key are trusted
+host integrations; the orchestration layer cannot prove their honesty. Operators
+must implement backup validation against independently accessible backup media
+and run the rehearsal in a genuinely isolated environment with no production
+write credentials or notification delivery. The producer is synchronous and
+host-managed; production deployments should bound adapter execution time and
+capacity. It never restores production state, changes the reconciliation chain,
+or replays notifications.
+
 ## Independent recovery gate
 
 A second, distinct admin operator can record an independent recovery gate through
