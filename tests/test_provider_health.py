@@ -35,6 +35,11 @@ class ProviderHealthStoreTests(unittest.TestCase):
         row = self.store.snapshot()[0]
         self.assertEqual(row["circuit_state"], "open")
         self.assertFalse(row["available"])
+        # A successful task outcome is not an explicit dependency probe and
+        # cannot close an already-open circuit.
+        self.store.record_outcome(provider_id="cloud", agent_id="research",
+                                  succeeded=True, latency_ms=30)
+        self.assertFalse(self.store.provider_available("cloud"))
         self.store.record_probe(provider_id="cloud", available=True)
         self.assertTrue(self.store.provider_available("cloud"))
         self.assertEqual(self.store.snapshot()[0]["consecutive_failures"], 0)
@@ -60,6 +65,10 @@ class ProviderHealthStoreTests(unittest.TestCase):
         self.assertEqual(row["outcome_count"], 3)
         self.assertAlmostEqual(row["success_rate"], 2 / 3)
         self.assertEqual(row["median_latency_ms"], 40)
+        metrics = self.store.agent_metrics("research")
+        self.assertEqual(metrics["outcome_count"], 2)
+        self.assertEqual(metrics["success_rate"], 1.0)
+        self.assertEqual(metrics["median_latency_ms"], 30)
 
     def test_rejects_invalid_metrics_and_provider_ids(self):
         with self.assertRaises(ValueError):
