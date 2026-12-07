@@ -177,8 +177,10 @@ class RecoveryRehearsalEvidenceProducer:
         if not isinstance(readback, bytes) or hashlib.sha256(readback).hexdigest() != digest or readback != content:
             raise ValueError("rehearsal_archive_readback_mismatch")
         return {
-            "object_key": object_key, "version_id": version_id,
-            "content_sha256": digest, "retention_until": provider_retention.isoformat(),
+            "receipt": {
+                "object_key": object_key, "version_id": version_id,
+                "content_sha256": digest, "retention_until": provider_retention.isoformat(),
+            },
             "run_id": run_id, "review_id": review_id, "signer_key_id": self.key_id,
             "candidate_sequence": review["candidate_sequence"],
             "candidate_head_hash": review["candidate_head_hash"],
