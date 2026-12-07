@@ -28,9 +28,6 @@ class SandboxedRecoveryCommand:
         argv: Sequence[str],
         isolation_profile_id: str,
         timeout_seconds: int = 900,
-        cpu_seconds: int = 600,
-        memory_bytes: int = 2 * 1024 * 1024 * 1024,
-        file_bytes: int = 16 * 1024 * 1024,
         output_bytes: int = 1024 * 1024,
         executable_paths: Sequence[str] = (),
     ):
@@ -48,9 +45,6 @@ class SandboxedRecoveryCommand:
             raise ValueError("sandbox_isolation_profile_required")
         for name, value, low, high in (
             ("timeout_seconds", timeout_seconds, 1, 3600),
-            ("cpu_seconds", cpu_seconds, 1, 3600),
-            ("memory_bytes", memory_bytes, 64 * 1024 * 1024, 16 * 1024 * 1024 * 1024),
-            ("file_bytes", file_bytes, 1024, 1024 * 1024 * 1024),
             ("output_bytes", output_bytes, 1024, 16 * 1024 * 1024),
         ):
             if type(value) is not int or not low <= value <= high:
@@ -58,14 +52,9 @@ class SandboxedRecoveryCommand:
         self.argv = tuple(argv)
         self.isolation_profile_id = isolation_profile_id
         self.timeout_seconds = timeout_seconds
-        self.cpu_seconds = cpu_seconds
-        self.memory_bytes = memory_bytes
-        self.file_bytes = file_bytes
         self.output_bytes = output_bytes
 
     def execute(self, request: dict) -> dict:
-        import resource
-
         if not isinstance(request, dict):
             raise ValueError("sandbox_request_invalid")
         payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
@@ -79,14 +68,6 @@ class SandboxedRecoveryCommand:
             "YUKI_ISOLATION_PROFILE": self.isolation_profile_id,
         }
 
-        def limits():
-            resource.setrlimit(resource.RLIMIT_CPU, (self.cpu_seconds, self.cpu_seconds))
-            resource.setrlimit(resource.RLIMIT_AS, (self.memory_bytes, self.memory_bytes))
-            resource.setrlimit(resource.RLIMIT_FSIZE, (self.file_bytes, self.file_bytes))
-            resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
-            if hasattr(resource, "RLIMIT_NPROC"):
-                resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
-
         with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
             process = subprocess.Popen(
                 self.argv,
@@ -97,7 +78,6 @@ class SandboxedRecoveryCommand:
                 cwd="/",
                 close_fds=True,
                 start_new_session=True,
-                preexec_fn=limits,
             )
             try:
                 process.communicate(input=payload, timeout=self.timeout_seconds)
