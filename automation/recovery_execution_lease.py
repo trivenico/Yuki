@@ -160,6 +160,24 @@ class RecoveryExecutionLeaseStore:
             db.commit()
         return {"state": "active", "expires_at": expiry.isoformat()}
 
+    def quarantine(self, *, lease_token: str, reason: str = "execution_outcome_uncertain", now=None) -> dict:
+        if not isinstance(lease_token, str) or len(lease_token) < 32:
+            raise ValueError("recovery_lease_token_invalid")
+        if reason not in ("execution_outcome_uncertain", "worker_shutdown", "worker_health_lost"):
+            raise ValueError("recovery_lease_quarantine_reason_invalid")
+        current = self._now(now)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM recovery_execution_lease WHERE singleton_id=1").fetchone()
+            if not row or row["lease_token"] != lease_token or row["state"] != "active":
+                db.rollback()
+                raise RuntimeError("recovery_execution_lease_not_owned")
+            db.execute("UPDATE recovery_execution_lease SET state='quarantined',quarantine_reason=? WHERE singleton_id=1", (reason,))
+            db.execute("INSERT INTO recovery_execution_lease_events(lease_token,event_type,actor_id,evidence_ref,occurred_at) VALUES(?,?,?,?,?)",
+                       (lease_token, "quarantined", row["worker_host_id"], reason, current.isoformat()))
+            db.commit()
+        return {"state": "quarantined", "reason": reason}
+
     def release(self, *, lease_token: str, now=None) -> dict:
         current = self._now(now)
         with self._connect() as db:
