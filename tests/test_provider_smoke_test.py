@@ -21,7 +21,7 @@ class ProviderSmokeTestTests(unittest.TestCase):
             def generate_chat_stream(self, *, messages, tools, tool_choice):
                 self.stream_request = (messages, tools, tool_choice)
                 yield {"type": "text_delta", "text": "YUKI"}
-                yield {"type": "response", "response": {"text": "YUKI_STREAM_OK"}}
+                yield {"type": "response", "response": {"text": "YUKI_STREAM_OK", "tool_calls": {"tool_calls": []}, "finish_reason": "stop"}}
         provider = StreamingProvider()
         ticks = iter([1.0, 1.4])
         report = run_smoke_test(
