@@ -17,7 +17,7 @@ class RecoveryAuditLog:
     MAX_STATUS = 40
     _ALLOWED_STATUSES = frozenset({
         "completed", "failed", "denied", "approval_required",
-        "approval_error", "blocked", "invalid", "proposed",
+        "approval_error", "blocked", "invalid", "proposed", "started", "audit_error",
     })
 
     def __init__(self, path: str | Path, *, max_events: int = 5000) -> None:
