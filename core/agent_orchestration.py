@@ -92,7 +92,7 @@ class AgentRegistry:
             raise ValueError("Agent capabilities must be 1-8 unique bounded identifiers.")
         if not callable(agent.handler):
             raise TypeError("Agent handler must be callable.")
-        if agent.risk not in {"low", "medium", "high"}:
+        if not isinstance(agent.risk, str) or agent.risk not in {"low", "medium", "high"}:
             raise ValueError("Agent risk must be low, medium, or high.")
         self._agents[agent.name] = agent
 
