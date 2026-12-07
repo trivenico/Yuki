@@ -1947,6 +1947,11 @@
         return;
       }
       const selected = new Set();
+      const cleanup = document.createElement("button");
+      cleanup.className = "integration-action";
+      cleanup.type = "button";
+      cleanup.textContent = "Delete selected expired memories";
+      cleanup.disabled = true;
       expired.forEach((entry) => {
         const row = document.createElement("label");
         row.className = "integration-row";
@@ -1955,6 +1960,7 @@
         checkbox.addEventListener("change", () => {
           if (checkbox.checked) selected.add(entry.id);
           else selected.delete(entry.id);
+          cleanup.disabled = selected.size === 0;
         });
         const info = document.createElement("span");
         info.className = "integration-detail";
@@ -1965,15 +1971,6 @@
         info.append(title, meta);
         row.append(checkbox, info);
         panel.append(row);
-      });
-      const cleanup = document.createElement("button");
-      cleanup.className = "integration-action";
-      cleanup.type = "button";
-      cleanup.textContent = "Delete selected expired memories";
-      cleanup.disabled = true;
-      expired.forEach((entry) => {
-        const checkbox = panel.querySelector('input[type="checkbox"]');
-        if (checkbox) checkbox.addEventListener("change", () => { cleanup.disabled = selected.size === 0; });
       });
       cleanup.addEventListener("click", async () => {
         const ids = Array.from(selected);
