@@ -50,6 +50,7 @@ class RecoveryRehearsalEvidenceTests(unittest.TestCase):
             "candidate_sequence": 7, "candidate_head_hash": "a" * 64,
             "assessment_sha256": "b" * 64,
             "backup_verification_ref": "backup/verified-123",
+            "backup_verification_sha256": "e" * 64,
             "isolated_environment_ref": "environment/isolated-123",
             "started_at": "2026-12-07T10:00:00+00:00",
             "completed_at": "2026-12-07T11:00:00+00:00",
