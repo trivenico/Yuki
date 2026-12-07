@@ -48,6 +48,7 @@ class BackupVerifier:
             verified=self.passed, evidence_ref="backup/verified-run",
             backup_digest="a" * 64,
             verified_at=datetime(2026, 12, 7, 10, tzinfo=timezone.utc),
+            independent_source_check=True,
         )
 
 
@@ -63,6 +64,8 @@ class RehearsalRunner:
             validation_sha256="c" * 64,
             started_at=datetime(2026, 12, 7, 10, 30, tzinfo=timezone.utc),
             completed_at=datetime(2026, 12, 7, 11, tzinfo=timezone.utc),
+            isolation_attested=True, production_mutation_performed=False,
+            provider_delivery_attempted=False,
         )
 
 
@@ -117,6 +120,34 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
         self.runner.passed = False
         with self.assertRaisesRegex(ValueError, "isolated_rehearsal_failed"):
             self.producer.produce(review=self.review, now=self.now)
+        self.assertEqual(self.archive.objects, {})
+
+    def test_rejects_unattested_isolation_or_external_side_effects(self):
+        from dataclasses import replace
+        backup = self.backup.verify_backup(review=self.review)
+        result = self.runner.run_rehearsal(review=self.review, backup=backup)
+        self.runner.run_rehearsal = lambda **kwargs: replace(result, isolation_attested=False)
+        with self.assertRaisesRegex(ValueError, "isolation_or_side_effect"):
+            self.producer.produce(review=self.review, now=self.now)
+        self.runner.run_rehearsal = lambda **kwargs: replace(result, production_mutation_performed=True)
+        with self.assertRaisesRegex(ValueError, "isolation_or_side_effect"):
+            self.producer.produce(review=self.review, now=self.now)
+        self.assertEqual(self.archive.objects, {})
+
+    def test_rejects_rehearsal_that_exceeds_configured_duration(self):
+        from dataclasses import replace
+        backup = self.backup.verify_backup(review=self.review)
+        result = self.runner.run_rehearsal(review=self.review, backup=backup)
+        self.runner.run_rehearsal = lambda **kwargs: replace(
+            result, completed_at=result.started_at + timedelta(hours=2)
+        )
+        bounded = RecoveryRehearsalEvidenceProducer(
+            backup_verifier=self.backup, rehearsal_runner=self.runner, archive=self.archive,
+            signing_key=b"rehearsal-producer-key-material-32-bytes",
+            key_id="rehearsal-prod-v1", max_rehearsal_seconds=60,
+        )
+        with self.assertRaisesRegex(ValueError, "execution_deadline_exceeded"):
+            bounded.produce(review=self.review, now=self.now)
         self.assertEqual(self.archive.objects, {})
 
     def test_requires_approved_review_and_candidate_binding_fields(self):
