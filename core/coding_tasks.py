@@ -55,6 +55,7 @@ class CodingTask:
     created_at: str
     updated_at: str
     version: int
+    owner_hash: str | None = None
 
 
 class CodingTaskStore:
@@ -79,10 +80,15 @@ class CodingTaskStore:
                     review TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    version INTEGER NOT NULL DEFAULT 0
+                    version INTEGER NOT NULL DEFAULT 0,
+                    owner_hash TEXT
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(coding_tasks)")}
+            if "owner_hash" not in columns:
+                db.execute("ALTER TABLE coding_tasks ADD COLUMN owner_hash TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_coding_tasks_state ON coding_tasks(state, updated_at)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_coding_tasks_owner_updated ON coding_tasks(owner_hash, updated_at DESC)")
 
     @contextmanager
     def _connect(self):
@@ -118,25 +124,35 @@ class CodingTaskStore:
             plan=json.loads(row["plan_json"]), patch=row["patch"],
             patch_sha256=row["patch_sha256"], review=row["review"],
             created_at=row["created_at"], updated_at=row["updated_at"],
-            version=row["version"],
+            version=row["version"], owner_hash=row["owner_hash"],
         )
 
-    def create(self, *, idempotency_key: str, goal: str, workspace: str) -> CodingTask:
+    @staticmethod
+    def owner_digest(owner_id: str) -> str:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256 or "\\x00" in owner_id:
+            raise ValueError("owner_id must be bounded non-empty text")
+        return hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+
+    def create(self, *, idempotency_key: str, goal: str, workspace: str,
+               owner_id: str | None = None) -> CodingTask:
         key = self._bounded_text(idempotency_key, "idempotency_key", 200)
         goal = self._bounded_text(goal, "goal", 4000)
         workspace = self._bounded_text(workspace, "workspace", 4096)
+        owner_hash = self.owner_digest(owner_id) if owner_id is not None else None
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             existing = db.execute("SELECT * FROM coding_tasks WHERE idempotency_key=?", (key,)).fetchone()
             if existing:
                 task = self._record(existing)
-                if task.goal != goal or task.workspace != workspace:
+                if task.goal != goal or task.workspace != workspace or task.owner_hash != owner_hash:
                     raise CodingTaskConflict("Idempotency key already used for a different task.")
                 return task
             task_id = secrets.token_urlsafe(18)
             db.execute(
-                "INSERT INTO coding_tasks VALUES (?, ?, ?, ?, 'draft', '[]', NULL, NULL, NULL, ?, ?, 0)",
-                (task_id, key, goal, workspace, now, now),
+                """INSERT INTO coding_tasks
+                    (task_id,idempotency_key,goal,workspace,state,plan_json,patch,patch_sha256,review,created_at,updated_at,version,owner_hash)
+                    VALUES (?, ?, ?, ?, 'draft', '[]', NULL, NULL, NULL, ?, ?, 0, ?)""",
+                (task_id, key, goal, workspace, now, now, owner_hash),
             )
         # Read back only after the INSERT transaction has committed.
         return self.get(task_id)
@@ -149,6 +165,30 @@ class CodingTaskStore:
         if row is None:
             raise KeyError("Coding task not found.")
         return self._record(row)
+
+    def get_for_owner(self, task_id: str, *, owner_id: str) -> CodingTask:
+        if not isinstance(task_id, str) or not task_id or "\\x00" in task_id:
+            raise ValueError("task_id must be a valid string.")
+        owner_hash = self.owner_digest(owner_id)
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM coding_tasks WHERE task_id=? AND owner_hash=?", (task_id, owner_hash)).fetchone()
+        if row is None:
+            raise KeyError("Coding task not found.")
+        return self._record(row)
+
+    def list_for_owner(self, *, owner_id: str, states: tuple[str, ...] = (), limit: int = 50) -> list[CodingTask]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200.")
+        if any(state not in _STATES for state in states):
+            raise ValueError("Unknown task state.")
+        owner_hash = self.owner_digest(owner_id)
+        with self._connect() as db:
+            if states:
+                placeholders = ",".join("?" for _ in states)
+                rows = db.execute(f"SELECT * FROM coding_tasks WHERE owner_hash=? AND state IN ({placeholders}) ORDER BY updated_at DESC LIMIT ?", (owner_hash, *states, limit)).fetchall()
+            else:
+                rows = db.execute("SELECT * FROM coding_tasks WHERE owner_hash=? ORDER BY updated_at DESC LIMIT ?", (owner_hash, limit)).fetchall()
+        return [self._record(row) for row in rows]
 
     def list_tasks(self, *, states: tuple[str, ...] = (), limit: int = 50) -> list[CodingTask]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
