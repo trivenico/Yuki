@@ -59,6 +59,11 @@ class ProactiveAlertStore:
                 CREATE INDEX IF NOT EXISTS idx_proactive_alerts_history
                 ON proactive_alerts(owner_id, last_seen DESC)
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(proactive_alerts)")}
+            if "acknowledged_at" not in columns:
+                db.execute("ALTER TABLE proactive_alerts ADD COLUMN acknowledged_at TEXT")
+            if "acknowledged_by" not in columns:
+                db.execute("ALTER TABLE proactive_alerts ADD COLUMN acknowledged_by TEXT")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS proactive_notification_outbox (
                     notification_id TEXT PRIMARY KEY,
@@ -80,6 +85,11 @@ class ProactiveAlertStore:
                 CREATE INDEX IF NOT EXISTS idx_proactive_outbox_pending
                 ON proactive_notification_outbox(status, created_at)
             """)
+            outbox_columns = {
+                row[1] for row in db.execute("PRAGMA table_info(proactive_notification_outbox)")
+            }
+            if "next_attempt_at" not in outbox_columns:
+                db.execute("ALTER TABLE proactive_notification_outbox ADD COLUMN next_attempt_at TEXT")
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -233,11 +243,12 @@ class ProactiveAlertStore:
                 SELECT notification_id, category, subject, message, attempts
                 FROM proactive_notification_outbox
                 WHERE owner_id = ? AND attempts < ? AND (
-                    status = 'pending' OR
+                    (status = 'pending' AND
+                     COALESCE(next_attempt_at, created_at) <= ?) OR
                     (status = 'claimed' AND lease_expires_at <= ?)
                 )
                 ORDER BY created_at ASC LIMIT 1
-            """, (owner_id, max_attempts, timestamp)).fetchone()
+            """, (owner_id, max_attempts, timestamp, timestamp)).fetchone()
             if row is None:
                 db.commit()
                 return None
@@ -302,17 +313,23 @@ class ProactiveAlertStore:
                     UPDATE proactive_notification_outbox
                     SET status = 'delivered', delivered_at = ?,
                         lease_token_hash = NULL, lease_expires_at = NULL,
-                        last_error_type = NULL
+                        next_attempt_at = NULL, last_error_type = NULL
                     WHERE notification_id = ? AND owner_id = ?
                 """, (observed_at.isoformat(timespec="seconds"), notification_id, owner_id))
             else:
                 next_status = "pending" if row["attempts"] < max_attempts else "failed"
+                retry_at = (
+                    (observed_at + timedelta(seconds=min(300, 5 * (2 ** min(row["attempts"], 6)))))
+                    .isoformat(timespec="seconds")
+                    if next_status == "pending" else None
+                )
                 db.execute("""
                     UPDATE proactive_notification_outbox
                     SET status = ?, lease_token_hash = NULL,
-                        lease_expires_at = NULL, last_error_type = ?
+                        lease_expires_at = NULL, next_attempt_at = ?,
+                        last_error_type = ?
                     WHERE notification_id = ? AND owner_id = ?
-                """, (next_status, error_type or "DeliveryFailed", notification_id, owner_id))
+                """, (next_status, retry_at, error_type or "DeliveryFailed", notification_id, owner_id))
             db.commit()
         return True
 
@@ -329,14 +346,44 @@ class ProactiveAlertStore:
             """, (owner_id, limit)).fetchall()
         return [dict(row) for row in rows]
 
+    def acknowledge(
+        self, *, owner_id: str, fingerprint: str, actor_id: str,
+        now: datetime | None = None,
+    ) -> dict | None:
+        """Acknowledge one alert within its owner's namespace; never changes provider state."""
+        owner_id = self._validate_text(owner_id, "owner_id", 200)
+        actor_id = self._validate_text(actor_id, "actor_id", 200)
+        fingerprint = self._validate_text(fingerprint, "fingerprint", 64)
+        if not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
+            raise ValueError("fingerprint must be a SHA-256 hex digest.")
+        timestamp = self._parse_now(now).isoformat(timespec="seconds")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute("""
+                UPDATE proactive_alerts
+                SET acknowledged_at = COALESCE(acknowledged_at, ?),
+                    acknowledged_by = COALESCE(acknowledged_by, ?)
+                WHERE owner_id = ? AND fingerprint = ?
+            """, (timestamp, actor_id, owner_id, fingerprint)).rowcount
+            if changed != 1:
+                db.rollback()
+                return None
+            row = db.execute("""
+                SELECT category, subject, message, first_seen, last_seen,
+                       occurrence_count, acknowledged_at, acknowledged_by
+                FROM proactive_alerts WHERE owner_id = ? AND fingerprint = ?
+            """, (owner_id, fingerprint)).fetchone()
+            db.commit()
+        return dict(row)
+
     def recent(self, *, owner_id: str, limit: int = 50) -> list[dict]:
         owner_id = self._validate_text(owner_id, "owner_id", 200)
         if type(limit) is not int or not 1 <= limit <= _MAX_HISTORY:
             raise ValueError("limit must be between 1 and 500.")
         with closing(self._connect()) as db:
             rows = db.execute("""
-                SELECT category, subject, message, first_seen, last_seen,
-                       last_notified, occurrence_count
+                SELECT fingerprint, category, subject, message, first_seen, last_seen,
+                       last_notified, occurrence_count, acknowledged_at, acknowledged_by
                 FROM proactive_alerts WHERE owner_id = ?
                 ORDER BY last_seen DESC LIMIT ?
             """, (owner_id, limit)).fetchall()

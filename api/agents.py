@@ -12,8 +12,13 @@ import re
 
 from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
+from automation.provider_health import ProviderHealthStore
+from core.proactive_alerts import ProactiveAlertStore
 
 _PREFIX = "/v1/agents"
+_PROVIDER_HEALTH_PATH = "/v1/providers/health"
+_PROVIDER_ALERTS_PATH = "/v1/providers/alerts"
+_PROVIDER_NOTIFICATIONS_PATH = "/v1/providers/notifications"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
 _MAX_BODY = 8_000
@@ -23,13 +28,21 @@ class AuthenticatedAgentRegistryAPI:
     """ASGI registry API with explicit role/permission checks and bounded input."""
 
     def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
-                 health_store: AgentHealthStore | None = None):
+                 health_store: AgentHealthStore | None = None,
+                 provider_health_store: ProviderHealthStore | None = None,
+                 proactive_alert_store: ProactiveAlertStore | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
         if health_store is not None and not isinstance(health_store, AgentHealthStore):
             raise TypeError("health_store must be an AgentHealthStore")
+        if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
+            raise TypeError("provider_health_store must be a ProviderHealthStore")
+        if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
+            raise TypeError("proactive_alert_store must be a ProactiveAlertStore")
         self.app, self.auth, self.coordinator = app, auth_service, coordinator
         self.health_store = health_store
+        self.provider_health_store = provider_health_store
+        self.proactive_alert_store = proactive_alert_store
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -39,7 +52,12 @@ class AuthenticatedAgentRegistryAPI:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "/")
-        if path != _PREFIX and not path.startswith(_PREFIX + "/"):
+        if (
+            path != _PREFIX
+            and not path.startswith(_PREFIX + "/")
+            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH}
+            and not path.startswith(_PROVIDER_ALERTS_PATH + "/")
+        ):
             await self.app(scope, receive, send)
             return
         try:
@@ -47,6 +65,88 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == _PROVIDER_NOTIFICATIONS_PATH:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if self.proactive_alert_store is None:
+                    return await self._respond(send, 503, {"error": "provider_notifications_unavailable"})
+                history = await asyncio.to_thread(
+                    self.proactive_alert_store.notification_history,
+                    owner_id=user.user_id, limit=100,
+                )
+                return await self._respond(send, 200, {"notifications": history})
+            if path == _PROVIDER_ALERTS_PATH:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if self.proactive_alert_store is None or self.provider_health_store is None:
+                    return await self._respond(send, 503, {"error": "provider_alerts_unavailable"})
+                providers = await asyncio.to_thread(self.provider_health_store.snapshot)
+                for item in providers:
+                    provider_id = item["provider_id"]
+                    conditions = []
+                    if item["probe_fresh"] is not True:
+                        conditions.append(("provider_probe_stale", "Provider probe is missing or stale."))
+                    if item["circuit_state"] in {"open", "half_open"}:
+                        conditions.append((
+                            "provider_circuit_open",
+                            "Provider circuit is " + item["circuit_state"] + ".",
+                        ))
+                    if item["consecutive_failures"] >= 3:
+                        conditions.append((
+                            "provider_failures",
+                            "Provider has at least three consecutive failures.",
+                        ))
+                    for category, message in conditions:
+                        await asyncio.to_thread(
+                            self.proactive_alert_store.observe,
+                            owner_id=user.user_id, category=category, subject=provider_id,
+                            message=message, notifications_enabled=False,
+                        )
+                alerts = await asyncio.to_thread(
+                    self.proactive_alert_store.recent, owner_id=user.user_id, limit=100,
+                )
+                return await self._respond(send, 200, {"alerts": alerts})
+            ack_match = re.fullmatch(
+                re.escape(_PROVIDER_ALERTS_PATH) + r"/([a-f0-9]{64})/acknowledge", path,
+            )
+            if ack_match is not None:
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if self.proactive_alert_store is None:
+                    return await self._respond(send, 503, {"error": "provider_alerts_unavailable"})
+                acknowledged = await asyncio.to_thread(
+                    self.proactive_alert_store.acknowledge,
+                    owner_id=user.user_id, actor_id=user.user_id,
+                    fingerprint=ack_match.group(1),
+                )
+                if acknowledged is None:
+                    return await self._respond(send, 404, {"error": "alert_not_found"})
+                return await self._respond(send, 200, {"alert": acknowledged})
+            if path == _PROVIDER_HEALTH_PATH:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if self.provider_health_store is None:
+                    return await self._respond(send, 503, {"error": "provider_health_unavailable"})
+                providers = await asyncio.to_thread(self.provider_health_store.snapshot)
+                safe = [{
+                    "provider_id": item["provider_id"],
+                    "circuit_state": item["circuit_state"],
+                    "probe_fresh": item["probe_fresh"],
+                    "available": item["available"],
+                    "consecutive_failures": item["consecutive_failures"],
+                    "outcome_count": item["outcome_count"],
+                    "success_rate": item["success_rate"],
+                    "median_latency_ms": item["median_latency_ms"],
+                } for item in providers]
+                return await self._respond(send, 200, {"providers": safe})
             if path == _PREFIX + "/health":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
