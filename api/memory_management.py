@@ -1,0 +1,198 @@
+"""Authenticated owner-scoped memory management API.
+
+Owner identity is derived only from the verified session. Audit events contain
+opaque digests and operation metadata, never memory text or encryption material.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+import uuid
+from urllib.parse import parse_qs
+
+
+_PREFIX = "/v1/memory"
+_MEMORY_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_MAX_BODY = 8_192
+
+
+class AuthenticatedMemoryManagementAPI:
+    """Expose explicit, bounded memory operations for the authenticated owner."""
+
+    def __init__(self, app, auth_service, memory_for_owner, audit_store):
+        if not callable(memory_for_owner):
+            raise TypeError("memory_for_owner must be callable")
+        if not callable(getattr(audit_store, "append", None)):
+            raise TypeError("audit_store must provide append-only audit")
+        self.app, self.auth, self.memory_for_owner, self.audit = app, auth_service, memory_for_owner, audit_store
+
+    def __getattr__(self, name):
+        return getattr(self.app, name)
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope.get("type") != "http" or not (path == _PREFIX or path.startswith(_PREFIX + "/")):
+            await self.app(scope, receive, send)
+            return
+        try:
+            user = await self._user(scope)
+            if user is None:
+                return await self._respond(send, 401, {"error": "authentication_required"})
+            owner_id = getattr(user, "user_id", None)
+            if not isinstance(owner_id, str) or not owner_id.strip():
+                return await self._respond(send, 403, {"error": "owner_identity_required"})
+            memory = await asyncio.to_thread(self.memory_for_owner, owner_id)
+            method = scope.get("method", "GET").upper()
+            operation, memory_id = self._route(path)
+            if operation is None:
+                return await self._respond(send, 404, {"error": "not_found"})
+            if operation == "list":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                try:
+                    limit = int(query.get("limit", ["50"])[0])
+                    entries = await asyncio.to_thread(memory.list_memories, limit=limit)
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_limit"})
+                return await self._respond(send, 200, {"memories": entries})
+            if operation == "export":
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                payload = await asyncio.to_thread(memory.export_json)
+                return await self._respond(send, 200, json.loads(payload.decode("utf-8")))
+            if operation == "consent":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                body = await self._body(receive)
+                if not isinstance(body, dict) or set(body) - {"enabled", "context_enabled"} or type(body.get("enabled")) is not bool:
+                    return await self._respond(send, 400, {"error": "invalid_consent"})
+                if "context_enabled" in body and type(body["context_enabled"]) is not bool:
+                    return await self._respond(send, 400, {"error": "invalid_consent"})
+                if body["enabled"]:
+                    await asyncio.to_thread(memory.enable)
+                else:
+                    await asyncio.to_thread(memory.disable)
+                if body.get("context_enabled", False):
+                    if not body["enabled"]:
+                        return await self._respond(send, 400, {"error": "memory_write_consent_required"})
+                    await asyncio.to_thread(memory.enable_context)
+                elif "context_enabled" in body:
+                    await asyncio.to_thread(memory.disable_context)
+                await self._audit(owner_id, "consent", "completed", {"enabled": body["enabled"], "context_enabled": bool(body.get("context_enabled", False))})
+                return await self._respond(send, 200, {"enabled": memory.enabled, "context_enabled": memory.context_enabled})
+            if operation == "correct":
+                if method != "PATCH":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                body = await self._body(receive)
+                if not isinstance(body, dict) or set(body) - {"text", "category"} or not isinstance(body.get("text"), str):
+                    return await self._respond(send, 400, {"error": "invalid_memory"})
+                category = body.get("category", "note")
+                await self._audit(owner_id, "correct", "started", {"memory_id_digest": self._digest(memory_id)})
+                updated = await asyncio.to_thread(memory.correct, memory_id, body["text"], category=category)
+                await self._audit(owner_id, "correct", "completed" if updated else "failed", {"memory_id_digest": self._digest(memory_id)})
+                if updated is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                return await self._respond(send, 200, {"memory": updated})
+            if operation == "delete":
+                if method != "DELETE":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                await self._audit(owner_id, "delete", "started", {"memory_id_digest": self._digest(memory_id)})
+                deleted = await asyncio.to_thread(memory.forget, memory_id)
+                await self._audit(owner_id, "delete", "completed" if deleted else "failed", {"memory_id_digest": self._digest(memory_id)})
+                return await self._respond(send, 200 if deleted else 404, {"deleted": deleted})
+            if operation == "clear":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                body = await self._body(receive)
+                if not isinstance(body, dict) or set(body) != {"confirmation"} or body.get("confirmation") != "DELETE_ALL_MEMORIES":
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                await self._audit(owner_id, "clear", "started", {"confirmation": "explicit"})
+                count = await asyncio.to_thread(memory.clear)
+                await self._audit(owner_id, "clear", "completed", {"deleted_count": count})
+                return await self._respond(send, 200, {"deleted_count": count})
+            return await self._respond(send, 404, {"error": "not_found"})
+        except ValueError:
+            return await self._respond(send, 400, {"error": "invalid_request"})
+        except Exception:
+            return await self._respond(send, 503, {"error": "memory_management_unavailable"})
+
+    @staticmethod
+    def _route(path):
+        if path == _PREFIX:
+            return "list", None
+        if path == _PREFIX + "/export":
+            return "export", None
+        if path == _PREFIX + "/consent":
+            return "consent", None
+        if path == _PREFIX + "/clear":
+            return "clear", None
+        match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{1,128})", path)
+        if match:
+            return "correct", match.group(1)
+        match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{1,128})/delete", path)
+        if match:
+            return "delete", match.group(1)
+        return None, None
+
+    async def _audit(self, owner_id, action, outcome, metadata):
+        payload = {
+            "owner_digest": self._digest(owner_id),
+            "action": action,
+            **metadata,
+        }
+        await asyncio.to_thread(
+            self.audit.append,
+            correlation_id=str(uuid.uuid4()),
+            event_type="memory_management",
+            outcome=outcome,
+            payload=payload,
+        )
+
+    @staticmethod
+    def _digest(value):
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    async def _user(self, scope):
+        headers = {key.lower(): value for key, value in scope.get("headers", [])
+                   if isinstance(key, bytes) and isinstance(value, bytes)}
+        raw = headers.get(b"authorization", b"").decode("latin-1")
+        scheme, separator, token = raw.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+            return None
+        return await asyncio.to_thread(self.auth.resolve_session, token)
+
+    @staticmethod
+    async def _body(receive):
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                continue
+            body.extend(message.get("body", b""))
+            if len(body) > _MAX_BODY:
+                raise ValueError("request_too_large")
+            if not message.get("more_body", False):
+                break
+        try:
+            value = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("invalid_json") from None
+        if not isinstance(value, dict):
+            raise ValueError("invalid_json")
+        return value
+
+    @staticmethod
+    async def _respond(send, status, payload):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        await send({"type": "http.response.start", "status": status, "headers": [
+            (b"content-type", b"application/json; charset=utf-8"),
+            (b"content-length", str(len(body)).encode("ascii")),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
+        ]})
+        await send({"type": "http.response.body", "body": body})
