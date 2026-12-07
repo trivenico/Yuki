@@ -97,6 +97,29 @@ class AgentManifestStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.submit(owner_id="owner-a", manifest=invalid)
 
+    def test_submission_and_review_are_committed_with_audit_events(self):
+        submitted = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
+        reopened = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"))
+        self.assertEqual(reopened.get(agent_id="research", version="1.2.0")["state"], "pending")
+        approved = reopened.review(
+            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            expected_digest=submitted["digest"], approve=True, now=self.now,
+        )
+        revoked = reopened.revoke(
+            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            expected_digest=submitted["digest"], now=self.now,
+        )
+        self.assertEqual(approved["state"], "approved")
+        self.assertEqual(revoked["state"], "revoked")
+        self.assertEqual([item["action"] for item in reopened.audit(
+            agent_id="research", version="1.2.0",
+        )], ["submitted", "approved", "revoked"])
+        after_reopen = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"))
+        self.assertEqual(after_reopen.get(agent_id="research", version="1.2.0")["state"], "revoked")
+        self.assertEqual([item["action"] for item in after_reopen.audit(
+            agent_id="research", version="1.2.0",
+        )], ["submitted", "approved", "revoked"])
+
     def test_manifest_versions_are_separate_and_immutable(self):
         first = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
         second_manifest = dict(self.manifest, version="1.3.0", name="Research specialist v2")
