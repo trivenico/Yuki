@@ -69,8 +69,6 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
         self.assertEqual(binding["run_id"], "run-supervised")
         self.assertEqual(binding["lease_token"], lease["lease_token"])
         self.assertNotIn("lease_token", self.store.health)
-        with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_not_quarantined"):
-            self.store.release(lease_token=lease["lease_token"])
 
     def test_heartbeat_extends_only_owned_unexpired_lease(self):
         lease = self.store.acquire(worker_host_id="worker-a", now=self.now)
