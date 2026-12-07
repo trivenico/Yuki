@@ -11,6 +11,7 @@ on:
       - "api/conversations.py"
       - "core/conversation_service.py"
       - "tests/test_conversation_api.py"
+      - "tests/test_conversation_service.py"
       - "tests/test_yuki_provider_worker.py"
       - "tests/test_yuki_agent_worker.py"
       - "tests/test_yuki_agent_runtime.py"
@@ -39,5 +40,6 @@ jobs:
           python -m unittest discover -s tests -p 'test_provider_smoke_test.py'
           python -m unittest discover -s tests -p 'test_provider_smoke_cli.py'
           python -m unittest discover -s tests -p 'test_conversation_api.py'
+          python -m unittest discover -s tests -p 'test_conversation_service.py'
       - name: Run provider-worker integration tests
         run: python -m unittest discover -s tests -p 'test_yuki_provider_worker.py'
