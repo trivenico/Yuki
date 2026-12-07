@@ -39,6 +39,30 @@ class OwnerScopedMemoryProviderTests(unittest.TestCase):
         self.assertNotIn("owner-a", str(self.created[0].path))
         self.assertTrue(self.created[0].path.parent.exists())
 
+    def test_same_owner_maps_to_stable_file_and_keyring_account_across_provider_instances(self):
+        first = self.provider("owner-a")
+        original_path = self.created[0].path
+        original_account = self.created[0].keyring_account
+        second_provider = OwnerScopedMemoryProvider(
+            Path(self.temp.name) / "private-memory",
+            store_factory=lambda path, account: FakeEncryptedStore(path, account),
+        )
+        second_provider("owner-a")
+        second_store = second_provider._memories["owner-a"]._store
+        self.assertEqual(second_store.path, original_path)
+        self.assertEqual(second_store.keyring_account, original_account)
+
+    def test_symlink_memory_root_is_rejected(self):
+        target = Path(self.temp.name) / "target"
+        target.mkdir()
+        link = Path(self.temp.name) / "link"
+        link.symlink_to(target, target_is_directory=True)
+        provider = OwnerScopedMemoryProvider(
+            link, store_factory=lambda path, account: FakeEncryptedStore(path, account),
+        )
+        with self.assertRaisesRegex(RuntimeError, "safe directory"):
+            provider("owner-a")
+
     def test_distinct_owners_receive_distinct_files_and_keyring_accounts(self):
         first = self.provider("owner-a")
         second = self.provider("owner-b")
