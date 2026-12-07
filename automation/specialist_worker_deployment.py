@@ -94,3 +94,87 @@ def build_specialist_worker_deployment(
     return SpecialistWorkerDeployment(
         worker=worker, supervisor=supervisor, process_manager=process_manager,
     )
+
+
+
+class WorkerFleetStartupError(RuntimeError):
+    """Fleet startup failed; records which workers remain after cooperative cleanup."""
+
+    def __init__(self, failed_worker_id: str, started_worker_ids: tuple[str, ...],
+                 stopped_worker_ids: tuple[str, ...], unresolved_worker_ids: tuple[str, ...]):
+        super().__init__("worker_fleet_start_failed:" + failed_worker_id)
+        self.failed_worker_id = failed_worker_id
+        self.started_worker_ids = started_worker_ids
+        self.stopped_worker_ids = stopped_worker_ids
+        self.unresolved_worker_ids = unresolved_worker_ids
+
+
+@dataclass(frozen=True)
+class SpecialistWorkerFleet:
+    """Explicit lifecycle for a prevalidated collection of specialist deployments."""
+
+    deployments: tuple[SpecialistWorkerDeployment, ...]
+
+    def __post_init__(self) -> None:
+        if not self.deployments:
+            raise ValueError("worker_fleet_empty")
+        if any(not isinstance(item, SpecialistWorkerDeployment) for item in self.deployments):
+            raise TypeError("worker_fleet_deployment_invalid")
+        worker_ids = [item.worker.worker_id for item in self.deployments]
+        if len(set(worker_ids)) != len(worker_ids):
+            raise ValueError("worker_fleet_duplicate_id")
+
+    def health(self) -> tuple[dict, ...]:
+        return tuple(item.health() for item in self.deployments)
+
+    def start_all(self) -> tuple[dict, ...]:
+        """Start in declared order; on failure, cooperatively stop prior starts in reverse."""
+        started: list[SpecialistWorkerDeployment] = []
+        snapshots: list[dict] = []
+        for deployment in self.deployments:
+            try:
+                snapshots.append(deployment.start())
+                started.append(deployment)
+            except Exception as exc:
+                stopped: list[str] = []
+                unresolved: list[str] = []
+                cleanup_candidates = list(started)
+                failed_state = deployment.health().get("status")
+                if failed_state != "not_managed":
+                    cleanup_candidates.append(deployment)
+                for active in reversed(cleanup_candidates):
+                    worker_id = active.worker.worker_id
+                    try:
+                        state = active.stop()
+                        if state.get("status") == "stopped":
+                            stopped.append(worker_id)
+                        else:
+                            unresolved.append(worker_id)
+                    except Exception:
+                        unresolved.append(worker_id)
+                raise WorkerFleetStartupError(
+                    deployment.worker.worker_id,
+                    tuple(item.worker.worker_id for item in started),
+                    tuple(stopped), tuple(unresolved),
+                ) from exc
+        return tuple(snapshots)
+
+    def stop_all(self) -> tuple[dict, ...]:
+        """Request cooperative shutdown in reverse startup order; report every result."""
+        results = []
+        for deployment in reversed(self.deployments):
+            try:
+                results.append(deployment.stop())
+            except KeyError:
+                results.append({
+                    "worker_id": deployment.worker.worker_id,
+                    "status": "not_managed",
+                    "graceful": True,
+                })
+            except Exception:
+                results.append({
+                    "worker_id": deployment.worker.worker_id,
+                    "status": "stop_failed",
+                    "graceful": False,
+                })
+        return tuple(results)

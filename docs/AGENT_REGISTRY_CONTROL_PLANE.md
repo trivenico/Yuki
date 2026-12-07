@@ -128,3 +128,21 @@ The integration test exercises a real child process, cross-process readiness,
 and cooperative stop. It does not establish production suitability for every
 provider SDK or application host; those require deployment-specific smoke tests.
 Forced termination is used only in test cleanup, never by the runtime manager.
+
+
+## Multi-worker deployment lifecycle
+
+`SpecialistWorkerFleet` groups already-composed, activation-validated worker
+deployments. It starts workers in declared order and requests cooperative
+shutdown in reverse order. If a later worker fails startup, the fleet requests
+cooperative stop for each worker it had already started and raises a structured
+`WorkerFleetStartupError` containing the failed worker, successfully started
+workers, confirmed stopped workers, and unresolved workers.
+
+Fleet rollback is best-effort, not transactional: an in-flight handler may
+remain alive beyond the shutdown grace period. Such workers are reported as
+unresolved and must be inspected and stopped by an operator. The fleet never
+force-kills a process, restarts a worker, or replays a task. Start the fleet
+during the POSIX adapter's single-threaded bootstrap phase, before starting
+threaded API servers or provider clients. Health snapshots report process
+liveness only.
