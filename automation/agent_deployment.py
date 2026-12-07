@@ -157,6 +157,8 @@ class AgentDeploymentSupervisor:
             actions = ["operator_deactivate"] if actual is not None else []
         elif actual is None or actual["version"] != desired["version"] or actual["digest"] != desired["digest"]:
             status, actions = "activation_drift", ["operator_activate_desired_version"]
+        elif self.activation_registry.resolve(agent_id=agent_id) is None:
+            status, actions = "activation_invalid", ["operator_review_catalog_and_activation"]
         else:
             health = next((row for row in self.health_store.snapshot(
                 stale_after_seconds=self.stale_after_seconds
