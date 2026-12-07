@@ -271,6 +271,10 @@ class ConversationService:
             if self.memory_for_owner is not None:
                 try:
                     memory = self.memory_for_owner(owner_id)
+                    if memory is None:
+                        raise MemoryContextError(
+                            "Owner-scoped memory provider returned no memory facade."
+                        )
                     remaining_chars = 10_000 - len(system_text or "") - 2
                     if remaining_chars < 256:
                         raise MemoryContextError(
