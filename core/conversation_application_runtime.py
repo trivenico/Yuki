@@ -20,6 +20,7 @@ class ConversationApplicationRuntime:
     conversations: ConversationService
     store: Any
     owner_id: str | None = None
+    memory_provider: Any = None
     _closed: bool = False
 
     @property
@@ -31,9 +32,23 @@ class ConversationApplicationRuntime:
         """Close persistence exactly once; safe for repeated shutdown paths."""
         if self._closed:
             return
-        close = getattr(self.store, "close", None)
-        if callable(close):
-            close()
+        errors: list[Exception] = []
+        # Release the owner-memory session facade first so consent is cleared
+        # before persistence is closed. The provider object is optional.
+        memory_close = getattr(self.memory_provider, "close", None)
+        if callable(memory_close):
+            try:
+                memory_close()
+            except Exception as exc:
+                errors.append(exc)
+        store_close = getattr(self.store, "close", None)
+        if callable(store_close):
+            try:
+                store_close()
+            except Exception as exc:
+                errors.append(exc)
+        if errors:
+            raise RuntimeError("Conversation application shutdown was incomplete.") from errors[0]
         self._closed = True
 
 
@@ -69,6 +84,7 @@ def build_conversation_application_runtime(
         conversations = ConversationService(store, agent_loop, agent_loop_for_owner=agent_loop_for_owner, memory_for_owner=memory_for_owner)
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
+            memory_provider=memory_for_owner,
         )
     except Exception:
         close = getattr(store, "close", None)
