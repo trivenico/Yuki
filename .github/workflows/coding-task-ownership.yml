@@ -7,11 +7,14 @@ on:
       - "tests/test_coding_task_execution.py"
       - "api/coding_execution_history.py"
       - "api/coding_tasks.py"
+      - "automation/coding_task_orchestrator.py"
       - "tests/test_coding_execution_history_api.py"
       - "tests/test_coding_tasks_api.py"
+      - "tests/test_coding_task_orchestrator.py"
       - "tests/test_api_runtime.py"
       - "api/runtime.py"
       - "docs/CODING_TASK_API.md"
+      - "docs/CODING_TASK_SPECIALIST_ORCHESTRATION.md"
       - ".github/workflows/coding-task-ownership.yml"
   push:
     branches: [main]
@@ -31,4 +34,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run coding task ownership tests
-        run: python -m unittest tests.test_coding_tasks tests.test_coding_task_execution tests.test_coding_execution_history_api tests.test_coding_tasks_api tests.test_api_runtime -v
+        run: python -m unittest tests.test_coding_tasks tests.test_coding_task_execution tests.test_coding_execution_history_api tests.test_coding_tasks_api tests.test_coding_task_orchestrator tests.test_api_runtime -v
