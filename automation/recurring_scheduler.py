@@ -174,3 +174,5 @@ class RecurringSchedulerWorker:
                     last_success_at=previous.last_success_at,
                     last_error_code=previous.last_error_code,
                 )
+            if on_health is not None:
+                on_health(self.health)
