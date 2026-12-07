@@ -37,8 +37,29 @@ class AuthenticatedSpecialistToolAuditAPI:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             if not self._has(user, "agents:read") and not self._has(user, "agents:manage"):
                 return await self._respond(send, 403, {"error": "forbidden"})
-            if scope.get("method", "GET").upper() != "GET":
+            method = scope.get("method", "GET").upper()
+            if path == _PREFIX + "/incidents/evaluate":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                result = await asyncio.to_thread(
+                    self.audit_store.evaluate_reliability_incidents,
+                )
+                return await self._respond(send, 200, {"evaluation": result})
+            if method != "GET":
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
+            if path == _PREFIX + "/incidents":
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if set(query) - {"status", "limit"}:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                status = query.get("status", ["open"])[0]
+                limit = int(query.get("limit", ["100"])[0])
+                incidents = await asyncio.to_thread(
+                    self.audit_store.list_reliability_incidents,
+                    status=status, limit=limit,
+                )
+                return await self._respond(send, 200, {"incidents": list(incidents)})
             if path == _PREFIX:
                 query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
                 if set(query) - {"after_sequence", "limit", "agent_id", "correlation_id"}:
