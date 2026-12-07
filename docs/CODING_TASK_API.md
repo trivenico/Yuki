@@ -19,8 +19,9 @@ select an owner.
   diff to a draft with `expected_version`.
 - `POST /v1/my/coding-tasks/{task_id}/submit` — submit a draft for review.
 - `POST /v1/my/coding-tasks/{task_id}/cancel` — cancel an eligible task.
-- `DELETE /v1/my/coding-tasks/{task_id}` — delete a task using
-  `expected_version`.
+- `DELETE /v1/my/coding-tasks/{task_id}` — delete an owned draft using
+  `expected_version`. Submitted, approved, completed, rejected, and cancelled
+  records are retained to preserve the review and execution audit trail.
 
 There is intentionally no user-facing approve, execute, apply-patch, commit,
 push, or merge endpoint. Approval remains a separate privileged/human workflow.
