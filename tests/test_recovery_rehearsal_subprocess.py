@@ -65,6 +65,36 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
         self.assertEqual(argv[-1], "/opt/yuki/rehearse")
         self.assertNotIn("--privileged", argv)
 
+    def test_container_runtime_binds_exact_execution_labels_and_keeps_exit_state_inspectable(self):
+        launcher = ContainerRuntimeSandbox(
+            runtime_executable=sys.executable,
+            allowed_runtime_executables=[sys.executable],
+            image_reference="registry.example/yuki-recovery@" + self.profile().image_digest,
+            profile=self.profile(),
+            container_argv=["/opt/yuki/rehearse"],
+        )
+        argv = launcher.build_argv(
+            worker_host_id="worker-a",
+            lease_token="lease-token-material-long-enough-for-test-123456",
+            run_id="run-123",
+        )
+        joined = " ".join(argv)
+        self.assertIn("--label=io.yuki.recovery.worker=worker-a", joined)
+        self.assertIn("--label=io.yuki.recovery.lease=", joined)
+        self.assertIn("--label=io.yuki.recovery.run=run-123", joined)
+        self.assertNotIn("--rm", argv)
+
+    def test_container_runtime_rejects_partial_execution_identity(self):
+        launcher = ContainerRuntimeSandbox(
+            runtime_executable=sys.executable,
+            allowed_runtime_executables=[sys.executable],
+            image_reference="registry.example/yuki-recovery@" + self.profile().image_digest,
+            profile=self.profile(),
+            container_argv=["/opt/yuki/rehearse"],
+        )
+        with self.assertRaisesRegex(ValueError, "sandbox_execution_identity_incomplete"):
+            launcher.build_argv(worker_host_id="worker-a", run_id="run-123")
+
     def test_container_runtime_rejects_digest_mismatch_and_untrusted_runtime(self):
         with self.assertRaisesRegex(ValueError, "sandbox_image_reference_digest_mismatch"):
             ContainerRuntimeSandbox(
