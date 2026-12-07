@@ -80,8 +80,8 @@ class AuthenticatedMemoryManagementAPI:
                     return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
                 memory_ids = body["memory_ids"]
                 if (not 1 <= len(memory_ids) <= 200
-                        or len(set(memory_ids)) != len(memory_ids)
-                        or any(not isinstance(item, str) or not item or len(item) > 128 for item in memory_ids)):
+                        or any(not isinstance(item, str) or not item or len(item) > 128 for item in memory_ids)
+                        or len(set(memory_ids)) != len(memory_ids)):
                     return await self._respond(send, 400, {"error": "invalid_memory_selection"})
                 digests = [self._digest(item) for item in memory_ids]
                 await self._audit(owner_id, "retention_cleanup", "started", {
