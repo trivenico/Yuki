@@ -113,12 +113,12 @@ class RecurringJobStoreTests(unittest.TestCase):
         with self.assertRaises(RecurringJobConflict):
             self.store.pause(job.job_id, expected_version=job.version, now=self.now)
 
-    def test_cancel_disables_schedule_and_cancels_unclaimed_occurrences(self):
+    def test_cancel_disables_schedule_but_preserves_inflight_claim(self):
         job = self.create()
         due = self.store.claim_due(worker_id="worker-a", now=self.now + timedelta(hours=2))[0]
         cancelled = self.store.cancel(job.job_id, expected_version=self.store.get(job.job_id).version, now=self.now + timedelta(hours=2))
         self.assertFalse(cancelled.enabled)
-        self.assertEqual(self.store.list_occurrences(job.job_id)[0].state, "cancelled")
+        self.assertEqual(self.store.list_occurrences(job.job_id)[0].state, "claimed")
         self.assertEqual(
             self.store.claim_due(worker_id="worker-b", now=self.now + timedelta(days=2)), []
         )
