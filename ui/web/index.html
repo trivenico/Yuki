@@ -123,6 +123,21 @@
           <div id="checkpoint-recovery-review-history" class="integration-list" aria-live="polite">
             <p class="integration-empty">No operator reviews recorded.</p>
           </div>
+          <h4>Independent recovery gate</h4>
+          <p class="provider-health-note">Requires a separate operator, verified backup evidence, and a passed isolated restore rehearsal. This records authorization only; it does not execute recovery.</p>
+          <label class="provider-health-note" for="checkpoint-recovery-review-id">Approved review ID</label>
+          <input id="checkpoint-recovery-review-id" type="text" maxlength="64" autocomplete="off" placeholder="Review ID">
+          <label class="provider-health-note" for="checkpoint-recovery-backup-ref">Backup verification evidence reference</label>
+          <input id="checkpoint-recovery-backup-ref" type="text" maxlength="300" autocomplete="off" placeholder="backup/verified-123">
+          <label class="provider-health-note" for="checkpoint-recovery-rehearsal-ref">Isolated rehearsal evidence reference</label>
+          <input id="checkpoint-recovery-rehearsal-ref" type="text" maxlength="300" autocomplete="off" placeholder="rehearsal/passed-123">
+          <label class="provider-health-note" for="checkpoint-recovery-environment-ref">Isolated environment reference</label>
+          <input id="checkpoint-recovery-environment-ref" type="text" maxlength="300" autocomplete="off" placeholder="environment/isolated-123">
+          <label><input id="checkpoint-recovery-rehearsal-passed" type="checkbox"> I verified that the isolated restore rehearsal passed</label>
+          <button id="authorize-checkpoint-recovery-gate" class="quiet-button" type="button">Record independent recovery authorization</button>
+          <div id="checkpoint-recovery-gate-history" class="integration-list" aria-live="polite">
+            <p class="integration-empty">No independent recovery gates recorded.</p>
+          </div>
 
           <div class="agent-operations-subheading">QUARANTINED NOTIFICATION CLAIMS</div>
           <div id="notification-reconciliation-list" class="integration-list" aria-live="polite">
