@@ -19,7 +19,7 @@ class FakeRuntime:
             record = {
                 "Id": "abcdef123456",
                 "Image": "sha256:" + "a" * 64,
-                "Config": {"Labels": {
+                "Config": {"Image": "registry.example/yuki-recovery@sha256:" + "1" * 64, "Labels": {
                     "io.yuki.recovery.worker": "worker-a",
                     "io.yuki.recovery.lease": self.lease_digest,
                     "io.yuki.recovery.run": "run-1",
@@ -43,7 +43,7 @@ class RecoverySandboxSupervisorTests(unittest.TestCase):
         self.supervisor = ContainerRuntimeRecoverySupervisor(
             runtime_executable="/usr/bin/podman",
             allowed_runtime_executables=("/usr/bin/podman",),
-            worker_host_id="worker-a", signing_key_id="key-1",
+            worker_host_id="worker-a", expected_image_reference="registry.example/yuki-recovery@sha256:" + "1" * 64, signing_key_id="key-1",
             signing_key=b"supervisor-key-material-at-least-32-bytes",
             command_runner=self.runtime,
             process_checker=lambda worker, lease, run: self.process_checks.append((worker, lease, run)) or True,
@@ -85,7 +85,7 @@ class RecoverySandboxSupervisorTests(unittest.TestCase):
             ContainerRuntimeRecoverySupervisor(
                 runtime_executable="/usr/bin/podman",
                 allowed_runtime_executables=("/usr/bin/podman",),
-                worker_host_id="worker-a", signing_key_id="key-1",
+                worker_host_id="worker-a", expected_image_reference="registry.example/yuki-recovery@sha256:" + "1" * 64, signing_key_id="key-1",
                 signing_key=b"supervisor-key-material-at-least-32-bytes",
             )
         self.runtime.running = False
