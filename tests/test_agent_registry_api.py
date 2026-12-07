@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
@@ -45,12 +46,19 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.alerts = ProactiveAlertStore(str(Path(self.tmp.name) / "alerts.sqlite"))
         self.preferences = NotificationPreferenceStore(str(Path(self.tmp.name) / "preferences.sqlite"))
         self.catalog = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite"))
+        self.activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "activations.sqlite"), self.catalog,
+            {"translator": TrustedHandlerBinding(
+                lambda request: request, frozenset({"translate"}), frozenset(),
+            )},
+        )
         self.preferences.bind_authorized_channel(
             owner_id="operator-1", channel="email", destination_ref="mailbox:verified",
         )
         self.app = AuthenticatedAgentRegistryAPI(
             None, FakeAuth(), self.coordinator, self.health, self.provider_health,
-            self.alerts, self.preferences,
+            self.alerts, self.preferences, agent_manifest_store=self.catalog,
+            agent_activation_registry=self.activations,
         )
 
     def request(self, method, path, *, token="admin", body=None):
@@ -173,6 +181,38 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.assertEqual([event["action"] for event in audit["events"]],
                          ["submitted", "approved", "revoked"])
         self.assertEqual(audit["events"][0]["actor_id"], "user-1")
+
+    def test_activation_api_is_admin_gated_and_uses_pinned_approved_manifest(self):
+        manifest = {
+            "agent_id": "translator", "name": "Translator", "version": "1.0.0",
+            "capabilities": ["translate"], "action": "emit", "permissions": [],
+        }
+        _, submitted, _ = self.request(
+            "POST", "/v1/agent-manifests", token="user", body={"manifest": manifest},
+        )
+        digest = submitted["manifest"]["digest"]
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-manifests/translator/1.0.0/review",
+            token="admin", body={"digest": digest, "approve": True},
+        )[0], 200)
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-activations/translator", token="operator",
+            body={"version": "1.0.0", "digest": digest},
+        )[0], 403)
+        status, result, _ = self.request(
+            "POST", "/v1/agent-activations/translator", token="admin",
+            body={"version": "1.0.0", "digest": digest},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["activation"]["state"], "active")
+        self.assertEqual(self.activations.resolve(agent_id="translator").handler("hello"), "hello")
+        self.assertEqual(self.request(
+            "GET", "/v1/agent-activations/translator", token="operator",
+        )[1]["activation"]["version"], "1.0.0")
+        self.assertEqual(
+            self.request("GET", "/v1/agent-activations/translator/audit", token="admin")[1]
+            ["events"][0]["action"], "activated",
+        )
 
     def test_catalog_review_requires_digest_and_exact_request_shape(self):
         manifest = {
