@@ -14,6 +14,7 @@ from api.web import YukiWebApplication
 from api.recurring import AuthenticatedRecurringAutomationAPI
 from api.workflows import AuthenticatedWorkflowAPI
 from api.coding_execution import AuthenticatedCodingExecutionAPI
+from api.coding_execution_history import AuthenticatedCodingExecutionHistoryAPI
 from automation.workflow_store import WorkflowRunStore
 from core.coding_task_execution import CodingTaskExecutionStore
 from core.agent_execution_loop import AgentExecutionLoop
@@ -176,6 +177,7 @@ def build_conversation_runtime(
             app = AuthenticatedWorkflowAPI(app, auth_service, workflow_runs)
         if coding_execution_store is not None:
             app = AuthenticatedCodingExecutionAPI(app, auth_service, coding_execution_store)
+            app = AuthenticatedCodingExecutionHistoryAPI(app, auth_service, coding_execution_store)
         return ConversationRuntime(app, application)
     except Exception:
         application.close()
