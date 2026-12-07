@@ -345,48 +345,66 @@ class SpecialistToolAuditStore:
         }
 
     def evaluate_reliability_incidents(self, *, minimum_terminal_events: int = 5) -> dict:
-        """Idempotently open, update, or recover incidents from today's trend data."""
+        """Idempotently manage incidents using repeated daily degradation or a severe spike."""
         if type(minimum_terminal_events) is not int or not 3 <= minimum_terminal_events <= 100:
             raise ValueError("minimum_terminal_events_out_of_range")
-        trends = self.get_reliability_trends(days=2, minimum_terminal_events=minimum_terminal_events)
+        trends = self.get_reliability_trends(days=3, minimum_terminal_events=minimum_terminal_events)
         today = datetime.now(timezone.utc).date().isoformat()
         now = datetime.now(timezone.utc).isoformat()
         observed = {}
         for agent in trends["agents"]:
-            day = next((item for item in agent["days"] if item["date"] == today), None)
-            if day and day["signal"] in ("degradation", "severe_degradation"):
-                observed[agent["agent_id"]] = day
-            elif day and day["signal"] == "within_threshold":
-                observed[agent["agent_id"]] = day
+            days = agent["days"]
+            today_row = next((item for item in days if item["date"] == today), None)
+            degraded = [item for item in days
+                        if item["signal"] in ("degradation", "severe_degradation")]
+            if today_row and today_row["signal"] == "within_threshold":
+                observed[agent["agent_id"]] = {
+                    "signal": "within_threshold", "today": today_row, "history": days[-3:],
+                }
+            elif today_row and today_row["signal"] == "severe_degradation":
+                observed[agent["agent_id"]] = {
+                    "signal": "severe_degradation", "today": today_row, "history": days[-3:],
+                }
+            elif len(degraded) >= 2:
+                severe_days = sum(item["signal"] == "severe_degradation" for item in degraded)
+                observed[agent["agent_id"]] = {
+                    "signal": "severe_degradation" if severe_days >= 2 else "degradation",
+                    "today": today_row, "history": days[-3:],
+                }
         created, updated, recovered = [], [], []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            for agent_id, day in observed.items():
+            for agent_id, evidence in observed.items():
                 existing = db.execute("""
-                    SELECT incident_id, severity, failure_rate, terminal_events
-                    FROM specialist_tool_incidents
+                    SELECT incident_id FROM specialist_tool_incidents
                     WHERE agent_id = ? AND status = 'open'
                 """, (agent_id,)).fetchone()
-                if day["signal"] == "within_threshold":
+                if evidence["signal"] == "within_threshold":
                     if existing:
                         db.execute("""
                             UPDATE specialist_tool_incidents
                             SET status='recovered', recovered_at=?, last_observed_at=?,
                                 evidence_json=?
                             WHERE incident_id=?
-                        """, (now, now, self._canonical(day), existing["incident_id"]))
+                        """, (now, now, self._canonical(evidence), existing["incident_id"]))
                         recovered.append(existing["incident_id"])
                     continue
-                severity = day["signal"]
-                evidence = self._canonical(day)
+                severity = evidence["signal"]
+                today_row = evidence["today"]
+                representative = today_row or next(
+                    item for item in reversed(evidence["history"])
+                    if item["signal"] in ("degradation", "severe_degradation")
+                )
+                rate = representative["failure_rate"]
+                terminal = representative["terminal_events"]
+                evidence_json = self._canonical(evidence)
                 if existing:
                     db.execute("""
                         UPDATE specialist_tool_incidents
                         SET severity=?, failure_rate=?, terminal_events=?,
                             last_observed_at=?, evidence_json=?
                         WHERE incident_id=?
-                    """, (severity, day["failure_rate"], day["terminal_events"],
-                          now, evidence, existing["incident_id"]))
+                    """, (severity, rate, terminal, now, evidence_json, existing["incident_id"]))
                     updated.append(existing["incident_id"])
                 else:
                     incident_id = str(uuid.uuid4())
@@ -396,12 +414,18 @@ class SpecialistToolAuditStore:
                             terminal_events,first_detected_at,last_observed_at,
                             recovered_at,evidence_json
                         ) VALUES(?,?,'open',?,?,?,?,?,NULL,?)
-                    """, (incident_id, agent_id, severity, day["failure_rate"],
-                          day["terminal_events"], now, now, evidence))
+                    """, (incident_id, agent_id, severity, rate, terminal,
+                          now, now, evidence_json))
                     created.append(incident_id)
         return {"created": created, "updated": updated, "recovered": recovered,
-                "evaluated_at": now, "window_date": today,
-                "minimum_terminal_events": minimum_terminal_events}
+                "evaluated_at": now, "window_days": 3, "window_date": today,
+                "minimum_terminal_events": minimum_terminal_events,
+                "detection_policy": {
+                    "severe_current_day_opens_immediately": True,
+                    "otherwise_degraded_days_required": 2,
+                    "history_window_days": 3,
+                    "recovery_requires_current_day_within_threshold": True,
+                }}
 
     def list_reliability_incidents(self, *, status: str = "open",
                                    limit: int = 100) -> tuple[dict, ...]:
