@@ -54,6 +54,7 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
         verified = RecoverySandboxTerminationVerifier(
             worker_host_id="worker-a", signing_keys={"worker-key-v1": key},
         ).verify(receipt, lease_token=lease["lease_token"], expected_run_id="run-123")
+        self.store.persist_prepared_recovery(termination_evidence=verified, receipt=receipt, now=self.now + timedelta(seconds=65))
         self.store.clear_quarantine(
             actor_id="operator-1", termination_evidence=verified,
             now=self.now + timedelta(seconds=65),
