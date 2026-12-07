@@ -250,6 +250,25 @@ merge workflow must present the candidate pair and proposed replacement to the
 owner and require an explicit approval before modifying stored entries.
 
 
+
+## Owner-controlled memory review decisions
+
+The authenticated web memory review panel exposes explicit owner confirmation
+for an inspected entry. Confirmation is available only while memory-write
+consent is enabled, preserves the memory text and stable ID, and records
+owner-confirmed provenance with confidence 1.0. The API audit ledger records
+the operation outcome and an opaque memory-ID digest; it never records the
+memory text. Correction remains an explicit PATCH operation and also requires
+write consent.
+
+A review suggestion can be hidden for the current UI session. The dismissal
+operation is audited with opaque pair-ID digests, but it is deliberately not
+persisted as a durable decision: the suggestion may reappear after refresh.
+Neither confirmation nor dismissal automatically merges, deletes, or resolves
+a duplicate/contradiction pair. The owner remains responsible for inspecting
+both entries and deciding whether to correct or delete either one.
+
+
 ## Time-aware memory metadata
 
 New memory entries may include a finite importance score from 0 to 1 and an
