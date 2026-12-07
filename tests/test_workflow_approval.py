@@ -15,6 +15,7 @@ class WorkflowApprovalServiceTests(unittest.TestCase):
             idempotency_key="approval-service",
             workflow_name="release",
             definition=[{"name": "publish", "action": "emit", "argument": "release", "requires_approval": True}],
+            owner_hash=self.store.owner_digest("user-42"),
         )
         self.contexts = {
             "valid-request": AuthenticatedPrincipal(
@@ -84,6 +85,41 @@ class WorkflowApprovalServiceTests(unittest.TestCase):
                 expected_version=self.run.version + 1,
             )
         self.assertIsNone(self.store.get(self.run.run_id).approved_by)
+
+    def test_different_owner_is_denied_even_with_approval_permission(self):
+        other = AuthenticatedPrincipal(
+            actor_id="user-99", session_id="other-session",
+            permissions=frozenset({"workflow:approve"}),
+        )
+        service = WorkflowApprovalService(
+            self.store, principal_resolver=lambda ctx: other,
+        )
+        with self.assertRaises(PermissionError):
+            service.approve(
+                self.run.run_id, request_context="other",
+                expected_version=self.run.version,
+            )
+        self.assertIsNone(self.store.get(self.run.run_id).approved_by)
+
+    def test_legacy_unowned_run_requires_explicit_resource_authorizer(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned", workflow_name="legacy-release",
+            definition=[{"name": "publish", "action": "emit", "argument": "release", "requires_approval": True}],
+        )
+        with self.assertRaises(PermissionError):
+            self.service.approve(
+                legacy.run_id, request_context="valid-request",
+                expected_version=legacy.version,
+            )
+        authorized = WorkflowApprovalService(
+            self.store, principal_resolver=lambda ctx: self.contexts[ctx],
+            authorize=lambda principal, run: run.owner_hash is None,
+        )
+        approved = authorized.approve(
+            legacy.run_id, request_context="valid-request",
+            expected_version=legacy.version,
+        )
+        self.assertEqual(approved.approved_by, "user-42")
 
     def test_untrusted_resolver_result_is_rejected(self):
         service = WorkflowApprovalService(self.store, principal_resolver=lambda ctx: {

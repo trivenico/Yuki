@@ -229,6 +229,42 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 result={"huge": "x" * 20_000},
             )
 
+    def test_owner_scoped_reads_hide_other_owners_and_legacy_runs(self):
+        alice = self.store.create(
+            idempotency_key="alice-owned", workflow_name="private",
+            definition=self.definition, owner_hash=self.store.owner_digest("alice"),
+        )
+        bob = self.store.create(
+            idempotency_key="bob-owned", workflow_name="private",
+            definition=self.definition, owner_hash=self.store.owner_digest("bob"),
+        )
+        legacy = self.create(key="legacy-unowned")
+        self.assertEqual(self.store.get_for_owner(alice.run_id, owner_id="alice").run_id, alice.run_id)
+        self.assertIsNone(self.store.get_for_owner(bob.run_id, owner_id="alice"))
+        self.assertIsNone(self.store.get_for_owner(legacy.run_id, owner_id="alice"))
+        self.assertEqual([run.run_id for run in self.store.list_for_owner(owner_id="alice")], [alice.run_id])
+        self.assertEqual([run.run_id for run in self.store.list_for_owner(owner_id="bob")], [bob.run_id])
+
+    def test_owner_scoped_idempotency_rejects_cross_owner_reuse(self):
+        self.store.create(
+            idempotency_key="shared-owned-key", workflow_name="private",
+            definition=self.definition, owner_hash=self.store.owner_digest("alice"),
+        )
+        with self.assertRaises(WorkflowConflict):
+            self.store.create(
+                idempotency_key="shared-owned-key", workflow_name="private",
+                definition=self.definition, owner_hash=self.store.owner_digest("bob"),
+            )
+
+    def test_owner_hash_validation(self):
+        with self.assertRaises(ValueError):
+            self.store.create(
+                idempotency_key="bad-owner-hash", workflow_name="private",
+                definition=self.definition, owner_hash="alice",
+            )
+        with self.assertRaises(ValueError):
+            self.store.list_for_owner(owner_id=" ")
+
     def test_list_state_and_limits(self):
         self.create()
         self.assertEqual(len(self.store.list_runs(state="queued")), 1)

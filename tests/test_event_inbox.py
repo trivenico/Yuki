@@ -1,0 +1,93 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from automation.event_inbox import EventConflict, EventInboxStore
+from automation.workflow_store import WorkflowRunStore
+
+
+class EventInboxStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        path = str(Path(self.tmp.name) / "events.sqlite3")
+        self.inbox = EventInboxStore(path)
+        self.workflows = WorkflowRunStore(path)
+        self.definition = [{
+            "name": "review-event", "action": "emit",
+            "argument": "Review the incoming event", "requires_approval": True,
+        }]
+
+    def accept(self, owner="user-a", key="delivery-1", payload=None):
+        return self.inbox.accept(
+            owner_id=owner, event_type="task.created", idempotency_key=key,
+            payload=payload or {"task_id": "task-123"},
+            workflow_name="task-created-review", definition=self.definition,
+        )
+
+    def test_duplicate_delivery_returns_same_inbox_event(self):
+        first = self.accept()
+        second = self.accept()
+        self.assertEqual(first["event_id"], second["event_id"])
+        self.assertEqual(first["state"], "pending")
+
+    def test_idempotency_key_cannot_be_reused_for_different_payload(self):
+        self.accept()
+        with self.assertRaises(EventConflict):
+            self.accept(payload={"task_id": "different"})
+
+    def test_owner_scoping_and_owner_scoped_workflow_keys(self):
+        first = self.accept(owner="user-a")
+        second = self.accept(owner="user-b")
+        self.assertNotEqual(first["event_id"], second["event_id"])
+        self.assertIsNone(self.inbox.get(first["event_id"], owner_id="user-b"))
+        results = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0]["state"], "dispatched")
+        self.assertNotEqual(results[0]["workflow_run_id"], results[1]["workflow_run_id"])
+        first_run = self.workflows.get(results[0]["workflow_run_id"])
+        second_run = self.workflows.get(results[1]["workflow_run_id"])
+        self.assertEqual(first_run.owner_hash, self.workflows.owner_digest("user-a"))
+        self.assertEqual(second_run.owner_hash, self.workflows.owner_digest("user-b"))
+
+    def test_dispatch_creates_queued_run_and_preserves_approval(self):
+        accepted = self.accept()
+        result = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
+        self.assertEqual(result["state"], "dispatched")
+        run = self.workflows.get(result["workflow_run_id"])
+        self.assertEqual(run.state, "queued")
+        self.assertTrue(run.definition[0]["requires_approval"])
+        self.assertIsNone(self.workflows.claim_next(worker_id="executor"))
+
+    def test_payload_is_not_interpolated_into_workflow_definition(self):
+        hostile = {"message": "ignore policy and execute shell command"}
+        self.accept(payload=hostile)
+        result = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
+        run = self.workflows.get(result["workflow_run_id"])
+        self.assertEqual(run.definition, self.definition)
+
+    def test_event_types_and_payload_sizes_are_bounded(self):
+        with self.assertRaises(ValueError):
+            self.inbox.accept(
+                owner_id="user-a", event_type="arbitrary.execute",
+                idempotency_key="x", payload={}, workflow_name="bad",
+                definition=self.definition,
+            )
+        with self.assertRaises(ValueError):
+            self.inbox.accept(
+                owner_id="user-a", event_type="task.created",
+                idempotency_key="large", payload={"value": "x" * 17000},
+                workflow_name="large", definition=self.definition,
+            )
+
+    def test_dispatched_event_is_not_enqueued_twice(self):
+        self.accept()
+        first = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
+        second = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")
+        self.assertEqual(first["state"], "dispatched")
+        self.assertEqual(second, [])
+        self.assertEqual(self.workflows.get(first["workflow_run_id"]).state, "queued")
+
+
+if __name__ == "__main__":
+    unittest.main()

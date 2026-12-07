@@ -31,6 +31,15 @@ class WorkflowApprovalService:
             raise KeyError("Workflow run not found.")
         if not any(step.get("requires_approval", True) is True for step in run.definition):
             raise ValueError("Workflow does not require approval.")
+        owner_matches = (
+            run.owner_hash is not None
+            and run.owner_hash == self.store.owner_digest(principal.actor_id)
+        )
+        if not owner_matches and self.authorize is None:
+            # Legacy unowned records and records owned by another principal
+            # require an explicit resource authorizer; permission alone is
+            # never sufficient to cross an ownership boundary.
+            raise PermissionError("Principal cannot approve this workflow.")
         if self.authorize is not None:
             try:
                 allowed = self.authorize(principal, run) is True

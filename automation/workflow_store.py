@@ -83,6 +83,7 @@ class WorkflowRun:
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
+    owner_hash: str | None
 
 
 class WorkflowRunStore:
@@ -114,13 +115,15 @@ class WorkflowRunStore:
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
-                    approved_session_hash TEXT
+                    approved_session_hash TEXT,
+                    owner_hash TEXT
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
-            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash"):
+            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_hash"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_workflow_runs_owner_created ON workflow_runs(owner_hash, created_at, run_id)")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_workflow_runs_state_updated "
                 "ON workflow_runs(state, updated_at)"
@@ -204,9 +207,10 @@ class WorkflowRunStore:
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
+            owner_hash=row["owner_hash"],
         )
 
-    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]]) -> WorkflowRun:
+    def create(self, *, idempotency_key: str, workflow_name: str, definition: list[dict[str, Any]], owner_hash: str | None = None) -> WorkflowRun:
         if (
             not isinstance(idempotency_key, str)
             or not idempotency_key.strip()
@@ -215,6 +219,8 @@ class WorkflowRunStore:
         ):
             raise ValueError("idempotency_key must be non-empty text of at most 200 characters.")
         key = idempotency_key.strip()
+        if owner_hash is not None and (not isinstance(owner_hash, str) or len(owner_hash) != 64 or any(ch not in "0123456789abcdef" for ch in owner_hash)):
+            raise ValueError("owner_hash must be a lowercase SHA-256 digest.")
         name = self._validate_name(workflow_name)
         canonical = self._validate_definition(definition)
         definition_json = _bounded_json(canonical, _MAX_DEFINITION_BYTES, "definition")
@@ -230,16 +236,16 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE idempotency_key=?", (key,)
             ).fetchone()
             if existing:
-                if existing["request_digest"] != digest:
-                    raise WorkflowConflict("idempotency key was already used for a different workflow.")
+                if existing["request_digest"] != digest or existing["owner_hash"] != owner_hash:
+                    raise WorkflowConflict("idempotency key was already used for a different workflow or owner.")
                 return self._row(existing)
             run_id = secrets.token_urlsafe(18)
             db.execute("""
                 INSERT INTO workflow_runs (
                     run_id, idempotency_key, request_digest, workflow_name,
-                    definition_json, state, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)
-            """, (run_id, key, digest, name, definition_json, now, now))
+                    definition_json, state, created_at, updated_at, owner_hash
+                ) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)
+            """, (run_id, key, digest, name, definition_json, now, now, owner_hash))
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
@@ -365,6 +371,42 @@ class WorkflowRunStore:
         with self._connect() as db:
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             return self._row(row) if row else None
+
+    @staticmethod
+    def owner_digest(owner_id: str) -> str:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\\x00" in owner_id:
+            raise ValueError("owner_id must be non-empty bounded text.")
+        return hashlib.sha256(owner_id.strip().encode("utf-8")).hexdigest()
+
+    def get_for_owner(self, run_id: str, *, owner_id: str) -> WorkflowRun | None:
+        if not isinstance(run_id, str) or not run_id:
+            raise ValueError("run_id must be non-empty text.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                (run_id, self.owner_digest(owner_id)),
+            ).fetchone()
+            return self._row(row) if row else None
+
+    def list_for_owner(self, *, owner_id: str, state: str | None = None,
+                       limit: int = 50) -> list[WorkflowRun]:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        if state is not None and state not in _STATES:
+            raise ValueError("Unknown workflow state.")
+        digest = self.owner_digest(owner_id)
+        with self._connect() as db:
+            if state is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE owner_hash=? ORDER BY created_at DESC LIMIT ?",
+                    (digest, limit),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE owner_hash=? AND state=? ORDER BY created_at DESC LIMIT ?",
+                    (digest, state, limit),
+                ).fetchall()
+            return [self._row(row) for row in rows]
 
     def list_runs(self, *, state: str | None = None, limit: int = 50) -> list[WorkflowRun]:
         if type(limit) is not int or not 1 <= limit <= 100:
