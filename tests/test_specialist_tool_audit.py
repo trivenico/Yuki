@@ -99,8 +99,13 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
                                   occurred_at=occurred_at)
         first = self.store.evaluate_reliability_incidents()
         self.assertEqual(len(first["created"]), 1)
+        opened_events = self.store.list_incident_transitions()
+        self.assertEqual(len(opened_events), 1)
+        self.assertEqual(opened_events[0]["transition"], "opened")
         second = self.store.evaluate_reliability_incidents()
         self.assertEqual(second["created"], [])
+        # Re-evaluation of unchanged evidence must not fabricate lifecycle events.
+        self.assertEqual(len(self.store.list_incident_transitions()), 1)
         self.assertEqual(len(second["updated"]), 1)
         incidents = self.store.list_reliability_incidents()
         self.assertEqual(len(incidents), 1)
@@ -114,6 +119,13 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
                               outcome="completed", payload={"agent_id": "research"})
         recovered = self.store.evaluate_reliability_incidents()
         self.assertEqual(len(recovered["recovered"]), 1)
+        transitions = self.store.list_incident_transitions(limit=10)
+        self.assertEqual([item["transition"] for item in transitions], ["opened", "recovered"])
+        self.assertEqual(transitions[0]["incident_id"], transitions[1]["incident_id"])
+        self.assertEqual(self.store.list_incident_transitions(
+            after_event_id=transitions[0]["event_id"]), (transitions[1],))
+        with self.assertRaises(ValueError):
+            self.store.list_incident_transitions(after_event_id="invalid")
         self.assertEqual(self.store.list_reliability_incidents(status="open"), ())
         self.assertEqual(len(self.store.list_reliability_incidents(status="recovered")), 1)
 
