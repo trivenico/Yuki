@@ -102,6 +102,16 @@ class SpecialistIncidentSubscriptionStore:
                  "created_at": r["created_at"], "updated_at": r["updated_at"]}
                 for r in rows]
 
+    def is_enabled_for_owner(self, *, owner_id: str, agent_id: str) -> bool:
+        owner_id = self._owner(owner_id)
+        agent_id = self._agent(agent_id)
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT enabled FROM specialist_incident_subscriptions
+                WHERE owner_id=? AND agent_id=?
+            """, (owner_id, agent_id)).fetchone()
+        return row is not None and row["enabled"] == 1
+
     def authorized_subscribers_for_agent(self, *, agent_id: str,
                                          authorization_check) -> tuple[str, ...]:
         """Return opted-in owners only while the host's visibility check allows them.
