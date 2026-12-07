@@ -12,8 +12,10 @@ import re
 
 from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
+from automation.provider_health import ProviderHealthStore
 
 _PREFIX = "/v1/agents"
+_PROVIDER_HEALTH_PATH = "/v1/providers/health"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _CAPABILITY = _AGENT_ID
 _MAX_BODY = 8_000
@@ -23,13 +25,17 @@ class AuthenticatedAgentRegistryAPI:
     """ASGI registry API with explicit role/permission checks and bounded input."""
 
     def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
-                 health_store: AgentHealthStore | None = None):
+                 health_store: AgentHealthStore | None = None,
+                 provider_health_store: ProviderHealthStore | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
         if health_store is not None and not isinstance(health_store, AgentHealthStore):
             raise TypeError("health_store must be an AgentHealthStore")
+        if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
+            raise TypeError("provider_health_store must be a ProviderHealthStore")
         self.app, self.auth, self.coordinator = app, auth_service, coordinator
         self.health_store = health_store
+        self.provider_health_store = provider_health_store
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -39,7 +45,7 @@ class AuthenticatedAgentRegistryAPI:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "/")
-        if path != _PREFIX and not path.startswith(_PREFIX + "/"):
+        if path != _PREFIX and not path.startswith(_PREFIX + "/") and path != _PROVIDER_HEALTH_PATH:
             await self.app(scope, receive, send)
             return
         try:
@@ -47,6 +53,25 @@ class AuthenticatedAgentRegistryAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             method = scope.get("method", "GET").upper()
+            if path == _PROVIDER_HEALTH_PATH:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if self.provider_health_store is None:
+                    return await self._respond(send, 503, {"error": "provider_health_unavailable"})
+                providers = await asyncio.to_thread(self.provider_health_store.snapshot)
+                safe = [{
+                    "provider_id": item["provider_id"],
+                    "circuit_state": item["circuit_state"],
+                    "probe_fresh": item["probe_fresh"],
+                    "available": item["available"],
+                    "consecutive_failures": item["consecutive_failures"],
+                    "outcome_count": item["outcome_count"],
+                    "success_rate": item["success_rate"],
+                    "median_latency_ms": item["median_latency_ms"],
+                } for item in providers]
+                return await self._respond(send, 200, {"providers": safe})
             if path == _PREFIX + "/health":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
