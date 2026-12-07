@@ -185,13 +185,14 @@
     try {
       const data = await api("/v1/providers/health");
       const providers = Array.isArray(data.providers) ? data.providers : [];
+      const alertData = await api("/v1/providers/alerts");
+      const alerts = Array.isArray(alertData.alerts) ? alertData.alerts : [];
+      const notificationData = await api("/v1/providers/notifications");
+      const notifications = Array.isArray(notificationData.notifications) ? notificationData.notifications : [];
       list.replaceChildren();
       if (!providers.length) {
         list.append(recurringNode("p", "integration-empty", "No provider health records yet."));
-        return;
       }
-      const alertData = await api("/v1/providers/alerts");
-      const alerts = Array.isArray(alertData.alerts) ? alertData.alerts : [];
       if (alerts.length) {
         list.append(recurringNode("p", "integration-subheading", "RECORDED ALERTS · " + alerts.length));
         alerts.forEach((alert) => {
@@ -239,8 +240,23 @@
         );
         list.append(row);
       });
+      list.append(recurringNode("p", "integration-subheading",
+        "NOTIFICATION DELIVERY · " + notifications.length));
+      if (notifications.length) {
+        notifications.forEach((notification) => {
+          const row = recurringNode("div", "provider-health-row");
+          const title = recurringNode("strong", "", notification.subject);
+          const details = notification.status + " · " + notification.category +
+            " · " + notification.attempts + " attempts" +
+            (notification.delivered_at ? " · delivered " + notification.delivered_at : "");
+          row.append(title, recurringNode("span", "", details));
+          list.append(row);
+        });
+      } else {
+        list.append(recurringNode("p", "integration-empty", "No notification delivery records yet."));
+      }
       list.append(recurringNode("p", "provider-health-note",
-        "Read-only diagnostics. Alerts never trigger probes, retries, task replay, or circuit resets."));
+        "Delivery history is read-only. It does not trigger sends, retries, or task execution."));
     } catch (error) {
       list.replaceChildren(recurringNode("p", "integration-empty",
         error.message === "forbidden" ? "Provider health requires agents:read permission." :
