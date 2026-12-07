@@ -88,7 +88,7 @@ class EventDispatcherWorker:
             )
             finished = _timestamp()
             dispatched = sum(item["state"] == "dispatched" for item in results)
-            failures = sum(item["state"] == "retryable_failure" for item in results)
+            failures = sum(item["state"] != "dispatched" for item in results)
             with self._lock:
                 previous = self._health
                 self._health = EventDispatcherHealth(
@@ -96,7 +96,7 @@ class EventDispatcherWorker:
                     previous.cycles + 1, previous.dispatched + dispatched,
                     previous.retryable_failures + failures, started, finished,
                     finished if failures == 0 else previous.last_success_at,
-                    "dispatch_failed" if failures else None,
+                    "dispatch_not_acknowledged" if failures else None,
                 )
             return EventDispatcherCycle(started, finished, len(results), dispatched, failures)
         except Exception as exc:
