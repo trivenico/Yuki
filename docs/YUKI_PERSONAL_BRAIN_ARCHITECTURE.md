@@ -287,3 +287,17 @@ reasoning, truth adjudication, or confidence scoring. It never edits, merges,
 deletes, or suppresses either entry. The owner must inspect both original
 entries and decide whether either needs correction; no automatic resolution
 is permitted.
+
+
+## Owner-facing memory candidate review
+
+The authenticated desktop conversation facade exposes a bounded review queue
+for duplicate and possible-contradiction candidates, plus an authenticated
+pair-inspection operation that loads the two original entries by opaque ID.
+Candidate summaries remain text-free; original text is returned only when the
+owner explicitly opens a pair for inspection in the active authenticated
+session. Both operations revalidate the live desktop identity. They are
+read-only: opening, inspecting, or ignoring a candidate does not change memory.
+An owner may use the existing explicit correction or deletion controls after
+review. There is no automatic merge, dismissal write, truth selection, or
+background adjudication.
