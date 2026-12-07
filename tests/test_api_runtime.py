@@ -335,6 +335,8 @@ class ConversationRuntimeTests(unittest.TestCase):
                 {"type": "lifespan.shutdown.complete"},
             ])
             self.assertEqual(deployment.health()["status"], "stopped")
+            self.assertEqual(runtime.health["incident_scheduler"]["status"], "stopped")
+            self.assertIsNone(runtime.health["shutdown_error"])
 
     def test_runtime_rejects_incident_scheduler_without_matching_audit_store(self):
         with tempfile.TemporaryDirectory() as directory:
