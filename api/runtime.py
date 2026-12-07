@@ -146,6 +146,8 @@ def build_conversation_runtime(
     worker_fleet_audit_store: WorkerFleetAuditStore | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
     incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None,
+    reconciliation_checkpoint_signing_key: bytes | None = None,
+    reconciliation_checkpoint_key_id: str | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -197,6 +199,13 @@ def build_conversation_runtime(
         raise TypeError("provider_health_store must be a ProviderHealthStore")
     if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
         raise TypeError("proactive_alert_store must be a ProactiveAlertStore")
+    if reconciliation_checkpoint_signing_key is not None and (
+        not isinstance(reconciliation_checkpoint_signing_key, bytes)
+        or len(reconciliation_checkpoint_signing_key) < 32
+    ):
+        raise ValueError("reconciliation_checkpoint_signing_key must contain at least 32 bytes")
+    if (reconciliation_checkpoint_signing_key is None) != (reconciliation_checkpoint_key_id is None):
+        raise ValueError("reconciliation checkpoint signing key and key ID must be configured together")
     if notification_preference_store is not None and not isinstance(notification_preference_store, NotificationPreferenceStore):
         raise TypeError("notification_preference_store must be a NotificationPreferenceStore")
     if (specialist_incident_subscription_store is not None
@@ -294,6 +303,8 @@ def build_conversation_runtime(
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store, proactive_alert_store,
+                reconciliation_checkpoint_signing_key=reconciliation_checkpoint_signing_key,
+                reconciliation_checkpoint_key_id=reconciliation_checkpoint_key_id,
             )
         return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
