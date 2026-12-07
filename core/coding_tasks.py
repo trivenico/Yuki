@@ -129,7 +129,7 @@ class CodingTaskStore:
 
     @staticmethod
     def owner_digest(owner_id: str) -> str:
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256 or "\\x00" in owner_id:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256 or "\x00" in owner_id:
             raise ValueError("owner_id must be bounded non-empty text")
         return hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
 
@@ -167,7 +167,7 @@ class CodingTaskStore:
         return self._record(row)
 
     def get_for_owner(self, task_id: str, *, owner_id: str) -> CodingTask:
-        if not isinstance(task_id, str) or not task_id or "\\x00" in task_id:
+        if not isinstance(task_id, str) or not task_id or "\x00" in task_id:
             raise ValueError("task_id must be a valid string.")
         owner_hash = self.owner_digest(owner_id)
         with self._connect() as db:
