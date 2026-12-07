@@ -12,6 +12,7 @@ from automation.specialist_tool_audit import SpecialistToolAuditStore
 from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
 from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
+from automation.recovery_rehearsal_producer import RecoveryRehearsalEvidenceProducer
 
 _PREFIX = "/v1/specialist-tool-audit"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -25,7 +26,8 @@ class AuthenticatedSpecialistToolAuditAPI:
                  reconciliation_checkpoint_signing_key: bytes | None = None,
                  reconciliation_checkpoint_key_id: str | None = None,
                  checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None,
-                 recovery_rehearsal_verifier: RecoveryRehearsalEvidenceVerifier | None = None):
+                 recovery_rehearsal_verifier: RecoveryRehearsalEvidenceVerifier | None = None,
+                 recovery_rehearsal_producer: RecoveryRehearsalEvidenceProducer | None = None):
         if not isinstance(audit_store, SpecialistToolAuditStore):
             raise TypeError("specialist_tool_audit_store_invalid")
         if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
@@ -50,6 +52,9 @@ class AuthenticatedSpecialistToolAuditAPI:
         if recovery_rehearsal_verifier is not None and not isinstance(recovery_rehearsal_verifier, RecoveryRehearsalEvidenceVerifier):
             raise TypeError('recovery_rehearsal_verifier_invalid')
         self.recovery_rehearsal_verifier = recovery_rehearsal_verifier
+        if recovery_rehearsal_producer is not None and not isinstance(recovery_rehearsal_producer, RecoveryRehearsalEvidenceProducer):
+            raise TypeError('recovery_rehearsal_producer_invalid')
+        self.recovery_rehearsal_producer = recovery_rehearsal_producer
         self.checkpoint_archiver = checkpoint_archiver
         self.proactive_alert_store = proactive_alert_store
         self.reconciliation_checkpoint_signing_key = reconciliation_checkpoint_signing_key
@@ -211,6 +216,55 @@ class AuthenticatedSpecialistToolAuditAPI:
                     )
                     return await self._respond(send, 201, {"recovery_review": review})
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
+            if path == _PREFIX + "/notification-reconciliation/checkpoint/restore/rehearsals":
+                if method != "POST":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:manage"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                if self.proactive_alert_store is None or self.recovery_rehearsal_producer is None:
+                    return await self._respond(send, 503, {"error": "recovery_rehearsal_producer_unavailable"})
+                actor_id = getattr(user, "user_id", None) or getattr(user, "id", None)
+                if not isinstance(actor_id, str) or not actor_id.strip():
+                    return await self._respond(send, 403, {"error": "operator_identity_required"})
+                body = bytearray()
+                while True:
+                    message = await receive()
+                    if message.get("type") != "http.request":
+                        continue
+                    body.extend(message.get("body", b""))
+                    if len(body) > 8192:
+                        return await self._respond(send, 413, {"error": "request_too_large"})
+                    if not message.get("more_body", False):
+                        break
+                try:
+                    payload = json.loads(body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    return await self._respond(send, 400, {"error": "invalid_json"})
+                if not isinstance(payload, dict) or set(payload) != {"review_id"}:
+                    return await self._respond(send, 400, {"error": "invalid_payload"})
+                review = await asyncio.to_thread(
+                    self.proactive_alert_store.get_checkpoint_recovery_review,
+                    review_id=payload["review_id"],
+                )
+                if review is None:
+                    return await self._respond(send, 404, {"error": "recovery_review_not_found"})
+                if review["decision"] != "approved_for_manual_recovery":
+                    return await self._respond(send, 409, {"error": "recovery_review_not_approved"})
+                try:
+                    evidence = await asyncio.to_thread(
+                        self.recovery_rehearsal_producer.produce, review=review,
+                    )
+                except ValueError as exc:
+                    return await self._respond(send, 409, {"error": str(exc)})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "recovery_rehearsal_execution_unavailable"})
+                return await self._respond(send, 201, {
+                    "rehearsal_evidence": evidence,
+                    "next_step": "Submit rehearsal_evidence.receipt with the review_id to the recovery gates endpoint.",
+                    "warning": "This executes backup verification and an isolated rehearsal only; it does not restore production or replay notifications.",
+                })
             if path == _PREFIX + "/notification-reconciliation/checkpoint/restore/gates":
                 if method == "GET":
                     if not self._has(user, "agents:manage"):
