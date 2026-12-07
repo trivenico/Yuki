@@ -20,6 +20,7 @@ from api.agents import AuthenticatedAgentRegistryAPI
 from automation.workflow_store import WorkflowRunStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
+from automation.provider_health import ProviderHealthStore
 from core.coding_task_execution import CodingTaskExecutionStore
 from core.coding_tasks import CodingTaskStore
 from core.agent_execution_loop import AgentExecutionLoop
@@ -96,6 +97,7 @@ def build_conversation_runtime(
     coding_task_store: CodingTaskStore | None = None,
     agent_coordinator: SpecialistAgentCoordinator | None = None,
     agent_health_store: AgentHealthStore | None = None,
+    provider_health_store: ProviderHealthStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -143,6 +145,10 @@ def build_conversation_runtime(
         raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
     if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
         raise TypeError("agent_health_store must be an AgentHealthStore")
+    if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
+        raise TypeError("provider_health_store must be a ProviderHealthStore")
+    if provider_health_store is not None and agent_coordinator is None:
+        raise ValueError("provider health API requires an agent coordinator")
     if agent_health_store is not None and agent_coordinator is None:
         raise ValueError("agent health API requires an agent coordinator")
     if mcp_runtime is not None and oauth_connections is None:
@@ -199,6 +205,7 @@ def build_conversation_runtime(
         if agent_coordinator is not None:
             app = AuthenticatedAgentRegistryAPI(
                 app, auth_service, agent_coordinator, health_store=agent_health_store,
+                provider_health_store=provider_health_store,
             )
         return ConversationRuntime(app, application)
     except Exception:
