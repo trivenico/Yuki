@@ -128,10 +128,10 @@ class SpecialistWorkerFleet:
         """Recheck every worker's trusted activation binding before any process starts."""
         for deployment in self.deployments:
             manager = deployment.process_manager
-            manager._validate_supervisor(deployment.supervisor)
+            manager.validate_supervisor(deployment.supervisor)
             if deployment.worker.worker_id != deployment.supervisor.worker.worker_id:
                 raise ValueError("worker_fleet_identity_mismatch")
-            if deployment.health().get("status") not in ("not_managed", "exited"):
+            if deployment.health().get("status") != "not_managed":
                 raise ValueError("worker_fleet_member_already_managed")
 
     def health(self) -> tuple[dict, ...]:
