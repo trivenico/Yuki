@@ -156,6 +156,26 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "POST", "/v1/specialist-tool-audit/incidents", token="admin",
         )[0], 405)
 
+    def test_incident_scan_schedule_is_readable_and_manage_only(self):
+        path = "/v1/specialist-tool-audit/incidents/schedule"
+        status, result = self.request("GET", path, token="operator")
+        self.assertEqual(status, 200)
+        self.assertFalse(result["schedule"]["enabled"])
+        query = b"enabled=true&interval_seconds=900"
+        self.assertEqual(self.request(
+            "PUT", path, token="operator", query=query,
+        )[0], 403)
+        status, result = self.request("PUT", path, token="admin", query=query)
+        self.assertEqual(status, 200)
+        self.assertTrue(result["schedule"]["enabled"])
+        self.assertEqual(result["schedule"]["interval_seconds"], 900)
+        self.assertEqual(self.request(
+            "PUT", path, token="admin", query=b"enabled=maybe&interval_seconds=900",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "PUT", path, token="admin", query=b"enabled=true&interval_seconds=30",
+        )[0], 400)
+
     def test_authentication_permissions_and_read_only_methods(self):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="bad")[0], 401)
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="user")[0], 403)
