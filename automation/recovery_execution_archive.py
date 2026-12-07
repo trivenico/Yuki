@@ -125,17 +125,22 @@ class RecoveryEvidenceArchiver:
         next_cursor = page["next_cursor"]
         if next_cursor is not None and (not isinstance(next_cursor, str) or not next_cursor or len(next_cursor) > 2048):
             raise ValueError("recovery_archive_inventory_next_cursor_invalid")
+        if next_cursor is not None and next_cursor == cursor:
+            raise ValueError("recovery_archive_inventory_cursor_cycle")
         receipts = []
+        seen_versions = set()
         for item in page["items"]:
             if not isinstance(item, dict) or set(item) != {"object_key", "version_id", "metadata"}:
                 raise ValueError("recovery_archive_inventory_item_invalid")
             key, version, metadata = item["object_key"], item["version_id"], item["metadata"]
             required = {"key_id", "records_sha256", "content_sha256", "record_count", "has_more", "after", "next_cursor", "archived_at"}
-            if (not isinstance(key, str) or not key.startswith(f"yuki/recovery-execution/{self.key_id}/")
+            identity = (key, version)
+            if (identity in seen_versions or not isinstance(key, str) or not key.startswith(f"yuki/recovery-execution/{self.key_id}/")
                     or not isinstance(version, str) or not version or len(version) > 512
                     or not isinstance(metadata, dict) or not required.issubset(metadata)
                     or metadata["key_id"] != self.key_id):
                 raise ValueError("recovery_archive_inventory_metadata_invalid")
+            seen_versions.add(identity)
             try:
                 retention = self.archive.get_retention_until(object_key=key, version_id=version)
                 after = json.loads(metadata["after"])
