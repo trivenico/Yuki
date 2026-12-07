@@ -211,6 +211,16 @@ class MemoryStore:
         candidates.sort(key=lambda item: (-item["shared_context_overlap"], item["left_id"], item["right_id"]))
         return candidates[:100]
 
+    def get(self, memory_id: str) -> dict | None:
+        """Read one bounded entry by opaque ID for an authenticated owner review."""
+        if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
+            raise ValueError("memory_id must be non-empty bounded text.")
+        with self._lock, file_lock(self.path):
+            for item in self._load():
+                if item["id"] == memory_id:
+                    return dict(item)
+        return None
+
     def update(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
         """Correct one existing entry without changing its stable ID or creation time."""
         if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
