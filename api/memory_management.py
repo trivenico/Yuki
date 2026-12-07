@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import uuid
+from companion.memory_consent import MemoryConsentError
 from urllib.parse import parse_qs
 
 
@@ -118,6 +119,8 @@ class AuthenticatedMemoryManagementAPI:
             return await self._respond(send, 404, {"error": "not_found"})
         except ValueError:
             return await self._respond(send, 400, {"error": "invalid_request"})
+        except MemoryConsentError:
+            return await self._respond(send, 403, {"error": "memory_write_consent_required"})
         except Exception:
             return await self._respond(send, 503, {"error": "memory_management_unavailable"})
 
