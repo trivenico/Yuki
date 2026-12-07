@@ -1,0 +1,44 @@
+name: Owner-scoped workflow management
+
+on:
+  push:
+    branches: [feat/owner-scoped-workflow-management]
+    paths:
+      - 'automation/workflow_management.py'
+      - 'automation/workflow_store.py'
+      - 'automation/workflow_approval.py'
+      - 'automation/task_runtime.py'
+      - 'tests/test_workflow_management.py'
+      - '.github/workflows/workflow-management.yml'
+  pull_request:
+    paths:
+      - 'automation/workflow_management.py'
+      - 'automation/workflow_store.py'
+      - 'automation/workflow_approval.py'
+      - 'automation/task_runtime.py'
+      - 'tests/test_workflow_management.py'
+      - '.github/workflows/workflow-management.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-management-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflow-management:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Owner-scoped workflow management tests
+        run: python -m unittest discover -s tests -p 'test_workflow_management.py' -v
+      - name: Workflow store and approval regression tests
+        run: |
+          python -m unittest discover -s tests -p 'test_workflow_store.py' -v
+          python -m unittest discover -s tests -p 'test_workflow_approval.py' -v

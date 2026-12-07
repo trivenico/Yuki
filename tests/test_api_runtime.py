@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.workflows import AuthenticatedWorkflowAPI
+from automation.workflow_store import WorkflowRunStore
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
@@ -29,6 +31,20 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+
+    def test_runtime_mounts_authenticated_workflow_api_when_store_is_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            workflows = WorkflowRunStore(str(root / "workflows.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), workflow_runs=workflows,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedWorkflowAPI)
+            self.assertIs(runtime.app.store, workflows)
+            runtime.close()
+
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
