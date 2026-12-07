@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+import fcntl
 from pathlib import Path
 import signal
 import socket
@@ -82,6 +83,28 @@ def configure_logging() -> logging.Logger:
     return logger
 
 
+def acquire_process_lock(database_path: str) -> int:
+    """Acquire a non-blocking, host-local singleton lock for this SQLite worker."""
+    lock_path = database_path + ".scheduler.lock"
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        os.close(descriptor)
+        raise RuntimeError("A recurring scheduler is already active for this database on this host.") from exc
+    except Exception:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def release_process_lock(descriptor: int) -> None:
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
+
+
 def build_scheduler(settings: SchedulerServiceSettings) -> RecurringSchedulerWorker:
     # Both stores share one local SQLite database file so their durable
     # idempotency hand-off is on the same host and filesystem.
@@ -99,10 +122,14 @@ def build_scheduler(settings: SchedulerServiceSettings) -> RecurringSchedulerWor
 
 def main() -> int:
     logger = configure_logging()
+    lock_descriptor = None
     try:
         settings = load_settings()
+        lock_descriptor = acquire_process_lock(settings.database_path)
         scheduler = build_scheduler(settings)
     except Exception as exc:
+        if lock_descriptor is not None:
+            release_process_lock(lock_descriptor)
         logger.error("Recurring scheduler startup failed: %s", type(exc).__name__)
         return 2
 
@@ -121,6 +148,8 @@ def main() -> int:
         logger.error("Recurring scheduler stopped unexpectedly: %s", type(exc).__name__,
                      extra={"worker_id": settings.worker_id})
         return 1
+    finally:
+        release_process_lock(lock_descriptor)
     health = scheduler.health
     logger.info(
         "Recurring scheduler stopped",
