@@ -98,12 +98,13 @@ class CompanionMemory:
     def remember(
         self, text: str, *, category: str = "note",
         importance: float = 0.5, expires_at: str | None = None,
+        confidence: float | None = None,
     ) -> dict:
         if not self._enabled:
             raise MemoryConsentError(
                 "Memory is off. Explicitly enable memory before saving anything."
             )
-        return self._store.add(text, category=category, importance=importance, expires_at=expires_at)
+        return self._store.add(text, category=category, importance=importance, expires_at=expires_at, confidence=confidence)
 
     def list_memories(self, *, limit: int = 50) -> list[dict]:
         """List saved entries; reading does not require write consent."""
