@@ -34,7 +34,10 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertNotIn("workers:read", user.permissions)
 
     def test_operator_has_worker_read_but_not_worker_management(self):
-        operator = self.auth.create_account("operator.one", "Another secure password 4!", role="operator")
+        created = self.auth.create_account("operator.one", "Another secure password 4!")
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET role=? WHERE user_id=?", ("operator", created.user_id))
+        operator = self.auth.authenticate("operator.one", "Another secure password 4!").user
         self.assertIn("workers:read", operator.permissions)
         self.assertNotIn("workers:manage", operator.permissions)
 
