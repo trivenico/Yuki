@@ -183,6 +183,54 @@ class SandboxedRecoveryCommand:
         return result
 
 
+@dataclass(frozen=True)
+class RecoverySandboxWorkerConfig:
+    """Host-only settings for a dedicated recovery-sandbox worker.
+
+    This object must be constructed by deployment code, never from an API
+    request. The worker host must be isolated from the application host and
+    must not expose its container-runtime socket to the application process.
+    """
+    worker_host_id: str
+    dedicated_worker_host: bool
+    runtime_executable: str
+    allowed_runtime_executables: tuple[str, ...]
+    image_reference: str
+    profile: SandboxIsolationProfile
+    container_argv: tuple[str, ...]
+    backup_directory: str | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.worker_host_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", self.worker_host_id):
+            raise ValueError("recovery_worker_host_id_invalid")
+        if self.dedicated_worker_host is not True:
+            raise ValueError("recovery_dedicated_worker_host_required")
+        if not isinstance(self.allowed_runtime_executables, tuple) or not self.allowed_runtime_executables:
+            raise ValueError("recovery_runtime_allowlist_required")
+        if not isinstance(self.container_argv, tuple) or not self.container_argv:
+            raise ValueError("recovery_container_entrypoint_required")
+        # Reuse the launcher as the single source of validation for paths,
+        # pinned image digest, profile and fixed container entrypoint.
+        ContainerRuntimeSandbox(
+            runtime_executable=self.runtime_executable,
+            allowed_runtime_executables=self.allowed_runtime_executables,
+            image_reference=self.image_reference,
+            profile=self.profile,
+            container_argv=self.container_argv,
+            backup_directory=self.backup_directory,
+        )
+
+    def build_launcher(self) -> "ContainerRuntimeSandbox":
+        return ContainerRuntimeSandbox(
+            runtime_executable=self.runtime_executable,
+            allowed_runtime_executables=self.allowed_runtime_executables,
+            image_reference=self.image_reference,
+            profile=self.profile,
+            container_argv=self.container_argv,
+            backup_directory=self.backup_directory,
+        )
+
+
 class ContainerRuntimeSandbox:
     """Build a fixed Docker/Podman run command from trusted host configuration.
 
