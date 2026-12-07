@@ -56,10 +56,10 @@ class SpecialistWorkerTests(unittest.TestCase):
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         return plan.subtasks[0].task_id
 
-    def worker(self, handlers):
+    def worker(self, handlers, **kwargs):
         return SpecialistTaskWorker(
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
-            handlers=handlers,
+            handlers=handlers, **kwargs,
         )
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
@@ -115,6 +115,40 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.store.get(task_id).state, "cancelled")
         events = self.runtime.events(actor_id="worker-service", task_id=task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
+
+
+    def test_long_handler_renews_lease_until_completion(self):
+        task_id = self.create_task()
+        started = Event()
+        release = Event()
+        outcome = {}
+        worker = self.worker(
+            {"code-review": lambda _: (started.set(), release.wait(timeout=5), "long result")[-1]},
+            lease_seconds=1, heartbeat_interval_seconds=0.1,
+        )
+        thread = Thread(target=lambda: outcome.setdefault("result", worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=3))
+        initial = self.store.get(task_id)
+        self.assertEqual(initial.state, "running")
+        import time
+        time.sleep(1.3)
+        renewed = self.store.get(task_id)
+        self.assertEqual(renewed.state, "running")
+        self.assertEqual(renewed.lease_owner, "worker-a")
+        self.assertGreater(renewed.lease_expires_at, initial.lease_expires_at)
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(outcome["result"].state, "succeeded")
+        self.assertEqual(self.store.get(task_id).state, "succeeded")
+
+    def test_lease_configuration_is_bounded(self):
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda _: "ok"}, lease_seconds=0)
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda _: "ok"}, lease_seconds=1,
+                        heartbeat_interval_seconds=1)
 
     def test_handler_failure_is_redacted_and_terminal(self):
         task_id = self.create_task()
