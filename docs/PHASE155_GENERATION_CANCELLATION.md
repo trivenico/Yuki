@@ -24,12 +24,18 @@ The streaming ASGI endpoint watches for `http.disconnect`. A disconnected client
 
 The conversation service persists a sanitized assistant turn stating that generation was stopped at the user's request. The generation lease is released in the normal `finally` path.
 
+## Provider transport behavior
+
+The agent loop passes its per-run cancellation callback through the provider adapter when the selected streaming implementation declares support for it. The built-in OpenAI-compatible and Ollama streaming adapters check cancellation before opening the request and immediately after each bounded response-line read. On cancellation they return from the generator, closing the response context and preventing further deltas or tool-call accumulation. Providers with older or third-party stream signatures remain compatible and are still stopped by the agent loop between yielded events.
+
+This is cooperative cancellation, not a hard socket abort. If the provider is blocked inside a synchronous network read, cancellation is observed only after that read returns or its configured request timeout expires (currently 1–120 seconds). A disconnect therefore does not guarantee that upstream generation or billing stops instantly. Provider-specific asynchronous abort support remains future work.
+
 ## Safety and limitations
 
 - Cancellation is scoped to the authenticated owner, conversation and request ID.
 - No user-supplied tool schema or owner identifier is accepted by the cancel endpoint.
 - No unguarded tool execution is introduced.
-- Provider generator cancellation is cooperative. If a provider is blocked inside a synchronous network read, cancellation is observed after that read returns or times out. Hard interruption of in-flight socket reads and provider-specific abort support remain follow-up work.
+- A provider cancellation callback is optional and never grants tool or data capabilities.
 - A disconnected client does not imply that an upstream provider has instantly stopped billing or generation.
 
 ## Validation
