@@ -102,6 +102,20 @@ class ProactiveAlertStore:
                 ON proactive_notification_reconciliation(notification_id, decided_at DESC)
             """)
             db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_notification_reconciliation_no_update
+                BEFORE UPDATE ON proactive_notification_reconciliation
+                BEGIN
+                    SELECT RAISE(ABORT, 'notification_reconciliation_is_immutable');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_notification_reconciliation_no_delete
+                BEFORE DELETE ON proactive_notification_reconciliation
+                BEGIN
+                    SELECT RAISE(ABORT, 'notification_reconciliation_is_immutable');
+                END
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_incident_projection_cursor (
                     projection_name TEXT PRIMARY KEY,
                     after_event_id TEXT,
