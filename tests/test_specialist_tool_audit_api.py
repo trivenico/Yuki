@@ -720,6 +720,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "candidate_head_hash": review["candidate_head_hash"],
             "assessment_sha256": review["assessment_sha256"],
             "backup_verification_ref": "backup/verified-4001",
+            "backup_verification_sha256": "e" * 64,
             "isolated_environment_ref": "environment/isolated-4001",
             "started_at": (now - timedelta(minutes=5)).isoformat(),
             "completed_at": (now - timedelta(minutes=1)).isoformat(),
