@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from core.incident_intelligence import IncidentIntelligenceStore
 from core.operational_intelligence import OperationalIntelligence
 from core.recovery_audit import RecoveryAuditLog
 from core.resilience import ResilienceMonitor
@@ -121,6 +122,44 @@ class OperationalIntelligenceTests(unittest.TestCase):
         result = coordinator.execute_and_verify(recovery.propose("restart_shared", "test"))
         self.assertEqual(result.recovery.status, "blocked")
         self.assertEqual(calls, [])
+
+
+    def test_assessment_records_and_surfaces_recurring_incidents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = IncidentIntelligenceStore(Path(directory) / "incidents.sqlite3")
+            state = {"ready": False}
+            coordinator = OperationalIntelligence(
+                ResilienceMonitor([("provider_ready", lambda: state["ready"])]),
+                SelfHealingEngine(),
+                {},
+                incident_store=store,
+            )
+            first = coordinator.assess()
+            second = coordinator.assess()
+            self.assertEqual(first.incident_status, "available")
+            self.assertEqual(second.recent_incidents[0]["occurrence_count"], 2)
+            self.assertTrue(second.recent_incidents[0]["active"])
+            state["ready"] = True
+            resolved = coordinator.assess()
+            self.assertFalse(resolved.recent_incidents[0]["active"])
+            self.assertEqual(resolved.recent_incidents[0]["resolution_count"], 1)
+
+    def test_incident_store_failure_does_not_break_health_assessment(self):
+        class BrokenIncidentStore:
+            def observe(self, report):
+                raise OSError("private database location")
+            def recent(self, limit):
+                return []
+
+        assessment = OperationalIntelligence(
+            ResilienceMonitor([("ready", lambda: True)]),
+            SelfHealingEngine(),
+            {},
+            incident_store=BrokenIncidentStore(),
+        ).assess()
+        self.assertEqual(assessment.health.status, "healthy")
+        self.assertEqual(assessment.incident_status, "unavailable")
+        self.assertEqual(assessment.recent_incidents, ())
 
 
 if __name__ == "__main__":
