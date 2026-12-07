@@ -1,0 +1,35 @@
+name: Provider stream cancellation tests
+
+on:
+  pull_request:
+    paths:
+      - "providers/agent_adapter.py"
+      - "providers/openai_compatible.py"
+      - "providers/ollama.py"
+      - "core/agent_execution_loop.py"
+      - "tests/test_provider_agent_adapter.py"
+      - "tests/test_openai_compatible_tool_calls.py"
+      - "tests/test_agent_execution_loop.py"
+      - "docs/PHASE155_GENERATION_CANCELLATION.md"
+      - ".github/workflows/provider-stream-cancellation-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stream-cancellation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compile provider and execution paths
+        run: python -m compileall -q providers/agent_adapter.py providers/openai_compatible.py providers/ollama.py core/agent_execution_loop.py
+      - name: Test adapter and provider transport cancellation
+        run: |
+          python -m unittest discover -s tests -p 'test_provider_agent_adapter.py'
+          python -m unittest discover -s tests -p 'test_openai_compatible_tool_calls.py'
+          python -m unittest discover -s tests -p 'test_agent_execution_loop.py'
