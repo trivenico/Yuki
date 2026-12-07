@@ -73,7 +73,7 @@ class MemoryStore:
             entries = self._load()[-limit:]
         token_sets = []
         for entry in entries:
-            tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", entry.get("text", ""), flags=re.UNICODE)}
+            tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", entry.get("text", ""), flags=re.UNICODE)}
             token_sets.append(tokens)
         candidates = []
         for left in range(len(entries)):
