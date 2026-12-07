@@ -13,6 +13,17 @@ _MAX_TOOL_CALLS = 5
 _MAX_EVIDENCE_BYTES = 12_000
 _MAX_SINGLE_RESULT_BYTES = 5_000
 _MAX_PROVIDER_OUTPUT_CHARS = 12_000
+
+
+class SpecialistInvocationOutput(str):
+    """Trusted handler result carrying audit metadata outside model-controlled text."""
+
+    def __new__(cls, output: str, *, agent_id: str, correlation_id: str):
+        value = super().__new__(cls, output)
+        value.agent_id = agent_id
+        value.correlation_id = correlation_id
+        return value
+
 _DEFAULT_TOOLS = ("workspace.list", "workspace.read", "workspace.search")
 _TOOL_PERMISSIONS = {"workspace.list":"workspace:read", "workspace.read":"workspace:read",
                      "workspace.search":"workspace:read"}
@@ -149,7 +160,10 @@ def build_manifest_authorized_read_handler(
                 raise RuntimeError("specialist provider returned no text.")
             audit(correlation_id,"invocation_completed","completed",{"agent_id":agent_id,
                   "actor_id":service.actor_id,"tool_count":len(calls)})
-            return output.strip()[:_MAX_PROVIDER_OUTPUT_CHARS]
+            return SpecialistInvocationOutput(
+                output.strip()[:_MAX_PROVIDER_OUTPUT_CHARS],
+                agent_id=agent_id, correlation_id=correlation_id,
+            )
         except Exception as exc:
             # A failed final audit is intentionally visible: the caller must not
             # treat an operation as cleanly completed if evidence could not persist.
