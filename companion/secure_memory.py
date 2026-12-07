@@ -206,6 +206,8 @@ class EncryptedMemoryStore(MemoryStore):
             expires_at = item.get("expires_at")
             if expires_at is not None:
                 MemoryStore._parse_expiry(expires_at)
+            if type(item.get("retention_pinned", False)) is not bool:
+                raise ValueError("Memory payload contains invalid retention pin metadata.")
             validated.append(dict(item))
         return validated
 
