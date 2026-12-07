@@ -38,6 +38,18 @@ class EncryptedMemoryTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_memory_store_correction_preserves_identity_and_creation_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            created = store.add("Old note", category="note")
+            updated = store.update(created["id"], "Corrected note", category="preference")
+            self.assertEqual(updated["id"], created["id"])
+            self.assertEqual(updated["created_at"], created["created_at"])
+            self.assertEqual(updated["text"], "Corrected note")
+            self.assertEqual(updated["category"], "preference")
+            self.assertIn("updated_at", updated)
+            self.assertIsNone(store.update("missing", "Not present"))
+
     def test_round_trip_is_encrypted_and_key_is_outside_file(self):
         saved = self.store.add("private memory")
         raw = self.path.read_text(encoding="utf-8")
