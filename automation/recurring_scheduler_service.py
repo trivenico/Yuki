@@ -10,7 +10,10 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows can import the module, but systemd service locking is POSIX-only.
+    fcntl = None
 from pathlib import Path
 import signal
 import socket
@@ -87,6 +90,8 @@ def configure_logging() -> logging.Logger:
 
 def acquire_process_lock(database_path: str) -> int:
     """Acquire a non-blocking, host-local singleton lock for this SQLite worker."""
+    if fcntl is None:
+        raise RuntimeError("Recurring scheduler singleton locking requires a POSIX host.")
     lock_path = database_path + ".scheduler.lock"
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
     if os.name == "posix":
@@ -109,6 +114,8 @@ def acquire_process_lock(database_path: str) -> int:
 
 
 def release_process_lock(descriptor: int) -> None:
+    if fcntl is None:
+        raise RuntimeError("Recurring scheduler singleton locking requires a POSIX host.")
     try:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
     finally:
