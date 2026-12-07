@@ -11,7 +11,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-_OWNER = re.compile(r"^[^\\x00\\s][^\\x00]{0,199}$")
+_OWNER = re.compile(r"^[^\x00\s][^\x00]{0,199}$")
 _AGENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 
 
