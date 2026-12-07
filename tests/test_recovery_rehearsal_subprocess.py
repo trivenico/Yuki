@@ -287,6 +287,43 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
             host.stop()
             self.assertEqual(host.health["status"], "not_ready")
 
+    def test_worker_host_reconciles_only_current_quarantined_lease_binding(self):
+        import tempfile
+        from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
+        from automation.recovery_rehearsal_subprocess import RecoverySandboxWorkerHost
+
+        class Supervisor:
+            worker_host_id = "recovery-worker-a"
+            def __init__(self):
+                self.terminated = None
+            def terminate_and_attest(self, **kwargs):
+                self.terminated = kwargs
+                return {"signed": "receipt"}
+            def verify_receipt(self, receipt, **kwargs):
+                return {"verified": receipt, **kwargs}
+
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as backup_dir:
+            store = RecoveryExecutionLeaseStore(directory + "/lease.sqlite3")
+            lease = store.acquire(worker_host_id="recovery-worker-a", run_id="run-reconcile")
+            store.quarantine(lease_token=lease["lease_token"])
+            profile = self.profile()
+            image = "registry.example/yuki-recovery@" + profile.image_digest
+            config = RecoverySandboxWorkerConfig(
+                worker_host_id="recovery-worker-a", dedicated_worker_host=True,
+                runtime_executable=sys.executable, allowed_runtime_executables=(sys.executable,),
+                image_reference=image, profile=profile,
+                container_argv=("/opt/yuki/rehearse",), backup_directory=backup_dir,
+            )
+            supervisor = Supervisor()
+            host = RecoverySandboxWorkerHost(
+                config, execution_lease_store=store, termination_supervisor=supervisor,
+            )
+            result = host.reconcile_quarantined_execution(evidence_ref="host/evidence/run-reconcile")
+            self.assertEqual(supervisor.terminated["lease_token"], lease["lease_token"])
+            self.assertEqual(supervisor.terminated["run_id"], "run-reconcile")
+            self.assertEqual(result["verified"], {"signed": "receipt"})
+            self.assertEqual(store.health["state"], "quarantined")
+
     def test_worker_host_quarantines_expired_lease_before_runtime_probe(self):
         import json
         import tempfile
