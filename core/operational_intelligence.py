@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from core.resilience import HealthReport, ResilienceMonitor
+from core.recovery_decision_intelligence import RecoveryDecisionIntelligence
 from core.self_healing import RecoveryProposal, RecoveryResult, SelfHealingEngine
 
 
@@ -22,6 +23,7 @@ class OperationalAssessment:
     audit_status: str
     recent_incidents: tuple[dict[str, object], ...]
     incident_status: str
+    recovery_insights: tuple[dict[str, object], ...]
 
     def to_dict(self) -> dict:
         return {
@@ -38,6 +40,7 @@ class OperationalAssessment:
             "audit_status": self.audit_status,
             "recent_incidents": [dict(item) for item in self.recent_incidents],
             "incident_status": self.incident_status,
+            "recovery_insights": [dict(item) for item in self.recovery_insights],
         }
 
 
@@ -143,6 +146,13 @@ class OperationalIntelligence:
                 incident_status = "available"
             except Exception:
                 incident_status = "unavailable"
+        insights = ()
+        if self._audit_log is not None:
+            try:
+                insight_events = self._audit_log.recent(200)
+                insights = tuple(item.to_dict() for item in RecoveryDecisionIntelligence.analyze(insight_events))
+            except Exception:
+                insights = ()
         return OperationalAssessment(
             health=health,
             recommendations=tuple(recommendations),
@@ -151,6 +161,7 @@ class OperationalIntelligence:
             audit_status=audit_status,
             recent_incidents=incidents,
             incident_status=incident_status,
+            recovery_insights=insights,
         )
 
     def execute_and_verify(self, proposal: RecoveryProposal) -> RecoveryVerification:
