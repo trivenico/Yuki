@@ -78,3 +78,24 @@ This health signal does not automatically disable or reroute agents. Routing
 continues to use the coordinator's enabled/capability/permission registry.
 Automatic health-aware routing needs a separate policy with hysteresis and
 operator override to avoid oscillation during transient provider failures.
+
+## Worker startup readiness
+
+The host process adapter must create a process-shareable stop event and
+readiness event and pass both to the manager-owned worker target. The target
+sets readiness only when `WorkerSupervisor.run_forever` publishes its
+initialized `running` state. Process creation by itself is not readiness.
+
+The manager waits for this handshake within a bounded timeout and also checks
+whether the process exits while startup is pending. It distinguishes immediate
+process creation failure, exit before readiness, and readiness timeout. On
+timeout it requests cooperative stop. If the process remains alive after the
+shutdown grace period, it remains tracked as
+`starting_failed_stopping` so an operator can inspect it or request stop again.
+
+This handshake confirms supervisor initialization, not successful provider
+access, task completion, or readiness of every downstream integration. Provider
+health and task outcomes remain separate signals. The production adapter must
+implement genuinely process-shared events; in-process test doubles do not
+validate cross-process semantics. No automatic restart or uncertain-task replay
+is performed.
