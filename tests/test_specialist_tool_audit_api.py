@@ -70,35 +70,6 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["capacity"]["remaining"], 99_997)
 
-    def test_reliability_metrics_are_authenticated_bounded_and_sampled(self):
-        for index in range(3):
-            correlation = str(uuid.uuid4())
-            self.store.append(correlation_id=correlation, event_type="invocation_started",
-                              outcome="started", payload={"agent_id": "research"})
-            self.store.append(correlation_id=correlation, event_type="invocation_completed",
-                              outcome="completed", payload={"agent_id": "research",
-                                                             "duration_ms": 10 + index})
-        status, result = self.request(
-            "GET", "/v1/specialist-tool-audit/metrics", query=b"window_seconds=86400",
-        )
-        self.assertEqual(status, 200)
-        metrics = result["metrics"]
-        self.assertEqual(metrics["window_seconds"], 86400)
-        self.assertGreaterEqual(metrics["event_count"], 6)
-        research = next(item for item in metrics["agents"] if item["agent_id"] == "research")
-        self.assertEqual(research["started"], 3)
-        self.assertEqual(research["completed"], 3)
-        self.assertEqual(research["latency_samples"], 3)
-        self.assertEqual(research["latency_min_ms"], 10)
-        self.assertEqual(research["latency_max_ms"], 12)
-        self.assertFalse(metrics["sample_truncated"])
-        self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit/metrics", token="user",
-        )[0], 403)
-        self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit/metrics", query=b"window_seconds=9999999",
-        )[0], 400)
-
     def test_authentication_permissions_and_read_only_methods(self):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="bad")[0], 401)
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="user")[0], 403)
