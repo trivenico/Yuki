@@ -16,6 +16,9 @@ from automation.specialist_tool_audit import SpecialistToolAuditStore
 from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
 from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
+from automation.recovery_rehearsal_producer import (
+    BackupVerificationResult, IsolatedRehearsalResult, RecoveryRehearsalEvidenceProducer,
+)
 
 
 class FakeAuth:
@@ -755,6 +758,66 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(self.request("GET", path, token="operator")[0], 403)
         duplicate_status, _ = self.request("POST", path, token="approver", body=body)
         self.assertEqual(duplicate_status, 409)
+
+    def test_recovery_rehearsal_endpoint_requires_admin_and_runs_configured_adapters(self):
+        class Archive:
+            supports_immutable_retention = True
+            def __init__(self):
+                self.objects = {}
+            def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+                self.objects[object_key] = ("v1", content, retention_until)
+                return {"object_key": object_key, "version_id": "v1",
+                        "content_sha256": content_sha256, "retention_until": retention_until.isoformat()}
+            def get(self, *, object_key, version_id):
+                version, content, _ = self.objects[object_key]
+                if version != version_id:
+                    raise ValueError("version_not_found")
+                return content
+            def get_retention_until(self, *, object_key, version_id):
+                version, _, retention = self.objects[object_key]
+                if version != version_id:
+                    raise ValueError("version_not_found")
+                return retention
+
+        now = datetime.now(timezone.utc)
+        class Backup:
+            def verify_backup(self, *, review):
+                return BackupVerificationResult(True, "backup/verified-api", "a" * 64, now)
+        class Runner:
+            def run_rehearsal(self, *, review, backup):
+                return IsolatedRehearsalResult(
+                    True, "environment/isolated-api", "c" * 64,
+                    now + timedelta(seconds=1), now + timedelta(seconds=2),
+                )
+
+        assessment = {
+            "read_only": True, "automatic_restore_performed": False,
+            "recommendation": "candidate_verified_but_local_history_is_missing",
+            "candidate": {"signature_verified": True, "checkpoint_sequence": 5,
+                          "checkpoint_head_hash": "b" * 64},
+        }
+        review = self.alert_store.record_checkpoint_recovery_review(
+            actor_id="operator-123", decision="approved_for_manual_recovery",
+            evidence_ref="incident/REC-5001", assessment=assessment, now=now,
+        )
+        producer = RecoveryRehearsalEvidenceProducer(
+            backup_verifier=Backup(), rehearsal_runner=Runner(), archive=Archive(),
+            signing_key=b"api-rehearsal-producer-key-material-32-bytes",
+            key_id="api-rehearsal-v1",
+        )
+        self.app = AuthenticatedSpecialistToolAuditAPI(
+            None, FakeAuth(), self.store, self.alert_store,
+            recovery_rehearsal_producer=producer,
+        )
+        path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/rehearsals"
+        body = json.dumps({"review_id": review["review_id"]}).encode()
+        self.assertEqual(self.request("POST", path, token="operator", body=body)[0], 403)
+        status, result = self.request("POST", path, token="admin", body=body)
+        self.assertEqual(status, 201)
+        evidence = result["rehearsal_evidence"]
+        self.assertEqual(evidence["review_id"], review["review_id"])
+        self.assertEqual(set(evidence["receipt"]), {"object_key", "version_id", "content_sha256", "retention_until"})
+        self.assertEqual(self.request("GET", path, token="admin")[0], 405)
 
     def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
         path = "/v1/specialist-tool-audit/notification-reconciliation/integrity"
