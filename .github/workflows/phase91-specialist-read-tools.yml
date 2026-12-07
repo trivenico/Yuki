@@ -34,7 +34,9 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_conversation_service.py' -v
       - name: Test encrypted memory correction and export
         run: python -m unittest discover -s tests -p 'test_companion_secure_memory.py' -v
-      - name: Test authenticated owner-scoped memory management API\n        run: python -m unittest discover -s tests -p 'test_memory_management_api.py' -v\n      - name: Test encrypted owner-isolated memory provider
+      - name: Test authenticated owner-scoped memory management API
+        run: python -m unittest discover -s tests -p 'test_memory_management_api.py' -v
+      - name: Test encrypted owner-isolated memory provider
         run: python -m unittest discover -s tests -p 'test_owner_scoped_memory.py' -v
       - name: Test authenticated desktop owner memory lifecycle
         run: python -m unittest discover -s tests -p 'test_authenticated_desktop_composition.py' -v
