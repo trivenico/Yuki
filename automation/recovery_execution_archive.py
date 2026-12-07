@@ -159,22 +159,71 @@ class RecoveryEvidenceArchiver:
         }
 
     def assess_archives(self, receipts: list[dict]) -> dict:
+        """Compare signed archive pages with local evidence; never mutates either."""
         if not isinstance(receipts, list) or not 1 <= len(receipts) <= 25:
             raise ValueError("recovery_archive_assessment_requires_1_to_25_receipts")
         verified, rejected = [], []
-        seen = {}
+        object_versions = set()
+        fingerprints: dict[str, set[str]] = {}
+        occurrences: dict[str, int] = {}
         for receipt in receipts:
             try:
                 result = self.verify_archive(receipt)
-                if result.get("valid"):
-                    verified.append(result)
-                else:
+                if not result.get("valid"):
                     rejected.append(result.get("reason", "archive_invalid"))
+                    continue
+                identity = (result["object_key"], result["version_id"])
+                if identity in object_versions:
+                    rejected.append("duplicate_archive_object_version")
+                    continue
+                object_versions.add(identity)
+                verified.append(result)
+                for run_id, fingerprint in result["record_fingerprints"].items():
+                    fingerprints.setdefault(run_id, set()).add(fingerprint)
+                    occurrences[run_id] = occurrences.get(run_id, 0) + 1
             except (ValueError, TypeError, KeyError, LookupError):
                 rejected.append("archive_invalid")
+
+        conflicts = sorted(run_id for run_id, values in fingerprints.items() if len(values) > 1)
+        duplicates = sorted(run_id for run_id, count in occurrences.items() if count > 1 and run_id not in conflicts)
+        try:
+            inventory = self.store.prepared_evidence_inventory()
+            local = {entry["run_id"]: entry["receipt_sha256"] for entry in inventory["entries"]}
+            archived = set(fingerprints)
+            missing = sorted(set(local) - archived)
+            foreign = sorted(archived - set(local))
+            mismatched = sorted(
+                run_id for run_id in set(local) & archived
+                if local[run_id] not in fingerprints[run_id]
+            )
+            local_inventory = {
+                "record_count": inventory["record_count"],
+                "inventory_sha256": inventory["inventory_sha256"],
+            }
+        except (AttributeError, RuntimeError, TypeError):
+            missing, foreign, mismatched = [], [], []
+            local_inventory = {"available": False}
+
+        complete = (not missing and not conflicts and not mismatched and not rejected
+                    and local_inventory.get("available", True))
+        if not verified:
+            recommendation = "no_authenticated_archive"
+        elif conflicts or mismatched:
+            recommendation = "conflicting_archive_evidence_requires_operator_review"
+        elif missing:
+            recommendation = "archive_coverage_incomplete"
+        elif rejected:
+            recommendation = "some_archive_receipts_rejected"
+        else:
+            recommendation = "local_prepared_evidence_coverage_verified"
         return {
             "read_only": True, "automatic_restore_performed": False,
             "candidate_count": len(verified), "rejected_count": len(rejected),
             "verified_archives": verified, "rejected_reasons": rejected,
-            "recommendation": "manual_operator_review_required" if verified else "no_authenticated_archive",
+            "local_inventory": local_inventory,
+            "covered_record_count": len(set(fingerprints)),
+            "missing_run_ids": missing, "foreign_or_stale_run_ids": foreign,
+            "duplicate_run_ids": duplicates, "conflicting_run_ids": conflicts,
+            "mismatched_run_ids": mismatched, "coverage_complete": complete,
+            "recommendation": recommendation,
         }
