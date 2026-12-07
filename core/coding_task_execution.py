@@ -188,13 +188,12 @@ class CodingTaskExecutionStore:
 
     def reconcile_attempt(self, attempt_id: str, *, operator_id: str, resolution: str,
                           evidence_reference: str | None = None, notes: str = "") -> CodingTaskExecutionReconciliation:
-        """Append an operator decision; this never reopens or replays an attempt."""
-        attempt = self.get_attempt(attempt_id)
-        if attempt.state not in {"reserved", "uncertain"}:
-            raise CodingTaskExecutionError("only reserved or uncertain attempts require reconciliation")
+        """Append an operator decision atomically; never reopens or replays an attempt."""
+        if not isinstance(attempt_id, str) or not attempt_id or len(attempt_id) > 128:
+            raise ValueError("invalid attempt_id")
         if not isinstance(operator_id, str) or not operator_id.strip() or len(operator_id) > 200 or "\x00" in operator_id:
             raise ValueError("operator_id must be bounded text")
-        if resolution not in {"confirmed_completed", "confirmed_not_executed", "inconclusive"}:
+        if not isinstance(resolution, str) or resolution not in {"confirmed_completed", "confirmed_not_executed", "inconclusive"}:
             raise ValueError("invalid reconciliation resolution")
         if evidence_reference is not None and (
             not isinstance(evidence_reference, str) or not evidence_reference.strip()
@@ -203,16 +202,24 @@ class CodingTaskExecutionStore:
             raise ValueError("evidence_reference must be bounded text")
         if not isinstance(notes, str) or len(notes) > 4000 or "\x00" in notes:
             raise ValueError("notes must be bounded text")
-        if resolution == "confirmed_completed" and attempt.evidence is None and not evidence_reference:
-            raise ValueError("completion requires correlated evidence or an external evidence reference")
-        if resolution == "confirmed_not_executed" and attempt.evidence is not None:
-            raise ValueError("attempt already has completion evidence")
         reconciliation = CodingTaskExecutionReconciliation(
             secrets.token_urlsafe(18), attempt_id, operator_id, resolution,
             evidence_reference.strip() if evidence_reference else None, notes.strip(),
             datetime.now(timezone.utc).isoformat())
         with closing(sqlite3.connect(self.database_path, timeout=5.0)) as db:
             db.execute("PRAGMA busy_timeout=5000")
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT a.state, e.run_id FROM coding_task_execution_attempts a
+                LEFT JOIN coding_task_execution_evidence e ON e.run_id=a.attempt_id
+                WHERE a.attempt_id=?""", (attempt_id,)).fetchone()
+            if row is None:
+                raise KeyError("Execution attempt not found")
+            if row[0] not in {"reserved", "uncertain"}:
+                raise CodingTaskExecutionError("only reserved or uncertain attempts require reconciliation")
+            if resolution == "confirmed_completed" and row[1] is None and not evidence_reference:
+                raise ValueError("completion requires correlated evidence or an external evidence reference")
+            if resolution == "confirmed_not_executed" and row[1] is not None:
+                raise ValueError("attempt already has completion evidence")
             db.execute("""INSERT INTO coding_task_execution_reconciliations
                 (reconciliation_id, attempt_id, operator_id, resolution, evidence_reference, notes, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)""",
