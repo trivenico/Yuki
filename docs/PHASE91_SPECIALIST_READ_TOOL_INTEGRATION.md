@@ -95,14 +95,19 @@ adapter uses a dedicated process group, a hard wall-clock timeout, bounded JSON
 response validation, and kills the process group after timeout. It never forwards
 the host process environment or production credentials.
 
-The configured launcher remains the security boundary. Its fixed arguments and
-host policy must enforce container/user namespaces, read-only filesystems,
-CPU/memory/process/file quotas, network egress denial, and absence of production
-database credentials and notification-provider credentials. The Python adapter
-does not claim to implement these controls itself; deployments must not configure
-a plain interpreter or arbitrary script as the sandbox launcher. POSIX is
-required. The host must also provide a bounded scratch filesystem for temporary
-stdout/stderr capture. This adapter is opt-in and is not automatically enabled by
+The configured launcher remains the security boundary. It must be pinned to an
+image digest and enforce container/user namespaces, read-only filesystems, CPU,
+memory, PID and scratch quotas, network egress denial, and absence of production
+database credentials and notification-provider credentials. A
+`SandboxIsolationProfile` is mandatory and rejects missing isolation declarations,
+an unpinned image, or out-of-range resource settings. These profile values are
+passed to the launcher as environment settings; the launcher must validate and
+enforce them rather than trusting the caller's declaration. The adapter uses
+nonblocking selector-based pipes with a strict output cap, avoiding unbounded
+temporary-file growth and Python `preexec_fn` hooks in a multithreaded server.
+The host launcher must itself enforce workload CPU/memory/PID/scratch quotas; the
+adapter's parent-side timeout and bounded I/O do not replace those controls.
+POSIX is required. This adapter is opt-in and is not automatically enabled by
 runtime construction.
 
 The backup verifier, isolated runner, archive adapter, and signing key are trusted
