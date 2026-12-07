@@ -27,7 +27,7 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
         self.assertNotEqual(next_lease["lease_token"], lease["lease_token"])
 
     def test_expired_lease_is_quarantined_not_reassigned(self):
-        lease = self.store.acquire(worker_host_id="worker-a", lease_seconds=60, now=self.now)
+        lease = self.store.acquire(worker_host_id="worker-a", run_id="run-123", lease_seconds=60, now=self.now)
         with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
             self.store.acquire(worker_host_id="worker-b", now=self.now + timedelta(seconds=61))
         self.assertEqual(self.store.health["state"], "quarantined")
