@@ -1,0 +1,87 @@
+import unittest
+
+from core.agent_orchestration import Agent, AgentOrchestrator, AgentRegistry
+from core.permissions import PermissionGate
+from core.planner import PlanTask
+
+
+class AgentOrchestrationTests(unittest.TestCase):
+    def test_executes_dependency_order_with_fresh_approval_per_task(self):
+        approvals = []
+        calls = []
+
+        def approve(request):
+            approvals.append(request.action)
+            return True
+
+        registry = AgentRegistry((
+            Agent("researcher", ("research",), lambda task, deps: {"evidence": "checked"}),
+            Agent("reporter", ("reporting",), lambda task, deps: {
+                "based_on": deps["research"]["evidence"]
+            }, risk="low"),
+        ))
+        tasks = (
+            PlanTask("research", "Collect evidence", ("research",)),
+            PlanTask("summary", "Summarize evidence", ("reporting",), ("research",)),
+        )
+        result = AgentOrchestrator(registry, PermissionGate(approve)).execute(tasks)
+        self.assertTrue(result.completed)
+        self.assertEqual([item.task_id for item in result.executions], ["research", "summary"])
+        self.assertEqual(approvals, ["agent:researcher", "agent:reporter"])
+        self.assertEqual(result.executions[1].result, {"based_on": "checked"})
+
+    def test_denial_stops_before_handler_execution(self):
+        calls = []
+        registry = AgentRegistry((
+            Agent("coder", ("coding",), lambda task, deps: calls.append("ran")),
+        ))
+        result = AgentOrchestrator(registry, PermissionGate(lambda request: False)).execute((
+            PlanTask("implementation", "Write code", ("coding",)),
+        ))
+        self.assertEqual(result.executions[0].status, "denied")
+        self.assertEqual(calls, [])
+
+    def test_missing_agent_fails_closed(self):
+        result = AgentOrchestrator(AgentRegistry(), PermissionGate(lambda request: True)).execute((
+            PlanTask("research", "Research", ("research",)),
+        ))
+        self.assertEqual(result.executions[0].status, "unavailable")
+
+    def test_handler_exception_is_sanitized_and_stops_plan(self):
+        registry = AgentRegistry((
+            Agent("researcher", ("research",), lambda task, deps: (_ for _ in ()).throw(OSError("secret path"))),
+            Agent("reporter", ("reporting",), lambda task, deps: "never"),
+        ))
+        result = AgentOrchestrator(registry, PermissionGate(lambda request: True)).execute((
+            PlanTask("research", "Research", ("research",)),
+            PlanTask("summary", "Summarize", ("reporting",), ("research",)),
+        ))
+        self.assertEqual(result.executions[0].status, "failed")
+        self.assertNotIn("secret path", result.executions[0].reason)
+        self.assertEqual(len(result.executions), 1)
+
+    def test_rejects_duplicate_agent_and_ambiguous_capability(self):
+        handler = lambda task, deps: None
+        registry = AgentRegistry((Agent("agent_a", ("research",), handler),))
+        with self.assertRaises(ValueError):
+            registry.register(Agent("agent_a", ("coding",), handler))
+        registry.register(Agent("agent_b", ("research",), handler))
+        with self.assertRaises(ValueError):
+            registry.resolve("research")
+
+    def test_unapproved_summary_task_does_not_request_approval(self):
+        approvals = []
+        registry = AgentRegistry((
+            Agent("reporter", ("reporting",), lambda task, deps: "done"),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: approvals.append(request.action) or True)
+        ).execute((
+            PlanTask("summary", "Summarize", ("reporting",), requires_approval=False),
+        ))
+        self.assertTrue(result.completed)
+        self.assertEqual(approvals, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
