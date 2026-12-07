@@ -13,7 +13,8 @@ from time import monotonic
 class RecoveryArchiveRetentionScheduler:
     def __init__(self, *, monitor, receipts_provider=None, worker_id: str,
                  poll_interval_seconds: float = 10.0, lease_seconds: int = 120,
-                 inventory_page_size: int = 100, max_inventory_items: int = 500):
+                 inventory_page_size: int = 100, max_inventory_items: int = 500,
+                 max_inventory_pages: int = 10):
         if not callable(getattr(monitor, "claim_due_scan", None)):
             raise TypeError("retention_monitor_schedule_interface_invalid")
         if receipts_provider is not None and not callable(receipts_provider):
@@ -24,6 +25,8 @@ class RecoveryArchiveRetentionScheduler:
             raise ValueError("retention_inventory_page_size_invalid")
         if type(max_inventory_items) is not int or not 1 <= max_inventory_items <= 500:
             raise ValueError("retention_inventory_max_items_invalid")
+        if type(max_inventory_pages) is not int or not 1 <= max_inventory_pages <= 100:
+            raise ValueError("retention_inventory_max_pages_invalid")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 100:
             raise ValueError("retention_scheduler_worker_id_invalid")
         if isinstance(poll_interval_seconds, bool) or not isinstance(poll_interval_seconds, (int, float)) or not 0.1 <= poll_interval_seconds <= 300:
@@ -34,6 +37,7 @@ class RecoveryArchiveRetentionScheduler:
         self.receipts_provider = receipts_provider
         self.inventory_page_size = inventory_page_size
         self.max_inventory_items = max_inventory_items
+        self.max_inventory_pages = max_inventory_pages
         self.worker_id = worker_id.strip()
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.lease_seconds = lease_seconds
@@ -57,13 +61,25 @@ class RecoveryArchiveRetentionScheduler:
                 cursor = self.monitor.get_inventory_cursor()
                 next_inventory_cursor = None
                 seen_cursors = {cursor} if cursor is not None else set()
-                while len(receipts) < self.max_inventory_items:
+                seen_versions = set()
+                pages_read = 0
+                while len(receipts) < self.max_inventory_items and pages_read < self.max_inventory_pages:
+                    pages_read += 1
                     page = self.monitor.archiver.discover_archive_receipts(
                         limit=min(self.inventory_page_size, self.max_inventory_items - len(receipts)),
                         cursor=cursor,
                     )
                     if not isinstance(page, dict) or not isinstance(page.get("receipts"), list):
                         raise ValueError("retention_inventory_page_invalid")
+                    if len(page["receipts"]) > min(self.inventory_page_size, self.max_inventory_items - len(receipts)):
+                        raise ValueError("retention_inventory_page_limit_exceeded")
+                    for receipt in page["receipts"]:
+                        payload = receipt.get("payload") if isinstance(receipt, dict) else None
+                        identity = (payload.get("object_key"), payload.get("version_id")) if isinstance(payload, dict) else None
+                        if (not isinstance(identity[0], str) or not identity[0]
+                                or not isinstance(identity[1], str) or not identity[1] or identity in seen_versions):
+                            raise ValueError("retention_inventory_duplicate_or_invalid_version")
+                        seen_versions.add(identity)
                     receipts.extend(page["receipts"])
                     next_cursor = page.get("next_cursor")
                     if next_cursor is None:
@@ -74,6 +90,8 @@ class RecoveryArchiveRetentionScheduler:
                     seen_cursors.add(next_cursor)
                     cursor = next_cursor
                     next_inventory_cursor = next_cursor
+                if pages_read >= self.max_inventory_pages and next_inventory_cursor is not None:
+                    raise ValueError("retention_inventory_page_budget_exhausted")
                 if not receipts:
                     self.monitor.complete_scan(lease_token=lease["lease_token"], now=now, inventory_cursor=None)
                     with self._lock:
