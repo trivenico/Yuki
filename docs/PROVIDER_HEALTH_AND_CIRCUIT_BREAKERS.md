@@ -1,4 +1,4 @@
-# Provider health and circuit breakers
+# Provider health, circuit breakers and health-aware routing
 
 `automation.provider_health.ProviderHealthStore` keeps provider dependency
 health separate from worker liveness. A supervisor heartbeat only establishes
@@ -16,12 +16,29 @@ that a worker is alive; a fresh positive provider probe is required before
   a caller records a successful explicit probe. A failed probe reopens it.
 - Successful probes reset the failure counter and close the circuit.
 
-## Safety boundaries
+## Health-aware selection
 
-This store is telemetry and a dependency gate, not an agent router. It does not
-select agents, grant permissions, retry tasks, or replay uncertain side effects.
-A future routing adapter must still enforce capability and permission matching,
-approval requirements, and execution idempotency. Probe scheduling and provider
-adapters are intentionally outside this module. SQLite is single-host/local
-filesystem storage; multi-host deployment requires shared transactional storage
-and distributed coordination.
+`automation.health_aware_router.HealthAwareAgentRouter` provides a bounded
+selection decision using trusted `provider_by_agent` configuration. It filters
+out disabled agents, capability or permission mismatches, agents without a
+fresh running worker heartbeat, and agents whose provider lacks a fresh
+positive probe or has an open/half-open circuit.
+
+Eligible candidates are ordered deterministically: least capability
+over-provisioning, highest observed success rate (unknown is neutral), lowest
+observed median latency (unknown sorts last), then stable agent ID. The returned
+immutable decision includes the selected provider, worker count, bounded
+outcome metrics, and reason codes.
+
+The router is a selection component, not a dispatcher. The caller must continue
+through the coordinator's normal authorization, dependency, approval and
+worker execution paths. Provider associations are trusted configuration, never
+model- or task-supplied values. The router does not grant permissions, schedule
+probes, retry tasks, or replay uncertain side effects. No fallback is safe once
+an invocation may have begun; this component does not attempt fallback.
+
+## Deployment boundary
+
+These stores use SQLite on a single host/local filesystem. Multi-host deployment
+requires shared transactional storage and distributed coordination. Worker
+heartbeat freshness and provider probe freshness are separate required signals.
