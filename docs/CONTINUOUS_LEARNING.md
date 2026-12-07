@@ -1,0 +1,54 @@
+# Continuous learning: runtime signals and model training
+
+Yuki's learning loop is designed to improve from use without silently changing its model or collecting private conversations by default.
+
+## Two independent learning permissions
+
+- **Local adaptation consent** allows Yuki to store small structured outcome signals (task category, outcome, strategy identifier and optional rating) for local analysis and retrieval/strategy improvements.
+- **Model-training consent** is a separate permission. A signal is marked training-eligible only when both permissions are explicitly true.
+
+The initial `learning.experience_store.ExperienceStore` is a local, cross-process-safe ledger. It stores no prompts, assistant responses, file contents or conversation transcripts. It supports aggregate summaries and deletion. The store uses Yuki's private-directory and atomic-write helpers; it is not encrypted independently, so the containing user data directory and backups must be protected.
+
+Example:
+
+```python
+from learning.experience_store import ExperienceStore
+
+store = ExperienceStore("~/.yuki/learning/experiences.json")
+store.record(
+    task_type="coding",
+    outcome="success",
+    strategy_id="plan_then_test",
+    allow_local_learning=True,       # user opted into local adaptation
+    allow_model_training=False,      # separate opt-in remains off
+    user_rating=5,
+)
+print(store.summary())
+```
+
+Consent flags must come from an explicit user-controlled setting or action. Do not infer consent from normal usage, silence, a successful task, or provider configuration. If local-learning consent is off, the store writes nothing.
+
+## What happens during normal use
+
+1. Yuki completes a task using the currently active model and guarded tools.
+2. If local adaptation is enabled, Yuki may record a bounded structured outcome signal. It must not automatically copy the conversation into this ledger.
+3. Yuki can later use aggregate outcomes to identify weak task categories and propose strategy/evaluation improvements. Such proposals are not automatically trusted instructions.
+4. If model-training consent is also enabled, eligible signals may be considered for a separately reviewed dataset. The ledger alone is not a fine-tuning dataset and does not contain enough prompt/response material to train model weights.
+5. Dataset creation must independently apply provenance, license, privacy, redaction, human-review and leakage-split gates.
+6. Fine-tuning runs in a background worker with resource limits and can be paused or cancelled. It must not block conversations or modify the active model in place.
+7. Candidate weights are isolated, evaluated against held-out tests, reviewed by the owner and promoted only through an explicit action. Rollback to the previous model must remain available.
+
+## Safety and operations
+
+- No raw transcript collection by default. If a future feature needs examples, show the exact content and obtain explicit per-example or clearly scoped consent.
+- Provide visible status, pause/resume, export and delete controls for learning data and jobs.
+- Never train on secrets, credentials, sensitive personal data, unlicensed material or unreviewed content.
+- Do not use live user conversations as evaluation holdout data without separate authorization.
+- Keep inference and training resource budgets separate; use idle CPU/GPU capacity only within configured limits.
+- Local PC and OCI workers use the same job format, but each environment keeps its own data, credentials, model cache and resource policy.
+- Model-generated lessons and strategies are untrusted suggestions. They cannot grant permissions, alter security policy or add tools.
+- A candidate model must never replace the active model just because its training job completed.
+
+## Current implementation status
+
+The experience ledger is an initial code foundation only. It is not yet wired into the conversation/task lifecycle, does not schedule background training, and does not create fine-tuning datasets or launch LoRA/QLoRA jobs. Existing dataset validation and model-evaluation modules are separate foundations. End-to-end integration and tests are still required before describing Yuki as continuously self-training.
