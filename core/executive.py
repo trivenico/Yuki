@@ -63,3 +63,46 @@ class ExecutivePlanner:
             goal=normalized_goal,
             tasks=tuple(proposals),
         )
+
+    def submit_proposal(self, proposal: ExecutiveProposal, *, coordinator, actor_id: str, idempotency_key: str):
+        """Persist a reviewed proposal as a coordinator plan; never dispatch it.
+
+        The coordinator performs its own current authorization and capability
+        routing. Catalog candidate metadata is deliberately ignored.
+        """
+        from automation.agent_coordinator import SpecialistAgentCoordinator, SubtaskSpec
+
+        if not isinstance(coordinator, SpecialistAgentCoordinator):
+            raise TypeError("coordinator must be a SpecialistAgentCoordinator.")
+        if not isinstance(proposal, ExecutiveProposal):
+            raise TypeError("proposal must be an ExecutiveProposal.")
+        if (
+            not isinstance(proposal.goal, str)
+            or not proposal.goal.strip()
+            or len(proposal.goal) > 2000
+            or proposal.goal != proposal.goal.strip()
+            or proposal.request_digest != hashlib.sha256(proposal.goal.encode("utf-8")).hexdigest()
+            or proposal.dispatchable is not False
+            or proposal.activation_state != "proposal_only"
+            or not isinstance(proposal.tasks, tuple)
+        ):
+            raise ValueError("executive proposal integrity check failed.")
+        tasks = tuple(item.task for item in proposal.tasks if isinstance(item, ExecutiveTaskProposal))
+        if len(tasks) != len(proposal.tasks):
+            raise ValueError("executive proposal contains an invalid task.")
+        tasks = Planner.validate_tasks(tasks, max_steps=self.planner.max_steps)
+        specs = tuple(
+            SubtaskSpec(
+                subtask_id=task.task_id,
+                description=task.description,
+                required_capabilities=task.required_capabilities,
+                depends_on=task.depends_on,
+                requires_approval=task.requires_approval,
+            )
+            for task in tasks
+        )
+        return coordinator.submit(
+            actor_id=actor_id,
+            idempotency_key=idempotency_key,
+            subtasks=specs,
+        )
