@@ -72,11 +72,15 @@ class RecoveryArchiveRetentionMonitor:
                 last_run_at TEXT,
                 lease_token TEXT,
                 lease_expires_at TEXT,
-                consecutive_failures INTEGER NOT NULL DEFAULT 0
+                consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                inventory_cursor TEXT
             )""")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(recovery_archive_retention_schedule)")}
+            if "inventory_cursor" not in columns:
+                db.execute("ALTER TABLE recovery_archive_retention_schedule ADD COLUMN inventory_cursor TEXT")
             db.execute("""INSERT OR IGNORE INTO recovery_archive_retention_schedule
-                (singleton_id,enabled,interval_seconds,next_run_at,last_run_at,lease_token,lease_expires_at,consecutive_failures)
-                VALUES(1,0,3600,NULL,NULL,NULL,NULL,0)""")
+                (singleton_id,enabled,interval_seconds,next_run_at,last_run_at,lease_token,lease_expires_at,consecutive_failures,inventory_cursor)
+                VALUES(1,0,3600,NULL,NULL,NULL,NULL,0,NULL)""")
 
     @staticmethod
     def _now(value):
@@ -165,7 +169,13 @@ class RecoveryArchiveRetentionMonitor:
             "lease_active": bool(row["lease_token"] and row["lease_expires_at"]
                                  and datetime.fromisoformat(row["lease_expires_at"]) > datetime.now(timezone.utc)),
             "consecutive_failures": row["consecutive_failures"],
+            "inventory_continuation_pending": bool(row["inventory_cursor"]),
         }
+
+    def get_inventory_cursor(self) -> str | None:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT inventory_cursor FROM recovery_archive_retention_schedule WHERE singleton_id=1").fetchone()
+        return row["inventory_cursor"]
 
     def configure_scan_schedule(self, *, enabled: bool, interval_seconds: int = 3600,
                                  now: datetime | None = None) -> dict:
@@ -178,7 +188,7 @@ class RecoveryArchiveRetentionMonitor:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""UPDATE recovery_archive_retention_schedule
                 SET enabled=?,interval_seconds=?,next_run_at=?,lease_token=NULL,
-                    lease_expires_at=NULL,consecutive_failures=0 WHERE singleton_id=1""",
+                    lease_expires_at=NULL,consecutive_failures=0,inventory_cursor=NULL WHERE singleton_id=1""",
                 (int(enabled), interval_seconds, current.isoformat() if enabled else None))
             db.commit()
         return self.get_scan_schedule()
@@ -208,7 +218,10 @@ class RecoveryArchiveRetentionMonitor:
             db.commit()
         return {"lease_token": token, "worker_id": worker_id, "expires_at": expiry.isoformat()}
 
-    def complete_scan(self, *, lease_token: str, now: datetime | None = None) -> dict:
+    def complete_scan(self, *, lease_token: str, now: datetime | None = None,
+                      inventory_cursor: str | None = None) -> dict:
+        if inventory_cursor is not None and (not isinstance(inventory_cursor, str) or not inventory_cursor or len(inventory_cursor) > 2048):
+            raise ValueError("retention_inventory_cursor_invalid")
         current = self._schedule_time(now)
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -218,8 +231,8 @@ class RecoveryArchiveRetentionMonitor:
                 raise RuntimeError("retention_schedule_lease_not_owned")
             next_run = current + timedelta(seconds=row["interval_seconds"])
             db.execute("""UPDATE recovery_archive_retention_schedule SET last_run_at=?,
-                next_run_at=?,lease_token=NULL,lease_expires_at=NULL,consecutive_failures=0
-                WHERE singleton_id=1""", (current.isoformat(), next_run.isoformat()))
+                next_run_at=?,lease_token=NULL,lease_expires_at=NULL,consecutive_failures=0,
+                inventory_cursor=? WHERE singleton_id=1""", (current.isoformat(), next_run.isoformat(), inventory_cursor))
             db.commit()
         return self.get_scan_schedule()
 
