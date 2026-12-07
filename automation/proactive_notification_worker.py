@@ -53,6 +53,8 @@ class ProactiveNotificationWorker:
     ) -> None:
         if not isinstance(store, ProactiveAlertStore):
             raise TypeError("store must be a ProactiveAlertStore.")
+        if isinstance(owner_ids, (str, bytes)):
+            raise ValueError("owner_ids must be an iterable of owner identifiers, not text.")
         owners = tuple(dict.fromkeys(owner_ids))
         if not owners or len(owners) > 500:
             raise ValueError("owner_ids must contain between 1 and 500 owners.")
@@ -93,7 +95,11 @@ class ProactiveNotificationWorker:
             if item is None:
                 continue
             claimed += 1
-            if not self.consent_for_owner(owner_id):
+            try:
+                consented = self.consent_for_owner(owner_id) is True
+            except Exception:
+                consented = False
+            if not consented:
                 settled = self.store.settle_notification(
                     owner_id=owner_id, notification_id=item["notification_id"],
                     lease_token=item["lease_token"], delivered=False,
