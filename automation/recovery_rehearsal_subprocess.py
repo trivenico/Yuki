@@ -88,6 +88,26 @@ class SandboxedRecoveryCommand:
         self.timeout_seconds = timeout_seconds
         self.output_bytes = output_bytes
 
+    def bind_execution_identity(self, *, worker_host_id: str, lease_token: str, run_id: str) -> None:
+        """Bind this one-shot container command to a durable lease identity."""
+        import hashlib
+        for value in (worker_host_id, run_id):
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", value):
+                raise ValueError("sandbox_execution_identity_invalid")
+        if not isinstance(lease_token, str) or len(lease_token) < 32:
+            raise ValueError("sandbox_execution_identity_invalid")
+        if any(item.startswith("--label=io.yuki.recovery.") for item in self.argv):
+            raise RuntimeError("sandbox_execution_identity_already_bound")
+        image_index = next((i for i, item in enumerate(self.argv) if "@sha256:" in item), None)
+        if image_index is None:
+            raise RuntimeError("sandbox_image_argument_missing")
+        labels = (
+            "--label=io.yuki.recovery.worker=" + worker_host_id,
+            "--label=io.yuki.recovery.lease=" + hashlib.sha256(lease_token.encode()).hexdigest(),
+            "--label=io.yuki.recovery.run=" + run_id,
+        )
+        self.argv = self.argv[:image_index] + labels + self.argv[image_index:]
+
     def execute(self, request: dict) -> dict:
         if not isinstance(request, dict):
             raise ValueError("sandbox_request_invalid")
