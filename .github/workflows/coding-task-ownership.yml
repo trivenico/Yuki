@@ -13,6 +13,8 @@ on:
       - "automation/agent_health.py"
       - "automation/provider_health.py"
       - "core/proactive_alerts.py"
+      - "automation/proactive_notification_worker.py"
+      - "tests/test_proactive_notification_worker.py"
       - "tests/test_proactive_alerts.py"
       - "automation/health_aware_router.py"
       - "automation/specialist_worker.py"
@@ -51,4 +53,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run ownership, health and routing tests
-        run: python -m unittest tests.test_coding_tasks tests.test_coding_task_execution tests.test_coding_execution_history_api tests.test_coding_tasks_api tests.test_coding_task_orchestrator tests.test_agent_coordinator tests.test_agent_registry_api tests.test_proactive_alerts tests.test_agent_health tests.test_provider_health tests.test_health_aware_router tests.test_specialist_worker tests.test_worker_supervisor_service tests.test_api_runtime -v
+        run: python -m unittest tests.test_coding_tasks tests.test_coding_task_execution tests.test_coding_execution_history_api tests.test_coding_tasks_api tests.test_coding_task_orchestrator tests.test_agent_coordinator tests.test_agent_registry_api tests.test_proactive_alerts tests.test_proactive_notification_worker tests.test_agent_health tests.test_provider_health tests.test_health_aware_router tests.test_specialist_worker tests.test_worker_supervisor_service tests.test_api_runtime -v
