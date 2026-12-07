@@ -115,17 +115,37 @@ class SpecialistToolAuditStore:
                 "event_type":event_type,"outcome":outcome,"occurred_at":timestamp,
                 "previous_hash":previous_hash,"entry_hash":entry_hash}
 
-    def list_events(self, *, after_sequence: int = 0, limit: int = 100) -> tuple[dict, ...]:
+    def list_events(self, *, after_sequence: int = 0, limit: int = 100,
+                    agent_id: str | None = None,
+                    correlation_id: str | None = None) -> tuple[dict, ...]:
         if type(after_sequence) is not int or after_sequence < 0:
             raise ValueError("after_sequence_invalid")
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit_out_of_range")
+        if agent_id is not None and (not isinstance(agent_id, str) or
+                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", agent_id)):
+            raise ValueError("agent_id_invalid")
+        if correlation_id is not None:
+            try:
+                parsed = uuid.UUID(correlation_id)
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise ValueError("correlation_id_invalid") from exc
+            if str(parsed) != correlation_id:
+                raise ValueError("correlation_id_invalid")
+        clauses, params = ["sequence > ?"], [after_sequence]
+        if agent_id is not None:
+            clauses.append("json_extract(payload_json, '$.agent_id') = ?")
+            params.append(agent_id)
+        if correlation_id is not None:
+            clauses.append("correlation_id = ?")
+            params.append(correlation_id)
+        params.append(limit)
         with self._connect() as db:
             rows = db.execute("""
                 SELECT sequence,event_id,correlation_id,event_type,outcome,occurred_at,
                        payload_json,previous_hash,entry_hash
-                FROM specialist_tool_audit WHERE sequence > ? ORDER BY sequence ASC LIMIT ?
-            """, (after_sequence,limit)).fetchall()
+                FROM specialist_tool_audit WHERE """ + " AND ".join(clauses) +
+                " ORDER BY sequence ASC LIMIT ?", params).fetchall()
         return tuple({
             "sequence":row["sequence"],"event_id":row["event_id"],
             "correlation_id":row["correlation_id"],"event_type":row["event_type"],
@@ -133,6 +153,22 @@ class SpecialistToolAuditStore:
             "payload":json.loads(row["payload_json"]),
             "previous_hash":row["previous_hash"],"entry_hash":row["entry_hash"],
         } for row in rows)
+
+    def get_status(self) -> dict:
+        """Return bounded capacity metadata without exposing audit payloads."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT COUNT(*) AS entries, MAX(sequence) AS last_sequence "
+                "FROM specialist_tool_audit"
+            ).fetchone()
+        entries = row["entries"]
+        return {
+            "entries": entries,
+            "capacity": self.max_entries,
+            "remaining": max(0, self.max_entries - entries),
+            "capacity_reached": entries >= self.max_entries,
+            "last_sequence": row["last_sequence"] or 0,
+        }
 
     def verify_integrity(self) -> dict:
         with self._connect() as db:
