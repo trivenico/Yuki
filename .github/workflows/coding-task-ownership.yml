@@ -39,8 +39,6 @@ on:
       - "ui/web/index.html"
       - "ui/web/chat.css"
       - "docs/AGENT_REGISTRY_CONTROL_PLANE.md"
-      - "ui/web/index.html"
-      - "ui/web/chat.css"
       - "api/web.py"
       - "api/runtime.py"
       - "tests/test_api_runtime.py"
@@ -67,7 +65,6 @@ on:
       - "api/runtime.py"
       - "docs/CODING_TASK_API.md"
       - "docs/CODING_TASK_SPECIALIST_ORCHESTRATION.md"
-      - "docs/AGENT_REGISTRY_CONTROL_PLANE.md"
       - "docs/PROVIDER_HEALTH_AND_CIRCUIT_BREAKERS.md"
       - ".github/workflows/coding-task-ownership.yml"
   push:
