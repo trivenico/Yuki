@@ -14,7 +14,8 @@ import threading
 from typing import Callable
 
 from automation.specialist_worker import SpecialistTaskWorker
-from automation.task_runtime import TaskRuntime\nfrom automation.agent_health import AgentHealthStore
+from automation.task_runtime import TaskRuntime
+from automation.agent_health import AgentHealthStore
 
 
 @dataclass(frozen=True)
@@ -59,7 +60,10 @@ class WorkerSupervisor:
             raise ValueError("recovery_limit must be an integer from 1 to 100.")
         if type(max_workers) is not int or not 1 <= max_workers <= 16:
             raise ValueError("max_workers must be an integer from 1 to 16.")
-        if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):\n            raise TypeError("agent_health_store must be an AgentHealthStore.")\n        self.runtime, self.worker = runtime, worker\n        self.agent_health_store = agent_health_store
+        if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
+            raise TypeError("agent_health_store must be an AgentHealthStore.")
+        self.runtime, self.worker = runtime, worker
+        self.agent_health_store = agent_health_store
         self.max_tasks_per_cycle = max_tasks_per_cycle
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
