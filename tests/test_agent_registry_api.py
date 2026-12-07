@@ -6,7 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from api.agents import AuthenticatedAgentRegistryAPI
-from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator\nfrom automation.agent_health import AgentHealthStore
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -35,7 +36,8 @@ class AgentRegistryAPITests(unittest.TestCase):
                 actor in {"admin-1", "operator-1"} and action == "agent:read"
             ) or (actor == "admin-1" and action in {"agent:register", "agent:manage"}),
         )
-        self.health = AgentHealthStore(str(Path(self.tmp.name) / "health.sqlite"))\n        self.app = AuthenticatedAgentRegistryAPI(None, FakeAuth(), self.coordinator, self.health)
+        self.health = AgentHealthStore(str(Path(self.tmp.name) / "health.sqlite"))
+        self.app = AuthenticatedAgentRegistryAPI(None, FakeAuth(), self.coordinator, self.health)
 
     def request(self, method, path, *, token="admin", body=None):
         messages = [{"type": "http.request", "body": json.dumps(body).encode() if body is not None else b"", "more_body": False}]
