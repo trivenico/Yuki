@@ -79,6 +79,37 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         self.assertEqual(self.provider.close_count, 0)
         self.assertTrue(session.runtime.closed)
 
+    def test_owner_memory_provider_is_passed_authenticated_actor_and_closed_on_logout(self):
+        class MemoryProvider:
+            def __init__(self):
+                self.owners = []
+                self.closed = 0
+            def __call__(self, owner_id):
+                self.owners.append(owner_id)
+                class Memory:
+                    context_enabled = False
+                return Memory()
+            def close(self):
+                self.closed += 1
+
+        memory_provider = MemoryProvider()
+        session = build_authenticated_desktop_conversation(
+            {"workspace": self.tempdir.name},
+            provider=self.provider,
+            identity=self.identity,
+            sessions=self.sessions,
+            memory_for_owner=memory_provider,
+            store_factory=lambda config: ConversationStore(
+                Path(config["workspace"]) / "memory-provider-conversations.sqlite3"
+            ),
+        )
+        try:
+            session.conversation.send("Hello", request_id="desktop-owner-memory")
+            self.assertEqual(memory_provider.owners, ["desktop-owner"])
+        finally:
+            session.close()
+        self.assertEqual(memory_provider.closed, 1)
+
     def test_rejects_identity_not_verified_by_current_session(self):
         self.sessions.identity = None
         with self.assertRaises(PermissionError):
