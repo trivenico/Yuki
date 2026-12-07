@@ -478,3 +478,12 @@ The host may construct a `RecoveryEvidenceArchiver` with the recovery lease stor
 Prepared evidence exports are cursor-paginated by the stable `(persisted_at, run_id)` ordering. Each signed archive manifest binds its incoming cursor, next cursor, page count and `has_more` flag. This permits bounded repeated exports without silently re-exporting only the oldest page. The local store exposes a token-free inventory containing run IDs, worker IDs, token digests, receipt digests and a canonical inventory digest; it is intended for coverage comparison, not for public API exposure.
 
 `assess_archives` compares supplied, authenticated archive pages with the current local inventory. It reports missing local run IDs, foreign/stale archived IDs, duplicate records, conflicting receipt fingerprints, digest mismatches and pagination discontinuities. A coverage result is complete only when every local prepared record is represented consistently and no page gap or rejected receipt is present. The assessment is read-only; a complete inventory is evidence of coverage at assessment time, not a guarantee against subsequent writes or provider-side deletion.
+
+
+#### Recovery archive retention monitoring
+
+The host may run `RecoveryArchiveRetentionMonitor` with the signed archive verifier and a dedicated local SQLite alert ledger. A bounded scan of 1–500 supplied archive receipts verifies each exact object version and provider-reported retention before classifying it as healthy, expiring soon, expired, or unverifiable. The default warning horizon is configurable from 1 to 3650 days.
+
+Alerts are deduplicated by archive object, exact version, classification and retention deadline. A later transition from expiring-soon to expired creates a distinct append-only event; repeat scans of the same condition do not flood the ledger. Operators can inspect the bounded alert history with `list_alerts`. This component records auditable operator alerts but does not itself deliver email, chat, or push notifications.
+
+The monitor never extends retention, deletes objects, modifies provider metadata, restores evidence, or clears execution quarantines. An unavailable or unverifiable archive is reported as a verification-failed alert rather than treated as healthy. The SQLite alert ledger is local single-host storage and must be backed up independently.
