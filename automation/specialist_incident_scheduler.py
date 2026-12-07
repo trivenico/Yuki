@@ -11,6 +11,8 @@ from time import monotonic
 import threading
 
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.specialist_incident_projector import SpecialistIncidentNotificationProjector
+from automation.proactive_notification_worker import ProactiveNotificationWorker
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,8 @@ class IncidentScanCycle:
     created: int = 0
     updated: int = 0
     recovered: int = 0
+    projected: int = 0
+    dispatched: int = 0
 
 
 class SpecialistIncidentSchedulerWorker:
@@ -27,6 +31,8 @@ class SpecialistIncidentSchedulerWorker:
     def __init__(
         self, store: SpecialistToolAuditStore, *, worker_id: str,
         poll_interval_seconds: float = 5.0, lease_seconds: int = 60,
+        notification_projector: SpecialistIncidentNotificationProjector | None = None,
+        notification_worker: ProactiveNotificationWorker | None = None,
     ) -> None:
         if not isinstance(store, SpecialistToolAuditStore):
             raise TypeError("store must be a SpecialistToolAuditStore")
@@ -36,7 +42,23 @@ class SpecialistIncidentSchedulerWorker:
             raise ValueError("poll_interval_seconds_invalid")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds_invalid")
+        if notification_projector is not None and not isinstance(
+            notification_projector, SpecialistIncidentNotificationProjector
+        ):
+            raise TypeError("notification_projector_invalid")
+        if notification_worker is not None and not isinstance(
+            notification_worker, ProactiveNotificationWorker
+        ):
+            raise TypeError("notification_worker_invalid")
+        if (notification_projector is None) != (notification_worker is None):
+            raise ValueError("notification projector and dispatcher must be configured together")
+        if notification_projector is not None and (
+            notification_worker.store is not notification_projector.alert_store
+        ):
+            raise ValueError("notification dispatcher and projector must share the same alert store")
         self.store = store
+        self.notification_projector = notification_projector
+        self.notification_worker = notification_worker
         self.worker_id = worker_id.strip()
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.lease_seconds = lease_seconds
@@ -52,6 +74,8 @@ class SpecialistIncidentSchedulerWorker:
             return IncidentScanCycle("not_due")
         try:
             result = self.store.evaluate_reliability_incidents()
+            projected = self.notification_projector.run_once(now=now) if self.notification_projector else {}
+            dispatched = self.notification_worker.run_once(now=now) if self.notification_worker else None
             self.store.complete_incident_scan(lease_token=lease["lease_token"], now=now)
             with self._lock:
                 self._cycles += 1
@@ -59,6 +83,8 @@ class SpecialistIncidentSchedulerWorker:
             return IncidentScanCycle(
                 "completed", len(result["created"]), len(result["updated"]),
                 len(result["recovered"]),
+                projected.get("notifications_enqueued", 0),
+                dispatched.delivered if dispatched is not None else 0,
             )
         except Exception as exc:
             try:
@@ -78,6 +104,12 @@ class SpecialistIncidentSchedulerWorker:
             "worker_id": self.worker_id,
             "completed_cycles": cycles,
             "last_error_code": error,
+            "notification_pipeline": {
+                "configured": self.notification_projector is not None,
+                "projector": "enabled" if self.notification_projector is not None else "not_configured",
+                "dispatcher": "enabled" if self.notification_worker is not None else "not_configured",
+                "owner_batch_size": len(self.notification_worker.owner_ids) if self.notification_worker else 0,
+            },
             "schedule": self.store.get_incident_scan_schedule(),
         }
 
