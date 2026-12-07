@@ -138,7 +138,12 @@ bound to the exact configured activation registry and that every configured
 specialist currently resolves to an approved trusted host handler.
 
 The adapter contract supplies a process-shareable stop event and a process
-handle. Shutdown is cooperative: the manager signals stop and waits for the
+handle. Its `start` operation must return only after process creation has
+completed; the manager checks that the returned handle is alive before it
+records the worker as managed. A process that has already exited is treated as
+a startup failure and is not reported as running. This detects immediate
+startup failure, not application readiness; readiness still requires separate
+health/heartbeat and provider checks. Shutdown is cooperative: the manager signals stop and waits for the
 configured grace period. It does not force-kill a process that may be inside an
 in-flight provider call. Exited handles can be pruned, but are never restarted
 automatically. Task lease recovery remains a separate explicit reconciliation
