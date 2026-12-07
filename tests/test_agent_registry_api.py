@@ -163,6 +163,13 @@ class AgentRegistryAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["manifest"]["state"], "revoked")
         self.assertEqual(self.request("GET", "/v1/agent-manifests", token="operator")[1]["manifests"], [])
+        status, audit, _ = self.request(
+            "GET", "/v1/agent-manifests/translator/1.0.0/audit", token="admin",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([event["action"] for event in audit["events"]],
+                         ["submitted", "approved", "revoked"])
+        self.assertEqual(audit["events"][0]["actor_id"], "user-1")
 
     def test_catalog_review_requires_digest_and_exact_request_shape(self):
         manifest = {
