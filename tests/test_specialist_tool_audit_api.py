@@ -15,6 +15,7 @@ from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from core.proactive_alerts import ProactiveAlertStore
 from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
+from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
 
 
 class FakeAuth:
@@ -665,7 +666,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(self.request("POST", path, token="admin", query=b"debug=1", body=body)[0], 400)
         self.assertEqual(self.request("GET", path, token="operator")[0], 403)
 
-    def test_checkpoint_recovery_gate_requires_independent_admin_and_is_read_only(self):
+    def test_checkpoint_recovery_gate_requires_signed_evidence_and_independent_admin(self):
         class MemoryArchive:
             supports_immutable_retention = True
             def __init__(self):
@@ -689,30 +690,55 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             store=self.alert_store, archive=MemoryArchive(),
             signing_key=key, key_id="test-key-v1",
         )
+        rehearsal_archive = MemoryArchive()
+        verifier = RecoveryRehearsalEvidenceVerifier(
+            archive=rehearsal_archive, signing_keys={"rehearsal-v1": key},
+        )
         self.app = AuthenticatedSpecialistToolAuditAPI(
             None, FakeAuth(), self.store, self.alert_store,
             reconciliation_checkpoint_signing_key=key,
             reconciliation_checkpoint_key_id="test-key-v1",
             checkpoint_archiver=archiver,
+            recovery_rehearsal_verifier=verifier,
         )
-        receipt = archiver.archive_checkpoint()
-        assessment = archiver.assess_recovery_candidates([receipt])
+        checkpoint_receipt = archiver.archive_checkpoint()
+        assessment = archiver.assess_recovery_candidates([checkpoint_receipt])
         review = self.alert_store.record_checkpoint_recovery_review(
             actor_id="operator-123", decision="approved_for_manual_recovery",
             evidence_ref="incident/REC-4001", assessment=assessment,
         )
+        now = datetime.now(timezone.utc)
+        payload = {
+            "version": 1, "algorithm": "HMAC-SHA256", "key_id": "rehearsal-v1",
+            "run_id": "run-REC-4001", "review_id": review["review_id"],
+            "candidate_sequence": review["candidate_sequence"],
+            "candidate_head_hash": review["candidate_head_hash"],
+            "assessment_sha256": review["assessment_sha256"],
+            "backup_verification_ref": "backup/verified-4001",
+            "isolated_environment_ref": "environment/isolated-4001",
+            "started_at": (now - timedelta(minutes=5)).isoformat(),
+            "completed_at": (now - timedelta(minutes=1)).isoformat(),
+            "result": "PASS", "validation_sha256": "c" * 64,
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        signature = hmac.new(key, canonical, hashlib.sha256).hexdigest()
+        raw = json.dumps({"payload": payload, "signature": signature}, sort_keys=True, separators=(",", ":")).encode()
+        object_key = "yuki/recovery-rehearsals/run-REC-4001/evidence.json"
+        rehearsal_archive.objects[object_key] = ("rehearsal-v1", raw)
+        evidence_receipt = {
+            "object_key": object_key, "version_id": "rehearsal-v1",
+            "content_sha256": hashlib.sha256(raw).hexdigest(),
+            "retention_until": (now + timedelta(days=90)).isoformat(),
+        }
         path = "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates"
         body = json.dumps({
-            "review_id": review["review_id"],
-            "backup_verification_ref": "backup/verified-4001",
-            "rehearsal_evidence_ref": "rehearsal/passed-4001",
-            "isolated_environment_ref": "environment/isolated-4001",
-            "rehearsal_passed": True,
+            "review_id": review["review_id"], "evidence_receipt": evidence_receipt,
         }).encode()
         status, result = self.request("POST", path, token="approver", body=body)
         self.assertEqual(status, 201)
         gate = result["recovery_gate"]
         self.assertEqual(gate["approver_id"], "operator-456")
+        self.assertEqual(gate["rehearsal_run_id"], "run-REC-4001")
         self.assertTrue(gate["manual_recovery_authorized"])
         self.assertFalse(gate["automatic_restore_performed"])
         status, history = self.request("GET", path, token="admin")
@@ -720,6 +746,8 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(len(history["recovery_gates"]), 1)
         self.assertEqual(history["recovery_gates"][0]["gate_id"], gate["gate_id"])
         self.assertEqual(self.request("GET", path, token="operator")[0], 403)
+        duplicate_status, _ = self.request("POST", path, token="approver", body=body)
+        self.assertEqual(duplicate_status, 409)
 
     def test_notification_reconciliation_integrity_endpoint_is_admin_only(self):
         path = "/v1/specialist-tool-audit/notification-reconciliation/integrity"
