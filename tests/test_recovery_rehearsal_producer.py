@@ -1,0 +1,139 @@
+"""Tests for controlled backup verification and isolated rehearsal evidence production."""
+import hashlib
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from automation.recovery_rehearsal_producer import (
+    BackupVerificationResult, IsolatedRehearsalResult, RecoveryRehearsalEvidenceProducer,
+)
+
+
+class MemoryArchive:
+    supports_immutable_retention = True
+
+    def __init__(self):
+        self.objects = {}
+
+    def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+        if object_key in self.objects:
+            raise ValueError("immutable_object_exists")
+        self.objects[object_key] = ("v1", content, retention_until)
+        return {
+            "object_key": object_key, "version_id": "v1",
+            "content_sha256": content_sha256, "retention_until": retention_until.isoformat(),
+        }
+
+    def get(self, *, object_key, version_id):
+        version, content, retention = self.objects[object_key]
+        if version != version_id:
+            raise ValueError("version_not_found")
+        return content
+
+    def get_retention_until(self, *, object_key, version_id):
+        version, content, retention = self.objects[object_key]
+        if version != version_id:
+            raise ValueError("version_not_found")
+        return retention
+
+
+class BackupVerifier:
+    def __init__(self, *, passed=True):
+        self.passed = passed
+        self.calls = 0
+
+    def verify_backup(self, *, review):
+        self.calls += 1
+        return BackupVerificationResult(
+            verified=self.passed, evidence_ref="backup/verified-run",
+            backup_digest="a" * 64,
+            verified_at=datetime(2026, 12, 7, 10, tzinfo=timezone.utc),
+        )
+
+
+class RehearsalRunner:
+    def __init__(self, *, passed=True):
+        self.passed = passed
+        self.calls = 0
+
+    def run_rehearsal(self, *, review, backup):
+        self.calls += 1
+        return IsolatedRehearsalResult(
+            passed=self.passed, environment_ref="environment/isolated-run",
+            validation_sha256="c" * 64,
+            started_at=datetime(2026, 12, 7, 10, 30, tzinfo=timezone.utc),
+            completed_at=datetime(2026, 12, 7, 11, tzinfo=timezone.utc),
+        )
+
+
+class RecoveryRehearsalProducerTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+        self.review = {
+            "review_id": "review-123", "decision": "approved_for_manual_recovery",
+            "candidate_sequence": 7, "candidate_head_hash": "b" * 64,
+            "assessment_sha256": "d" * 64,
+        }
+        self.archive = MemoryArchive()
+        self.backup = BackupVerifier()
+        self.runner = RehearsalRunner()
+        self.producer = RecoveryRehearsalEvidenceProducer(
+            backup_verifier=self.backup, rehearsal_runner=self.runner,
+            archive=self.archive, signing_key=b"rehearsal-producer-key-material-32-bytes",
+            key_id="rehearsal-prod-v1", retention_days=90,
+        )
+
+    def test_produces_signed_evidence_only_after_backup_and_isolated_rehearsal(self):
+        result = self.producer.produce(review=self.review, now=self.now)
+        self.assertEqual(self.backup.calls, 1)
+        self.assertEqual(self.runner.calls, 1)
+        self.assertEqual(result["review_id"], "review-123")
+        self.assertEqual(result["candidate_sequence"], 7)
+        self.assertEqual(result["verification"], "signed_manifest_archived_and_readback_verified")
+        self.assertEqual(len(self.archive.objects), 1)
+        self.assertTrue(result["object_key"].startswith("yuki/recovery-rehearsals/"))
+        self.assertEqual(result["content_sha256"], hashlib.sha256(
+            self.archive.get(object_key=result["object_key"], version_id=result["version_id"])
+        ).hexdigest())
+
+    def test_failed_backup_stops_before_rehearsal(self):
+        self.backup.passed = False
+        with self.assertRaisesRegex(ValueError, "backup_verification_failed"):
+            self.producer.produce(review=self.review, now=self.now)
+        self.assertEqual(self.runner.calls, 0)
+        self.assertEqual(self.archive.objects, {})
+
+    def test_failed_rehearsal_does_not_archive_pass_evidence(self):
+        self.runner.passed = False
+        with self.assertRaisesRegex(ValueError, "isolated_rehearsal_failed"):
+            self.producer.produce(review=self.review, now=self.now)
+        self.assertEqual(self.archive.objects, {})
+
+    def test_requires_approved_review_and_candidate_binding_fields(self):
+        with self.assertRaisesRegex(ValueError, "review_not_approved"):
+            self.producer.produce(review={**self.review, "decision": "deferred"}, now=self.now)
+        with self.assertRaisesRegex(ValueError, "candidate_head_hash_invalid"):
+            self.producer.produce(review={**self.review, "candidate_head_hash": "bad"}, now=self.now)
+
+    def test_rejects_archive_retention_or_readback_tampering(self):
+        class ShortRetentionArchive(MemoryArchive):
+            def put_immutable(self, **kwargs):
+                receipt = super().put_immutable(**kwargs)
+                key = receipt["object_key"]
+                version, content, retention = self.objects[key]
+                short = self.now + timedelta(days=2)
+                self.objects[key] = (version, content, short)
+                receipt["retention_until"] = short.isoformat()
+                return receipt
+        archive = ShortRetentionArchive()
+        archive.now = self.now
+        producer = RecoveryRehearsalEvidenceProducer(
+            backup_verifier=self.backup, rehearsal_runner=self.runner, archive=archive,
+            signing_key=b"rehearsal-producer-key-material-32-bytes",
+            key_id="rehearsal-prod-v1", retention_days=90,
+        )
+        with self.assertRaisesRegex(ValueError, "archive_retention_invalid"):
+            producer.produce(review=self.review, now=self.now)
+
+
+if __name__ == "__main__":
+    unittest.main()
