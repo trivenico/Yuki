@@ -1,7 +1,7 @@
 """Structured operational reports for specialist worker fleet lifecycle."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -26,6 +26,8 @@ class WorkerFleetLifecycleReport:
     stopped_worker_ids: tuple[str, ...]
     unresolved_worker_ids: tuple[str, ...]
     workers: tuple[dict[str, Any], ...]
+    audit_recorded: bool | None = None
+    audit_error_code: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         result = asdict(self)
@@ -51,7 +53,24 @@ class WorkerFleetHealthReport:
         return result
 
 
-def start_worker_fleet_with_report(fleet: SpecialistWorkerFleet) -> WorkerFleetLifecycleReport:
+def _record_report(report: WorkerFleetLifecycleReport, audit_store) -> WorkerFleetLifecycleReport:
+    if audit_store is None:
+        return report
+    try:
+        audit_store.append(
+            operation=report.operation, outcome=report.outcome,
+            payload=report.as_dict(), occurred_at=report.timestamp,
+        )
+        return replace(report, audit_recorded=True)
+    except Exception:
+        # The lifecycle operation has already happened. Never retry it because
+        # audit persistence failed; surface the audit failure separately.
+        return replace(report, audit_recorded=False, audit_error_code="audit_write_failed")
+
+
+def start_worker_fleet_with_report(
+    fleet: SpecialistWorkerFleet, *, audit_store=None,
+) -> WorkerFleetLifecycleReport:
     if not isinstance(fleet, SpecialistWorkerFleet):
         raise TypeError("worker_fleet_invalid")
     try:
@@ -59,7 +78,7 @@ def start_worker_fleet_with_report(fleet: SpecialistWorkerFleet) -> WorkerFleetL
     except WorkerFleetStartupError as exc:
         workers = fleet.health()
         unresolved = tuple(sorted(set(exc.unresolved_worker_ids)))
-        return WorkerFleetLifecycleReport(
+        report = WorkerFleetLifecycleReport(
             operation="start",
             outcome="failed_with_unresolved" if unresolved else "failed_rolled_back",
             timestamp=_timestamp(),
@@ -68,7 +87,8 @@ def start_worker_fleet_with_report(fleet: SpecialistWorkerFleet) -> WorkerFleetL
             unresolved_worker_ids=unresolved,
             workers=workers,
         )
-    return WorkerFleetLifecycleReport(
+        return _record_report(report, audit_store)
+    report = WorkerFleetLifecycleReport(
         operation="start",
         outcome="started",
         timestamp=_timestamp(),
@@ -77,9 +97,12 @@ def start_worker_fleet_with_report(fleet: SpecialistWorkerFleet) -> WorkerFleetL
         unresolved_worker_ids=(),
         workers=fleet.health(),
     )
+    return _record_report(report, audit_store)
 
 
-def stop_worker_fleet_with_report(fleet: SpecialistWorkerFleet) -> WorkerFleetLifecycleReport:
+def stop_worker_fleet_with_report(
+    fleet: SpecialistWorkerFleet, *, audit_store=None,
+) -> WorkerFleetLifecycleReport:
     if not isinstance(fleet, SpecialistWorkerFleet):
         raise TypeError("worker_fleet_invalid")
     results = fleet.stop_all()
@@ -91,7 +114,7 @@ def stop_worker_fleet_with_report(fleet: SpecialistWorkerFleet) -> WorkerFleetLi
         if item.get("status") in ("stopping", "stop_failed")
     )
     outcome = "stopped" if not unresolved else "shutdown_incomplete"
-    return WorkerFleetLifecycleReport(
+    report = WorkerFleetLifecycleReport(
         operation="stop",
         outcome=outcome,
         timestamp=_timestamp(),
@@ -100,6 +123,7 @@ def stop_worker_fleet_with_report(fleet: SpecialistWorkerFleet) -> WorkerFleetLi
         unresolved_worker_ids=unresolved,
         workers=tuple(results),
     )
+    return _record_report(report, audit_store)
 
 
 def worker_fleet_health_report(fleet: SpecialistWorkerFleet) -> WorkerFleetHealthReport:
