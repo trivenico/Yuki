@@ -70,5 +70,58 @@ class OperationalIntelligenceTests(unittest.TestCase):
             OperationalIntelligence(ResilienceMonitor(), SelfHealingEngine(), {}, history_limit=0)
 
 
+    def test_execute_and_verify_confirms_health_recovers(self):
+        state = {"ready": False}
+        calls = []
+        monitor = ResilienceMonitor([("provider_ready", lambda: state["ready"])])
+        recovery = SelfHealingEngine(lambda proposal: True)
+        def restore():
+            calls.append("restored")
+            state["ready"] = True
+            return True
+        recovery.register("refresh_provider", restore, risk="low")
+        coordinator = OperationalIntelligence(monitor, recovery, {"provider_ready": "refresh_provider"})
+        proposal = coordinator.assess().recommendations[0]
+        result = coordinator.execute_and_verify(proposal)
+        self.assertTrue(result.verified)
+        self.assertEqual(result.verification_status, "verified")
+        self.assertEqual(result.health.status, "healthy")
+        self.assertEqual(calls, ["restored"])
+
+    def test_execution_does_not_verify_when_approval_is_denied(self):
+        calls = []
+        monitor = ResilienceMonitor([("provider_ready", lambda: False)])
+        recovery = SelfHealingEngine(lambda proposal: False)
+        recovery.register("refresh_provider", lambda: calls.append("ran") or True, risk="low")
+        coordinator = OperationalIntelligence(monitor, recovery, {"provider_ready": "refresh_provider"})
+        result = coordinator.execute_and_verify(coordinator.assess().recommendations[0])
+        self.assertEqual(result.recovery.status, "denied")
+        self.assertEqual(result.verification_status, "not_run")
+        self.assertIsNone(result.health)
+        self.assertEqual(calls, [])
+
+    def test_callback_success_without_health_recovery_is_not_verified(self):
+        monitor = ResilienceMonitor([("provider_ready", lambda: False)])
+        recovery = SelfHealingEngine(lambda proposal: True)
+        recovery.register("refresh_provider", lambda: True, risk="low")
+        coordinator = OperationalIntelligence(monitor, recovery, {"provider_ready": "refresh_provider"})
+        result = coordinator.execute_and_verify(coordinator.assess().recommendations[0])
+        self.assertEqual(result.recovery.status, "completed")
+        self.assertEqual(result.verification_status, "verification_failed")
+        self.assertFalse(result.verified)
+
+    def test_ambiguous_action_mapping_blocks_execution(self):
+        calls = []
+        monitor = ResilienceMonitor([("provider_a", lambda: False), ("provider_b", lambda: False)])
+        recovery = SelfHealingEngine(lambda proposal: True)
+        recovery.register("restart_shared", lambda: calls.append("ran") or True)
+        coordinator = OperationalIntelligence(
+            monitor, recovery, {"provider_a": "restart_shared", "provider_b": "restart_shared"}
+        )
+        result = coordinator.execute_and_verify(recovery.propose("restart_shared", "test"))
+        self.assertEqual(result.recovery.status, "blocked")
+        self.assertEqual(calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
