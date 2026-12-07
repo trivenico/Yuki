@@ -44,3 +44,16 @@
 .recurring-submit{background:var(--accent);color:#191425}
 .recurring-history{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;font:9px/1.5 ui-monospace,monospace;color:#bfc3cd;margin:2px 0 0}
 @media(max-width:720px){.recurring-panel .integration-list{max-height:22vh}}
+
+
+.provider-health-panel{margin-top:16px;border-top:1px solid var(--line);padding-top:8px;min-height:0}
+.provider-health-panel .integration-list{max-height:30vh}
+.provider-health-row{display:grid;gap:4px;padding:9px 8px;background:#1a1c22;border:1px solid #292d35;border-radius:9px}
+.provider-health-row strong{font-size:11px;overflow-wrap:anywhere}
+.provider-health-row span{font-size:9px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.provider-health-alert[data-severity="critical"]{border-color:#75434a;background:#2b2025}
+.provider-health-alert[data-severity="warning"]{border-color:#66563b;background:#28251e}
+.provider-health-alert[data-severity="critical"] span{color:#ffb4b4}
+.provider-health-alert[data-severity="warning"] span{color:#e6ce9a}
+.provider-health-note{font-size:9px;line-height:1.5;color:var(--muted);margin:6px 7px}
+@media(max-width:720px){.provider-health-panel .integration-list{max-height:22vh}}
