@@ -7,7 +7,10 @@ from core.proactive_alerts import ProactiveAlertStore
 from core.notification_preferences import NotificationPreferenceStore
 from automation.proactive_notification_worker import (
     PermanentNotificationDeliveryError, ProactiveNotificationWorker,
+    SpecialistIncidentDeliveryAuthorizer,
 )
+from automation.agent_catalog import AgentManifestStore
+from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 
 
 class ProactiveNotificationWorkerTests(unittest.TestCase):
@@ -181,6 +184,99 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
             channel="push",
         )
         self.assertEqual(worker.run_once(now=self.now).suppressed, 1)
+
+    def test_specialist_incident_delivery_rechecks_subscription_and_manifest(self):
+        catalog = AgentManifestStore(Path(self.temp.name) / "catalog.sqlite")
+        subscriptions = SpecialistIncidentSubscriptionStore(
+            Path(self.temp.name) / "subscriptions.sqlite",
+        )
+        manifest = {
+            "agent_id": "research-specialist", "name": "Research Specialist",
+            "version": "1.0.0", "capabilities": ["research"],
+            "action": "emit", "permissions": [],
+        }
+        submitted = catalog.submit(owner_id="owner-a", manifest=manifest, now=self.now)
+        catalog.review(
+            reviewer_id="admin", agent_id="research-specialist", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True, now=self.now,
+        )
+        subscriptions.set_subscription(
+            owner_id="owner-a", agent_id="research-specialist", enabled=True, now=self.now,
+        )
+        self.preferences.bind_authorized_channel(
+            owner_id="owner-a", channel="in_app", destination_ref="inapp:owner-a",
+            now=self.now,
+        )
+        self.preferences.set_enabled(
+            owner_id="owner-a", channel="in_app", enabled=True, now=self.now,
+        )
+        event = {
+            "event_id": "incident-event-1", "agent_id": "research-specialist",
+            "transition": "opened", "severity": "degradation",
+        }
+        self.assertTrue(self.store.enqueue_incident_event(
+            owner_id="owner-a", event=event, now=self.now,
+        ))
+        authorizer = SpecialistIncidentDeliveryAuthorizer(
+            subscription_store=subscriptions, manifest_store=catalog,
+        )
+        calls = []
+        worker = ProactiveNotificationWorker(
+            self.store, owner_ids=("owner-a",), deliver=lambda **kwargs: calls.append(kwargs) or True,
+            worker_id="incident-worker", preference_store=self.preferences,
+            authorize_delivery=authorizer,
+        )
+        delivered = worker.run_once(now=self.now)
+        self.assertEqual(delivered.delivered, 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["category"], "specialist_incident")
+
+    def test_revoked_specialist_manifest_suppresses_queued_delivery(self):
+        catalog = AgentManifestStore(Path(self.temp.name) / "revoked-catalog.sqlite")
+        subscriptions = SpecialistIncidentSubscriptionStore(
+            Path(self.temp.name) / "revoked-subscriptions.sqlite",
+        )
+        manifest = {
+            "agent_id": "research-specialist", "name": "Research Specialist",
+            "version": "1.0.0", "capabilities": ["research"],
+            "action": "emit", "permissions": [],
+        }
+        submitted = catalog.submit(owner_id="owner-a", manifest=manifest, now=self.now)
+        catalog.review(
+            reviewer_id="admin", agent_id="research-specialist", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True, now=self.now,
+        )
+        subscriptions.set_subscription(
+            owner_id="owner-a", agent_id="research-specialist", enabled=True, now=self.now,
+        )
+        self.preferences.bind_authorized_channel(
+            owner_id="owner-a", channel="in_app", destination_ref="inapp:owner-a",
+            now=self.now,
+        )
+        self.preferences.set_enabled(
+            owner_id="owner-a", channel="in_app", enabled=True, now=self.now,
+        )
+        self.assertTrue(self.store.enqueue_incident_event(
+            owner_id="owner-a",
+            event={"event_id": "incident-event-2", "agent_id": "research-specialist",
+                   "transition": "opened", "severity": "degradation"},
+            now=self.now,
+        ))
+        catalog.revoke(
+            reviewer_id="admin", agent_id="research-specialist", version="1.0.0",
+            expected_digest=submitted["digest"], now=self.now,
+        )
+        calls = []
+        worker = ProactiveNotificationWorker(
+            self.store, owner_ids=("owner-a",), deliver=lambda **kwargs: calls.append(kwargs) or True,
+            worker_id="incident-worker", preference_store=self.preferences,
+            authorize_delivery=SpecialistIncidentDeliveryAuthorizer(
+                subscription_store=subscriptions, manifest_store=catalog,
+            ),
+        )
+        cycle = worker.run_once(now=self.now)
+        self.assertEqual(cycle.suppressed, 1)
+        self.assertEqual(calls, [])
 
     def test_rejects_unbounded_or_invalid_owner_configuration(self):
         with self.assertRaises(ValueError):
