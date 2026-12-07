@@ -60,9 +60,25 @@ class MemoryStore:
             raise ValueError("importance must be a finite number between 0 and 1.")
         return float(value)
 
+    @staticmethod
+    def _validate_confidence(value: float | None) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError("confidence must be a finite number between 0 and 1.")
+        return float(value)
+
+    @staticmethod
+    def _validate_provenance(value: str) -> str:
+        allowed = {"owner_explicit", "owner_confirmed", "imported", "legacy_unknown"}
+        if not isinstance(value, str) or value not in allowed:
+            raise ValueError("provenance must be owner_explicit, owner_confirmed, imported, or legacy_unknown.")
+        return value
+
     def add(
         self, text: str, *, category: str = "note",
         importance: float = 0.5, expires_at: str | None = None,
+        provenance: str = "owner_explicit", confidence: float | None = None,
     ) -> dict:
         if not isinstance(text, str) or not text.strip() or len(text) > self.MAX_TEXT:
             raise ValueError(f"Memory text must be 1-{self.MAX_TEXT} characters.")
@@ -70,11 +86,14 @@ class MemoryStore:
             raise ValueError("category must be note, preference, or lesson.")
         importance = self._validate_importance(importance)
         expiry = self._parse_expiry(expires_at)
+        provenance = self._validate_provenance(provenance)
+        confidence = self._validate_confidence(confidence)
         with self._lock, file_lock(self.path):
             entries = self._load()
             item = {"id": uuid4().hex, "created_at": datetime.now(timezone.utc).isoformat(),
                     "category": category, "text": text.strip(), "importance": importance,
-                    "expires_at": expiry.isoformat() if expiry else None}
+                    "expires_at": expiry.isoformat() if expiry else None,
+                    "provenance": provenance, "confidence": confidence}
             entries.append(item)
             self._save(entries)
             return dict(item)
@@ -93,6 +112,8 @@ class MemoryStore:
             statuses.append({
                 "id": item["id"],
                 "importance": self._validate_importance(item.get("importance", 0.5)),
+                "confidence": self._validate_confidence(item.get("confidence")),
+                "provenance": self._validate_provenance(item.get("provenance", "legacy_unknown")),
                 "expires_at": expiry.isoformat() if expiry else None,
                 "status": "expired" if expiry and expiry <= current else "active",
             })
@@ -153,6 +174,8 @@ class MemoryStore:
                     item["text"] = text.strip()
                     item["category"] = category
                     item["updated_at"] = datetime.now(timezone.utc).isoformat()
+                    item["provenance"] = "owner_confirmed"
+                    item["confidence"] = 1.0
                     self._save(entries)
                     return dict(item)
             return None
