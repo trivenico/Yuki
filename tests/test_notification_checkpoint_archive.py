@@ -173,6 +173,48 @@ class CheckpointArchiveTests(unittest.TestCase):
             "recovery reviews must remain separate from notification reconciliation chain",
         )
 
+    def test_recovery_gate_requires_independent_operator_and_passed_rehearsal(self):
+        receipt = self.archiver.archive_checkpoint()
+        assessment = self.archiver.assess_recovery_candidates([receipt])
+        review = self.store.record_checkpoint_recovery_review(
+            actor_id="operator-one", decision="approved_for_manual_recovery",
+            evidence_ref="incident/REC-3001", assessment=assessment,
+        )
+        kwargs = {
+            "review_id": review["review_id"],
+            "backup_verification_ref": "backup/verified-3001",
+            "rehearsal_evidence_ref": "rehearsal/passed-3001",
+            "isolated_environment_ref": "environment/isolated-3001",
+            "rehearsal_passed": True,
+        }
+        with self.assertRaisesRegex(ValueError, "independent_approver_required"):
+            self.store.authorize_checkpoint_recovery_gate(approver_id="operator-one", **kwargs)
+        with self.assertRaisesRegex(ValueError, "isolated_rehearsal_must_pass"):
+            self.store.authorize_checkpoint_recovery_gate(
+                approver_id="operator-two", **{**kwargs, "rehearsal_passed": False},
+            )
+        gate = self.store.authorize_checkpoint_recovery_gate(
+            approver_id="operator-two", **kwargs,
+        )
+        self.assertTrue(gate["manual_recovery_authorized"])
+        self.assertFalse(gate["automatic_restore_performed"])
+        self.assertEqual(gate["candidate_head_hash"], review["candidate_head_hash"])
+        self.assertEqual(len(self.store.list_checkpoint_recovery_gates()), 1)
+        import sqlite3
+        with self.store._connect() as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "UPDATE proactive_checkpoint_recovery_gates SET approver_id='operator-three' WHERE gate_id=?",
+                    (gate["gate_id"],),
+                )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                db.execute(
+                    "DELETE FROM proactive_checkpoint_recovery_gates WHERE gate_id=?",
+                    (gate["gate_id"],),
+                )
+        with self.assertRaisesRegex(Exception, "UNIQUE"):
+            self.store.authorize_checkpoint_recovery_gate(approver_id="operator-three", **kwargs)
+
     def test_recovery_review_rejects_unauthenticated_or_conflicted_approval(self):
         assessment = {
             "read_only": True, "automatic_restore_performed": False,
