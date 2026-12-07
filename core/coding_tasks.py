@@ -286,13 +286,15 @@ class CodingTaskStore:
             owner_hash = self.owner_digest(owner_id) if owner_id is not None else None
             predicate = "task_id=?" + (" AND owner_hash=?" if owner_id is not None else "")
             identity = (task_id, owner_hash) if owner_id is not None else (task_id,)
-            row = db.execute(f"SELECT version FROM coding_tasks WHERE {predicate}", identity).fetchone()
+            row = db.execute(f"SELECT version, state FROM coding_tasks WHERE {predicate}", identity).fetchone()
             if row is None:
                 if owner_id is not None:
                     raise KeyError("Coding task not found.")
                 raise CodingTaskConflict("Task changed or does not exist.")
             if row["version"] != expected_version:
                 raise CodingTaskConflict("Task version changed; reload before retrying.")
+            if owner_id is not None and row["state"] != "draft":
+                raise CodingTaskTransitionError("Only an owned draft task can be deleted.")
             cur = db.execute(
                 "DELETE FROM coding_tasks WHERE " + predicate + " AND version=?",
                 (*identity, expected_version),
