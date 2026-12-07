@@ -353,14 +353,17 @@
   };
   const loadSpecialistAuditStatus = async () => {
     const statusNode = $("specialist-audit-status");
+    const metricsNode = $("specialist-reliability-metrics");
     if (!statusNode || !state.user) return;
     statusNode.replaceChildren(recurringNode("p", "integration-empty", "Checking audit ledger…"));
-    const [statusResult, integrityResult] = await Promise.allSettled([
+    if (metricsNode) metricsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading 24-hour reliability window…"));
+    const [statusResult, integrityResult, metricsResult] = await Promise.allSettled([
       api("/v1/specialist-tool-audit/status"),
-      api("/v1/specialist-tool-audit/integrity")
+      api("/v1/specialist-tool-audit/integrity"),
+      api("/v1/specialist-tool-audit/metrics?window_seconds=86400")
     ]);
     statusNode.replaceChildren();
-    const addMetric = (label, value, detail, status) => {
+    const addMetric = (container, label, value, detail, status) => {
       const card = recurringNode("article", "agent-operations-metric");
       card.dataset.status = status;
       card.append(
@@ -368,28 +371,76 @@
         recurringNode("strong", "agent-operations-value", String(value)),
         recurringNode("span", "agent-operations-detail", detail)
       );
-      statusNode.append(card);
+      container.append(card);
     };
     if (statusResult.status === "fulfilled") {
       const capacity = statusResult.value.capacity || {};
       const remaining = Number(capacity.remaining);
       const reached = capacity.capacity_reached === true;
-      addMetric("AUDIT ENTRIES", capacity.entries ?? "—",
+      addMetric(statusNode, "AUDIT ENTRIES", capacity.entries ?? "—",
         "Last sequence: " + (capacity.last_sequence ?? "—"), "neutral");
-      addMetric("REMAINING CAPACITY", Number.isFinite(remaining) ? remaining : "—",
+      addMetric(statusNode, "REMAINING CAPACITY", Number.isFinite(remaining) ? remaining : "—",
         "Configured limit: " + (capacity.capacity ?? "—"),
         reached || (Number.isFinite(remaining) && remaining < 1000) ? "warning" : "good");
     } else {
-      addMetric("AUDIT CAPACITY", "Unavailable", statusResult.reason?.message || "Operations API unavailable", "warning");
+      addMetric(statusNode, "AUDIT CAPACITY", "Unavailable",
+        statusResult.reason?.message || "Operations API unavailable", "warning");
     }
     if (integrityResult.status === "fulfilled") {
       const integrity = integrityResult.value.integrity || {};
-      addMetric("CHAIN INTEGRITY", integrity.valid === true ? "Valid" : "Invalid",
+      addMetric(statusNode, "CHAIN INTEGRITY", integrity.valid === true ? "Valid" : "Invalid",
         (integrity.verified_entries ?? 0) + " entries verified",
         integrity.valid === true ? "good" : "warning");
     } else {
-      addMetric("CHAIN INTEGRITY", "Unavailable", integrityResult.reason?.message || "Verification unavailable", "warning");
+      addMetric(statusNode, "CHAIN INTEGRITY", "Unavailable",
+        integrityResult.reason?.message || "Verification unavailable", "warning");
     }
+    if (!metricsNode) return;
+    metricsNode.replaceChildren();
+    if (metricsResult.status !== "fulfilled") {
+      metricsNode.append(recurringNode("p", "integration-empty",
+        "Reliability metrics unavailable: " + (metricsResult.reason?.message || "request failed")));
+      return;
+    }
+    const metrics = metricsResult.value.metrics || {};
+    const agents = Array.isArray(metrics.agents) ? metrics.agents : [];
+    const truncated = metrics.sample_truncated === true;
+    const windowLabel = metrics.window_started_at && metrics.window_ended_at
+      ? metrics.window_started_at + " → " + metrics.window_ended_at : "Window boundaries unavailable";
+    const header = recurringNode("p", "provider-health-note",
+      "24-hour event window · " + windowLabel + " · " +
+      (metrics.terminal_event_sample_count ?? 0) + "/" + (metrics.sample_limit ?? "—") +
+      " terminal events sampled");
+    metricsNode.append(header);
+    if (truncated) {
+      metricsNode.append(recurringNode("p", "provider-health-note",
+        "Latency sample truncated: latency summaries cover only the newest bounded terminal-event sample. Event counts remain exact for the reported window."));
+    }
+    if (!agents.length) {
+      metricsNode.append(recurringNode("p", "integration-empty",
+        "No valid specialist invocation events were recorded in this window."));
+      return;
+    }
+    agents.forEach((agent) => {
+      const card = recurringNode("article", "agent-operations-metric");
+      card.dataset.status = Number(agent.failed || 0) > 0 ? "warning" : "good";
+      const terminal = Number(agent.completed || 0) + Number(agent.failed || 0);
+      const failureRate = terminal > 0
+        ? (Number(agent.failed || 0) / terminal * 100).toFixed(1) + "%" : "—";
+      card.append(
+        recurringNode("span", "agent-operations-label", agent.agent_id || "Unknown specialist"),
+        recurringNode("strong", "agent-operations-value", failureRate + " failed"),
+        recurringNode("span", "agent-operations-detail",
+          (agent.started || 0) + " started · " + (agent.completed || 0) + " completed · " +
+          (agent.failed || 0) + " failed"),
+        recurringNode("span", "agent-operations-detail",
+          "Latency avg " + (agent.latency_avg_ms == null ? "—" : agent.latency_avg_ms + " ms") +
+          " · min " + (agent.latency_min_ms == null ? "—" : agent.latency_min_ms + " ms") +
+          " · max " + (agent.latency_max_ms == null ? "—" : agent.latency_max_ms + " ms") +
+          " · n=" + (agent.latency_samples || 0))
+      );
+      metricsNode.append(card);
+    });
   };
   const searchSpecialistAudit = async () => {
     const results = $("specialist-audit-results");
