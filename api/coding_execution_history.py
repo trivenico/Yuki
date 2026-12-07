@@ -38,7 +38,9 @@ class AuthenticatedCodingExecutionHistoryAPI:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             owner_hash = CodingTaskStore.owner_digest(user.user_id)
             method = scope.get("method", "GET").upper()
-            if path == _PREFIX and method == "GET":
+            if path == _PREFIX:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
                 query = self._query(scope)
                 if set(query) - {"state", "limit"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
