@@ -281,6 +281,57 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+    def test_sse_backpressure_cancels_provider_and_emits_terminal_error(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        observed = {}
+        original_reply = self.app.conversations.reply
+
+        def flood_reply(*, owner_id, conversation_id, user_text, request_id,
+                        expected_version, tools, on_text_delta, cancellation_requested):
+            observed["cancel_check"] = cancellation_requested
+            for index in range(100):
+                on_text_delta("chunk-" + str(index))
+            return {"status": "completed", "version": 1}
+
+        self.app.conversations.reply = flood_reply
+
+        async def run():
+            body = json.dumps({
+                "content": "Flood please", "request_id": "slow-consumer-1",
+                "expected_version": 0,
+            }).encode()
+            incoming = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+
+            async def receive():
+                if incoming:
+                    return incoming.pop(0)
+                await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        try:
+            sent = asyncio.run(run())
+        finally:
+            self.app.conversations.reply = original_reply
+
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn("stream_consumer_too_slow", stream)
+        self.assertTrue(observed["cancel_check"]())
+        self.assertNotIn((self.user.user_id, cid, "slow-consumer-1"),
+                         self.app._active_generations)
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
