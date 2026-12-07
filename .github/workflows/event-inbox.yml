@@ -1,0 +1,36 @@
+name: Durable event inbox
+
+on:
+  push:
+    branches: [main, feat/durable-event-inbox]
+    paths:
+      - 'automation/event_inbox.py'
+      - 'automation/workflow_store.py'
+      - 'tests/test_event_inbox.py'
+      - '.github/workflows/event-inbox.yml'
+  pull_request:
+    paths:
+      - 'automation/event_inbox.py'
+      - 'automation/workflow_store.py'
+      - 'tests/test_event_inbox.py'
+      - '.github/workflows/event-inbox.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: durable-event-inbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  event-inbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Durable event inbox tests
+        run: python -m unittest discover -s tests -p 'test_event_inbox.py' -v
