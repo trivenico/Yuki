@@ -78,7 +78,7 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
             reviewer_id="admin", agent_id="research", version="1.0.0",
             expected_digest=self.approved["digest"],
         )
-        self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "starting")
+        self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "activation_invalid")
 
     def test_desired_stop_requires_operator_deactivation_and_cas(self):
         self.desired_active()
