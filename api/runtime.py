@@ -12,6 +12,8 @@ from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
 from api.recurring import AuthenticatedRecurringAutomationAPI
+from api.workflows import AuthenticatedWorkflowAPI
+from automation.workflow_store import WorkflowRunStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_application_runtime import (
@@ -81,6 +83,7 @@ def build_conversation_runtime(
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
     recurring_jobs: RecurringJobStore | None = None,
+    workflow_runs: WorkflowRunStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -118,6 +121,8 @@ def build_conversation_runtime(
         raise TypeError("evaluation_service must be an EvaluationService")
     if recurring_jobs is not None and not isinstance(recurring_jobs, RecurringJobStore):
         raise TypeError("recurring_jobs must be a RecurringJobStore")
+    if workflow_runs is not None and not isinstance(workflow_runs, WorkflowRunStore):
+        raise TypeError("workflow_runs must be a WorkflowRunStore")
     if mcp_runtime is not None and oauth_connections is None:
         raise ValueError("MCP management requires the OAuth connection registry")
     if (oauth_connections is None) != (oauth_disconnect_service_for_provider is None):
@@ -162,6 +167,8 @@ def build_conversation_runtime(
             )
         if recurring_jobs is not None:
             app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_jobs)
+        if workflow_runs is not None:
+            app = AuthenticatedWorkflowAPI(app, auth_service, workflow_runs)
         return ConversationRuntime(app, application)
     except Exception:
         application.close()
