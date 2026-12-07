@@ -246,6 +246,85 @@ class SpecialistToolAuditStore:
             "agents": [agents[key] for key in sorted(agents)],
         }
 
+    def get_reliability_trends(self, *, days: int = 7,
+                               minimum_terminal_events: int = 5) -> dict:
+        """Return exact daily invocation counts and conservative degradation signals."""
+        if type(days) is not int or not 2 <= days <= 30:
+            raise ValueError("trend_days_out_of_range")
+        if type(minimum_terminal_events) is not int or not 3 <= minimum_terminal_events <= 100:
+            raise ValueError("minimum_terminal_events_out_of_range")
+        now = datetime.now(timezone.utc)
+        start = (now - timedelta(days=days - 1)).date().isoformat()
+        end = now.date().isoformat()
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT substr(occurred_at, 1, 10) AS day,
+                       json_extract(payload_json, '$.agent_id') AS agent_id,
+                       event_type, COUNT(*) AS event_count
+                FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND occurred_at <= ?
+                  AND event_type IN ('invocation_started','invocation_completed',
+                                     'invocation_failed','invocation_denied')
+                GROUP BY day, agent_id, event_type
+                ORDER BY day ASC, agent_id ASC
+            """, (start + "T00:00:00", end + "T23:59:59.999999")).fetchall()
+            total = db.execute("""
+                SELECT COUNT(*) FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND occurred_at <= ?
+                  AND event_type IN ('invocation_started','invocation_completed',
+                                     'invocation_failed','invocation_denied')
+            """, (start + "T00:00:00", end + "T23:59:59.999999")).fetchone()[0]
+        agents = {}
+        for row in rows:
+            agent_id = row["agent_id"]
+            if not isinstance(agent_id, str) or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", agent_id
+            ):
+                continue
+            agent = agents.setdefault(agent_id, {})
+            day = agent.setdefault(row["day"], {
+                "started": 0, "completed": 0, "failed": 0, "denied": 0,
+            })
+            key = {
+                "invocation_started": "started",
+                "invocation_completed": "completed",
+                "invocation_failed": "failed",
+                "invocation_denied": "denied",
+            }[row["event_type"]]
+            day[key] = row["event_count"]
+        output = []
+        for agent_id in sorted(agents):
+            daily = []
+            for day in sorted(agents[agent_id]):
+                counts = agents[agent_id][day]
+                terminal = counts["completed"] + counts["failed"] + counts["denied"]
+                failures = counts["failed"] + counts["denied"]
+                rate = round(failures / terminal, 4) if terminal else None
+                if terminal < minimum_terminal_events:
+                    signal = "insufficient_data"
+                elif rate >= 0.5:
+                    signal = "severe_degradation"
+                elif rate >= 0.2:
+                    signal = "degradation"
+                else:
+                    signal = "within_threshold"
+                daily.append({
+                    "date": day, **counts, "terminal_events": terminal,
+                    "failure_rate": rate, "signal": signal,
+                })
+            output.append({"agent_id": agent_id, "days": daily})
+        return {
+            "window_started_date": start, "window_ended_date": end,
+            "days": days, "minimum_terminal_events": minimum_terminal_events,
+            "event_count": total, "sampled": False, "agents": output,
+            "signal_policy": {
+                "insufficient_data_below": minimum_terminal_events,
+                "degradation_failure_rate": 0.2,
+                "severe_degradation_failure_rate": 0.5,
+                "denied_counts_as_failure": True,
+            },
+        }
+
     def verify_integrity(self) -> dict:
         with self._connect() as db:
             rows = db.execute("""
