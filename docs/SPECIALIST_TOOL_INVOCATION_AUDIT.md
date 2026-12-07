@@ -124,3 +124,8 @@ The administrator workflow lifecycle panel includes an `Inspect specialist execu
 ## Invocation reliability metadata
 
 Gateway-level `invocation_completed` and `invocation_failed` audit records now include a bounded `duration_ms` measurement derived from a monotonic clock (capped at 24 hours). Failed invocations carry a stable, low-cardinality `failure_class`: `authorization_denied`, `invalid_input`, or `execution_failed`. These fields avoid persisting exception messages or provider/task content. They measure the gateway invocation window, not end-to-end task latency, and do not establish exactly-once execution. Existing audit rows remain valid; these fields are additive payload metadata.
+
+
+## Specialist reliability metrics API
+
+Authorized operators with `agents:read` or `agents:manage` can read `GET /v1/specialist-tool-audit/metrics?window_seconds=86400`. The window must be between 60 seconds and 7 days. Per-agent invocation-started, completed, and failed counts are exact counts of matching audit events whose timestamps fall inside the requested window. Latency min/max/average use valid `duration_ms` values from the newest 5,000 terminal events in that window; these are gateway invocation durations, not end-to-end task durations. The response reports the window boundaries, sampled terminal-event count, and `sample_truncated` indicator so operators can distinguish exact event counts from sampled latency statistics. Invalid or missing agent IDs are excluded from per-agent aggregates. This endpoint is read-only and does not infer unfinished invocations by subtracting event counts across window boundaries.
