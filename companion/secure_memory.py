@@ -186,6 +186,24 @@ class EncryptedMemoryStore(MemoryStore):
             category = item.get("category", "note")
             if category not in {"note", "preference", "lesson"}:
                 raise ValueError("Memory payload contains an invalid category.")
+            provenance = item.get("provenance", "legacy_unknown")
+            if provenance not in {"owner_explicit", "owner_confirmed", "imported", "legacy_unknown"}:
+                raise ValueError("Memory payload contains invalid provenance.")
+            confidence = item.get("confidence")
+            if confidence is not None and (
+                isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+                or not __import__("math").isfinite(confidence) or not 0.0 <= confidence <= 1.0
+            ):
+                raise ValueError("Memory payload contains invalid confidence.")
+            importance = item.get("importance", 0.5)
+            if (
+                isinstance(importance, bool) or not isinstance(importance, (int, float))
+                or not __import__("math").isfinite(importance) or not 0.0 <= importance <= 1.0
+            ):
+                raise ValueError("Memory payload contains invalid importance.")
+            expires_at = item.get("expires_at")
+            if expires_at is not None:
+                MemoryStore._parse_expiry(expires_at)
             validated.append(dict(item))
         return validated
 
