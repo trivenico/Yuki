@@ -97,8 +97,16 @@ class RecoveryRehearsalEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "did_not_pass"):
             self.verifier.verify(receipt=self.receipt, review=self.review, now=self.now)
 
-    def test_rejects_insufficient_retention_and_unapproved_review(self):
+    def test_rejects_forged_and_insufficient_provider_retention_and_unapproved_review(self):
         self.receipt["retention_until"] = (self.now + timedelta(days=2)).isoformat()
+        with self.assertRaisesRegex(ValueError, "retention_receipt_mismatch"):
+            self.verifier.verify(receipt=self.receipt, review=self.review, now=self.now)
+        self.receipt = self._store_evidence()
+        key = self.receipt["object_key"]
+        version, content, _ = self.archive.objects[key]
+        short_retention = (self.now + timedelta(days=2)).isoformat()
+        self.archive.objects[key] = (version, content, short_retention)
+        self.receipt["retention_until"] = short_retention
         with self.assertRaisesRegex(ValueError, "retention_insufficient"):
             self.verifier.verify(receipt=self.receipt, review=self.review, now=self.now)
         self.receipt = self._store_evidence()
