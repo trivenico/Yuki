@@ -167,6 +167,12 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertTrue(any(event["payload"].get("action") == "confirm" for event in events))
 
 
+    def test_review_history_fails_closed_when_memory_backend_is_not_encrypted(self):
+        path = "/v1/memory/review/history?limit=25"
+        status, result = self.request("GET", path)
+        self.assertEqual(status, 503)
+        self.assertEqual(result["error"], "memory_management_unavailable")
+
     def test_restore_fails_closed_when_memory_backend_is_not_encrypted(self):
         self.memory.enable()
         left = self.memory.remember("A review preference", category="preference")
