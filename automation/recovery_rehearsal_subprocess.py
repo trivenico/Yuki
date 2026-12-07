@@ -422,7 +422,7 @@ class RecoverySandboxWorkerHost:
     not wired into the application API or ASGI lifecycle.
     """
 
-    def __init__(self, config: RecoverySandboxWorkerConfig, *, probe_timeout_seconds: int = 15, execution_lease_store=None, termination_supervisor=None):
+    def __init__(self, config: RecoverySandboxWorkerConfig, *, probe_timeout_seconds: int = 15, execution_lease_store=None, termination_supervisor=None, recovery_coordinator=None):
         if not isinstance(config, RecoverySandboxWorkerConfig):
             raise TypeError("recovery_sandbox_worker_config_required")
         if type(probe_timeout_seconds) is not int or not 1 <= probe_timeout_seconds <= 60:
@@ -433,7 +433,10 @@ class RecoverySandboxWorkerHost:
         if termination_supervisor is not None and getattr(termination_supervisor, "worker_host_id", None) != config.worker_host_id:
             raise ValueError("recovery_termination_supervisor_host_mismatch")
         self.execution_lease_store = execution_lease_store
+        if recovery_coordinator is not None and (not callable(getattr(recovery_coordinator, "prepare", None)) or not callable(getattr(recovery_coordinator, "approve_and_clear", None))):
+            raise TypeError("recovery_execution_coordinator_invalid")
         self.termination_supervisor = termination_supervisor
+        self.recovery_coordinator = recovery_coordinator
         self.probe_timeout_seconds = probe_timeout_seconds
         self._ready = False
         self._last_error = "not_started"
@@ -506,6 +509,18 @@ class RecoverySandboxWorkerHost:
             "execution_lease_state": (self.execution_lease_store.health.get("state")
                                       if self.execution_lease_store is not None else "not_configured"),
         }
+
+    def prepare_quarantined_recovery(self, *, evidence_ref: str):
+        if self.recovery_coordinator is None:
+            raise RuntimeError("recovery_execution_coordinator_not_configured")
+        return self.recovery_coordinator.prepare(evidence_ref=evidence_ref)
+
+    def approve_quarantined_recovery(self, *, prepared, actor_id: str, now=None) -> dict:
+        if self.recovery_coordinator is None:
+            raise RuntimeError("recovery_execution_coordinator_not_configured")
+        return self.recovery_coordinator.approve_and_clear(
+            prepared=prepared, actor_id=actor_id, now=now,
+        )
 
     def reconcile_quarantined_execution(self, *, evidence_ref: str):
         """Stop and verify only the currently quarantined lease/run on this host."""
