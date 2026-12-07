@@ -4,12 +4,14 @@ on:
     paths:
       - "core/coding_tasks.py"
       - "tests/test_coding_tasks.py"
+      - "tests/test_coding_task_execution.py"
       - ".github/workflows/coding-task-ownership.yml"
   push:
     branches: [main]
     paths:
       - "core/coding_tasks.py"
       - "tests/test_coding_tasks.py"
+      - "tests/test_coding_task_execution.py"
       - ".github/workflows/coding-task-ownership.yml"
 permissions:
   contents: read
@@ -22,4 +24,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run coding task ownership tests
-        run: python -m unittest tests.test_coding_tasks -v
+        run: python -m unittest tests.test_coding_tasks tests.test_coding_task_execution -v
