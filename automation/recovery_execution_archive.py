@@ -159,7 +159,11 @@ class RecoveryEvidenceArchiver:
                 "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
             }
             signature = hmac.new(self.signing_key, self._canonical(payload), hashlib.sha256).hexdigest()
-            receipts.append({"payload": payload, "signature": signature})
+            reconstructed = {"payload": payload, "signature": signature}
+            verified = self.verify_archive(reconstructed)
+            if not verified.get("valid"):
+                raise ValueError("recovery_archive_inventory_object_verification_failed")
+            receipts.append(reconstructed)
         return {"receipts": receipts, "next_cursor": next_cursor, "count": len(receipts)}
 
     def verify_archive(self, receipt: dict) -> dict:
@@ -179,6 +183,7 @@ class RecoveryEvidenceArchiver:
             return {"valid": False, "reason": "archive_receipt_signature_invalid"}
         if (not isinstance(payload["object_key"], str)
                 or not payload["object_key"].startswith(f"yuki/recovery-execution/{self.key_id}/")
+                or not payload["object_key"].endswith(f"{payload['content_sha256']}.json")
                 or not isinstance(payload["version_id"], str)
                 or not re.fullmatch(r"[a-f0-9]{64}", str(payload["content_sha256"]))
                 or not re.fullmatch(r"[a-f0-9]{64}", str(payload["records_sha256"]))
@@ -208,7 +213,9 @@ class RecoveryEvidenceArchiver:
                 or bundle.get("records_sha256") != records_digest
                 or bundle.get("version") != 1
                 or bundle.get("record_count") != payload["record_count"]
-                or bundle.get("has_more") != payload["has_more"]):
+                or bundle.get("has_more") != payload["has_more"]
+                or bundle.get("after") != payload["after"]
+                or bundle.get("next_cursor") != payload["next_cursor"]):
             return {"valid": False, "reason": "archive_records_digest_mismatch"}
         return {
             "valid": True, "object_key": payload["object_key"],
