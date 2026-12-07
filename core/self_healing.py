@@ -1,9 +1,10 @@
 """Approval-gated recovery proposals for Yuki.
 
-This module never executes recovery actions. Trusted callers register recovery
-callbacks; proposing a recovery is read-only, and execution requires a fresh
-explicit approval callback. Callbacks should implement their own narrow scope,
-timeouts, backup and rollback requirements.
+Trusted callers register recovery callbacks; proposing a recovery is read-only,
+and execution requires an explicit approval callback. When an audit log is
+configured, execution also requires a durable pre-execution intent record.
+Callbacks should implement their own narrow scope, timeouts, backup and rollback
+requirements.
 """
 from __future__ import annotations
 
