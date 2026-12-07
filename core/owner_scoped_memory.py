@@ -16,7 +16,7 @@ from typing import Callable
 
 from companion.memory_consent import CompanionMemory
 from companion.secure_memory import EncryptedMemoryStore
-from core.profile_identity import profile_memory_keyring_account
+from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
 
 
 _NAMESPACE = uuid.UUID("d0d28c92-17a7-4d1f-9d39-6a8e5cdaef20")
@@ -72,8 +72,9 @@ class OwnerScopedMemoryProvider:
             if cached is not None:
                 return cached
             self._prepare_root()
-            profile_id = str(uuid.uuid5(_NAMESPACE, owner))
-            owner_digest = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+            installation_id = load_or_create_profile_id(self.root)
+            profile_id = str(uuid.uuid5(_NAMESPACE, installation_id + ":" + owner))
+            owner_digest = hashlib.sha256((installation_id + ":" + owner).encode("utf-8")).hexdigest()
             path = self.root / (owner_digest + ".enc.json")
             store = self.store_factory(path, profile_memory_keyring_account(profile_id))
             if not isinstance(store, EncryptedMemoryStore):
