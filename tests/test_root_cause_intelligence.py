@@ -1,0 +1,61 @@
+import unittest
+
+from core.resilience import HealthReport, HealthResult
+from core.root_cause_intelligence import RootCauseIntelligence
+
+
+class RootCauseIntelligenceTests(unittest.TestCase):
+    def report(self, states):
+        checks = tuple(
+            HealthResult(name, status, "sanitized", 1)
+            for name, status in states.items()
+        )
+        overall = "unhealthy" if any(item.status != "healthy" for item in checks) else "healthy"
+        return HealthReport(overall, "2026-12-07T00:00:00+00:00", checks)
+
+    def test_shared_failed_dependency_is_high_confidence_candidate(self):
+        report = self.report({
+            "database": "error",
+            "api": "unhealthy",
+            "worker": "unhealthy",
+            "cache": "healthy",
+        })
+        result, = RootCauseIntelligence.analyze(report, {
+            "database": ["api", "worker"],
+            "cache": ["api", "worker"],
+        })
+        self.assertEqual(result.dependency, "database")
+        self.assertEqual(result.affected_checks, ("api", "worker"))
+        self.assertEqual(result.confidence, "high")
+
+    def test_unmonitored_shared_dependency_is_candidate_not_fact(self):
+        result, = RootCauseIntelligence.analyze(
+            self.report({"api": "unhealthy", "worker": "error"}),
+            {"message_bus": ["api", "worker"]},
+        )
+        self.assertEqual(result.confidence, "medium")
+        self.assertEqual(result.dependency_check_status, "not_monitored")
+
+    def test_single_dependent_does_not_produce_root_cause_candidate(self):
+        result = RootCauseIntelligence.analyze(
+            self.report({"api": "unhealthy", "worker": "healthy"}),
+            {"database": ["api", "worker"]},
+        )
+        self.assertEqual(result, ())
+
+    def test_healthy_dependency_is_low_confidence_and_graph_is_explicit(self):
+        result, = RootCauseIntelligence.analyze(
+            self.report({"database": "healthy", "api": "unhealthy", "worker": "unhealthy"}),
+            {"database": ["api", "worker"]},
+        )
+        self.assertEqual(result.confidence, "low")
+
+    def test_rejects_invalid_inputs(self):
+        with self.assertRaises(TypeError):
+            RootCauseIntelligence.analyze({}, {})
+        with self.assertRaises(TypeError):
+            RootCauseIntelligence.analyze(self.report({}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
