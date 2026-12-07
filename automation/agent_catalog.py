@@ -55,6 +55,21 @@ class AgentManifestStore:
                 CREATE INDEX IF NOT EXISTS idx_agent_manifest_state
                 ON agent_manifest_versions(state, submitted_at)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS agent_manifest_audit (
+                    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    actor_id TEXT NOT NULL,
+                    action TEXT NOT NULL CHECK(action IN ('submitted','approved','rejected','revoked')),
+                    agent_id TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_agent_manifest_audit_lookup
+                ON agent_manifest_audit(agent_id, version, audit_id)
+            """)
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -116,13 +131,18 @@ class AgentManifestStore:
         encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with closing(self._connect()) as db:
+        with self._connect() as db:
             try:
                 db.execute("""
                     INSERT INTO agent_manifest_versions
                     (agent_id, version, owner_id, manifest_json, digest, state, submitted_at)
                     VALUES (?, ?, ?, ?, ?, 'pending', ?)
                 """, (normalized["agent_id"], normalized["version"], owner_id, encoded, digest, timestamp))
+                db.execute("""
+                    INSERT INTO agent_manifest_audit
+                    (actor_id, action, agent_id, version, digest, occurred_at)
+                    VALUES (?, 'submitted', ?, ?, ?, ?)
+                """, (owner_id, normalized["agent_id"], normalized["version"], digest, timestamp))
             except sqlite3.IntegrityError as exc:
                 raise AgentManifestConflict("manifest_version_already_exists") from exc
         return self._public(normalized, owner_id, digest, "pending", timestamp, None, None)
@@ -140,7 +160,7 @@ class AgentManifestStore:
         if type(approve) is not bool:
             raise ValueError("approve_must_be_boolean")
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with closing(self._connect()) as db:
+        with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
                 SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?
@@ -157,6 +177,11 @@ class AgentManifestStore:
             """, (state, timestamp, reviewer_id, agent_id, version, expected_digest))
             if db.total_changes != 1:
                 raise AgentManifestConflict("manifest_review_conflict")
+            db.execute("""
+                INSERT INTO agent_manifest_audit
+                (actor_id, action, agent_id, version, digest, occurred_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (reviewer_id, "approved" if approve else "rejected", agent_id, version, expected_digest, timestamp))
             updated = db.execute("""
                 SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?
             """, (agent_id, version)).fetchone()
@@ -190,11 +215,32 @@ class AgentManifestStore:
             """, (timestamp, reviewer_id, agent_id, version, expected_digest))
             if db.total_changes != 1:
                 raise AgentManifestConflict("manifest_revoke_conflict")
+            db.execute("""
+                INSERT INTO agent_manifest_audit
+                (actor_id, action, agent_id, version, digest, occurred_at)
+                VALUES (?, 'revoked', ?, ?, ?, ?)
+            """, (reviewer_id, agent_id, version, expected_digest, timestamp))
             updated = db.execute(
                 "SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?",
                 (agent_id, version),
             ).fetchone()
         return self._row_public(updated)
+
+    def audit(self, *, agent_id: str, version: str, limit: int = 100) -> tuple[dict, ...]:
+        if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+            raise ValueError("agent_id_invalid")
+        if not isinstance(version, str) or not _VERSION.fullmatch(version):
+            raise ValueError("semantic_version_invalid")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit_out_of_range")
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT actor_id, action, agent_id, version, digest, occurred_at
+                FROM agent_manifest_audit
+                WHERE agent_id=? AND version=?
+                ORDER BY audit_id ASC LIMIT ?
+            """, (agent_id, version, limit)).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def get(self, *, agent_id: str, version: str) -> dict | None:
         with closing(self._connect()) as db:
