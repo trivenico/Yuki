@@ -83,7 +83,7 @@ class SpecialistIncidentSchedulerTests(unittest.TestCase):
         self.assertEqual(deliveries, [])
 
     def test_worker_rejects_partial_or_mismatched_notification_pipeline(self):
-        with self.assertRaisesRegex(ValueError, "configured together"):
+        with self.assertRaisesRegex(TypeError, "notification_projector_invalid"):
             SpecialistIncidentSchedulerWorker(
                 self.store, worker_id="incident-scan-worker",
                 notification_projector=object(),
