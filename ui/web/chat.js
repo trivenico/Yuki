@@ -353,7 +353,7 @@
         results.forEach((result) => {
           if (result.status === "fulfilled") {
             if (result.value.activation) activeCount += 1;
-          } else if (result.reason && result.reason.message !== "not_found") {
+          } else if (!result.reason || result.reason.message !== "not_found") {
             failed += 1;
           }
         });
