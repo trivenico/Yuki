@@ -167,5 +167,62 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
             }, backup=backup)
 
 
+    def test_worker_host_fails_closed_until_runtime_and_digest_are_verified(self):
+        import json
+        from unittest.mock import patch
+        from automation.recovery_rehearsal_subprocess import RecoverySandboxWorkerHost
+
+        with tempfile.TemporaryDirectory() as backup_dir:
+            profile = self.profile()
+            image = "registry.example/yuki-recovery@" + profile.image_digest
+            config = RecoverySandboxWorkerConfig(
+                worker_host_id="recovery-worker-a", dedicated_worker_host=True,
+                runtime_executable=sys.executable, allowed_runtime_executables=(sys.executable,),
+                image_reference=image, profile=profile,
+                container_argv=("/opt/yuki/rehearse",), backup_directory=backup_dir,
+            )
+            host = RecoverySandboxWorkerHost(config)
+            with self.assertRaisesRegex(RuntimeError, "recovery_sandbox_worker_not_ready"):
+                host.create_command()
+
+            def completed(stdout):
+                return type("Completed", (), {"stdout": stdout})()
+
+            with patch("automation.recovery_rehearsal_subprocess.subprocess.run", side_effect=[
+                completed(json.dumps({"Version": "test-runtime"})),
+                completed(json.dumps([image])),
+            ]) as run:
+                health = host.start()
+            self.assertEqual(health["status"], "ready")
+            self.assertEqual(health["runtime_version"], "test-runtime")
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(host.create_command().argv[-1], "/opt/yuki/rehearse")
+            host.stop()
+            self.assertEqual(host.health["status"], "not_ready")
+            with self.assertRaisesRegex(RuntimeError, "recovery_sandbox_worker_not_ready"):
+                host.create_command()
+
+    def test_worker_host_rejects_runtime_or_image_probe_failures(self):
+        from unittest.mock import patch
+        from automation.recovery_rehearsal_subprocess import RecoverySandboxWorkerHost
+
+        with tempfile.TemporaryDirectory() as backup_dir:
+            profile = self.profile()
+            config = RecoverySandboxWorkerConfig(
+                worker_host_id="recovery-worker-a", dedicated_worker_host=True,
+                runtime_executable=sys.executable, allowed_runtime_executables=(sys.executable,),
+                image_reference="registry.example/yuki-recovery@" + profile.image_digest,
+                profile=profile, container_argv=("/opt/yuki/rehearse",),
+                backup_directory=backup_dir,
+            )
+            host = RecoverySandboxWorkerHost(config)
+            with patch("automation.recovery_rehearsal_subprocess.subprocess.run", side_effect=FileNotFoundError()):
+                health = host.start()
+            self.assertEqual(health["status"], "not_ready")
+            self.assertEqual(health["last_error_code"], "runtime_unavailable")
+            with self.assertRaisesRegex(RuntimeError, "recovery_sandbox_worker_not_ready"):
+                host.create_command()
+
+
 if __name__ == "__main__":
     unittest.main()
