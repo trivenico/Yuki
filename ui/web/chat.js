@@ -1930,6 +1930,70 @@
       await loadProviderStatus();
     } finally { select.disabled = false; }
   });
+  const loadMemoryRetention = async () => {
+    const panel = $("memory-retention-list");
+    if (!panel || !state.user) return;
+    panel.hidden = false;
+    panel.replaceChildren();
+    try {
+      const data = await api("/v1/memory/retention");
+      const expired = (data.entries || []).filter((entry) => entry.status === "expired");
+      const summary = document.createElement("p");
+      summary.className = "integration-subheading";
+      summary.textContent = "Expired memories · " + expired.length + " / " + (data.entries || []).length;
+      panel.append(summary);
+      if (!expired.length) {
+        panel.append(recurringNode("p", "integration-empty", "No expired memories need cleanup."));
+        return;
+      }
+      const selected = new Set();
+      expired.forEach((entry) => {
+        const row = document.createElement("label");
+        row.className = "integration-row";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) selected.add(entry.id);
+          else selected.delete(entry.id);
+        });
+        const info = document.createElement("span");
+        info.className = "integration-detail";
+        const title = document.createElement("strong");
+        title.textContent = "Expired memory · " + entry.id;
+        const meta = document.createElement("span");
+        meta.textContent = "Expired " + new Date(entry.expires_at).toLocaleString() + " · importance " + Number(entry.importance).toFixed(2);
+        info.append(title, meta);
+        row.append(checkbox, info);
+        panel.append(row);
+      });
+      const cleanup = document.createElement("button");
+      cleanup.className = "integration-action";
+      cleanup.type = "button";
+      cleanup.textContent = "Delete selected expired memories";
+      cleanup.disabled = true;
+      expired.forEach((entry) => {
+        const checkbox = panel.querySelector('input[type="checkbox"]');
+        if (checkbox) checkbox.addEventListener("change", () => { cleanup.disabled = selected.size === 0; });
+      });
+      cleanup.addEventListener("click", async () => {
+        const ids = Array.from(selected);
+        if (!ids.length || !window.confirm("Permanently delete " + ids.length + " selected memories that are still expired? This cannot be undone.")) return;
+        cleanup.disabled = true;
+        try {
+          const result = await api("/v1/memory/retention/cleanup", {
+            method: "POST",
+            body: JSON.stringify({ memory_ids: ids, confirmation: "DELETE_EXPIRED_MEMORIES" })
+          });
+          toast("Deleted " + result.deleted_count + "; kept " + result.skipped_count + " that were no longer expired.");
+          await loadMemoryRetention();
+        } catch (error) { toast(error.message); cleanup.disabled = selected.size === 0; }
+      });
+      panel.append(cleanup);
+    } catch (error) {
+      panel.append(recurringNode("p", "integration-empty", "Unable to load retention preview: " + error.message));
+    }
+  };
+  $("refresh-memory-retention")?.addEventListener("click", () => loadMemoryRetention());
   const loadMemoryReviewHistory = async () => {
     const panel = $("memory-review-history");
     if (!panel || !state.user) return;
