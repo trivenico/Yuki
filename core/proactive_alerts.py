@@ -778,15 +778,9 @@ class ProactiveAlertStore:
             candidate is None or assessment.get("conflicting_signed_sequences")
         ):
             raise ValueError("manual_recovery_approval_requires_unconflicted_authenticated_candidate")
-        summary = {
-            "recommendation": recommendation,
-            "candidate_sequence": candidate_sequence,
-            "candidate_head_hash": candidate_head_hash,
-            "conflicting_signed_sequences": assessment.get("conflicting_signed_sequences", []),
-            "receipts_assessed": assessment.get("receipts_assessed"),
-            "authenticated_checkpoints": assessment.get("authenticated_checkpoints"),
-        }
-        canonical = json.dumps(summary, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        canonical = json.dumps(
+            assessment, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        )
         assessment_sha256 = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         reviewed_at = self._parse_now(now).isoformat(timespec="seconds")
         review_id = str(uuid.uuid4())
