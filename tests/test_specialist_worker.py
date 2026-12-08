@@ -423,6 +423,19 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(metrics["success_rate"], 1.0)
         self.assertGreaterEqual(metrics["median_latency_ms"], 0)
 
+    def test_provider_invocation_rejects_nul_before_health_accounting(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "nul-health.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=True)
+        called = []
+        observed = observe_provider_handler(
+            lambda request: called.append(request), health_store=health,
+            provider_id="provider-a", agent_id="research-agent",
+        )
+        with self.assertRaisesRegex(ValueError, "bounded non-empty text"):
+            observed("bad\x00request")
+        self.assertEqual(called, [])
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+
     def test_provider_invocation_records_failure_and_opens_circuit(self):
         health = ProviderHealthStore(
             str(Path(self.tmp.name) / "failure-health.sqlite3"),
