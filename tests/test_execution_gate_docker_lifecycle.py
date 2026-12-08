@@ -125,3 +125,52 @@ def test_docker_client_requires_local_unix_socket(tmp_path):
             docker_binary=str(binary),
             docker_host="tcp://127.0.0.1:2375",
         )
+
+
+def test_inspect_state_returns_only_validated_exact_container_state(tmp_path):
+    container_id = "f" * 64
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        payload = [{
+            "Id": container_id,
+            "State": {"Running": False, "OOMKilled": False, "ExitCode": 0},
+            "Config": {"Env": ["SECRET=value"]},
+        }]
+        return SimpleNamespace(
+            returncode=0, stdout=__import__("json").dumps(payload).encode(),
+            stderr=b"",
+        )
+
+    client = _client(tmp_path, runner)
+    state = client.inspect_state(container_id=container_id)
+    assert state == {"running": False, "oom_killed": False, "exit_code": 0}
+    assert calls == [[client.docker_binary, "inspect", container_id]]
+
+
+@pytest.mark.parametrize(
+    "container_id,payload",
+    [
+        ("invalid", []),
+        ("f" * 64, [{"Id": "e" * 64, "State": {"Running": False, "OOMKilled": False, "ExitCode": 0}}]),
+        ("f" * 64, [{"Id": "f" * 64, "State": {"Running": "false", "OOMKilled": False, "ExitCode": 0}}]),
+        ("f" * 64, [{"Id": "f" * 64, "State": {"Running": False, "OOMKilled": False, "ExitCode": True}}]),
+        ("f" * 64, [{"Id": "f" * 64, "State": {"Running": False, "OOMKilled": True, "ExitCode": 0}}]),
+    ],
+)
+def test_inspect_state_rejects_untrusted_identity_or_state(tmp_path, container_id, payload):
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(
+            returncode=0, stdout=__import__("json").dumps(payload).encode(),
+            stderr=b"",
+        )
+
+    client = _client(tmp_path, runner)
+    with pytest.raises((ValueError, ExecutionGateDockerLifecycleError)):
+        client.inspect_state(container_id=container_id)
+    if container_id == "invalid":
+        assert calls == []
