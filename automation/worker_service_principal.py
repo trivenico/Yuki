@@ -9,6 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
+
 WORKER_SERVICE_GRANTS = frozenset({
     "task:recover",
     "task:progress:any",
@@ -120,3 +123,29 @@ def compose_task_authorizer(
             return False
 
     return authorize
+
+
+def build_worker_task_runtime(
+    *,
+    store: WorkflowRunStore,
+    service_principal: WorkerServicePrincipal,
+    auth_service,
+    user_authorize: Callable[[str, str, str], bool],
+) -> TaskRuntime:
+    """Build the shared task facade with a reserved, validated worker identity.
+
+    The caller must inject the exact WorkflowRunStore also used by the API's
+    workflow surfaces. This factory never opens a second database connection
+    or silently provisions a service account.
+    """
+    if not isinstance(store, WorkflowRunStore):
+        raise TypeError("workflow_store_invalid")
+    if not callable(user_authorize):
+        raise TypeError("user_authorize_invalid")
+    validate_worker_service_identity(service_principal, auth_service=auth_service)
+    return TaskRuntime(
+        store,
+        authorize=compose_task_authorizer(
+            service_principal, user_authorize=user_authorize,
+        ),
+    )
