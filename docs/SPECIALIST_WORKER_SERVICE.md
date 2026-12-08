@@ -34,22 +34,20 @@ Task claiming is performed through the trusted `WorkflowRunStore` worker-claim p
 The repository now provides `automation/worker_service_principal.py` as a reusable, fixed-allowlist authorization primitive. A host composes it with its existing human-user policy:
 
 ```python
-from automation.task_runtime import TaskRuntime
 from automation.worker_service_principal import (
     WorkerServicePrincipal,
-    compose_task_authorizer,
-    validate_worker_service_identity,
+    build_worker_task_runtime,
 )
 
-worker_principal = validate_worker_service_identity(
-    WorkerServicePrincipal("svc:yuki-specialist-worker"),
+worker_principal = WorkerServicePrincipal("svc:yuki-specialist-worker")
+task_runtime = build_worker_task_runtime(
+    store=workflow_store,
+    service_principal=worker_principal,
     auth_service=built_in_auth_service,
-)
-authorize = compose_task_authorizer(
-    worker_principal,
     user_authorize=host_user_authorize,
 )
-task_runtime = TaskRuntime(workflow_store, authorize=authorize)
+# The factory validates that the reserved actor is not a human account and
+# binds the worker's fixed grants to this exact injected WorkflowRunStore.
 # Pass this exact task_runtime to the coordinator, worker factory and supervisor.
 # Set SpecialistTaskWorker.service_actor_id to worker_principal.actor_id.
 ```
