@@ -147,7 +147,7 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
     def test_prepared_evidence_is_immutable(self):
         self.coordinator.prepare(evidence_ref="host/evidence/run-1")
         import sqlite3
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db, db:
             with self.assertRaisesRegex(sqlite3.IntegrityError, "recovery_prepared_evidence_immutable"):
                 db.execute("UPDATE recovery_execution_prepared_evidence SET evidence_ref='tampered' WHERE run_id='run-1'")
 
