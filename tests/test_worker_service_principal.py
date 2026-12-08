@@ -44,6 +44,15 @@ class WorkerServicePrincipalTests(unittest.TestCase):
         self.assertFalse(self.principal.authorize(
             self.principal.actor_id, "task:recover", "unexpected-task",
         ))
+        self.assertFalse(self.principal.authorize(
+            self.principal.actor_id, "task:complete:any", "bad\\x00task".replace("\\\\x00", "\\x00"),
+        ))
+        self.assertFalse(self.principal.authorize(
+            self.principal.actor_id, [], "task-1",
+        ))
+        self.assertFalse(self.principal.authorize(
+            self.principal.actor_id, "task:complete:any", [],
+        ))
 
     def test_other_actor_cannot_use_service_grants(self):
         for action in WORKER_SERVICE_GRANTS:
