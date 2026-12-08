@@ -43,6 +43,13 @@ class MigrationManifestTests(TestCase):
         items = migrations.load_migrations()
         migrations._validate_history({1: (items[0].name, items[0].checksum)}, items)
 
+    def test_baseline_adoption_requires_explicit_backup_acknowledgement(self):
+        connection = MagicMock()
+        connection.autocommit = True
+        with self.assertRaisesRegex(migrations.MigrationError, "backup confirmation"):
+            migrations.adopt_existing_schema(connection, confirm_backup=False)
+        connection.execute.assert_not_called()
+
     def test_apply_requires_autocommit_connection(self):
         connection = MagicMock()
         connection.autocommit = False
