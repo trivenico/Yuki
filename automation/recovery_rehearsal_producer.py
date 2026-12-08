@@ -228,8 +228,12 @@ class RecoveryRehearsalEvidenceProducer:
             raise ValueError("rehearsal_validation_digest_invalid")
         started = self._aware(rehearsal.started_at, "rehearsal_started_at")
         completed = self._aware(rehearsal.completed_at, "rehearsal_completed_at")
-        if started < backup_at or completed < started or completed > current:
+        # The sandbox can run for minutes; compare its completion against
+        # wall-clock time after it exits, not the timestamp captured before launch.
+        validation_now = current if now is not None else datetime.now(timezone.utc)
+        if started < backup_at or completed < started or completed > validation_now:
             raise ValueError("rehearsal_time_window_invalid")
+        current = validation_now
         if (completed - started).total_seconds() > self.max_rehearsal_seconds:
             raise ValueError("rehearsal_execution_deadline_exceeded")
 
