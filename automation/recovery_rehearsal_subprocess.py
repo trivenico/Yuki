@@ -508,7 +508,7 @@ class RecoverySandboxWorkerHost:
             "image_digest": self.config.profile.image_digest,
             "isolation_profile_id": self.config.profile.profile_id,
             "last_error_code": self._last_error,
-            "execution_lease_state": (self.execution_lease_store.health.get("state")
+            "execution_lease_state": (self.execution_lease_store.health().get("state")
                                       if self.execution_lease_store is not None else "not_configured"),
         }
 
