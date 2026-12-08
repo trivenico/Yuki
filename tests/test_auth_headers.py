@@ -22,6 +22,9 @@ class SingleAuthorizationHeaderTests(unittest.TestCase):
     def test_non_byte_authorization_values_fail_closed(self):
         self.assertIsNone(single_authorization_header({"headers": [(b"authorization", "Bearer token")]}))
 
+    def test_malformed_duplicate_cannot_be_hidden_by_valid_value(self):
+        self.assertIsNone(single_authorization_header({"headers": [(b"authorization", b"Bearer valid"), (b"authorization", "invalid")]}))
+
 
 if __name__ == "__main__":
     unittest.main()
