@@ -120,7 +120,8 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertEqual({item["id"] for item in inspected["memories"]}, {left["id"], right["id"]})
         self.assertEqual(self.memory.list_memories(limit=20), before)
         status, _ = self.request("GET", path, token="other")
-        self.assertEqual(status, 200)
+        # Pair IDs from another owner must not reveal whether those records exist.
+        self.assertEqual(status, 404)
         self.assertEqual(self.other_memory.list_memories(), [])
         serialized_audit = json.dumps([event["payload"] for event in self.audit.list_events(limit=50)])
         self.assertNotIn("I prefer tea", serialized_audit)
