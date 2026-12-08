@@ -118,6 +118,10 @@ class SpecialistAgentCoordinator:
                     created_at TEXT NOT NULL
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plans)")}
+            if "owner_hash" not in columns:
+                db.execute("ALTER TABLE agent_plans ADD COLUMN owner_hash TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plans_owner ON agent_plans(owner_hash, created_at)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_plan_subtasks (
                     plan_id TEXT NOT NULL,
@@ -212,6 +216,27 @@ class SpecialistAgentCoordinator:
         except Exception:
             return False
 
+    def _plan_allowed(self, actor_id: str, action: str, plan_id: str) -> bool:
+        """Enforce persisted ownership after the host grants an operation."""
+        actor = actor_id.strip() if isinstance(actor_id, str) else ""
+        if not actor or not plan_id:
+            return False
+        if self._allowed(actor, action + ":any", plan_id):
+            return True
+        if not self._allowed(actor, action, plan_id):
+            return False
+        try:
+            with self._connect() as db:
+                row = db.execute(
+                    "SELECT owner_hash FROM agent_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+            return (
+                row is not None
+                and row["owner_hash"] is not None
+                and row["owner_hash"] == self.runtime.store.owner_digest(actor)
+            )
+        except (TypeError, ValueError, sqlite3.Error):
+            return False
     @staticmethod
     def _validate_subtasks(subtasks: Iterable[SubtaskSpec], max_subtasks: int) -> tuple[SubtaskSpec, ...]:
         if isinstance(subtasks, (str, bytes)):
@@ -462,13 +487,18 @@ class SpecialistAgentCoordinator:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT * FROM agent_plans WHERE idempotency_key=?", (key,)).fetchone()
+            existing = db.execute(
+                "SELECT * FROM agent_plans WHERE idempotency_key=?", (key,)
+            ).fetchone()
             if existing:
-                if existing["request_digest"] != digest:
-                    raise WorkflowConflict("idempotency key was already used for a different agent plan.")
+                if existing["request_digest"] != digest or existing["owner_hash"] != owner_hash:
+                    raise WorkflowConflict("idempotency key was already used for a different agent plan or owner.")
                 return self._read_plan(db, existing["plan_id"])
-            db.execute("INSERT INTO agent_plans(plan_id, idempotency_key, request_digest, created_at) VALUES (?, ?, ?, ?)",
-                       (plan_id, key, digest, now))
+            db.execute(
+                "INSERT INTO agent_plans(plan_id, idempotency_key, request_digest, created_at, owner_hash) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (plan_id, key, digest, now, owner_hash),
+            )
             for item in items:
                 agent = assignments[item.subtask_id]
                 db.execute("""
@@ -491,7 +521,7 @@ class SpecialistAgentCoordinator:
         """
         if type(max_dispatch) is not int or not 1 <= max_dispatch <= self.max_subtasks:
             raise ValueError(f"max_dispatch must be an integer from 1 to {self.max_subtasks}.")
-        if not self._allowed(actor_id, "agent:dispatch", plan_id):
+        if not self._plan_allowed(actor_id, "agent:dispatch", plan_id):
             raise PermissionError("agent dispatch is not authorized.")
         # Refresh persisted operator changes before dispatch. A coordinator that
         # has been running for a long time must not keep using stale enablement.
@@ -641,7 +671,7 @@ class SpecialistAgentCoordinator:
         Dispatched tasks are cancelled through TaskRuntime so authorization,
         state transitions, and audit events remain centralized.
         """
-        if not self._allowed(actor_id, "agent:cancel", plan_id):
+        if not self._plan_allowed(actor_id, "agent:cancel", plan_id):
             raise PermissionError("agent plan cancellation is not authorized.")
         with self._connect() as db:
             plan = db.execute(
@@ -714,7 +744,7 @@ class SpecialistAgentCoordinator:
                 )
 
     def get_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
-        if not self._allowed(actor_id, "agent:read", plan_id):
+        if not self._plan_allowed(actor_id, "agent:read", plan_id):
             raise PermissionError("agent plan read is not authorized.")
         with self._connect() as db:
             row = db.execute("SELECT plan_id FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
