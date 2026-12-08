@@ -29,7 +29,13 @@ class TaskRuntimeTests(unittest.TestCase):
         if action in {"task:create", "task:list"}:
             return True
         run = self.store.get(task_id)
-        return run is not None and run.owner_hash == self.store.owner_digest(actor)
+        if run is None:
+            return False
+        # Explicit migration permission for a legacy unowned task; ordinary
+        # task actions still require an exact owner match.
+        if run.owner_hash is None and actor == "alice" and action == "task:retry":
+            return True
+        return run.owner_hash == self.store.owner_digest(actor)
 
     def create(self, key="task-1"):
         return self.runtime.enqueue(actor_id="alice", idempotency_key=key,
@@ -97,6 +103,29 @@ class TaskRuntimeTests(unittest.TestCase):
                 actor_id="bob", task_id=task.task_id,
                 expected_version=task.version,
             )
+
+    def test_retry_assigns_owner_to_legacy_unowned_task(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned",
+            workflow_name="legacy-task",
+            definition=self.steps,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET state='failed', error_code='legacy_failure' WHERE run_id=?",
+                (legacy.run_id,),
+            )
+        source = self.store.get(legacy.run_id)
+        retried = self.runtime.retry_failed(
+            actor_id="alice", task_id=legacy.run_id,
+            expected_version=source.version,
+        )
+        stored = self.store.get(retried.task_id)
+        self.assertEqual(stored.owner_hash, self.store.owner_digest("alice"))
+        self.assertEqual(
+            [item.task_id for item in self.runtime.list_tasks(actor_id="alice")],
+            [retried.task_id],
+        )
 
     def test_redacted_dashboard_summaries_exclude_task_payloads(self):
         task = self.runtime.enqueue(
