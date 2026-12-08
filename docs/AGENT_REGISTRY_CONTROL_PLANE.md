@@ -99,3 +99,32 @@ health and task outcomes remain separate signals. The production adapter must
 implement genuinely process-shared events; in-process test doubles do not
 validate cross-process semantics. No automatic restart or uncertain-task replay
 is performed.
+
+## POSIX multiprocessing adapter
+
+`PosixMultiprocessingWorkerAdapter` is a concrete single-host adapter for
+POSIX deployments. It uses Python's `fork` multiprocessing context and
+process-shared events, and returns the actual child-process handle. It does not
+accept commands, executable paths, or environment settings from agent
+manifests.
+
+The adapter deliberately refuses to fork unless called from the main thread
+while the host has exactly one active thread. Forking a multithreaded API server
+can inherit locked state and deadlock; therefore this adapter must be started
+during a single-threaded deployment bootstrap, before web servers, telemetry,
+or provider libraries create threads. It is not suitable for starting workers
+on demand inside an already-running threaded API process.
+
+The worker runtime and configured handler callables are inherited from the
+parent process. Deployments must ensure secrets and open resources are handled
+appropriately across fork, initialize external clients safely, and keep all
+SQLite databases on the same host/local filesystem. The adapter is not a
+container boundary or a security sandbox. For Windows, non-POSIX hosts,
+threaded bootstrap, or stronger isolation, implement a separate spawn/container
+adapter with an importable child bootstrap that reconstructs trusted
+dependencies inside the child. Do not silently fall back to threads.
+
+The integration test exercises a real child process, cross-process readiness,
+and cooperative stop. It does not establish production suitability for every
+provider SDK or application host; those require deployment-specific smoke tests.
+Forced termination is used only in test cleanup, never by the runtime manager.
