@@ -86,3 +86,20 @@ class MigrationManifestTests(TestCase):
         cursor.fetchall.return_value = [("conversations",)]
         with self.assertRaisesRegex(migrations.MigrationError, "untracked"):
             migrations._read_history(connection)
+
+
+    def test_existing_untracked_views_sequences_and_foreign_tables_fail_closed(self):
+        for relation_name, relation_kind in (
+            ("audit_view", "v"),
+            ("audit_materialized_view", "m"),
+            ("audit_sequence", "S"),
+            ("audit_foreign_table", "f"),
+            ("partitioned_table", "p"),
+        ):
+            with self.subTest(relation=relation_name):
+                connection = MagicMock()
+                cursor = connection.cursor.return_value.__enter__.return_value
+                cursor.fetchone.return_value = (None,)
+                cursor.fetchall.return_value = [(relation_name, relation_kind)]
+                with self.assertRaisesRegex(migrations.MigrationError, relation_name):
+                    migrations._read_history(connection)
