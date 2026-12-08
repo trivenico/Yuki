@@ -31,7 +31,7 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         self.store = RecurringJobStore(root / "recurring.sqlite3")
         self.app = AuthenticatedRecurringAutomationAPI(_Downstream(), self.auth, self.store)
 
-    def request(self, method, path, payload=None, token=None, query=b""):
+    def request(self, method, path, payload=None, token=None, query=b"", extra_headers=()):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             consumed = False
@@ -45,6 +45,7 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
             async def send(message):
                 sent.append(message)
             headers = [(b"authorization", f"Bearer {token}".encode())] if token else []
+            headers.extend(extra_headers)
             await self.app({"type": "http", "method": method, "path": path,
                             "headers": headers, "query_string": query}, receive, send)
             return sent[0]["status"], json.loads(sent[1]["body"])
@@ -70,6 +71,13 @@ class AuthenticatedRecurringAutomationAPITests(unittest.TestCase):
         payload["owner_id"] = self.two.user.user_id
         status, body = self.request("POST", "/v1/automation/recurring", payload, self.one.token)
         self.assertEqual((status, body["error"]), (400, "invalid_request"))
+
+    def test_duplicate_authorization_headers_fail_closed(self):
+        status, body = self.request(
+            "GET", "/v1/automation/recurring", token=self.one.token,
+            extra_headers=[(b"authorization", f"Bearer {self.two.token}".encode())],
+        )
+        self.assertEqual((status, body["error"]), (401, "authentication_required"))
 
     def test_owner_scoped_create_list_read_and_lifecycle(self):
         status, body = self.create()
