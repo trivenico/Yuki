@@ -14,6 +14,8 @@ from companion.memory_consent import MemoryConsentError
 from urllib.parse import parse_qs
 
 
+from api.auth_headers import single_authorization_header
+
 _PREFIX = "/v1/memory"
 _MAX_BODY = 8_192
 
@@ -360,9 +362,10 @@ class AuthenticatedMemoryManagementAPI:
         return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     async def _user(self, scope):
-        headers = {key.lower(): value for key, value in scope.get("headers", [])
-                   if isinstance(key, bytes) and isinstance(value, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None
+        raw = raw_header.decode("latin-1")
         scheme, separator, token = raw.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
