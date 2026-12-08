@@ -139,14 +139,14 @@ def test_inspect_state_returns_only_validated_exact_container_state(tmp_path):
             "Config": {"Env": ["SECRET=value"]},
         }]
         return SimpleNamespace(
-            returncode=0, stdout=__import__("json").dumps(payload).encode(),
+            returncode=0, stdout=(container_id + " " + __import__("json").dumps(payload[0]["State"])).encode(),
             stderr=b"",
         )
 
     client = _client(tmp_path, runner)
     state = client.inspect_state(container_id=container_id)
     assert state == {"running": False, "oom_killed": False, "exit_code": 0}
-    assert calls == [[client.docker_binary, "inspect", container_id]]
+    assert calls == [[client.docker_binary, "inspect", "--format", "{{.Id}} {{json .State}}", container_id]]
 
 
 @pytest.mark.parametrize(
@@ -165,7 +165,7 @@ def test_inspect_state_rejects_untrusted_identity_or_state(tmp_path, container_i
     def runner(argv, **kwargs):
         calls.append(argv)
         return SimpleNamespace(
-            returncode=0, stdout=__import__("json").dumps(payload).encode(),
+            returncode=0, stdout=(payload[0]["Id"] + " " + __import__("json").dumps(payload[0]["State"])).encode(),
             stderr=b"",
         )
 
