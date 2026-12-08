@@ -31,7 +31,28 @@ The current worker execution path requires these delegated grants for that servi
 
 Task claiming is performed through the trusted `WorkflowRunStore` worker-claim path, which enforces approval state; it is not a `TaskRuntime` action permission. The worker does not need `task:read:any` or `task:artifact:any`. Do not grant either permission as a convenience. The worker's service principal should not receive user-management, agent-management, task-cancellation, or general administrative permissions.
 
-These grants are a contract for the host's authorization callback, not roles currently provisioned by `BuiltInAuthService`. That service currently defines human `admin`, `operator`, and `user` roles; it does not create specialist worker service accounts or persist arbitrary task-action grants. A test fixture granting the permissions is not evidence that a production host has provisioned them.
+The repository now provides `automation/worker_service_principal.py` as a reusable, fixed-allowlist authorization primitive. A host composes it with its existing human-user policy:
+
+```python
+from automation.task_runtime import TaskRuntime
+from automation.worker_service_principal import (
+    WorkerServicePrincipal,
+    compose_task_authorizer,
+)
+
+worker_principal = WorkerServicePrincipal("svc:yuki-specialist-worker")
+authorize = compose_task_authorizer(
+    worker_principal,
+    user_authorize=host_user_authorize,
+)
+task_runtime = TaskRuntime(workflow_store, authorize=authorize)
+# Pass this exact task_runtime to the coordinator, worker factory and supervisor.
+# Set SpecialistTaskWorker.service_actor_id to worker_principal.actor_id.
+```
+
+The reserved worker identity is evaluated only against the fixed five-action allowlist and is never delegated to the human-user policy. Other actors are delegated to the host policy, with authorization exceptions failing closed. This helper does not persist identities, authenticate network callers, or grant the service actor a human login. The host must generate/configure the actor ID, verify it does not collide with any authenticated user ID, keep it out of end-user-controlled inputs, and use it only in trusted worker composition.
+
+These grants are not roles provisioned by `BuiltInAuthService`. That service currently defines human `admin`, `operator`, and `user` roles; it does not create specialist worker service accounts or persist arbitrary task-action grants. A test fixture granting the permissions is not evidence that a production host has provisioned them.
 
 ## Host integration boundary and current status
 
