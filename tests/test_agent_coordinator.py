@@ -240,6 +240,26 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 SubtaskSpec("a", "A", ("unknown-capability",)),
             ])
 
+    def test_plan_idempotency_keys_are_isolated_between_owners(self):
+        items = [
+            SubtaskSpec("collect", "Collect sources", ("research",)),
+        ]
+        alice_plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="same-client-key", subtasks=items,
+        )
+        bob_coordinator = SpecialistAgentCoordinator(
+            self.runtime, str(Path(self.tmp.name) / "bob-plans.sqlite3"),
+            self.agents,
+            authorize=lambda actor, action, resource: (
+                actor == "bob" and action == "agent:plan"
+            ),
+        )
+        bob_plan = bob_coordinator.submit(
+            actor_id="bob", idempotency_key="same-client-key", subtasks=items,
+        )
+        self.assertNotEqual(alice_plan.plan_id, bob_plan.plan_id)
+        self.assertNotEqual(alice_plan.idempotency_key, bob_plan.idempotency_key)
+
     def test_idempotency_and_payload_conflict(self):
         items = [SubtaskSpec("a", "A", ("research",))]
         first = self.coordinator.submit(actor_id="alice", idempotency_key="idem", subtasks=items)
