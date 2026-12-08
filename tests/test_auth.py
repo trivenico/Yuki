@@ -96,6 +96,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             idempotency_key="auth-bound-approval",
             workflow_name="release",
             definition=[{"name": "publish", "action": "emit", "argument": "release", "requires_approval": True}],
+            owner_hash=store.owner_digest(admin.user_id),
         )
         service = WorkflowApprovalService(store, principal_resolver=workflow_principal_resolver(self.auth))
         approved = service.approve(run.run_id, request_context=session.token, expected_version=run.version)

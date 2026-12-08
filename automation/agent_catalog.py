@@ -32,7 +32,7 @@ class AgentManifestStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_manifest_versions (
                     agent_id TEXT NOT NULL,
@@ -131,7 +131,7 @@ class AgentManifestStore:
         encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             try:
                 db.execute("""
                     INSERT INTO agent_manifest_versions
@@ -160,7 +160,7 @@ class AgentManifestStore:
         if type(approve) is not bool:
             raise ValueError("approve_must_be_boolean")
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
                 SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?
@@ -198,7 +198,7 @@ class AgentManifestStore:
         if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
             raise ValueError("expected_digest_invalid")
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?",
