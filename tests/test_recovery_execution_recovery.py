@@ -1,6 +1,7 @@
 """Tests for two-stage supervised recovery and explicit operator clearance."""
 import hashlib
 import tempfile
+from contextlib import closing
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -116,7 +117,7 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         verified = self.supervisor.verify_receipt(
             self.supervisor.receipt, lease_token=binding["lease_token"], run_id=binding["run_id"],
         )
-        with sqlite3.connect(self.store.database_path) as db:
+        with closing(sqlite3.connect(self.store.database_path)) as db, db:
             db.execute("DROP TRIGGER recovery_execution_prepared_evidence_no_update")
             db.execute(
                 "UPDATE recovery_execution_prepared_evidence SET receipt_sha256=? WHERE run_id=?",
