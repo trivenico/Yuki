@@ -2,6 +2,7 @@
 import hashlib
 import json
 import tempfile
+from contextlib import closing
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -158,7 +159,7 @@ class CheckpointArchiveTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["assessment_sha256"], review["assessment_sha256"])
         import sqlite3
-        with self.store._connect() as db:
+        with closing(self.store._connect()) as db, db:
             with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
                 db.execute(
                     "UPDATE proactive_checkpoint_recovery_reviews SET decision='rejected' WHERE review_id=?",
@@ -208,7 +209,7 @@ class CheckpointArchiveTests(unittest.TestCase):
         self.assertEqual(gate["rehearsal_run_id"], "rehearsal-run-3001")
         self.assertEqual(len(self.store.list_checkpoint_recovery_gates()), 1)
         import sqlite3
-        with self.store._connect() as db:
+        with closing(self.store._connect()) as db, db:
             with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
                 db.execute(
                     "UPDATE proactive_checkpoint_recovery_gates SET approver_id='operator-three' WHERE gate_id=?",
