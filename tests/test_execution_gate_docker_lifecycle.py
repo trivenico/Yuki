@@ -85,7 +85,7 @@ def test_start_uses_immutable_container_id(tmp_path):
     assert calls == [[client.docker_binary, "start", "e" * 64]]
 
 
-def test_remove_is_name_validated_and_reports_daemon_failure(tmp_path):
+def test_remove_requires_immutable_container_id_and_reports_daemon_failure(tmp_path):
     client = _client(
         tmp_path,
         lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=b"", stderr=b"permission denied"),
@@ -93,6 +93,20 @@ def test_remove_is_name_validated_and_reports_daemon_failure(tmp_path):
     assert client.remove(container_id="b" * 64) is False
     with pytest.raises(ValueError):
         client.remove(container_id="unsafe;id")
+
+
+def test_remove_targets_exact_immutable_container_id(tmp_path):
+    calls = []
+    client = _client(
+        tmp_path,
+        lambda argv, **kwargs: (
+            calls.append(argv)
+            or SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        ),
+    )
+    container_id = "b" * 64
+    assert client.remove(container_id=container_id) is True
+    assert calls == [[client.docker_binary, "rm", "-f", container_id]]
 
 
 def test_remove_treats_missing_container_as_already_removed(tmp_path):
