@@ -357,7 +357,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         )
         self.assertEqual(self.store.list_task_events(run.run_id), [])
 
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute("DROP TRIGGER reject_receipt_completion")
         completed = self.store.transition_with_event(
             run.run_id, expected_version=running.version,
