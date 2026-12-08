@@ -90,9 +90,9 @@ def test_remove_is_name_validated_and_reports_daemon_failure(tmp_path):
         tmp_path,
         lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=b"", stderr=b"permission denied"),
     )
-    assert client.remove(container_name="yuki-" + "a" * 32) is False
+    assert client.remove(container_id="b" * 64) is False
     with pytest.raises(ValueError):
-        client.remove(container_name="unsafe;name")
+        client.remove(container_id="unsafe;id")
 
 
 def test_remove_treats_missing_container_as_already_removed(tmp_path):
@@ -100,7 +100,7 @@ def test_remove_treats_missing_container_as_already_removed(tmp_path):
         tmp_path,
         lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=b"", stderr=b"Error: No such container"),
     )
-    assert client.remove(container_name="yuki-" + "a" * 32) is True
+    assert client.remove(container_id="b" * 64) is True
 
 
 def test_docker_client_requires_local_unix_socket(tmp_path):
