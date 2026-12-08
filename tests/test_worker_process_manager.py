@@ -45,8 +45,10 @@ class FakeHandle:
 
     def is_alive(self):
         if getattr(self, "exit_on_readiness_wait", False):
-            self.alive = False
-            self.exit_on_readiness_wait = False
+            self.readiness_checks = getattr(self, "readiness_checks", 0) + 1
+            if self.readiness_checks >= 2:
+                self.alive = False
+                self.exit_on_readiness_wait = False
         return self.alive
 
     def join(self, timeout):
