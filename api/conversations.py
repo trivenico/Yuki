@@ -15,8 +15,6 @@ from typing import Any, Callable
 
 from api.auth_headers import single_authorization_header
 
-from api.auth_headers import single_authorization_header
-
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
 from core.conversation_store import (
