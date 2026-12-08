@@ -20,7 +20,7 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
                   "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         worker_grants = {
             "task:recover", "task:fail:any", "task:lease:renew:any",
-            "task:complete:any", "task:artifact:any",
+            "task:complete:any", "task:artifact:any", "task:progress:any",
         }
         self.runtime = TaskRuntime(
             self.store,
@@ -58,6 +58,14 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
         )
         self.assertTrue(
             self.runtime._task_allowed("worker-service", "task:lease:renew", task_id)
+        )
+        # SpecialistInvocationOutput writes a correlation checkpoint through
+        # AgentTaskJournal; this is a separate, narrowly scoped cross-owner grant.
+        self.assertTrue(
+            self.runtime._task_allowed("worker-service", "task:progress", task_id)
+        )
+        self.assertFalse(
+            self.runtime._task_allowed("worker-service", "task:artifact", task_id)
         )
         self.assertFalse(
             self.runtime._task_allowed("worker-service", "task:read", task_id)
