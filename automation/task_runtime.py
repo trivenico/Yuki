@@ -96,7 +96,8 @@ class TaskRuntime:
                 and run.owner_hash is not None
                 and run.owner_hash == self.store.owner_digest(actor)
             )
-        except (TypeError, ValueError, WorkflowConflict):
+        except Exception:
+            # Authorization must fail closed if persistence cannot be checked.
             return False
 
     @staticmethod
