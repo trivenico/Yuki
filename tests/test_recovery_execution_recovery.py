@@ -65,7 +65,7 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         prepared = self.coordinator.prepare(evidence_ref="host/evidence/run-1")
         self.assertEqual(prepared.run_id, "run-1")
         self.assertEqual(prepared.worker_host_id, "worker-a")
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
         self.assertNotIn("lease_token", prepared.__dict__)
         restored = self.coordinator.load_prepared()
         self.assertEqual(restored, prepared)
@@ -80,7 +80,7 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         self.assertEqual(result["operator_actor_id"], "operator-1")
         self.assertFalse(result["automatic_replay_performed"])
         self.assertEqual(self.supervisor.calls, 2)
-        self.assertEqual(self.store.health["state"], "released")
+        self.assertEqual(self.store.health()["state"], "released")
         self.assertEqual(self.store.list_events()[0]["event_type"], "operator_cleared")
 
     def test_new_coordinator_resumes_persisted_receipt_after_restart(self):
@@ -108,7 +108,7 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "persisted_prepared_recovery_evidence_required"):
             self.store.clear_quarantine(actor_id="operator-1", termination_evidence=forged)
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
     def test_clearance_rejects_persisted_receipt_digest_tampering(self):
         self.coordinator.prepare(evidence_ref="host/evidence/run-1")
         import sqlite3
@@ -124,14 +124,14 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "persisted_prepared_recovery_evidence_mismatch"):
             self.store.clear_quarantine(actor_id="operator-1", termination_evidence=verified)
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
 
 
     def test_archive_export_is_bounded_token_free_and_integrity_checked(self):
         self.coordinator.prepare(evidence_ref="host/evidence/run-1")
         bundle = self.store.export_prepared_evidence_archive(limit=10)
         self.assertEqual(bundle["record_count"], 1)
-        self.assertNotIn("lease_token", str(bundle))
+        self.assertNotIn(self.supervisor.token, str(bundle))
         self.assertTrue(self.store.verify_prepared_evidence_integrity()["valid"])
         self.assertEqual(bundle["records"][0]["run_id"], "run-1")
         with self.assertRaisesRegex(ValueError, "recovery_archive_export_limit_invalid"):
@@ -141,7 +141,7 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
         binding = self.store.quarantined_execution_identity_for_host_supervisor()
         with self.assertRaisesRegex(RuntimeError, "quarantined_execution_requires_operator_clearance"):
             self.store.release(lease_token=binding["lease_token"])
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
 
     def test_prepared_evidence_is_immutable(self):
         self.coordinator.prepare(evidence_ref="host/evidence/run-1")
@@ -157,7 +157,7 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
                 prepared=prepared, actor_id="operator-1",
                 now=self.now + timedelta(hours=1),
             )
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
 
     def test_prepared_receipt_cannot_be_reused_for_another_run(self):
         prepared = self.coordinator.prepare(evidence_ref="host/evidence/run-1")
@@ -171,7 +171,7 @@ class RecoveryExecutionRecoveryCoordinatorTests(unittest.TestCase):
                 prepared=forged, actor_id="operator-1",
                 now=self.now + timedelta(seconds=10),
             )
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
 
 
 if __name__ == "__main__":
