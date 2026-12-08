@@ -167,7 +167,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertFalse(thread.is_alive(), "worker did not exit after handler returned")
         self.assertEqual(outcome["result"].state, "cancelled")
         self.assertEqual(self.store.get(task_id).state, "cancelled")
-        events = self.runtime.events(actor_id="worker-service", task_id=task_id)
+        events = self.runtime.events(actor_id="alice", task_id=task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
 
 
@@ -253,7 +253,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.error_code, "specialist_handler_failed")
         self.assertNotIn("secret", str(result.result))
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
+        self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.failed")
 
     def test_provider_handlers_are_bounded_and_role_specific(self):
