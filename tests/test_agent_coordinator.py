@@ -210,7 +210,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         ])
         denied = SpecialistAgentCoordinator(
             self.runtime, str(Path(self.tmp.name) / "cancel-denied.sqlite3"),
-            self.agents, authorize=lambda actor, action, resource: action != "agent:cancel"
+            self.agents, authorize=lambda actor, action, resource: action not in {"agent:cancel", "agent:cancel:any"}
         )
         denied_plan = denied.submit(
             actor_id="alice", idempotency_key="denied-cancel-plan",
