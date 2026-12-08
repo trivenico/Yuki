@@ -58,6 +58,7 @@ class RecoveryArchiveRetentionTests(unittest.TestCase):
         self.assertFalse(first["provider_retention_modified"])
 
     def test_expired_retention_creates_separate_auditable_alert(self):
+        self.monitor.warning_days = 40
         receipt = self._receipt()
         key = (receipt["payload"]["object_key"], receipt["payload"]["version_id"])
         content, _ = self.archive.objects[key]
