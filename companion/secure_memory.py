@@ -186,6 +186,7 @@ class EncryptedMemoryStore(MemoryStore):
                 retention_ciphertext = base64.b64decode(retention_envelope["ciphertext"], validate=True)
                 if len(retention_nonce) != 12 or len(retention_ciphertext) < 16:
                     raise ValueError("invalid encrypted retention policy payload")
+                from cryptography.hazmat.primitives.ciphers.aead import AESGCM
                 retention_plaintext = AESGCM(key).decrypt(
                     retention_nonce, retention_ciphertext, _AAD + b":retention-policy:v1",
                 )
