@@ -152,11 +152,11 @@ class DockerGateContainerClient:
             if process.poll() is None:
                 process.kill()
                 process.wait()
+            for reader in readers:
+                reader.join(timeout=1)
             for stream in (process.stdout, process.stderr):
                 if stream is not None:
                     stream.close()
-            for reader in readers:
-                reader.join(timeout=1)
 
         if any(reader.is_alive() for reader in readers):
             raise ExecutionGateDockerLifecycleError(
