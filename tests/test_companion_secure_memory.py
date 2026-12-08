@@ -79,7 +79,7 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertIsNone(reopened.get(existing["id"])["expires_at"])
 
     def test_encrypted_store_rejects_non_boolean_retention_pin_metadata(self):
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(ValueError):
             self.store._validate_entries([{
                 "id": "x", "created_at": "2026-01-01T00:00:00+00:00",
                 "text": "pinned", "retention_pinned": "yes",
