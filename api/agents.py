@@ -472,9 +472,16 @@ class AuthenticatedAgentRegistryAPI:
         return permission in getattr(user, "permissions", frozenset())
 
     async def _user(self, scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        authorization_values = [
+            value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and key.lower() == b"authorization"
+            and isinstance(value, bytes)
+        ]
+        # ASGI permits repeated header fields. Never let dictionary overwrite
+        # order choose which bearer identity is authenticated.
+        if len(authorization_values) != 1:
+            return None
+        raw = authorization_values[0].decode("latin-1")
         scheme, sep, token = raw.partition(" ")
         if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
