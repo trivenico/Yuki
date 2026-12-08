@@ -45,7 +45,12 @@ class WorkerServicePrincipal:
         Recovery is the sole fleet-wide action and therefore requires an empty
         task ID. All task-scoped grants require a concrete bounded task ID.
         """
-        if actor_id != self.actor_id or action not in WORKER_SERVICE_GRANTS:
+        if (
+            not isinstance(actor_id, str)
+            or actor_id != self.actor_id
+            or not isinstance(action, str)
+            or action not in WORKER_SERVICE_GRANTS
+        ):
             return False
         if action == "task:recover":
             return task_id == ""
