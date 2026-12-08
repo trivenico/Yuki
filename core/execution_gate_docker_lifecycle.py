@@ -17,8 +17,8 @@ class ExecutionGateDockerLifecycleError(RuntimeError):
     """Docker lifecycle operation failed or returned untrusted data."""
 
 
-_CONTAINER_NAME = re.compile(r"yuki-[a-f0-9]{32}\\Z")
-_CONTAINER_ID = re.compile(r"[a-f0-9]{64}\\Z")
+_CONTAINER_NAME = re.compile(r"yuki-[a-f0-9]{32}\Z")
+_CONTAINER_ID = re.compile(r"[a-f0-9]{64}\Z")
 
 
 @dataclass(frozen=True)
@@ -142,11 +142,7 @@ class DockerGateContainerClient:
         should_stop: Callable[[], bool],
         poll_interval_seconds: float = 0.05,
     ) -> tuple[bytes, bytes, bool, str | None]:
-        """Read bounded live logs; terminate the log client on stop or overflow.
-
-        The callback is polled between bounded reads. Output is retained only
-        up to the aggregate byte ceiling; the Docker process is always reaped.
-        """
+        """Read bounded live logs; terminate and reap the log client on stop."""
         if type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id):
             raise ValueError("container_id is invalid")
         if type(output_limit_bytes) is not int or not 1 <= output_limit_bytes <= 65_536:
@@ -170,10 +166,38 @@ class DockerGateContainerClient:
         stderr = bytearray()
         reason = None
         truncated = False
+        selector = None
         try:
             import selectors
-            selector = selectors.DefaultSelector()\n            if process.stdout is None or process.stderr is None:\n                selector.close()\n                raise ExecutionGateDockerLifecycleError("Docker log stream pipes were not created")\n            selector.register(process.stdout, selectors.EVENT_READ, stdout)\n            selector.register(process.stderr, selectors.EVENT_READ, stderr)\n            try:\n                while selector.get_map():\n                    if should_stop():\n                        reason = "cancelled"\n                        break\n                    for key, _ in selector.select(timeout=float(poll_interval_seconds)):\n                        chunk = os.read(key.fileobj.fileno(), min(4096, output_limit_bytes + 1))\n                        if not chunk:\n                            selector.unregister(key.fileobj)\n                            continue\n                        target = key.data\n                        remaining = output_limit_bytes - len(stdout) - len(stderr)\n                        if len(chunk) > remaining:\n                            target.extend(chunk[:max(0, remaining)])\n                            truncated = True\n                            reason = "output_limit"\n                            break\n                        target.extend(chunk)\n                    if truncated:\n                        break\n                    if process.poll() is not None and not selector.get_map():\n                        break\n            finally:\n                selector.close()
+            selector = selectors.DefaultSelector()
+            if process.stdout is None or process.stderr is None:
+                raise ExecutionGateDockerLifecycleError("Docker log stream pipes were not created")
+            selector.register(process.stdout, selectors.EVENT_READ, stdout)
+            selector.register(process.stderr, selectors.EVENT_READ, stderr)
+            while selector.get_map():
+                if should_stop():
+                    reason = "cancelled"
+                    break
+                for key, _ in selector.select(timeout=float(poll_interval_seconds)):
+                    chunk = os.read(key.fileobj.fileno(), min(4096, output_limit_bytes + 1))
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    target = key.data
+                    remaining = output_limit_bytes - len(stdout) - len(stderr)
+                    if len(chunk) > remaining:
+                        target.extend(chunk[:max(0, remaining)])
+                        truncated = True
+                        reason = "output_limit"
+                        break
+                    target.extend(chunk)
+                if truncated:
+                    break
+            if process.poll() is not None and not selector.get_map():
+                reason = reason or None
         finally:
+            if selector is not None:
+                selector.close()
             if process.poll() is None:
                 process.terminate()
                 try:
