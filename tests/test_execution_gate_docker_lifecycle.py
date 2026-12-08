@@ -236,3 +236,22 @@ def test_inspect_state_rejects_malformed_oversized_or_failed_docker_output(
     )
     with pytest.raises(ExecutionGateDockerLifecycleError):
         client.inspect_state(container_id="f" * 64)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="executable-script test requires POSIX")
+def test_real_docker_subprocess_output_is_bounded_before_capture(tmp_path):
+    binary = tmp_path / "docker"
+    binary.write_text(
+        "#!/usr/bin/env python3\\n"
+        "import sys\\n"
+        "sys.stdout.write('x' * 2000000)\\n",
+        encoding="utf-8",
+    )
+    binary.chmod(0o755)
+    client = DockerGateContainerClient(
+        docker_binary=str(binary),
+        docker_host="unix:///tmp/docker.sock",
+        command_timeout_seconds=2,
+    )
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="oversized output"):
+        client.inspect_state(container_id="f" * 64)
