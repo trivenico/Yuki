@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import unittest
@@ -335,7 +336,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         digest = receipts.begin(
             envelope, worker_id="worker-a", started_at=datetime.now(timezone.utc),
         )
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute("""
                 CREATE TRIGGER reject_receipt_completion
                 BEFORE UPDATE OF state ON delegation_execution_receipts
