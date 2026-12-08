@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import uuid
 from typing import Callable, Iterable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
@@ -103,11 +104,27 @@ class IndependentReviewDecisionStore:
                 CREATE INDEX IF NOT EXISTS idx_review_decisions_owner_created
                 ON independent_review_decisions(owner_id, created_at DESC)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS independent_review_decision_audit_outbox (
+                    event_id TEXT PRIMARY KEY,
+                    actor_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    resource TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    delivered_at TEXT
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_review_decision_audit_pending
+                ON independent_review_decision_audit_outbox(delivered_at, recorded_at)
+            """)
 
     @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
         try:
+            db.row_factory = sqlite3.Row
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA synchronous=FULL")
@@ -131,15 +148,50 @@ class IndependentReviewDecisionStore:
             raise ValueError(f"{field} must be a bounded identifier.")
         return value
 
+    @staticmethod
+    def _queue_audit_event(db: sqlite3.Connection, actor: str, review_id: str, outcome: str) -> None:
+        db.execute("""
+            INSERT INTO independent_review_decision_audit_outbox(
+                event_id, actor_id, action, resource, outcome, recorded_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            uuid.uuid4().hex, actor, "independent_review.decision", review_id,
+            outcome, datetime.now(timezone.utc).isoformat(),
+        ))
+
     def _audit_event(self, actor: str, review_id: str, outcome: str) -> None:
-        try:
-            self._audit({
-                "actor_id": actor, "action": "independent_review.decision",
-                "resource": review_id, "outcome": outcome,
-                "recorded_at": datetime.now(timezone.utc).isoformat(),
-            })
-        except Exception as exc:
-            raise IndependentReviewDecisionDenied("decision audit is unavailable; operation denied.") from exc
+        # Queue non-decision audit events durably; delivery is independently retryable.
+        with self._connect() as db:
+            self._queue_audit_event(db, actor, review_id, outcome)
+        self.flush_audit_outbox()
+
+    def flush_audit_outbox(self, *, limit: int = 100) -> int:
+        """Deliver pending audit events at least once; sinks must deduplicate event_id."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000.")
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT event_id, actor_id, action, resource, outcome, recorded_at
+                FROM independent_review_decision_audit_outbox
+                WHERE delivered_at IS NULL
+                ORDER BY recorded_at, event_id LIMIT ?
+            """, (limit,)).fetchall()
+        delivered = 0
+        for row in rows:
+            event = dict(row)
+            try:
+                self._audit(event)
+            except Exception:
+                # A crash after sink acceptance can cause a duplicate; event_id is stable.
+                break
+            with self._connect() as db:
+                db.execute("""
+                    UPDATE independent_review_decision_audit_outbox
+                    SET delivered_at=?
+                    WHERE event_id=? AND delivered_at IS NULL
+                """, (datetime.now(timezone.utc).isoformat(), row["event_id"]))
+            delivered += 1
+        return delivered
 
     @staticmethod
     def _normalise_assessments(
@@ -275,7 +327,6 @@ class IndependentReviewDecisionStore:
         }, sort_keys=True, separators=(",", ":"))
         decision_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         now = datetime.now(timezone.utc).isoformat()
-        self._audit_event(reviewer, review, "record_started")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
@@ -283,28 +334,31 @@ class IndependentReviewDecisionStore:
                 (review,),
             ).fetchone()
             if existing is not None:
-                if existing["decision_digest"] == decision_digest:
-                    self._audit_event(reviewer, review, "idempotent_replay")
-                    return self._read(existing)
-                raise IndependentReviewDecisionConflict("an immutable decision already exists for this review.")
-            try:
-                db.execute("""
-                    INSERT INTO independent_review_decisions(
-                        owner_id, review_id, reviewer_agent_id, reviewer_task_id,
-                        manifest_digest, outcome, assessments_json, decision_digest, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    owner, review, reviewer, task_id, digest, outcome,
-                    json.dumps(canonical_assessments, sort_keys=True, separators=(",", ":")),
-                    decision_digest, now,
-                ))
-            except sqlite3.IntegrityError as exc:
-                raise IndependentReviewDecisionConflict("review decision scope conflicts with an existing record.") from exc
-            row = db.execute(
-                "SELECT * FROM independent_review_decisions WHERE review_id=?", (review,),
-            ).fetchone()
-            decision = self._read(row)
-        self._audit_event(reviewer, review, "recorded")
+                if existing["decision_digest"] != decision_digest:
+                    raise IndependentReviewDecisionConflict("an immutable decision already exists for this review.")
+                decision = self._read(existing)
+                self._queue_audit_event(db, reviewer, review, "idempotent_replay")
+            else:
+                try:
+                    db.execute("""
+                        INSERT INTO independent_review_decisions(
+                            owner_id, review_id, reviewer_agent_id, reviewer_task_id,
+                            manifest_digest, outcome, assessments_json, decision_digest, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        owner, review, reviewer, task_id, digest, outcome,
+                        json.dumps(canonical_assessments, sort_keys=True, separators=(",", ":")),
+                        decision_digest, now,
+                    ))
+                except sqlite3.IntegrityError as exc:
+                    raise IndependentReviewDecisionConflict("review decision scope conflicts with an existing record.") from exc
+                row = db.execute(
+                    "SELECT * FROM independent_review_decisions WHERE review_id=?", (review,),
+                ).fetchone()
+                decision = self._read(row)
+                # Decision and audit intent are committed atomically.
+                self._queue_audit_event(db, reviewer, review, "recorded")
+        self.flush_audit_outbox()
         return decision
 
     def get(self, *, owner_id: str, review_id: str) -> IndependentReviewDecision:

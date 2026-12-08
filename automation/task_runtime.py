@@ -56,6 +56,8 @@ class TaskRecord:
     updated_at: str
     lease_owner: str | None
     lease_expires_at: str | None
+    approval_pending: bool
+    approved_by: str | None = None
 
 
 class TaskRuntime:
@@ -136,8 +138,25 @@ class TaskRuntime:
         return TaskRecord(
             run.run_id, run.workflow_name, run.state, run.definition, run.result,
             run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
-            run.lease_owner, run.lease_expires_at, approval_pending,
+            run.lease_owner, run.lease_expires_at, approval_pending, run.approved_by,
         )
+
+    def claim_next(
+        self, *, actor_id: str, worker_id: str,
+        workflow_names: tuple[str, ...] | None = None,
+        require_signed_delegation: bool = False,
+    ) -> WorkflowRun | None:
+        """Claim work only for an authenticated actor with the task:claim capability."""
+        actor = self._actor(actor_id)
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
+            raise ValueError("worker_id must be bounded non-empty text.")
+        if not self._allowed(actor, "task:claim", ""):
+            raise PermissionError("task claim is not authorized.")
+        run = self.store.claim_next(
+            worker_id=worker_id.strip(), workflow_names=workflow_names,
+            require_signed_delegation=require_signed_delegation,
+        )
+        return run
 
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
         actor = self._actor(actor_id)

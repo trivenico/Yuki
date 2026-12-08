@@ -1,7 +1,11 @@
 """Tests for the owner-scoped independent-review proposal store."""
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+
+from core.sqlite_file_security import SQLitePathSecurityError
 
 from automation.independent_review_store import (
     IndependentReviewConflict,
@@ -33,6 +37,34 @@ class IndependentReviewProposalStoreTests(unittest.TestCase):
                 ("tests", "artifact-test-log", "b" * 64, "The test log must show all required tests passed."),
             ),
         )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode assertion")
+    def test_database_file_is_private(self):
+        mode = stat.S_IMODE(Path(self.path).stat().st_mode)
+        self.assertEqual(mode, 0o600)
+
+    def test_database_symlink_is_rejected(self):
+        target = Path(self.temp_dir.name) / "target.sqlite3"
+        target.write_text("not a database", encoding="utf-8")
+        link = Path(self.temp_dir.name) / "linked.sqlite3"
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises(SQLitePathSecurityError):
+            IndependentReviewProposalStore(str(link), authorize=lambda *_: True)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX hard-link assertion")
+    def test_database_hard_link_is_rejected(self):
+        target = Path(self.temp_dir.name) / "linked-source.sqlite3"
+        target.write_bytes(b"")
+        alias = Path(self.temp_dir.name) / "linked-alias.sqlite3"
+        try:
+            os.link(target, alias)
+        except OSError:
+            self.skipTest("hard links unavailable")
+        with self.assertRaises(SQLitePathSecurityError):
+            IndependentReviewProposalStore(str(target), authorize=lambda *_: True)
 
     def test_create_is_idempotent_and_digest_binds_reviewer_and_evidence_scope(self):
         first = self.create()

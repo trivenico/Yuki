@@ -233,7 +233,7 @@ class WorkflowRunStore:
                 if existing["request_digest"] != digest:
                     raise WorkflowConflict("idempotency key was already used for a different workflow.")
                 return self._row(existing)
-            run_id = secrets.token_urlsafe(18)
+            run_id = "workflow_" + secrets.token_urlsafe(18)
             db.execute("""
                 INSERT INTO workflow_runs (
                     run_id, idempotency_key, request_digest, workflow_name,
@@ -282,12 +282,15 @@ class WorkflowRunStore:
     def claim_next(
         self, *, worker_id: str, lease_seconds: int = 60,
         workflow_names: tuple[str, ...] | None = None,
+        require_signed_delegation: bool = False,
     ) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if type(require_signed_delegation) is not bool:
+            raise TypeError("require_signed_delegation must be a bool.")
         if workflow_names is not None:
             if (not isinstance(workflow_names, tuple) or not 1 <= len(workflow_names) <= 100
                     or any(not isinstance(name, str) or not name.strip() or len(name) > _MAX_NAME_CHARS
@@ -301,29 +304,53 @@ class WorkflowRunStore:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
-            if workflow_names is None:
-                rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
-                    "ORDER BY created_at, run_id LIMIT 100"
-                ).fetchall()
-            else:
-                placeholders = ",".join("?" for _ in workflow_names)
-                rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
-                    f"AND workflow_name IN ({placeholders}) ORDER BY created_at, run_id LIMIT 100",
-                    workflow_names,
-                ).fetchall()
-            row = next((
-                candidate for candidate in rows
-                if not self._requires_approval(json.loads(candidate["definition_json"]))
-                or (
-                    candidate["approved_by"] and candidate["approved_at"]
-                    and candidate["approved_session_hash"]
-                    and candidate["approval_digest"] == candidate["request_digest"]
+            signed_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='signed_delegations'"
+            ).fetchone()
+            signed_filter = ""
+            if require_signed_delegation:
+                if signed_table is None:
+                    return None
+                signed_filter = (
+                    " AND EXISTS (SELECT 1 FROM signed_delegations sd "
+                    "WHERE sd.task_id=workflow_runs.run_id)"
                 )
-            ), None)
-            if row is None:
-                return None
+            elif signed_table is not None:
+                # Unsigned workers must never pick up delegated work and bypass
+                # the signature verifier simply because they are not strict mode.
+                signed_filter = (
+                    " AND NOT EXISTS (SELECT 1 FROM signed_delegations sd "
+                    "WHERE sd.task_id=workflow_runs.run_id)"
+                )
+            offset = 0
+            row = None
+            while row is None:
+                if workflow_names is None:
+                    rows = db.execute(
+                        "SELECT * FROM workflow_runs WHERE state='queued' "
+                        + signed_filter + " ORDER BY created_at, run_id LIMIT 100 OFFSET ?",
+                        (offset,),
+                    ).fetchall()
+                else:
+                    placeholders = ",".join("?" for _ in workflow_names)
+                    rows = db.execute(
+                        "SELECT * FROM workflow_runs WHERE state='queued' "
+                        f"AND workflow_name IN ({placeholders})"
+                        + signed_filter + " ORDER BY created_at, run_id LIMIT 100 OFFSET ?",
+                        (*workflow_names, offset),
+                    ).fetchall()
+                if not rows:
+                    return None
+                row = next((
+                    candidate for candidate in rows
+                    if not self._requires_approval(json.loads(candidate["definition_json"]))
+                    or (
+                        candidate["approved_by"] and candidate["approved_at"]
+                        and candidate["approved_session_hash"]
+                        and candidate["approval_digest"] == candidate["request_digest"]
+                    )
+                ), None)
+                offset += len(rows)
             updated = db.execute("""
                 UPDATE workflow_runs SET state='running', updated_at=?,
                     version=version+1, attempts=attempts+1, lease_owner=?,
@@ -521,6 +548,10 @@ class WorkflowRunStore:
                     WHERE run_id=? AND version=? AND state='running'
                 """, (cutoff, row["run_id"], row["version"]))
                 if updated.rowcount == 1:
+                    self._finalize_delegation_receipt_in_transaction(
+                        db, run_id=row["run_id"], to_state="interrupted",
+                        result_json=None, error_code="lease_expired", now=cutoff,
+                    )
                     changed_row = db.execute(
                         "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
                     ).fetchone()
@@ -651,11 +682,65 @@ class WorkflowRunStore:
                              "automatic_replay": False, "state_version": row["version"] + 1},
                     expected_version=row["version"] + 1, now=now,
                 )
+                self._finalize_delegation_receipt_in_transaction(
+                    db, run_id=row["run_id"], to_state="interrupted",
+                    result_json=None, error_code="lease_expired", now=now,
+                )
                 changed_row = db.execute(
                     "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
                 ).fetchone()
                 changed.append(self._row(changed_row))
         return changed
+
+    @staticmethod
+    def _finalize_delegation_receipt_in_transaction(
+        db: sqlite3.Connection, *, run_id: str, to_state: str,
+        result_json: str | None, error_code: str | None, now: str,
+    ) -> None:
+        """Finalize any signed execution receipt in the task's terminal transaction."""
+        table = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='delegation_execution_receipts'"
+        ).fetchone()
+        if table is None:
+            return
+        receipt = db.execute(
+            "SELECT owner_id,envelope_sha256,state FROM delegation_execution_receipts "
+            "WHERE task_id=?",
+            (run_id,),
+        ).fetchall()
+        if not receipt:
+            return
+        if len(receipt) != 1 or receipt[0]["state"] != "started":
+            raise WorkflowTransitionError("delegation_execution_receipt_not_started")
+        receipt_state = {
+            "succeeded": "completed",
+            "failed": "failed",
+            "cancelled": "interrupted",
+            "interrupted": "interrupted",
+        }.get(to_state)
+        if receipt_state is None:
+            return
+        result_sha256 = (
+            hashlib.sha256(result_json.encode("utf-8")).hexdigest()
+            if to_state == "succeeded" and result_json is not None else None
+        )
+        receipt_error = error_code
+        if to_state == "cancelled" and not receipt_error:
+            receipt_error = "task_cancelled"
+        if to_state == "interrupted" and not receipt_error:
+            receipt_error = "task_interrupted"
+        updated = db.execute(
+            "UPDATE delegation_execution_receipts SET state=?,finished_at=?,"
+            "result_sha256=?,error_code=? WHERE owner_id=? AND task_id=? "
+            "AND envelope_sha256=? AND state='started'",
+            (
+                receipt_state, now, result_sha256, receipt_error,
+                receipt[0]["owner_id"], run_id, receipt[0]["envelope_sha256"],
+            ),
+        )
+        if updated.rowcount != 1:
+            raise WorkflowTransitionError("delegation_execution_receipt_finalize_conflict")
 
     def transition_with_event(
         self, run_id: str, *, expected_version: int, to_state: str,
@@ -708,6 +793,10 @@ class WorkflowRunStore:
             self._append_task_event_in_transaction(
                 db, run_id, kind=event_kind, actor_id=actor_id,
                 payload=event_payload, expected_version=expected_version + 1, now=now,
+            )
+            self._finalize_delegation_receipt_in_transaction(
+                db, run_id=run_id, to_state=to_state,
+                result_json=result_json, error_code=error_code, now=now,
             )
             return self._row(db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
