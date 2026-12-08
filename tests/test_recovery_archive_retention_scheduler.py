@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -25,7 +26,7 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
 
     def test_existing_schedule_database_migrates_inventory_cursor_column(self):
         path = Path(self.temp.name) / "legacy-retention.sqlite"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             db.execute("""CREATE TABLE recovery_archive_retention_schedule (
                 singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
                 enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
