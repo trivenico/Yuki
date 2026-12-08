@@ -6,7 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 from automation.agent_execution_spec import AgentExecutionSpec, ExecutionBudget
-from core.execution_gate_docker_lifecycle import CreatedGateContainer, DockerGateContainerClient
+from core.execution_gate_docker_lifecycle import (
+    CreatedGateContainer,
+    DockerGateContainerClient,
+    ExecutionGateDockerLifecycleError,
+)
 from core.execution_gate_session import ExecutionGateAuthorizationSession
 from core.gate_first_post_exec_monitor import DockerGatePostExecMonitor
 from core.gate_first_sandbox_executor import GateFirstDockerSandboxExecutor, GateFirstExecutionError
@@ -235,7 +239,7 @@ def test_post_exec_monitor_fails_closed_on_oom_killed_container(tmp_path):
         workspace_resolver=lambda task: "/tmp",
     )
     container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
-    with pytest.raises(Exception, match="out-of-memory"):
+    with pytest.raises(ExecutionGateDockerLifecycleError, match="out-of-memory"):
         monitor(
             container=container, snapshot=object(), task=object(),
             execution_spec=object(), profile=profile,
