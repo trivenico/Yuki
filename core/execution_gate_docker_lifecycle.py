@@ -242,8 +242,18 @@ class DockerGateContainerClient:
                     target.extend(chunk)
                 if truncated:
                     break
-            if process.poll() is not None and not selector.get_map():
-                reason = reason or None
+            natural_eof = not selector.get_map() and reason is None and not truncated
+            if natural_eof:
+                try:
+                    return_code = process.wait(timeout=self.command_timeout_seconds)
+                except subprocess.TimeoutExpired as exc:
+                    raise ExecutionGateDockerLifecycleError(
+                        "Docker log client did not exit after the stream closed"
+                    ) from exc
+                if return_code != 0:
+                    raise ExecutionGateDockerLifecycleError(
+                        "Docker log client reported an unsuccessful stream"
+                    )
         finally:
             if selector is not None:
                 selector.close()
