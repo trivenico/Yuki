@@ -39,9 +39,15 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
                   "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
+        worker_grants = {
+            "task:progress:any", "task:complete:any", "task:fail:any",
+            "task:lease:renew:any",
+        }
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
+            authorize=lambda actor, action, _task: (
+                actor == "alice" and action in grants
+            ) or (actor == "worker-service" and action in worker_grants),
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db,
@@ -74,7 +80,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["specialist"], "code-review")
         self.assertEqual(result.result["output"], "reviewed: Propose a safe patch")
         self.assertEqual(result.result["execution"], "text-only")
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
+        self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.completed")
 
     def test_activation_registry_gates_execution_and_selects_trusted_host_handler(self):
