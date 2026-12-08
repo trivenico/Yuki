@@ -37,6 +37,11 @@ class MemoryManagementAPITests(unittest.TestCase):
         )
 
     def request(self, method, path, *, token="owner", body=None, query=b""):
+        # ASGI separates the URL path from its query string; keep test requests
+        # faithful to the server contract even when callers pass a full URL path.
+        if "?" in path:
+            path, raw_query = path.split("?", 1)
+            query = raw_query.encode("ascii") if not query else query
         messages = [{"type": "http.request", "body": json.dumps(body or {}).encode(), "more_body": False}]
         sent = []
         async def receive():
