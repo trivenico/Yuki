@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 import unittest
+from contextlib import closing
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -326,14 +327,14 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "delivered",
         )
         with self.assertRaises(sqlite3.IntegrityError):
-            with self.alert_store._connect() as db:
+            with closing(self.alert_store._connect()) as db:
                 db.execute(
                     "UPDATE proactive_notification_reconciliation SET evidence_ref='tampered' "
                     "WHERE reconciliation_id=?",
                     (result["reconciliation_id"],),
                 )
         with self.assertRaises(sqlite3.IntegrityError):
-            with self.alert_store._connect() as db:
+            with closing(self.alert_store._connect()) as db:
                 db.execute(
                     "DELETE FROM proactive_notification_reconciliation WHERE reconciliation_id=?",
                     (result["reconciliation_id"],),
@@ -361,7 +362,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         integrity = self.alert_store.verify_notification_reconciliation_chain()
         self.assertTrue(integrity["valid"])
         self.assertEqual(integrity["verified_entries"], 1)
-        with self.alert_store._connect() as db:
+        with closing(self.alert_store._connect()) as db:
             db.execute("DROP TRIGGER trg_notification_reconciliation_chain_no_update")
             db.execute("""
                 UPDATE proactive_notification_reconciliation_chain
@@ -374,7 +375,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
     def test_legacy_reconciliation_rows_are_backfilled_into_chain(self):
         reconciliation_id = str(uuid.uuid4())
         timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with self.alert_store._connect() as db:
+        with closing(self.alert_store._connect()) as db:
             db.execute("""
                 INSERT INTO proactive_notification_reconciliation
                     (reconciliation_id, notification_id, owner_id, actor_id,
@@ -400,7 +401,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             decision="confirmed_delivered", evidence_ref="provider-receipt-789",
             now=datetime.now(timezone.utc),
         )
-        with self.alert_store._connect() as db:
+        with closing(self.alert_store._connect()) as db:
             db.execute("DROP TRIGGER trg_notification_reconciliation_chain_no_update")
             db.execute("""
                 UPDATE proactive_notification_reconciliation_chain
@@ -479,7 +480,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             decision="confirmed_delivered", evidence_ref="provider-receipt-789",
             now=datetime.now(timezone.utc),
         )
-        with self.alert_store._connect() as db:
+        with closing(self.alert_store._connect()) as db:
             db.execute("DROP TRIGGER trg_notification_reconciliation_chain_no_update")
             db.execute("""
                 UPDATE proactive_notification_reconciliation_chain
