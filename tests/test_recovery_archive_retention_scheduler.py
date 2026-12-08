@@ -37,6 +37,7 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
             db.execute("""INSERT INTO recovery_archive_retention_schedule
                 (singleton_id,enabled,interval_seconds,consecutive_failures)
                 VALUES(1,0,3600,2)""")
+            db.commit()
         migrated = RecoveryArchiveRetentionMonitor(
             archiver=Verifier(), database_path=str(path),
         )
