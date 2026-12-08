@@ -119,6 +119,8 @@ def migrate(connection, *, apply: bool = False) -> tuple[Migration, ...]:
     """
     if type(apply) is not bool:
         raise ValueError("apply must be a boolean")
+    if apply and getattr(connection, "autocommit", False) is not True:
+        raise MigrationError("PostgreSQL migration connection must use autocommit mode")
     migrations = load_migrations()
     locked = False
     try:
