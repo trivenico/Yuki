@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from core.execution_gate_docker_lifecycle import (
+    CreatedGateContainer,
+    DockerGateContainerClient,
+    ExecutionGateDockerLifecycleError,
+)
+
+
+def _client(tmp_path, runner):
+    binary = tmp_path / "docker"
+    binary.write_text("docker", encoding="utf-8")
+    return DockerGateContainerClient(
+        docker_binary=str(binary),
+        docker_host="unix:///tmp/docker.sock",
+        runner=runner,
+    )
+
+
+def test_created_container_requires_strict_name_and_id():
+    valid = CreatedGateContainer("yuki-" + "a" * 32, "b" * 64)
+    assert valid.container_id == "b" * 64
+    with pytest.raises(ValueError):
+        CreatedGateContainer("not-a-yuki-container", "b" * 64)
+    with pytest.raises(ValueError):
+        CreatedGateContainer("yuki-" + "a" * 32, "not-an-id")
+
+
+def test_create_validates_name_and_daemon_identity(tmp_path):
+    calls = []
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout=("c" * 64 + "\n").encode(), stderr=b"")
+
+    client = _client(tmp_path, runner)
+    name = "yuki-" + "a" * 32
+    created = client.create(
+        argv=[client.docker_binary, "create", "--name", name, "image@sha256:" + "d" * 64],
+        container_name=name,
+    )
+    assert created == CreatedGateContainer(name, "c" * 64)
+    assert calls[0][0] == client.docker_binary
+
+
+@pytest.mark.parametrize(
+    "argv,name",
+    [
+        (["docker", "create", "--name", "yuki-" + "a" * 32, "image"], "yuki-" + "a" * 32),
+        (["/docker", "run", "--name", "yuki-" + "a" * 32, "image"], "yuki-" + "a" * 32),
+        (["/docker", "create", "--name", "yuki-" + "b" * 32, "image"], "yuki-" + "a" * 32),
+    ],
+)
+def test_create_rejects_untrusted_argv(tmp_path, argv, name):
+    client = _client(tmp_path, lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b"d" * 64))
+    argv[0] = client.docker_binary
+    with pytest.raises(ValueError):
+        client.create(argv=argv, container_name=name)
+
+
+def test_create_rejects_malformed_daemon_container_id(tmp_path):
+    client = _client(
+        tmp_path,
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b"short"),
+    )
+    name = "yuki-" + "a" * 32
+    with pytest.raises(ExecutionGateDockerLifecycleError):
+        client.create(
+            argv=[client.docker_binary, "create", "--name", name, "image"],
+            container_name=name,
+        )
+
+
+def test_start_uses_immutable_container_id(tmp_path):
+    calls = []
+    client = _client(
+        tmp_path,
+        lambda argv, **kwargs: (calls.append(argv) or SimpleNamespace(returncode=0, stdout=b"", stderr=b"")),
+    )
+    container = CreatedGateContainer("yuki-" + "a" * 32, "e" * 64)
+    client.start(container)
+    assert calls == [[client.docker_binary, "start", "e" * 64]]
+
+
+def test_remove_is_name_validated_and_reports_daemon_failure(tmp_path):
+    client = _client(
+        tmp_path,
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=b"", stderr=b"permission denied"),
+    )
+    assert client.remove(container_name="yuki-" + "a" * 32) is False
+    with pytest.raises(ValueError):
+        client.remove(container_name="unsafe;name")
+
+
+def test_remove_treats_missing_container_as_already_removed(tmp_path):
+    client = _client(
+        tmp_path,
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout=b"", stderr=b"Error: No such container"),
+    )
+    assert client.remove(container_name="yuki-" + "a" * 32) is True
+
+
+def test_docker_client_requires_local_unix_socket(tmp_path):
+    binary = tmp_path / "docker"
+    binary.write_text("docker", encoding="utf-8")
+    with pytest.raises(ValueError):
+        DockerGateContainerClient(
+            docker_binary=str(binary),
+            docker_host="tcp://127.0.0.1:2375",
+        )
