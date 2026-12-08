@@ -43,6 +43,13 @@ class MigrationManifestTests(TestCase):
         items = migrations.load_migrations()
         migrations._validate_history({1: (items[0].name, items[0].checksum)}, items)
 
+    def test_apply_requires_autocommit_connection(self):
+        connection = MagicMock()
+        connection.autocommit = False
+        with self.assertRaisesRegex(migrations.MigrationError, "autocommit"):
+            migrations.migrate(connection, apply=True)
+        connection.execute.assert_not_called()
+
     def test_plan_does_not_create_ledger(self):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
