@@ -104,8 +104,9 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
                 self.calls.append(cursor)
                 if cursor is None:
                     return {"receipts": [self_receipt], "next_cursor": "page-2"}
-                return {"receipts": [self_receipt], "next_cursor": None}
+                return {"receipts": [second_receipt], "next_cursor": None}
         self_receipt = {"payload": {"object_key": "archive/object", "version_id": "v1"}}
+        second_receipt = {"payload": {"object_key": "archive/object-2", "version_id": "v2"}}
         inventory = InventoryVerifier()
         self.monitor.archiver = inventory
         self.monitor.configure_scan_schedule(enabled=True, interval_seconds=600, now=self.now)
@@ -154,8 +155,9 @@ class RecoveryArchiveRetentionSchedulerTests(unittest.TestCase):
                 if self.fail_second:
                     self.fail_second = False
                     raise OSError("temporary inventory failure")
-                return {"receipts": [receipt], "next_cursor": None}
+                return {"receipts": [second_receipt], "next_cursor": None}
         receipt = {"payload": {"object_key": "archive/a", "version_id": "v1"}}
+        second_receipt = {"payload": {"object_key": "archive/b", "version_id": "v2"}}
         inventory = FlakyInventory()
         self.monitor.archiver = inventory
         self.monitor.configure_scan_schedule(enabled=True, interval_seconds=600, now=self.now)
