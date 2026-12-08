@@ -38,3 +38,22 @@ stores metadata needed to reconstruct authorization decisions, not the data
 being read. At capacity, new specialist tool calls fail closed until an
 operator provisions a new audited store or performs a separately designed
 verified archival procedure. Do not delete rows manually.
+
+## Authenticated operations inspection
+
+When the host injects this store into `build_conversation_runtime`, the
+read-only `AuthenticatedSpecialistToolAuditAPI` exposes:
+
+- `GET /v1/specialist-tool-audit?agent_id=research&after_sequence=0&limit=100`
+  for bounded history, optionally filtered by specialist ID or correlation ID
+- `GET /v1/specialist-tool-audit/correlations/{uuid}` for one invocation trace
+  (paginated with `after_sequence` and `limit`)
+- `GET /v1/specialist-tool-audit/integrity` for a full chain verification
+- `GET /v1/specialist-tool-audit/status` for entry count and remaining capacity
+
+All routes require an authenticated session with `agents:read` or
+`agents:manage`; they are read-only and return no-store responses. The API
+does not expose capacity mutation, row deletion, export, or archival. The
+runtime does not create a database automatically: the host must provision and
+inject the same store instance used by the invocation gateway. SQLite remains
+single-host/local-filesystem storage.

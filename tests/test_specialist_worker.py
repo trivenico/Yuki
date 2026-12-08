@@ -104,7 +104,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="worker-task-activation-enabled",
-            subtasks=[SubtaskSpec("implement", "Propose an approved patch", ("coding",))],
+            subtasks=[SubtaskSpec("implement", "Propose an approved patch", ("coding",), requires_approval=False)],
         )
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         task_id = plan.subtasks[0].task_id

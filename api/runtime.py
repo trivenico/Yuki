@@ -18,8 +18,10 @@ from api.coding_execution_history import AuthenticatedCodingExecutionHistoryAPI
 from api.coding_tasks import AuthenticatedCodingTaskAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
+from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.workflow_store import WorkflowRunStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
@@ -111,6 +113,7 @@ def build_conversation_runtime(
     agent_activation_registry: AgentActivationRegistry | None = None,
     worker_fleet: SpecialistWorkerFleet | None = None,
     worker_fleet_audit_store: WorkerFleetAuditStore | None = None,
+    specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -174,6 +177,8 @@ def build_conversation_runtime(
         raise TypeError("worker_fleet_audit_store must be a WorkerFleetAuditStore")
     if (worker_fleet is None) != (worker_fleet_audit_store is None):
         raise ValueError("worker_fleet and worker_fleet_audit_store must be configured together")
+    if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
+        raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
     if provider_health_store is not None and agent_coordinator is None:
         raise ValueError("provider health API requires an agent coordinator")
     if proactive_alert_store is not None and provider_health_store is None:
@@ -242,6 +247,8 @@ def build_conversation_runtime(
             )
         if worker_fleet is not None:
             app = AuthenticatedWorkerFleetAPI(app, auth_service, worker_fleet, worker_fleet_audit_store)
+        if specialist_tool_audit_store is not None:
+            app = AuthenticatedSpecialistToolAuditAPI(app, auth_service, specialist_tool_audit_store)
         return ConversationRuntime(app, application)
     except Exception:
         application.close()
