@@ -374,7 +374,7 @@ class WorkflowRunStore:
 
     @staticmethod
     def owner_digest(owner_id: str) -> str:
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\\x00" in owner_id:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
             raise ValueError("owner_id must be non-empty bounded text.")
         return hashlib.sha256(owner_id.strip().encode("utf-8")).hexdigest()
 
