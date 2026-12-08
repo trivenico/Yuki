@@ -272,11 +272,11 @@ class WakeWordSession:
                     except Exception as exc:
                         self._report_error(exc)
         finally:
-            # Keep the worker registered until callbacks finish so start()
-            # cannot race a stale state/wake callback from the previous run.
-            with self._lock:
-                if self._thread is current_thread():
-                    self._thread = None
+            # Retain the completed Thread handle until the next start(). This
+            # gives callers a stable join target even when a short-lived worker
+            # exits before start() returns to its caller. start() replaces a
+            # completed handle after confirming it is no longer alive.
+            pass
 
     def stop(self, timeout: float | None = None) -> bool:
         """Stop capture and wait briefly for the audio worker to release devices."""
