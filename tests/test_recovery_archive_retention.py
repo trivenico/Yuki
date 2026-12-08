@@ -6,6 +6,7 @@ from automation.recovery_execution_lease import RecoveryExecutionLeaseStore
 from automation.recovery_execution_archive import RecoveryEvidenceArchiver
 from automation.recovery_archive_retention import RecoveryArchiveRetentionMonitor
 import hashlib
+from contextlib import closing
 
 class MemoryArchive:
     supports_immutable_retention = True
@@ -90,7 +91,7 @@ class RecoveryArchiveRetentionTests(unittest.TestCase):
         self.monitor.scan([receipt], now=self.now)
         import sqlite3
         with self.assertRaises(sqlite3.IntegrityError):
-            with self.monitor._connect() as db:
+            with closing(self.monitor._connect()) as db:
                 db.execute("DELETE FROM recovery_archive_retention_alerts")
 
     def test_scan_is_bounded(self):
