@@ -10,7 +10,7 @@ import json
 import os
 import re
 import subprocess
-import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Sequence
@@ -93,46 +93,87 @@ class DockerGateContainerClient:
             except OSError as exc:
                 raise ExecutionGateDockerLifecycleError("Docker command could not be started") from exc
 
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-            try:
-                process = subprocess.Popen(
-                    command, stdin=subprocess.DEVNULL, stdout=stdout_file,
-                    stderr=stderr_file, env=env,
-                )
-            except OSError as exc:
-                raise ExecutionGateDockerLifecycleError(
-                    "Docker command could not be started"
-                ) from exc
-            deadline = time.monotonic() + self.command_timeout_seconds
-            try:
-                while process.poll() is None:
-                    if stdout_file.tell() + stderr_file.tell() > 65_536:
-                        process.kill()
-                        process.wait()
-                        raise ExecutionGateDockerLifecycleError(
-                            "Docker returned invalid or oversized output"
-                        )
-                    if time.monotonic() >= deadline:
-                        process.kill()
-                        process.wait()
-                        raise ExecutionGateDockerLifecycleError(
-                            "Docker command exceeded its time limit"
-                        )
-                    time.sleep(0.01)
-                if stdout_file.tell() + stderr_file.tell() > 65_536:
-                    raise ExecutionGateDockerLifecycleError(
-                        "Docker returned invalid or oversized output"
-                    )
-                stdout_file.seek(0)
-                stderr_file.seek(0)
-                return subprocess.CompletedProcess(
-                    command, process.returncode, stdout_file.read(65_537),
-                    stderr_file.read(65_537),
-                )
-            finally:
-                if process.poll() is None:
+        try:
+            process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, env=env, bufsize=0,
+            )
+        except OSError as exc:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker command could not be started"
+            ) from exc
+
+        captured = {"stdout": bytearray(), "stderr": bytearray()}
+        capture_lock = threading.Lock()
+        output_exceeded = threading.Event()
+
+        def drain(stream: object, key: str) -> None:
+            # Drain both pipes concurrently to prevent a full pipe deadlock.
+            # Retain at most 65,536 bytes total; excess bytes are discarded.
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    return
+                with capture_lock:
+                    retained = len(captured["stdout"]) + len(captured["stderr"])
+                    remaining = max(0, 65_536 - retained)
+                    if len(chunk) > remaining:
+                        output_exceeded.set()
+                    if remaining:
+                        captured[key].extend(chunk[:remaining])
+
+        if process.stdout is None or process.stderr is None:
+            process.kill()
+            process.wait()
+            raise ExecutionGateDockerLifecycleError(
+                "Docker command output pipes were not created"
+            )
+        readers = [
+            threading.Thread(target=drain, args=(process.stdout, "stdout"), daemon=True),
+            threading.Thread(target=drain, args=(process.stderr, "stderr"), daemon=True),
+        ]
+        for reader in readers:
+            reader.start()
+
+        deadline = time.monotonic() + self.command_timeout_seconds
+        timed_out = False
+        try:
+            while process.poll() is None:
+                if output_exceeded.is_set():
                     process.kill()
-                    process.wait()
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    process.kill()
+                    break
+                time.sleep(0.01)
+            process.wait()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            for reader in readers:
+                reader.join(timeout=1)
+
+        if any(reader.is_alive() for reader in readers):
+            raise ExecutionGateDockerLifecycleError(
+                "Docker command output stream did not close"
+            )
+        if output_exceeded.is_set():
+            raise ExecutionGateDockerLifecycleError(
+                "Docker returned invalid or oversized output"
+            )
+        if timed_out:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker command exceeded its time limit"
+            )
+        return subprocess.CompletedProcess(
+            command, process.returncode,
+            bytes(captured["stdout"]), bytes(captured["stderr"]),
+        )
 
     @staticmethod
     def _stdout_bytes(result: object) -> bytes:
