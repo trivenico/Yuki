@@ -412,6 +412,170 @@
             "Specialist activation data unavailable: " + error.message));
     }
   };
+  const loadAgentGovernance = async () => {
+    const list = $("agent-governance-list");
+    const historyList = $("agent-catalog-history-list");
+    if (!list || !historyList || !state.user) return;
+    if (state.user.role !== "admin") {
+      list.replaceChildren(recurringNode("p", "integration-empty",
+        "Manifest review is restricted to administrators with agents:manage."));
+      historyList.replaceChildren(recurringNode("p", "integration-empty",
+        "Catalog history and revocation require agents:manage."));
+      return;
+    }
+    list.replaceChildren(recurringNode("p", "integration-empty", "Loading pending manifest submissions…"));
+    historyList.replaceChildren(recurringNode("p", "integration-empty", "Loading governance history…"));
+    try {
+      const [pendingData, catalogData] = await Promise.all([
+        api("/v1/agent-manifests/pending"),
+        api("/v1/agent-manifests/governance")
+      ]);
+      const pending = pendingData.manifests || [];
+      const records = (catalogData.manifests || []).filter((record) =>
+        record.state === "approved" || record.state === "revoked");
+      list.replaceChildren();
+      historyList.replaceChildren();
+      if (!pending.length) {
+        list.append(recurringNode("p", "integration-empty", "No pending specialist manifests."));
+      }
+      const renderAudit = async (card, agentId, version, button) => {
+        button.disabled = true;
+        try {
+          const result = await api("/v1/agent-manifests/" + encodeURIComponent(agentId) + "/" + encodeURIComponent(version) + "/audit");
+          const events = result.events || [];
+          const history = recurringNode("pre", "agent-review-audit");
+          history.textContent = events.length ? events.map((event) =>
+            [event.occurred_at, event.action, "by", event.actor_id, "·", event.digest].join(" ")
+          ).join("\n") : "No governance events recorded.";
+          const old = card.querySelector(".agent-review-audit");
+          if (old) old.replaceWith(history); else card.append(history);
+        } catch (error) {
+          toast("Manifest audit unavailable: " + error.message);
+        } finally {
+          button.disabled = false;
+        }
+      };
+      pending.forEach((record) => {
+        const manifest = record.manifest || {};
+        const agentId = manifest.agent_id;
+        const version = manifest.version;
+        const card = recurringNode("article", "agent-review-card");
+        const heading = recurringNode("div", "recurring-card-heading");
+        heading.append(
+          recurringNode("strong", "", (manifest.name || agentId) + " · v" + version),
+          recurringNode("span", "recurring-status", "Pending")
+        );
+        card.append(heading);
+        card.append(recurringNode("p", "recurring-detail", "Agent: " + agentId));
+        card.append(recurringNode("p", "recurring-detail", "Submitted by: " + (record.owner_id || "Unknown") + " · " + (record.submitted_at || "Timestamp unavailable")));
+        card.append(recurringNode("p", "recurring-detail", "Capabilities: " + (manifest.capabilities || []).join(", ")));
+        card.append(recurringNode("p", "recurring-detail", "Requested permissions: " + ((manifest.permissions || []).join(", ") || "None")));
+        card.append(recurringNode("p", "agent-review-digest", "SHA-256: " + (record.digest || "Unavailable")));
+        const actions = recurringNode("div", "agent-review-actions");
+        const auditButton = recurringNode("button", "quiet-button", "View audit");
+        auditButton.type = "button";
+        auditButton.addEventListener("click", () => renderAudit(card, agentId, version, auditButton));
+        actions.append(auditButton);
+        ["Approve", "Reject"].forEach((label) => {
+          const approve = label === "Approve";
+          const button = recurringNode("button", "integration-action", label);
+          button.type = "button";
+          button.addEventListener("click", async () => {
+            const warning = (approve ? "Approve" : "Reject") + " " + agentId + " version " + version + "? This records a governance decision only; it does not activate or execute the agent.";
+            if (!window.confirm(warning)) return;
+            button.disabled = true;
+            try {
+              await api("/v1/agent-manifests/" + encodeURIComponent(agentId) + "/" + encodeURIComponent(version) + "/review", {
+                method: "POST", body: JSON.stringify({ digest: record.digest, approve })
+              });
+              toast("Manifest " + (approve ? "approved" : "rejected") + ".");
+              await loadAgentGovernance();
+            } catch (error) {
+              toast("Manifest review failed: " + error.message);
+              button.disabled = false;
+            }
+          });
+          actions.append(button);
+        });
+        card.append(actions);
+        list.append(card);
+      });
+      const agentIds = [...new Set(records.map((record) => record.manifest && record.manifest.agent_id).filter(Boolean))];
+      let activationLookupFailed = false;
+      const activeByAgent = new Map(await Promise.all(agentIds.map(async (agentId) => {
+        try {
+          const result = await api("/v1/agent-activations/" + encodeURIComponent(agentId));
+          return [agentId, result.activation || null];
+        } catch (_) {
+          activationLookupFailed = true;
+          return [agentId, null];
+        }
+      })));
+      if (activationLookupFailed) {
+        historyList.append(recurringNode("p", "provider-health-note",
+          "Activation status could not be fully verified. Review the Specialist Agents panel before operational changes."));
+      }
+      if (!records.length) {
+        historyList.append(recurringNode("p", "integration-empty", "No approved or revoked manifest versions."));
+      }
+      records.forEach((record) => {
+        const manifest = record.manifest || {};
+        const agentId = manifest.agent_id;
+        const version = manifest.version;
+        const active = activeByAgent.get(agentId);
+        const pinned = Boolean(active && active.version === version && active.digest === record.digest);
+        const card = recurringNode("article", "agent-review-card");
+        const heading = recurringNode("div", "recurring-card-heading");
+        heading.append(
+          recurringNode("strong", "", (manifest.name || agentId) + " · v" + version),
+          recurringNode("span", "recurring-status", record.state || "Unknown")
+        );
+        card.append(heading);
+        card.append(recurringNode("p", "recurring-detail", "Agent: " + agentId));
+        card.append(recurringNode("p", "recurring-detail", "Reviewed: " + (record.reviewed_at || "Not reviewed") + " · by " + (record.reviewed_by || "—")));
+        card.append(recurringNode("p", "agent-review-digest", "SHA-256: " + (record.digest || "Unavailable")));
+        if (pinned) {
+          card.append(recurringNode("p", "provider-health-note",
+            "Currently pinned. Revocation makes future handler resolution fail closed, but does not terminate in-flight work or erase the stored activation pin. Deactivate separately in Specialist Agents."));
+        }
+        const actions = recurringNode("div", "agent-review-actions");
+        const auditButton = recurringNode("button", "quiet-button", "View audit");
+        auditButton.type = "button";
+        auditButton.addEventListener("click", () => renderAudit(card, agentId, version, auditButton));
+        actions.append(auditButton);
+        if (record.state === "approved") {
+          const revokeButton = recurringNode("button", "integration-action", "Revoke");
+          revokeButton.type = "button";
+          revokeButton.addEventListener("click", async () => {
+            const warning = "Revoke " + agentId + " version " + version + "? Future handler resolutions will fail closed. In-flight work is not forcibly terminated. " +
+              (pinned ? "This version is currently pinned; the stored pin will remain until separately deactivated." : "");
+            if (!window.confirm(warning)) return;
+            revokeButton.disabled = true;
+            try {
+              await api("/v1/agent-manifests/" + encodeURIComponent(agentId) + "/" + encodeURIComponent(version) + "/revoke", {
+                method: "POST", body: JSON.stringify({ digest: record.digest })
+              });
+              toast("Manifest version revoked. Review activation state separately.");
+              await loadAgentGovernance();
+              await loadAgentActivations();
+            } catch (error) {
+              toast("Manifest revocation failed: " + error.message);
+              revokeButton.disabled = false;
+            }
+          });
+          actions.append(revokeButton);
+        }
+        card.append(actions);
+        historyList.append(card);
+      });
+    } catch (error) {
+      list.replaceChildren(recurringNode("p", "integration-empty",
+        error.message === "forbidden" ? "Manifest review requires agents:manage." :
+          "Manifest review unavailable: " + error.message));
+      historyList.replaceChildren(recurringNode("p", "integration-empty",
+        "Governance history unavailable: " + error.message));
+    }
+  };
   const loadWorkerFleet = async () => {
     const list = $("worker-fleet-list");
     if (!list || !state.user) return;
@@ -768,7 +932,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -800,6 +964,7 @@
   $("refresh-notification-preferences").addEventListener("click", () => loadNotificationPreferences());
   $("refresh-worker-fleet").addEventListener("click", () => loadWorkerFleet());
   $("refresh-agent-activations").addEventListener("click", () => loadAgentActivations());
+  $("refresh-agent-governance").addEventListener("click", () => loadAgentGovernance());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
@@ -816,7 +981,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };

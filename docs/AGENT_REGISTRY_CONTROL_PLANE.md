@@ -287,3 +287,41 @@ it does not forcibly terminate an in-flight handler. Existing worker runtime
 checks remain authoritative before each handler invocation. The UI refreshes
 the catalog and activation state after a change and on explicit page refresh;
 it does not poll or automatically activate anything.
+
+
+## Specialist manifest governance review console
+
+Administrators can review pending submissions in the web workspace. The panel
+uses `GET /v1/agent-manifests/pending`, displays the immutable manifest's
+identity, version, declared capabilities, requested permissions, submitter,
+submission time and SHA-256 digest, and loads per-version audit events on
+explicit request. Approve and reject actions require a browser confirmation
+and submit the exact catalog digest to the existing review endpoint; the
+server independently enforces `agents:manage` and digest/state compare-and-set
+semantics. Non-administrators receive no pending-submission data.
+
+A review decision changes catalog governance state only. Approval does not
+activate a manifest, grant its requested permissions, install executable
+code, launch a worker, or bypass the separate activation and host capability
+controls. Audit history is displayed as text and is not treated as immutable
+or cryptographically tamper-proof. The panel refreshes explicitly and after
+a review; it does not poll or automatically decide submissions.
+
+
+## Specialist catalog history and revocation
+
+The administrator governance panel also reads the complete bounded manifest
+catalog from `GET /v1/agent-manifests/governance`. This endpoint requires
+`agents:manage` and returns pending, approved and revoked records for
+operator review. Per-version audit events remain available through the
+existing audit endpoint. Approved versions can be revoked with the existing
+digest-guarded revocation action after explicit confirmation.
+
+Revocation changes catalog state; it does not delete the active-version row
+or forcibly stop a handler already in flight. The activation resolver checks
+that the pinned catalog version remains approved, so subsequent resolutions
+fail closed after revocation. The stored pin remains visible until an
+administrator separately deactivates or replaces it. The UI explicitly warns
+when the version being revoked is the currently pinned version and refreshes
+the activation view after revocation. SQLite catalog and activation state are
+single-host stores; this workflow does not claim distributed atomicity.
