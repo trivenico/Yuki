@@ -10,6 +10,8 @@ import json
 import os
 import re
 import subprocess
+import tempfile
+import time
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
@@ -71,20 +73,66 @@ class DockerGateContainerClient:
         if argv[0] != self.docker_binary:
             raise ValueError("Docker argv must use the configured executable")
         command = list(argv)
-        try:
-            return self._runner(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-                timeout=self.command_timeout_seconds,
-                env={"PATH": os.path.dirname(self.docker_binary), "DOCKER_HOST": self.docker_host},
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ExecutionGateDockerLifecycleError("Docker command exceeded its time limit") from exc
-        except OSError as exc:
-            raise ExecutionGateDockerLifecycleError("Docker command could not be started") from exc
+        env = {"PATH": os.path.dirname(self.docker_binary), "DOCKER_HOST": self.docker_host}
+        # Keep the injectable runner for deterministic unit tests, but use
+        # bounded temporary-file capture for the real subprocess path. PIPE +
+        # communicate()/subprocess.run() buffers arbitrary daemon output in RAM.
+        if self._runner is not subprocess.run:
+            try:
+                return self._runner(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=self.command_timeout_seconds,
+                    env=env,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise ExecutionGateDockerLifecycleError("Docker command exceeded its time limit") from exc
+            except OSError as exc:
+                raise ExecutionGateDockerLifecycleError("Docker command could not be started") from exc
+
+        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+            try:
+                process = subprocess.Popen(
+                    command, stdin=subprocess.DEVNULL, stdout=stdout_file,
+                    stderr=stderr_file, env=env,
+                )
+            except OSError as exc:
+                raise ExecutionGateDockerLifecycleError(
+                    "Docker command could not be started"
+                ) from exc
+            deadline = time.monotonic() + self.command_timeout_seconds
+            try:
+                while process.poll() is None:
+                    if stdout_file.tell() + stderr_file.tell() > 65_536:
+                        process.kill()
+                        process.wait()
+                        raise ExecutionGateDockerLifecycleError(
+                            "Docker returned invalid or oversized output"
+                        )
+                    if time.monotonic() >= deadline:
+                        process.kill()
+                        process.wait()
+                        raise ExecutionGateDockerLifecycleError(
+                            "Docker command exceeded its time limit"
+                        )
+                    time.sleep(0.01)
+                if stdout_file.tell() + stderr_file.tell() > 65_536:
+                    raise ExecutionGateDockerLifecycleError(
+                        "Docker returned invalid or oversized output"
+                    )
+                stdout_file.seek(0)
+                stderr_file.seek(0)
+                return subprocess.CompletedProcess(
+                    command, process.returncode, stdout_file.read(65_537),
+                    stderr_file.read(65_537),
+                )
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
 
     @staticmethod
     def _stdout_bytes(result: object) -> bytes:
