@@ -13,7 +13,7 @@ import re
 from typing import Any, Mapping
 
 
-MIGRATION_DIR = Path(__file__).resolve().parent.parent / "migrations" / "postgres"
+MIGRATION_DIR = Path(__file__).resolve().parent / "migrations" / "postgres"
 MIGRATION_FILES = ("0001_conversation_storage.sql",)
 _ADVISORY_LOCK_KEY = 7_892_146_157
 
