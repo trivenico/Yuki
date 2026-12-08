@@ -104,6 +104,65 @@ class TaskRuntimeTests(unittest.TestCase):
                 expected_version=task.version,
             )
 
+    def test_runtime_enforces_owner_even_when_host_grants_generic_task_actions(self):
+        generic_grants = {
+            "task:create", "task:read", "task:cancel", "task:retry", "task:progress",
+        }
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task_id: action in generic_grants,
+        )
+        task = runtime.enqueue(
+            actor_id="alice", idempotency_key="generic-grant-private",
+            name="private-task", steps=self.steps,
+        )
+
+        with self.assertRaises(PermissionError):
+            runtime.get(actor_id="bob", task_id=task.task_id)
+        with self.assertRaises(PermissionError):
+            runtime.cancel(
+                actor_id="bob", task_id=task.task_id,
+                expected_version=task.version,
+            )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET state='failed', error_code='test_failure' WHERE run_id=?",
+                (task.task_id,),
+            )
+        failed = self.store.get(task.task_id)
+        with self.assertRaises(PermissionError):
+            runtime.retry_failed(
+                actor_id="bob", task_id=task.task_id,
+                expected_version=failed.version,
+            )
+
+        generic_grants.add("task:read:any")
+        self.assertEqual(runtime.get(actor_id="bob", task_id=task.task_id).task_id, task.task_id)
+
+    def test_worker_requires_explicit_any_permission_for_cross_owner_progress(self):
+        grants = {"task:create", "task:progress"}
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task_id: action in grants,
+        )
+        task = runtime.enqueue(
+            actor_id="alice", idempotency_key="worker-owner-bound",
+            name="worker-task", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a")
+        with self.assertRaises(PermissionError):
+            runtime.record_progress(
+                actor_id="worker-service", task_id=task.task_id,
+                expected_version=claimed.version, message="working", percent=25,
+            )
+
+        grants.add("task:progress:any")
+        updated = runtime.record_progress(
+            actor_id="worker-service", task_id=task.task_id,
+            expected_version=claimed.version, message="working", percent=25,
+        )
+        self.assertEqual(updated.task_id, task.task_id)
+
     def test_retry_assigns_owner_to_legacy_unowned_task(self):
         legacy = self.store.create(
             idempotency_key="legacy-unowned",
