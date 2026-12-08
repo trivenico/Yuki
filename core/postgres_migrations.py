@@ -227,6 +227,7 @@ def adopt_existing_schema(connection, *, confirm_backup: bool = False) -> None:
             except Exception as exc:
                 raise MigrationError("could not release PostgreSQL migration advisory lock") from exc
 
+
 def migrate(connection, *, apply: bool = False) -> tuple[Migration, ...]:
     """Return pending migrations; apply them transactionally when requested.
 
