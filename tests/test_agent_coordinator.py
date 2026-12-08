@@ -218,7 +218,9 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         )
         with self.assertRaises(PermissionError):
             denied.cancel_plan(actor_id="alice", plan_id=denied_plan.plan_id)
-        with self.assertRaises(KeyError):
+        # Missing and foreign-owned plans are intentionally indistinguishable to
+        # callers without an explicit cross-owner grant.
+        with self.assertRaises(PermissionError):
             self.coordinator.cancel_plan(actor_id="alice", plan_id="missing-plan")
 
     def test_required_permissions_are_part_of_routing(self):
