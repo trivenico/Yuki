@@ -453,7 +453,11 @@ class SpecialistAgentCoordinator:
         ]
         payload = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        key = idempotency_key.strip()
+        # Plan idempotency is tenant-scoped: identical client keys from
+        # different owners must never resolve to or disclose the same plan.
+        owner_hash = self.runtime.store.owner_digest(actor_id.strip())
+        client_key_digest = hashlib.sha256(idempotency_key.strip().encode("utf-8")).hexdigest()
+        key = f"owner:{owner_hash}:{client_key_digest}"
         plan_id = hashlib.sha256(("yuki-agent-plan\0" + key).encode("utf-8")).hexdigest()[:32]
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
