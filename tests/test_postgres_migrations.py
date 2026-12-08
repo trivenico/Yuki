@@ -53,6 +53,18 @@ class MigrationManifestTests(TestCase):
         connection.transaction.assert_not_called()
         connection.execute.assert_not_called()
 
+
+    def test_history_reader_supports_psycopg_dictionary_rows(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = {"ledger_table": "yuki_schema_migrations"}
+        cursor.fetchall.return_value = [
+            {"version": 1, "name": "0001_conversation_storage.sql", "checksum": "a" * 64}
+        ]
+        exists, history = migrations._read_history(connection)
+        self.assertTrue(exists)
+        self.assertEqual(history, {1: ("0001_conversation_storage.sql", "a" * 64)})
+
     def test_existing_untracked_schema_fails_closed(self):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
