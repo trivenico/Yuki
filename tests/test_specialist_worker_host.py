@@ -106,6 +106,8 @@ class SpecialistWorkerHostCompositionTests(unittest.TestCase):
         host = self._compose()
         self.assertIs(host.runtime.store, self.workflow_store)
         self.assertIs(host.service_principal, self.principal)
+        self.assertIsInstance(host.coordinator, SpecialistAgentCoordinator)
+        self.assertIs(host.coordinator.runtime, host.runtime)
         self.assertIsInstance(host.fleet, SpecialistWorkerFleet)
         deployment = host.fleet.deployments[0]
         self.assertIs(deployment.worker.runtime, host.runtime)
