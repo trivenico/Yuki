@@ -7,7 +7,6 @@ restarts a workload.
 """
 from __future__ import annotations
 
-import json
 import time
 from typing import Callable
 
@@ -114,43 +113,14 @@ class DockerGatePostExecMonitor:
                 self.docker_client.remove(container_id=container.container_id)
                 exit_code = -1
             else:
-                inspected = self.docker_client._run([
-                    self.docker_client.docker_binary, "inspect", container.container_id,
-                ])
-                if getattr(inspected, "returncode", None) != 0:
+                state = self.docker_client.inspect_state(
+                    container_id=container.container_id,
+                )
+                if state["running"]:
                     raise ExecutionGateDockerLifecycleError(
-                        "Docker could not inspect the monitored gate container"
+                        "Docker log stream ended while the container was still running"
                     )
-                raw = getattr(inspected, "stdout", b"")
-                try:
-                    if isinstance(raw, bytes):
-                        raw = raw.decode("utf-8")
-                    payload = json.loads(raw)
-                    if (
-                        type(payload) is not list or len(payload) != 1
-                        or not isinstance(payload[0], dict)
-                        or payload[0].get("Id") != container.container_id
-                        or not isinstance(payload[0].get("State"), dict)
-                    ):
-                        raise ValueError("container identity mismatch")
-                    state = payload[0]["State"]
-                    if (
-                        type(state.get("Running")) is not bool
-                        or type(state.get("OOMKilled")) is not bool
-                    ):
-                        raise ValueError("invalid process state")
-                    if state["Running"]:
-                        raise ValueError("log stream ended while container was running")
-                    code = state.get("ExitCode")
-                    if type(code) is not int or isinstance(code, bool) or not 0 <= code <= 255:
-                        raise ValueError("invalid exit code")
-                    if state["OOMKilled"] and code == 0:
-                        raise ValueError("OOM-killed process reported success")
-                    exit_code = code
-                except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
-                    raise ExecutionGateDockerLifecycleError(
-                        "Docker returned malformed post-exec process state"
-                    ) from exc
+                exit_code = state["exit_code"]
 
         return SandboxExecutionResult(
             exit_code=exit_code,
