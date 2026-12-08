@@ -269,7 +269,10 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
 
         profile = Worker.config.profile
         argv = Worker.config.build_launcher().build_argv()
-        command = type("Command", (), {"argv": argv, "profile": profile})()
+        command = type("Command", (), {
+            "argv": argv, "profile": profile,
+            "bind_execution_identity": lambda self, **identity: setattr(self, "identity", identity),
+        })()
         self.backup.command = command
         self.runner.command = command
         with tempfile.TemporaryDirectory() as directory:
@@ -323,7 +326,7 @@ class RecoveryRehearsalProducerTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "isolated_rehearsal_failed"):
                 producer.produce(review=self.review, now=self.now)
-            self.assertEqual(store.health["state"], "quarantined")
+            self.assertEqual(store.health()["state"], "quarantined")
             with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
                 store.acquire(worker_host_id="worker-b", now=self.now)
 
