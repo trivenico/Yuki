@@ -1,9 +1,11 @@
 import unittest
+from types import SimpleNamespace
 
 from automation.worker_service_principal import (
     WORKER_SERVICE_GRANTS,
     WorkerServicePrincipal,
     compose_task_authorizer,
+    validate_worker_service_identity,
 )
 
 
@@ -14,23 +16,30 @@ class WorkerServicePrincipalTests(unittest.TestCase):
     def test_identity_has_exact_fixed_worker_grants(self):
         self.assertEqual(self.principal.grants, WORKER_SERVICE_GRANTS)
         self.assertEqual(len(self.principal.grants), 5)
-        for action in WORKER_SERVICE_GRANTS:
+        self.assertTrue(self.principal.authorize(self.principal.actor_id, "task:recover", ""))
+        for action in WORKER_SERVICE_GRANTS - {"task:recover"}:
             with self.subTest(action=action):
                 self.assertTrue(self.principal.authorize(self.principal.actor_id, action, "task-1"))
 
     def test_worker_cannot_read_artifacts_cancel_or_manage_users(self):
         denied = {
-            "task:read:any",
-            "task:artifact:any",
-            "task:cancel:any",
-            "task:approve:any",
-            "users:manage",
-            "agents:manage",
-            "task:complete",
+            "task:read:any", "task:artifact:any", "task:cancel:any",
+            "task:approve:any", "users:manage", "agents:manage",
+            "task:complete", "task:recover:any",
         }
         for action in denied:
             with self.subTest(action=action):
                 self.assertFalse(self.principal.authorize(self.principal.actor_id, action, "task-1"))
+
+    def test_task_scoped_grants_require_a_valid_task_id(self):
+        for task_id in ("", " ", "x" * 201, "bad\\x00task", None):
+            with self.subTest(task_id=task_id):
+                self.assertFalse(self.principal.authorize(
+                    self.principal.actor_id, "task:complete:any", task_id,
+                ))
+        self.assertFalse(self.principal.authorize(
+            self.principal.actor_id, "task:recover", "unexpected-task",
+        ))
 
     def test_other_actor_cannot_use_service_grants(self):
         for action in WORKER_SERVICE_GRANTS:
@@ -59,8 +68,24 @@ class WorkerServicePrincipalTests(unittest.TestCase):
         self.assertFalse(authorize("alice", "task:read", "task-1"))
         self.assertTrue(authorize(self.principal.actor_id, "task:recover", ""))
 
+    def test_identity_validation_rejects_human_account_collision(self):
+        auth = SimpleNamespace(list_users=lambda: [
+            SimpleNamespace(user_id="human-user"),
+        ])
+        self.assertIs(validate_worker_service_identity(self.principal, auth_service=auth), self.principal)
+        colliding = WorkerServicePrincipal("human-user")
+        with self.assertRaisesRegex(ValueError, "conflicts_with_user"):
+            validate_worker_service_identity(colliding, auth_service=auth)
+
+    def test_identity_validation_fails_closed_on_inventory_error(self):
+        auth = SimpleNamespace(list_users=lambda: (_ for _ in ()).throw(RuntimeError("private")))
+        with self.assertRaisesRegex(RuntimeError, "validation_failed"):
+            validate_worker_service_identity(self.principal, auth_service=auth)
+        with self.assertRaises(TypeError):
+            validate_worker_service_identity(self.principal, auth_service=object())
+
     def test_rejects_invalid_identity_and_policy(self):
-        for actor_id in ("", "  ", "x" * 201, "bad\x00actor", None):
+        for actor_id in ("", "  ", " x ", "x" * 201, "bad\\x00actor", None):
             with self.subTest(actor_id=actor_id), self.assertRaises(ValueError):
                 WorkerServicePrincipal(actor_id)
         with self.assertRaises(TypeError):
