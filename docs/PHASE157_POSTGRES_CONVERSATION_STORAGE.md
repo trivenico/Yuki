@@ -4,7 +4,7 @@ The PostgreSQL adapter uses psycopg 3 and a bounded connection pool. SQLite rema
 
 ## Versioned schema
 
-The canonical PostgreSQL schema is represented by `migrations/postgres/0001_conversation_storage.sql`. It captures the four conversation tables and their indexes, foreign keys and constraints.
+The canonical PostgreSQL schema is represented by `core/migrations/postgres/0001_conversation_storage.sql`. It captures the four conversation tables and their indexes, foreign keys and constraints.
 
 `core.postgres_migrations` validates an explicit ordered manifest, computes SHA-256 checksums, validates that recorded history is a contiguous prefix, serializes concurrent migration attempts with a PostgreSQL advisory lock, and applies each migration and its history record in one transaction. The runner requires an autocommit psycopg connection.
 
