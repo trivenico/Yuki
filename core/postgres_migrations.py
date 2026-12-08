@@ -89,13 +89,16 @@ def _read_history(
         exists = _row_value(cursor.fetchone(), "ledger_table") is not None
         if not exists:
             cursor.execute(
-                "SELECT tablename FROM pg_catalog.pg_tables "
-                "WHERE schemaname = 'public' AND tablename <> 'yuki_schema_migrations' "
-                "ORDER BY tablename"
+                "SELECT c.relname, c.relkind FROM pg_catalog.pg_class AS c "
+                "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = 'public' "
+                "AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') "
+                "AND c.relname <> 'yuki_schema_migrations' "
+                "ORDER BY c.relname, c.relkind"
             )
             existing = cursor.fetchall()
             if existing and not allow_untracked:
-                names = ", ".join(str(_row_value(row, "tablename")) for row in existing[:8])
+                names = ", ".join(str(_row_value(row, "relname")) for row in existing[:8])
                 raise MigrationError(
                     "untracked PostgreSQL schema detected; backup and perform an explicit baseline adoption "
                     f"before enabling migrations (found: {names})"
