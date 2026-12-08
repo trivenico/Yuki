@@ -248,7 +248,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             actor_id="alice", idempotency_key="same-client-key", subtasks=items,
         )
         bob_coordinator = SpecialistAgentCoordinator(
-            self.runtime, str(Path(self.tmp.name) / "bob-plans.sqlite3"),
+            self.runtime, self.db_path,
             self.agents,
             authorize=lambda actor, action, resource: (
                 actor == "bob" and action == "agent:plan"
