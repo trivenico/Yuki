@@ -28,6 +28,7 @@ class WorkerServicePrincipal:
         if (
             not isinstance(self.actor_id, str)
             or not self.actor_id.strip()
+            or self.actor_id != self.actor_id.strip()
             or len(self.actor_id) > 200
             or "\x00" in self.actor_id
         ):
@@ -39,13 +40,51 @@ class WorkerServicePrincipal:
         return WORKER_SERVICE_GRANTS
 
     def authorize(self, actor_id: str, action: str, task_id: str) -> bool:
-        """Authorize only the exact host-owned identity and fixed action allowlist."""
+        """Authorize only the exact host identity and fixed action allowlist.
+
+        Recovery is the sole fleet-wide action and therefore requires an empty
+        task ID. All task-scoped grants require a concrete bounded task ID.
+        """
+        if actor_id != self.actor_id or action not in WORKER_SERVICE_GRANTS:
+            return False
+        if action == "task:recover":
+            return task_id == ""
         return (
-            actor_id == self.actor_id
-            and isinstance(action, str)
-            and action in WORKER_SERVICE_GRANTS
-            and isinstance(task_id, str)
+            isinstance(task_id, str)
+            and bool(task_id.strip())
+            and len(task_id) <= 200
+            and "\x00" not in task_id
         )
+
+
+def validate_worker_service_identity(
+    service_principal: WorkerServicePrincipal,
+    *,
+    auth_service,
+) -> WorkerServicePrincipal:
+    """Fail startup if the reserved service actor collides with a human account.
+
+    BuiltInAuthService is deliberately queried read-only; this does not create
+    a login, session, or persistent service account.
+    """
+    if not isinstance(service_principal, WorkerServicePrincipal):
+        raise TypeError("service_principal_invalid")
+    list_users = getattr(auth_service, "list_users", None)
+    if not callable(list_users):
+        raise TypeError("auth_service_user_inventory_required")
+    try:
+        users = list_users()
+        for user in users:
+            user_id = getattr(user, "user_id", None)
+            if not isinstance(user_id, str) or not user_id:
+                raise ValueError("auth_service_user_inventory_invalid")
+            if user_id == service_principal.actor_id:
+                raise ValueError("worker_service_actor_id_conflicts_with_user")
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise RuntimeError("worker_service_identity_validation_failed") from exc
+    return service_principal
 
 
 def compose_task_authorizer(
