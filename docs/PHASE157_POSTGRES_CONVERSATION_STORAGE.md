@@ -4,15 +4,17 @@ The PostgreSQL adapter uses psycopg 3 and a bounded connection pool. SQLite rema
 
 ## Versioned schema
 
-The canonical PostgreSQL schema is represented by `migrations/postgres/0001_conversation_storage.sql`. It captures the four tables and indexes previously created inline by the adapter: conversations; messages with sequence/idempotency constraints; generation leases; and generation runs with status constraints.
+The canonical PostgreSQL schema is represented by `migrations/postgres/0001_conversation_storage.sql`. It captures the four conversation tables and their indexes, foreign keys and constraints.
 
-`core.postgres_migrations` validates an explicit ordered manifest, computes SHA-256 checksums, validates that recorded history is a contiguous prefix, serializes concurrent migration attempts with a PostgreSQL advisory lock, and applies each migration and its ledger row in one transaction. The runner requires an autocommit psycopg connection.
+`core.postgres_migrations` validates an explicit ordered manifest, computes SHA-256 checksums, validates that recorded history is a contiguous prefix, serializes concurrent migration attempts with a PostgreSQL advisory lock, and applies each migration and its history record in one transaction. The runner requires an autocommit psycopg connection.
 
-## Safe adoption policy
+## Compatibility and adoption
 
-A database with existing public tables but no `yuki_schema_migrations` ledger is rejected. The runner cannot infer that an existing schema is equivalent to the baseline and will not silently mark it as migrated. Existing installations require a separately reviewed backup and baseline-adoption procedure. No automatic data rewrite or SQLite-to-PostgreSQL copy is performed.
+The application adapter deliberately retains its idempotent inline schema bootstrap for backward compatibility. It does **not** automatically invoke the migration runner: existing deployments may already have the schema but no migration ledger, and silently treating those databases as a fresh baseline would be unsafe.
 
-The adapter will invoke migrations during initialization. A new, empty database therefore needs permission to create the migration ledger and baseline schema. A future least-privilege split between schema-owner and application roles remains deployment work; never grant superuser to the application.
+The migration runner rejects a database with existing public tables but no `yuki_schema_migrations` ledger. It cannot infer that an existing schema is equivalent to the baseline. Existing installations require a separately reviewed backup, schema verification and explicit baseline-adoption procedure before they can be managed by versioned migrations. No automatic data rewrite or SQLite-to-PostgreSQL copy is performed.
+
+For a new, empty, isolated PostgreSQL database, an operator can invoke `core.postgres_migrations.migrate(connection, apply=True)` using a psycopg connection configured with `autocommit=True`. Run this as a controlled deployment step, not as an implicit application-startup side effect.
 
 ## Operational requirements
 
@@ -23,6 +25,7 @@ Before production use:
 2. Back up and verify restore before upgrades.
 3. Run migrations as a controlled deployment step before application rollout.
 4. Restrict application role privileges to required tables and operations.
-5. Test migration interruption, restore and concurrency against each supported PostgreSQL major version.
+5. Complete a separately reviewed adoption path for databases created by the legacy inline bootstrap.
+6. Test migration interruption, restore and concurrency against each supported PostgreSQL major version.
 
-The baseline has not yet been validated against a live PostgreSQL service in CI. Versioned migration support does not imply production database acceptance.
+CI now has a PostgreSQL 16 service job intended to exercise fresh-database initialization, concurrent migration attempts, idempotency and checksum drift. Passing that job will validate this migration path against PostgreSQL 16; it will not establish production database acceptance, role separation, restore readiness or safe adoption of existing databases.
