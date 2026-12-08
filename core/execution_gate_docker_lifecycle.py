@@ -6,6 +6,7 @@ unverified daemon response as a container identity.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -146,7 +147,7 @@ class DockerGateContainerClient:
             )
         try:
             raw = self._stdout_bytes(result).decode("utf-8", errors="strict")
-            payload = __import__("json").loads(raw)
+            payload = json.loads(raw)
             if (
                 type(payload) is not list or len(payload) != 1
                 or not isinstance(payload[0], dict)
