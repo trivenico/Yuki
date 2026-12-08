@@ -52,6 +52,7 @@ class SpecialistWorkerHost:
 
     runtime: TaskRuntime
     service_principal: WorkerServicePrincipal
+    coordinator: SpecialistAgentCoordinator
     fleet: SpecialistWorkerFleet
 
     def start(self) -> tuple[dict, ...]:
@@ -148,7 +149,8 @@ def compose_specialist_worker_host(
                     or not (supported_capabilities & set(registered.get("capabilities", ())))):
                 raise ValueError("worker_agent_not_registered_or_enabled:" + agent_id)
             binding = activation_registry.resolve(agent_id=agent_id)
-            if binding is None or not callable(binding.handler):
+            if (binding is None or not callable(binding.handler)
+                    or not set(registered.get("capabilities", ())) <= set(binding.capabilities)):
                 raise ValueError("agent_not_activatable:" + str(agent_id))
             handlers[agent_id] = binding.handler
 
@@ -175,5 +177,6 @@ def compose_specialist_worker_host(
     return SpecialistWorkerHost(
         runtime=runtime,
         service_principal=service_principal,
+        coordinator=coordinator,
         fleet=fleet,
     )
