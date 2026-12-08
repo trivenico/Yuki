@@ -66,7 +66,7 @@ class AgentRegistryAPITests(unittest.TestCase):
             specialist_incident_subscription_store=self.incident_subscriptions,
         )
 
-    def request(self, method, path, *, token="admin", body=None):
+    def request(self, method, path, *, token="admin", body=None, extra_headers=()):
         messages = [{"type": "http.request", "body": json.dumps(body).encode() if body is not None else b"", "more_body": False}]
         sent = []
         async def receive():
@@ -75,10 +75,18 @@ class AgentRegistryAPITests(unittest.TestCase):
             sent.append(message)
         asyncio.run(self.app(
             {"type": "http", "method": method, "path": path,
-             "headers": [(b"authorization", f"Bearer {token}".encode())]},
+             "headers": [(b"authorization", f"Bearer {token}".encode()), *extra_headers]},
             receive, send,
         ))
         return sent[0]["status"], json.loads(sent[1].get("body", b"{}") or b"{}"), dict(sent[0]["headers"])
+
+    def test_duplicate_authorization_headers_fail_closed(self):
+        status, result, _ = self.request(
+            "GET", "/v1/agents", token="admin",
+            extra_headers=[(b"authorization", b"Bearer operator")],
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(result["error"], "authentication_required")
 
     def test_admin_can_list_and_register_sanitized_agent(self):
         status, result, headers = self.request("GET", "/v1/agents")
