@@ -222,3 +222,17 @@ def test_follow_logs_checks_docker_client_exit_status(
             poll_interval_seconds=0.01,
         )
         assert result == (b"workload-out", b"workload-err", False, None)
+
+
+@pytest.mark.parametrize("stdout,returncode", [(b"{malformed", 0), (b"x" * 65_537, 0), (b"", 1)])
+def test_inspect_state_rejects_malformed_oversized_or_failed_docker_output(
+    tmp_path, stdout, returncode
+):
+    client = _client(
+        tmp_path,
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=returncode, stdout=stdout, stderr=b""
+        ),
+    )
+    with pytest.raises(ExecutionGateDockerLifecycleError):
+        client.inspect_state(container_id="f" * 64)
