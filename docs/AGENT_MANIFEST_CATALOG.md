@@ -101,3 +101,29 @@ components. Multi-host operation requires a shared transactional database and
 distributed coordination. Existing workers not configured with an activation
 registry retain their prior explicit-handler behavior; deployments must inject
 the registry into every worker process that should enforce catalog activation.
+
+
+## Desired-state deployment reconciliation
+
+`AgentDeploymentSupervisor` records operator-declared desired state
+(`active` with an exact version/digest pin, or `stopped`) with generation-based
+compare-and-set updates and an audit trail. Reconciliation compares that state
+with the activation registry and fresh worker heartbeats, reporting
+`activation_drift`, `activation_invalid`, `active_without_heartbeat`,
+`active_with_degraded_heartbeat`, `active_with_heartbeat`,
+`deactivation_required`, or `stopped`.
+
+This component is deliberately a read/reconcile controller, not a process
+launcher. It never activates or deactivates an agent, restarts a process, or
+replays a task. It returns explicit operator/host actions when drift exists. A worker heartbeat
+is only a liveness signal; `active_with_heartbeat` is not a readiness or
+security-attestation guarantee. The controller asks the host to verify that
+worker processes were configured with activation enforcement.
+An active pin whose manifest was revoked or whose host binding no longer
+satisfies policy is reported as `activation_invalid`, not healthy. A desired
+stop remains `deactivation_required` until an authorized operator performs
+the separately audited activation-registry deactivation.
+
+The desired-state store is SQLite and single-host/local-filesystem only. A
+multi-host deployment needs shared transactional persistence, distributed
+leases, and a real process manager adapter before automated rollout.
