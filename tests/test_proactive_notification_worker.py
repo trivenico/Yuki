@@ -40,7 +40,7 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         item = self.store.claim_notification(
             owner_id="owner-a", lease_seconds=10, now=self.now,
         )
-        later = datetime(2026, 12, 7, 12, 0, 11, tzinfo=timezone.utc)
+        later = self.now + timedelta(seconds=11)
         metrics = self.store.notification_operations(now=later)
         self.assertEqual(metrics["counts_by_status"]["claimed"], 1)
         self.assertEqual(metrics["expired_leases"], 1)
@@ -103,9 +103,9 @@ class ProactiveNotificationWorkerTests(unittest.TestCase):
         history = self.store.notification_history(owner_id="owner-a")
         self.assertEqual(history[0]["status"], "pending")
         self.assertEqual(worker.run_once(now=self.now).claimed, 0)
-        too_early = datetime(2026, 12, 7, 12, 0, 9, tzinfo=timezone.utc)
+        too_early = self.now + timedelta(seconds=9)
         self.assertEqual(worker.run_once(now=too_early).claimed, 0)
-        later = datetime(2026, 12, 7, 12, 0, 10, tzinfo=timezone.utc)
+        later = self.now + timedelta(seconds=10)
         second = worker.run_once(now=later)
         self.assertEqual(second.delivered, 1)
         self.assertEqual(attempts[0], attempts[1])
