@@ -987,7 +987,7 @@ class ProactiveAlertStore:
 
 
     def enqueue_incident_event(self, *, owner_id: str, event: dict,
-                               now: datetime | None = None) -> str:
+                               now: datetime | None = None) -> bool:
         """Insert one incident event per owner; event identity is the dedupe key."""
         owner_id = self._validate_text(owner_id, "owner_id", 200)
         event_id = self._validate_text(event.get("event_id"), "event_id", 64)
