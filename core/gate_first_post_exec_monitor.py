@@ -1,8 +1,9 @@
 """Bounded post-exec monitoring for gate-first Docker containers.
 
 The gate has already exec-replaced itself before this monitor is entered.
-Monitoring uses Docker inspect polling and bounded post-exit log retrieval;
-it never starts, execs, or restarts a workload.
+Live logs are consumed with a strict aggregate output ceiling while observing
+cancellation and the execution deadline. The monitor never starts, execs, or
+restarts a workload.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from core.sandbox_executor import SandboxExecutionProfile, SandboxExecutionResul
 
 
 class DockerGatePostExecMonitor:
-    """Poll one exact daemon container ID, then retrieve bounded task logs."""
+    """Monitor one exact daemon container ID and bound its live output."""
 
     def __init__(
         self,
@@ -57,80 +58,100 @@ class DockerGatePostExecMonitor:
         ):
             raise ValueError("monitor requires the exact created container and immutable profile")
         deadline = started_at + profile.policy.timeout_seconds
-        timed_out = False
         cancelled = False
-        exit_code = -1
-        while True:
+        timed_out = False
+
+        def should_stop() -> bool:
+            nonlocal cancelled, timed_out
             if cancellation_check is not None:
                 try:
                     cancelled = cancellation_check() is True
                 except Exception:
                     cancelled = True
                 if cancelled:
-                    self.docker_client.remove(container_name=container.name)
-                    break
+                    return True
+            if time.monotonic() >= deadline:
+                timed_out = True
+                return True
+            return False
+
+        ceiling = min(self.output_limit_bytes, profile.policy.max_output_bytes)
+        try:
+            logs = self.docker_client.follow_logs(
+                container_id=container.container_id,
+                output_limit_bytes=ceiling,
+                should_stop=should_stop,
+                poll_interval_seconds=self.poll_interval_seconds,
+            )
+        except ExecutionGateDockerLifecycleError:
+            raise
+        except Exception as exc:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker live log monitoring failed"
+            ) from exc
+        if type(logs) is not tuple or len(logs) != 4:
+            raise ExecutionGateDockerLifecycleError("Docker live log monitor returned an invalid result")
+        stdout, stderr, output_truncated, stop_reason = logs
+        if (
+            not isinstance(stdout, bytes)
+            or not isinstance(stderr, bytes)
+            or type(output_truncated) is not bool
+            or len(stdout) + len(stderr) > ceiling
+        ):
+            raise ExecutionGateDockerLifecycleError("Docker live log monitor exceeded its output contract")
+        if stop_reason == "output_limit":
+            output_truncated = True
+        if stop_reason in ("cancelled", True) and not cancelled and not timed_out:
+            # A client-side stop not attributable to the supplied controls is
+            # not interpreted as successful task completion.
+            raise ExecutionGateDockerLifecycleError("Docker live log stream stopped unexpectedly")
+        if cancelled or timed_out or output_truncated:
+            self.docker_client.remove(container_name=container.name)
+            exit_code = -1
+        else:
             if time.monotonic() >= deadline:
                 timed_out = True
                 self.docker_client.remove(container_name=container.name)
-                break
-            result = self.docker_client._run([
-                self.docker_client.docker_binary, "inspect", container.container_id,
-            ])
-            if getattr(result, "returncode", None) != 0:
-                raise ExecutionGateDockerLifecycleError(
-                    "Docker could not inspect the monitored gate container"
-                )
-            raw = getattr(result, "stdout", b"")
-            try:
-                payload = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
-                state = payload[0]["State"]
-                if (
-                    type(payload) is not list or len(payload) != 1
-                    or payload[0].get("Id") != container.container_id
-                    or not isinstance(state, dict)
-                    or type(state.get("Running")) is not bool
-                    or type(state.get("OOMKilled")) is not bool
-                ):
-                    raise ValueError("invalid inspect response")
-            except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError, ValueError) as exc:
-                raise ExecutionGateDockerLifecycleError(
-                    "Docker returned malformed post-exec process state"
-                ) from exc
-            if state["Running"] is False:
-                code = state.get("ExitCode")
-                if type(code) is not int or isinstance(code, bool) or not 0 <= code <= 255:
-                    raise ExecutionGateDockerLifecycleError("Docker returned an invalid task exit code")
-                if state.get("OOMKilled") is True and code == 0:
+                exit_code = -1
+            else:
+                inspected = self.docker_client._run([
+                    self.docker_client.docker_binary, "inspect", container.container_id,
+                ])
+                if getattr(inspected, "returncode", None) != 0:
                     raise ExecutionGateDockerLifecycleError(
-                        "Docker reported an OOM-killed task with a successful exit code"
+                        "Docker could not inspect the monitored gate container"
                     )
-                exit_code = code
-                break
-            time.sleep(self.poll_interval_seconds)
+                raw = getattr(inspected, "stdout", b"")
+                try:
+                    if isinstance(raw, bytes):
+                        raw = raw.decode("utf-8")
+                    payload = json.loads(raw)
+                    if (
+                        type(payload) is not list or len(payload) != 1
+                        or not isinstance(payload[0], dict)
+                        or payload[0].get("Id") != container.container_id
+                        or not isinstance(payload[0].get("State"), dict)
+                    ):
+                        raise ValueError("container identity mismatch")
+                    state = payload[0]["State"]
+                    if (
+                        type(state.get("Running")) is not bool
+                        or type(state.get("OOMKilled")) is not bool
+                    ):
+                        raise ValueError("invalid process state")
+                    if state["Running"]:
+                        raise ValueError("log stream ended while container was running")
+                    code = state.get("ExitCode")
+                    if type(code) is not int or isinstance(code, bool) or not 0 <= code <= 255:
+                        raise ValueError("invalid exit code")
+                    if state["OOMKilled"] and code == 0:
+                        raise ValueError("OOM-killed process reported success")
+                    exit_code = code
+                except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+                    raise ExecutionGateDockerLifecycleError(
+                        "Docker returned malformed post-exec process state"
+                    ) from exc
 
-        stdout = b""
-        stderr = b""
-        output_truncated = False
-        if not timed_out and not cancelled:
-            logs = self.docker_client._run([
-                self.docker_client.docker_binary, "logs", container.container_id,
-            ])
-            if getattr(logs, "returncode", None) != 0:
-                raise ExecutionGateDockerLifecycleError("Docker could not retrieve completed task logs")
-            out = getattr(logs, "stdout", b"")
-            err = getattr(logs, "stderr", b"")
-            if isinstance(out, str):
-                out = out.encode("utf-8", errors="replace")
-            if isinstance(err, str):
-                err = err.encode("utf-8", errors="replace")
-            if not isinstance(out, bytes) or not isinstance(err, bytes):
-                raise ExecutionGateDockerLifecycleError("Docker logs returned unsupported output types")
-            output_truncated = len(out) + len(err) > min(
-                self.output_limit_bytes, profile.policy.max_output_bytes,
-            )
-            ceiling = min(self.output_limit_bytes, profile.policy.max_output_bytes)
-            stdout = out[:ceiling]
-            stderr = err[:max(0, ceiling - len(stdout))]
         return SandboxExecutionResult(
             exit_code=exit_code,
             stdout=stdout,
