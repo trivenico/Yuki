@@ -1,4 +1,5 @@
 import tempfile
+from contextlib import closing
 import unittest
 import uuid
 from datetime import datetime, timezone
@@ -50,7 +51,7 @@ class SpecialistIncidentNotificationProjectorTests(unittest.TestCase):
 
     def add_event(self, *, agent_id="research-specialist", transition="opened"):
         event_id = str(uuid.uuid4())
-        with self.audit._connect() as db:
+        with closing(self.audit._connect()) as db, db:
             db.execute("""
                 INSERT INTO specialist_incident_transitions
                     (event_id, incident_id, agent_id, transition, severity, occurred_at)
