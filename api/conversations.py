@@ -15,6 +15,8 @@ from typing import Any, Callable
 
 from api.auth_headers import single_authorization_header
 
+from api.auth_headers import single_authorization_header
+
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
 from core.conversation_store import (
@@ -374,8 +376,8 @@ class YukiConversationAPI:
     async def _principal(self, scope):
         raw_header = single_authorization_header(scope)
         if raw_header is None:
-            return None
-        raw = raw_header.decode("latin-1")
+            return None, None
+        authorization = raw_header.decode("latin-1")
         scheme, separator, token = authorization.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None, None
