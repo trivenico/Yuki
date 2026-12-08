@@ -260,6 +260,53 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertNotEqual(alice_plan.plan_id, bob_plan.plan_id)
         self.assertNotEqual(alice_plan.idempotency_key, bob_plan.idempotency_key)
 
+    def test_plan_operations_are_bound_to_persisted_owner(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="owner-bound-plan",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        bob = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents,
+            authorize=lambda actor, action, resource: (
+                actor == "bob" and action in {
+                    "agent:plan", "agent:dispatch", "agent:read", "agent:cancel",
+                }
+            ),
+        )
+        with self.assertRaises(PermissionError):
+            bob.get_plan(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            bob.advance(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            bob.cancel_plan(actor_id="bob", plan_id=plan.plan_id)
+        self.assertEqual(
+            self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id).plan_id,
+            plan.plan_id,
+        )
+
+    def test_legacy_unowned_plan_requires_explicit_any_permission(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="legacy-plan-owner",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plans SET owner_hash=NULL WHERE plan_id=?",
+                (plan.plan_id,),
+            )
+        with self.assertRaises(PermissionError):
+            self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        admin = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents,
+            authorize=lambda actor, action, resource: (
+                actor == "auditor" and action == "agent:read:any"
+            ),
+        )
+        self.assertEqual(
+            admin.get_plan(actor_id="auditor", plan_id=plan.plan_id).plan_id,
+            plan.plan_id,
+        )
+
     def test_idempotency_and_payload_conflict(self):
         items = [SubtaskSpec("a", "A", ("research",))]
         first = self.coordinator.submit(actor_id="alice", idempotency_key="idem", subtasks=items)
