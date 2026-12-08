@@ -93,5 +93,33 @@ class ProactiveAlertAcknowledgementTests(unittest.TestCase):
             ))
 
 
+
+    def test_incident_event_enqueue_reports_insert_and_deduplication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ProactiveAlertStore(Path(directory) / "alerts.sqlite")
+            event = {
+                "event_id": "incident-event-1",
+                "agent_id": "research-specialist",
+                "transition": "opened",
+                "severity": "degradation",
+            }
+            first = store.enqueue_incident_event(
+                owner_id="operator-a", event=event,
+                now=datetime(2026, 12, 8, 10, tzinfo=timezone.utc),
+            )
+            duplicate = store.enqueue_incident_event(
+                owner_id="operator-a", event=event,
+                now=datetime(2026, 12, 8, 10, 1, tzinfo=timezone.utc),
+            )
+            other_owner = store.enqueue_incident_event(
+                owner_id="operator-b", event=event,
+                now=datetime(2026, 12, 8, 10, 2, tzinfo=timezone.utc),
+            )
+            self.assertIs(first, True)
+            self.assertIs(duplicate, False)
+            self.assertIs(other_owner, True)
+
+
+
 if __name__ == "__main__":
     unittest.main()
