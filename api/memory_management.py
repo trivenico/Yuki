@@ -208,8 +208,14 @@ class AuthenticatedMemoryManagementAPI:
                     "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
                 })
                 pair = await asyncio.to_thread(memory.inspect_pair, left_id, right_id)
-                await self._audit(owner_id, "inspect_pair", "completed" if pair else "not_found", {
-                    "left_id_digest": self._digest(left_id), "right_id_digest": self._digest(right_id),
+                # The audit ledger has a closed outcome vocabulary. A missing
+                # owner-scoped pair is a completed read with found=false, not a
+                # new outcome value that would make the privacy-preserving 404
+                # path fail as an invalid audit event.
+                await self._audit(owner_id, "inspect_pair", "completed", {
+                    "left_id_digest": self._digest(left_id),
+                    "right_id_digest": self._digest(right_id),
+                    "found": pair is not None,
                 })
                 if pair is None:
                     return await self._respond(send, 404, {"error": "not_found"})
