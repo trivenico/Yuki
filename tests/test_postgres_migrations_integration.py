@@ -111,6 +111,8 @@ class PostgresMigrationIntegrationTests(unittest.TestCase):
     def test_10_checksum_drift_is_rejected_against_live_ledger(self):
         item = migrations.load_migrations()[0]
         with psycopg.connect(DATABASE_URL, autocommit=True, row_factory=dict_row) as connection:
+            self._reset_public_schema(connection)
+            migrations.migrate(connection, apply=True)
             connection.execute(
                 "UPDATE public.yuki_schema_migrations SET checksum=%s WHERE version=1",
                 ("0" * 64,),
