@@ -191,7 +191,8 @@ def adopt_existing_schema(connection, *, confirm_backup: bool = False) -> None:
             if applied == {1: (migrations[0].name, migrations[0].checksum)}:
                 return
             raise MigrationError("baseline adoption requires an empty migration ledger")
-        if not applied and not _schema_fingerprint(connection, "public")[0]:
+        actual_before = _schema_fingerprint(connection, "public")
+        if not actual_before[0]:
             raise MigrationError("baseline adoption requires an existing conversation schema")
         verify_schema = "yuki_verify_" + uuid.uuid4().hex
         with connection.transaction():
@@ -210,52 +211,7 @@ def adopt_existing_schema(connection, *, confirm_backup: bool = False) -> None:
                 """CREATE TABLE public.yuki_schema_migrations (
                     version INTEGER PRIMARY KEY CHECK (version > 0),
                     name TEXT NOT NULL UNIQUE,
-                    checksum TEXT NOT NULL CHECK (checksum ~ '^[0-9a-f]{64}    """Return pending migrations; apply them transactionally when requested.
-
-    The caller supplies a psycopg connection. The connection must be in
-    autocommit mode so each migration and its ledger row commit atomically.
-    """
-    if type(apply) is not bool:
-        raise ValueError("apply must be a boolean")
-    if apply and getattr(connection, "autocommit", False) is not True:
-        raise MigrationError("PostgreSQL migration connection must use autocommit mode")
-    migrations = load_migrations()
-    locked = False
-    try:
-        if apply:
-            connection.execute("SELECT pg_advisory_lock(%s)", (_ADVISORY_LOCK_KEY,))
-            locked = True
-        ledger_exists, applied = _read_history(connection)
-        _validate_history(applied, migrations)
-        pending = tuple(item for item in migrations if item.version not in applied)
-        if not apply:
-            return pending
-        if not ledger_exists:
-            with connection.transaction():
-                connection.execute(
-                    """CREATE TABLE public.yuki_schema_migrations (
-                        version INTEGER PRIMARY KEY CHECK (version > 0),
-                        name TEXT NOT NULL UNIQUE,
-                        checksum TEXT NOT NULL CHECK (checksum ~ '^[0-9a-f]{64}$'),
-                        applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-                    )"""
-                )
-        for item in pending:
-            with connection.transaction():
-                connection.execute(item.sql)
-                connection.execute(
-                    "INSERT INTO public.yuki_schema_migrations (version, name, checksum) "
-                    "VALUES (%s, %s, %s)",
-                    (item.version, item.name, item.checksum),
-                )
-        return ()
-    finally:
-        if locked:
-            try:
-                connection.execute("SELECT pg_advisory_unlock(%s)", (_ADVISORY_LOCK_KEY,))
-            except Exception as exc:
-                raise MigrationError("could not release PostgreSQL migration advisory lock") from exc
-),
+                    checksum TEXT NOT NULL CHECK (checksum ~ '^[0-9a-f]{64}$'),
                     applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )"""
             )
@@ -270,7 +226,6 @@ def adopt_existing_schema(connection, *, confirm_backup: bool = False) -> None:
                 connection.execute("SELECT pg_advisory_unlock(%s)", (_ADVISORY_LOCK_KEY,))
             except Exception as exc:
                 raise MigrationError("could not release PostgreSQL migration advisory lock") from exc
-
 
 def migrate(connection, *, apply: bool = False) -> tuple[Migration, ...]:
     """Return pending migrations; apply them transactionally when requested.
