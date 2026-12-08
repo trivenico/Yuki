@@ -672,14 +672,16 @@ class ProactiveAlertStore:
                 entry = json.loads(row["canonical_entry"])
             except (TypeError, ValueError):
                 return {"valid": False, "verified_entries": verified, "failure": "canonical_entry_invalid"}
+            if source.get(row["reconciliation_id"]) != entry:
+                return {"valid": False, "verified_entries": verified, "failure": "source_record_mismatch"}
             if not isinstance(entry, dict) or set(entry) != {
                 "reconciliation_id", "notification_id", "owner_id", "actor_id",
                 "decision", "evidence_ref", "decided_at",
             }:
                 return {"valid": False, "verified_entries": verified, "failure": "canonical_entry_invalid"}
             canonical = json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-            if canonical != row["canonical_entry"] or source.get(row["reconciliation_id"]) != entry:
-                return {"valid": False, "verified_entries": verified, "failure": "source_record_mismatch"}
+            if canonical != row["canonical_entry"]:
+                return {"valid": False, "verified_entries": verified, "failure": "canonical_entry_invalid"}
             expected_hash = hashlib.sha256(
                 (previous_hash + "\\n" + canonical).encode("utf-8")
             ).hexdigest()
