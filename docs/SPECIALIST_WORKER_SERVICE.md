@@ -38,9 +38,13 @@ from automation.task_runtime import TaskRuntime
 from automation.worker_service_principal import (
     WorkerServicePrincipal,
     compose_task_authorizer,
+    validate_worker_service_identity,
 )
 
-worker_principal = WorkerServicePrincipal("svc:yuki-specialist-worker")
+worker_principal = validate_worker_service_identity(
+    WorkerServicePrincipal("svc:yuki-specialist-worker"),
+    auth_service=built_in_auth_service,
+)
 authorize = compose_task_authorizer(
     worker_principal,
     user_authorize=host_user_authorize,
@@ -50,7 +54,7 @@ task_runtime = TaskRuntime(workflow_store, authorize=authorize)
 # Set SpecialistTaskWorker.service_actor_id to worker_principal.actor_id.
 ```
 
-The reserved worker identity is evaluated only against the fixed five-action allowlist and is never delegated to the human-user policy. Other actors are delegated to the host policy, with authorization exceptions failing closed. This helper does not persist identities, authenticate network callers, or grant the service actor a human login. The host must generate/configure the actor ID, verify it does not collide with any authenticated user ID, keep it out of end-user-controlled inputs, and use it only in trusted worker composition.
+The reserved worker identity is evaluated only against the fixed five-action allowlist and is never delegated to the human-user policy. Other actors are delegated to the host policy, with authorization exceptions failing closed. The validator checks the reserved actor ID against the current human-account inventory and fails startup if the inventory is unavailable or the ID collides. Task-scoped worker grants reject empty or malformed task IDs; fleet-wide recovery accepts only the empty task ID. This helper does not persist identities, authenticate network callers, or grant the service actor a human login. The host must generate/configure the actor ID, keep it out of end-user-controlled inputs, and use it only in trusted worker composition.
 
 These grants are not roles provisioned by `BuiltInAuthService`. That service currently defines human `admin`, `operator`, and `user` roles; it does not create specialist worker service accounts or persist arbitrary task-action grants. A test fixture granting the permissions is not evidence that a production host has provisioned them.
 
