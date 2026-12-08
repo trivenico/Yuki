@@ -58,20 +58,20 @@ These grants are not roles provisioned by `BuiltInAuthService`. That service cur
 
 ## Host integration boundary and current status
 
-`automation/worker_host_bootstrap.py` provides explicit POSIX fleet startup and cooperative shutdown. It requires the POSIX multiprocessing adapter and a single-threaded main-thread bootstrap phase. `automation/specialist_worker_deployment.py` composes the worker, supervisor, activation authority, and process manager; `automation/specialist_worker_factory.py` builds trusted handlers from enabled registry entries.
+`automation/worker_host_bootstrap.py` provides explicit POSIX fleet startup and cooperative shutdown. It requires the POSIX multiprocessing adapter and a single-threaded main-thread bootstrap phase. `automation/specialist_worker_deployment.py` composes the worker, supervisor, activation authority, and process manager. `automation/specialist_worker_host.py` now provides `compose_specialist_worker_host()`: it validates the reserved service identity, binds one shared task runtime, creates the existing coordinator against that exact runtime, checks every configured agent against the coordinator's enabled/emit/catalog-capability registry and the approved activation registry, and preflights the complete fleet before returning an explicit `host.start()` / `host.stop()` lifecycle. `automation/specialist_worker_factory.py` remains the provider-manager handler factory for deployments that use that integration path.
 
 The authenticated API can receive an injected fleet for health/audit inspection and an explicitly confirmed stop request. It does not create the worker service identity, grant its permissions, or start the fleet. The current `scripts/run_web.py` web entrypoint also does not compose a `TaskRuntime` or specialist worker fleet. Therefore specialist workers are **not automatically deployed by starting the web API**.
 
 A production host must currently perform these steps explicitly:
 
 1. Provision a dedicated service identity and implement the authorization callback with only the grants listed above.
-2. Construct one shared `WorkflowRunStore` and `TaskRuntime`; pass that same runtime to the coordinator, worker factory, worker, and supervisor.
+2. Construct one shared `WorkflowRunStore` and call `compose_specialist_worker_host()` with a coordinator factory that receives the composed `TaskRuntime`, a registry actor authorized for `agent:read`, the activation/health stores, and trusted worker specs. The returned coordinator, worker, and supervisor share that exact runtime.
 3. Resolve handlers only from reviewed, enabled agent registrations and trusted host code. Keep activation checks enabled.
-4. Construct the fleet with the POSIX multiprocessing adapter and call `start_posix_worker_fleet()` before creating API-server, telemetry, or provider threads.
-5. Register `stop_worker_fleet()` with the host's graceful shutdown path and configure a termination grace period longer than the worker's bounded cooperative shutdown window.
+4. Construct each worker spec with `PosixMultiprocessingWorkerAdapter`, then call the returned host's `start()` before creating API-server, telemetry, or provider threads. The guarded bootstrap rejects non-POSIX adapters and multithreaded startup.
+5. Register the returned host's `stop()` with the host's graceful shutdown path and configure a termination grace period longer than the worker's bounded cooperative shutdown window.
 6. If the API needs worker health/audit/stop endpoints, inject that same fleet and its audit store into `build_conversation_runtime()`; do not make the API process an implicit worker bootstrapper.
 
-This host composition and its target-platform acceptance test remain release work. Do not describe the worker fleet as production-deployed until a real host identity, authorization callback, startup/shutdown path, and clean-host lifecycle test have been verified.
+The composition boundary and focused CI tests now exist, but the runnable production host entrypoint, real service-identity provisioning/authorization integration, and clean-target lifecycle acceptance test remain release work. The composition API deliberately accepts trusted host factories and callbacks; it does not invent or provision them. Do not describe the worker fleet as production-deployed until those host-specific pieces and a clean-host lifecycle test have been verified.
 
 ## Deployment limits
 
