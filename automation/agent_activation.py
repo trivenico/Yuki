@@ -144,7 +144,7 @@ class AgentActivationRegistry:
         actor_id = self._validate_identity(actor_id, "actor_id")
         record, _ = self._approved_binding(agent_id, version, expected_digest)
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with self._connect() as db:
+        with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute(
                 "SELECT version FROM agent_active_versions WHERE agent_id=?", (agent_id,)
@@ -177,7 +177,7 @@ class AgentActivationRegistry:
         if not isinstance(expected_active_version, str) or not _VERSION.fullmatch(expected_active_version):
             raise ValueError("expected_active_version_invalid")
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with self._connect() as db:
+        with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute(
                 "SELECT version FROM agent_active_versions WHERE agent_id=?", (agent_id,)
@@ -209,7 +209,7 @@ class AgentActivationRegistry:
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with self._connect() as db:
+        with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute(
                 "SELECT * FROM agent_active_versions WHERE agent_id=?", (agent_id,)
@@ -232,7 +232,7 @@ class AgentActivationRegistry:
         """Resolve only the pinned approved version against current host policy."""
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
-        with self._connect() as db:
+        with self._db() as db:
             row = db.execute(
                 "SELECT version, digest FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
@@ -247,7 +247,7 @@ class AgentActivationRegistry:
     def get_active(self, *, agent_id: str) -> dict | None:
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
-        with self._connect() as db:
+        with self._db() as db:
             row = db.execute(
                 "SELECT agent_id, version, digest, activated_by, activated_at "
                 "FROM agent_active_versions WHERE agent_id=?", (agent_id,)
@@ -259,7 +259,7 @@ class AgentActivationRegistry:
             raise ValueError("agent_id_invalid")
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit_out_of_range")
-        with self._connect() as db:
+        with self._db() as db:
             rows = db.execute("""
                 SELECT actor_id, action, agent_id, version, digest, previous_version, occurred_at
                 FROM agent_activation_audit WHERE agent_id=? ORDER BY audit_id ASC LIMIT ?
