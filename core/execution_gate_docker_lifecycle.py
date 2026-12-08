@@ -119,10 +119,11 @@ class DockerGateContainerClient:
         if getattr(result, "returncode", None) != 0:
             raise ExecutionGateDockerLifecycleError("Docker could not start the created gate container")
 
-    def remove(self, *, container_name: str) -> bool:
-        if type(container_name) is not str or not _CONTAINER_NAME.fullmatch(container_name):
-            raise ValueError("container_name is invalid")
-        result = self._run([self.docker_binary, "rm", "-f", container_name])
+    def remove(self, *, container_id: str) -> bool:
+        """Remove only the immutable daemon object created for this execution."""
+        if type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id):
+            raise ValueError("container_id is invalid")
+        result = self._run([self.docker_binary, "rm", "-f", container_id])
         if getattr(result, "returncode", None) == 0:
             return True
         stderr = getattr(result, "stderr", b"")
