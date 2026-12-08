@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from companion.memory import MemoryStore
+from core.json_file_store import file_lock
 
 _SERVICE = "yuki-companion-memory"
 _ACCOUNT = "default"
