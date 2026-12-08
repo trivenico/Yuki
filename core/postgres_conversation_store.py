@@ -12,8 +12,6 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from core.postgres_migrations import migrate as migrate_postgres_schema
-
 from core.conversation_store import (
     ConversationStore,
     ConversationConflict,
@@ -75,9 +73,64 @@ class PostgresConversationStore(ConversationStore):
             yield _PostgresConnection(db)
 
     def _initialize_schema(self) -> None:
-        """Apply reviewed versioned migrations on the pooled database connection."""
-        with self.pool.connection() as connection:
-            migrate_postgres_schema(connection, apply=True)
+        """Preserve legacy schema bootstrap until an existing DB is baselined.
+
+        Versioned migrations are deliberately not auto-applied here: deployed
+        databases created by the former inline bootstrap have no migration
+        ledger and require an explicit, verified adoption operation.
+        """
+        statements = [
+            """CREATE TABLE IF NOT EXISTS conversations (
+                conversation_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
+                archived BOOLEAN NOT NULL DEFAULT FALSE
+            )""",
+            """CREATE INDEX IF NOT EXISTS idx_conversations_owner_updated
+                ON conversations(owner_id, archived, updated_at DESC)""",
+            """CREATE TABLE IF NOT EXISTS conversation_messages (
+                message_id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+                sequence INTEGER NOT NULL CHECK(sequence > 0),
+                role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(conversation_id, sequence),
+                UNIQUE(conversation_id, idempotency_key)
+            )""",
+            """CREATE INDEX IF NOT EXISTS idx_conversation_messages_order
+                ON conversation_messages(conversation_id, sequence)""",
+            """CREATE TABLE IF NOT EXISTS conversation_generation_leases (
+                conversation_id TEXT PRIMARY KEY REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+                owner_id TEXT NOT NULL,
+                lease_token TEXT NOT NULL,
+                expires_at DOUBLE PRECISION NOT NULL
+            )""",
+            """CREATE INDEX IF NOT EXISTS idx_generation_leases_expiry
+                ON conversation_generation_leases(expires_at)""",
+            """CREATE TABLE IF NOT EXISTS conversation_generation_runs (
+                generation_id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+                owner_id TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                user_message_id TEXT NOT NULL UNIQUE REFERENCES conversation_messages(message_id) ON DELETE CASCADE,
+                status TEXT NOT NULL CHECK(status IN ('running', 'completed', 'interrupted', 'failed', 'cancelled')),
+                checkpoint TEXT NOT NULL DEFAULT '{}',
+                started_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                finished_at TEXT,
+                UNIQUE(conversation_id, request_id)
+            )""",
+            """CREATE INDEX IF NOT EXISTS idx_generation_runs_owner_status
+                ON conversation_generation_runs(owner_id, status, updated_at)""",
+        ]
+        with self._connect() as db:
+            for statement in statements:
+                db.execute(statement)
 
     def close(self) -> None:
         """Close the pool during application shutdown."""
