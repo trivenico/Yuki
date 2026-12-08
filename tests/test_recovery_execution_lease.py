@@ -30,7 +30,7 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
         lease = self.store.acquire(worker_host_id="worker-a", run_id="run-123", lease_seconds=60, now=self.now)
         with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
             self.store.acquire(worker_host_id="worker-b", now=self.now + timedelta(seconds=61))
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
         with self.assertRaisesRegex(RuntimeError, "recovery_execution_lease_quarantined"):
             self.store.acquire(worker_host_id="worker-b", now=self.now + timedelta(seconds=62))
         with self.assertRaisesRegex(TypeError, "verified_sandbox_termination_required"):
@@ -59,7 +59,7 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
             actor_id="operator-1", termination_evidence=verified,
             now=self.now + timedelta(seconds=65),
         )
-        self.assertEqual(self.store.health["state"], "released")
+        self.assertEqual(self.store.health()["state"], "released")
         self.assertEqual(self.store.list_events()[-1]["event_type"], "acquired")
 
     def test_host_supervisor_can_read_only_quarantined_execution_binding(self):
@@ -69,7 +69,7 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
         self.assertEqual(binding["worker_host_id"], "worker-a")
         self.assertEqual(binding["run_id"], "run-supervised")
         self.assertEqual(binding["lease_token"], lease["lease_token"])
-        self.assertNotIn("lease_token", self.store.health)
+        self.assertNotIn("lease_token", self.store.health())
 
     def test_heartbeat_extends_only_owned_unexpired_lease(self):
         lease = self.store.acquire(worker_host_id="worker-a", now=self.now)
@@ -91,10 +91,10 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
             self.store.heartbeat(
                 lease_token=lease["lease_token"], now=self.now + timedelta(seconds=61)
             )
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
         with self.assertRaisesRegex(RuntimeError, "quarantined_execution_requires_operator_clearance"):
             self.store.release(lease_token=lease["lease_token"], now=self.now + timedelta(seconds=62))
-        self.assertEqual(self.store.health["state"], "quarantined")
+        self.assertEqual(self.store.health()["state"], "quarantined")
 
     def test_two_store_instances_cannot_acquire_concurrently(self):
         second = RecoveryExecutionLeaseStore(self.path)
@@ -120,9 +120,10 @@ class RecoveryExecutionLeaseTests(unittest.TestCase):
     def test_event_ledger_is_append_only_and_database_permissions_are_private(self):
         import sqlite3
         import os
+        from contextlib import closing
         lease = self.store.acquire(worker_host_id="worker-a", now=self.now)
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("UPDATE recovery_execution_lease_events SET actor_id='tampered'")
         self.store.release(lease_token=lease["lease_token"])
