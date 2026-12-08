@@ -29,11 +29,15 @@ class FakeStopEvent:
 class FakeReadyEvent:
     def __init__(self):
         self.ready = False
+        self.on_wait = None
 
     def set(self):
         self.ready = True
 
     def wait(self, timeout):
+        if self.on_wait is not None:
+            callback, self.on_wait = self.on_wait, None
+            callback()
         return self.ready
 
 
@@ -77,7 +81,7 @@ class FakeProcessAdapter:
         if self.exit_immediately:
             handle.alive = False
         elif self.exit_before_ready:
-            handle.alive = False
+            ready_event.on_wait = lambda: setattr(handle, "alive", False)
         elif self.signal_ready:
             # Model the child process completing supervisor initialization.
             ready_event.set()

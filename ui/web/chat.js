@@ -316,6 +316,102 @@
           "Notification settings unavailable: " + error.message));
     }
   };
+  const loadAgentActivations = async () => {
+    const list = $("agent-activation-list");
+    if (!list || !state.user) return;
+    list.replaceChildren(recurringNode("p", "integration-empty", "Loading approved specialists…"));
+    try {
+      const data = await api("/v1/agent-manifests");
+      const manifests = data.manifests || [];
+      const byAgent = new Map();
+      manifests.forEach((record) => {
+        const manifest = record.manifest || {};
+        const id = manifest.agent_id;
+        if (!id) return;
+        if (!byAgent.has(id)) byAgent.set(id, []);
+        byAgent.get(id).push(record);
+      });
+      const agents = [...byAgent.entries()];
+      const activations = await Promise.all(agents.map(async ([agentId]) => {
+        try {
+          const result = await api("/v1/agent-activations/" + encodeURIComponent(agentId));
+          return [agentId, result.activation || null];
+        } catch (error) {
+          if (error.message === "not_found") return [agentId, null];
+          throw error;
+        }
+      }));
+      const activeByAgent = new Map(activations);
+      list.replaceChildren();
+      if (!agents.length) {
+        list.append(recurringNode("p", "integration-empty", "No approved specialist manifests are available."));
+      }
+      agents.forEach(([agentId, records]) => {
+        const active = activeByAgent.get(agentId);
+        const card = recurringNode("article", "agent-activation-card");
+        const heading = recurringNode("div", "recurring-card-heading");
+        heading.append(
+          recurringNode("strong", "", records[0].manifest.name || agentId),
+          recurringNode("span", "recurring-status", active ? "Active" : "Inactive")
+        );
+        card.append(heading);
+        card.append(recurringNode("p", "recurring-detail", agentId));
+        records.forEach((record) => {
+          const manifest = record.manifest || {};
+          const row = recurringNode("div", "agent-version-row");
+          const details = recurringNode("span", "recurring-detail",
+            "v" + manifest.version + (active && active.version === manifest.version ? " · active pin" : ""));
+          row.append(details);
+          if (state.user.role === "admin") {
+            const selected = active && active.version === manifest.version && active.digest === record.digest;
+            const control = recurringNode("button", "integration-action",
+              selected ? "Deactivate" : "Activate");
+            control.type = "button";
+            control.addEventListener("click", async () => {
+              const action = selected ? "deactivate" : "activate";
+              const warning = selected
+                ? "Deactivate " + agentId + " version " + manifest.version + "? Workers will fail closed when they next resolve this agent."
+                : "Activate " + agentId + " version " + manifest.version + "? This pins the exact approved manifest digest for future handler resolution.";
+              if (!window.confirm(warning)) return;
+              control.disabled = true;
+              try {
+                const path = "/v1/agent-activations/" + encodeURIComponent(agentId);
+                await api(path, {
+                  method: selected ? "DELETE" : "POST",
+                  body: JSON.stringify(selected
+                    ? { version: active.version, digest: active.digest }
+                    : { version: manifest.version, digest: record.digest })
+                });
+                toast("Specialist " + (selected ? "deactivation" : "activation") + " completed.");
+                await loadAgentActivations();
+              } catch (error) {
+                toast("Specialist " + (selected ? "deactivation" : "activation") + " failed: " + error.message);
+                control.disabled = false;
+              }
+            });
+            row.append(control);
+          }
+          card.append(row);
+        });
+        if (active) {
+          const pinned = records.find((record) =>
+            record.manifest.version === active.version && record.digest === active.digest);
+          if (!pinned) card.append(recurringNode("p", "provider-health-note",
+            "Active pin does not match a currently listed approved manifest. Investigate catalog or activation state."));
+        }
+        list.append(card);
+      });
+      if (state.user.role !== "admin") {
+        list.append(recurringNode("p", "provider-health-note",
+          "Read-only view. Administrator permission is required to change activation state."));
+      }
+    } catch (error) {
+      list.replaceChildren(recurringNode("p", "integration-empty",
+        error.message === "forbidden" ? "Specialist catalog access requires agents:read." :
+          error.message === "not_found" ? "Specialist catalog is not configured on this host." :
+            "Specialist activation data unavailable: " + error.message));
+    }
+  };
   const loadWorkerFleet = async () => {
     const list = $("worker-fleet-list");
     if (!list || !state.user) return;
@@ -672,7 +768,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -703,6 +799,7 @@
   $("refresh-provider-health").addEventListener("click", () => loadProviderHealth());
   $("refresh-notification-preferences").addEventListener("click", () => loadNotificationPreferences());
   $("refresh-worker-fleet").addEventListener("click", () => loadWorkerFleet());
+  $("refresh-agent-activations").addEventListener("click", () => loadAgentActivations());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
@@ -719,7 +816,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };
