@@ -135,6 +135,53 @@ class DockerGateContainerClient:
             return True
         return False
 
+    def inspect_state(self, *, container_id: str) -> dict[str, object]:
+        """Return a validated state snapshot for one immutable container ID."""
+        if type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id):
+            raise ValueError("container_id is invalid")
+        result = self._run([self.docker_binary, "inspect", container_id])
+        if getattr(result, "returncode", None) != 0:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker could not inspect the monitored gate container"
+            )
+        try:
+            raw = self._stdout_bytes(result).decode("utf-8", errors="strict")
+            payload = __import__("json").loads(raw)
+            if (
+                type(payload) is not list or len(payload) != 1
+                or not isinstance(payload[0], dict)
+                or payload[0].get("Id") != container_id
+                or not isinstance(payload[0].get("State"), dict)
+            ):
+                raise ValueError("container identity mismatch")
+            state = payload[0]["State"]
+            running = state.get("Running")
+            oom_killed = state.get("OOMKilled")
+            if type(running) is not bool or type(oom_killed) is not bool:
+                raise ValueError("invalid process state")
+            exit_code = state.get("ExitCode")
+            if not running and (
+                type(exit_code) is not int or isinstance(exit_code, bool)
+                or not 0 <= exit_code <= 255
+            ):
+                raise ValueError("invalid exit code")
+            if running and exit_code is not None and (
+                type(exit_code) is not int or isinstance(exit_code, bool)
+                or not 0 <= exit_code <= 255
+            ):
+                raise ValueError("invalid running process exit code")
+            if oom_killed and exit_code == 0:
+                raise ValueError("OOM-killed process reported success")
+            return {
+                "running": running,
+                "oom_killed": oom_killed,
+                "exit_code": exit_code,
+            }
+        except (UnicodeDecodeError, ValueError, TypeError, KeyError) as exc:
+            raise ExecutionGateDockerLifecycleError(
+                "Docker returned malformed post-exec process state"
+            ) from exc
+
     def follow_logs(
         self,
         *,
