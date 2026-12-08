@@ -6,6 +6,8 @@ import json
 import re
 from urllib.parse import parse_qs
 
+from api.auth_headers import single_authorization_header
+
 from core.coding_task_execution import CodingTaskExecutionStore
 from core.coding_tasks import CodingTaskStore
 
@@ -77,9 +79,10 @@ class AuthenticatedCodingExecutionHistoryAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     async def _user(self, scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None
+        raw = raw_header.decode("latin-1")
         scheme, sep, token = raw.partition(" ")
         if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
