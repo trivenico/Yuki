@@ -120,6 +120,12 @@ class DockerGatePostExecMonitor:
                     raise ExecutionGateDockerLifecycleError(
                         "Docker log stream ended while the container was still running"
                     )
+                if state["oom_killed"]:
+                    # Never translate an OOM-killed workload into an ordinary
+                    # process result; callers must record a failed execution.
+                    raise ExecutionGateDockerLifecycleError(
+                        "Docker terminated the gate container after an out-of-memory event"
+                    )
                 exit_code = state["exit_code"]
 
         return SandboxExecutionResult(
