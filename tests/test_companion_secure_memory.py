@@ -62,7 +62,7 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertEqual(policy["category_days"], {"note": None, "preference": None, "lesson": None})
         updated = self.store.set_retention_policy("preference", 30)
         self.assertEqual(updated["category_days"]["preference"], 30)
-        reopened = EncryptedMemoryStore(self.path, keyring_module=self.keyring, aesgcm_class=AESGCM)
+        reopened = EncryptedMemoryStore(self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm)
         persisted = reopened.get_retention_policy()
         self.assertEqual(persisted["category_days"]["preference"], 30)
         item = reopened.add("a preference with default expiry", category="preference")
