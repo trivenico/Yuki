@@ -16,7 +16,7 @@ class TaskRuntimeTests(unittest.TestCase):
                        "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve"}
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
+            authorize=lambda actor, action, task: (actor in {"alice", "bob"} and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "inspect",
                        "requires_approval": False}]
@@ -48,6 +48,27 @@ class TaskRuntimeTests(unittest.TestCase):
             self.runtime.list_tasks(actor_id="alice", limit=101)
         with self.assertRaises(ValueError):
             self.runtime.list_tasks(actor_id="alice", state="unknown")
+
+    def test_owner_scopes_idempotency_and_dashboard_listing(self):
+        alice = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="shared-client-key",
+            name="alice-task", steps=self.steps,
+        )
+        bob = self.runtime.enqueue(
+            actor_id="bob", idempotency_key="shared-client-key",
+            name="bob-task", steps=self.steps,
+        )
+        self.assertNotEqual(alice.task_id, bob.task_id)
+        self.assertEqual(
+            [task.task_id for task in self.runtime.list_tasks(actor_id="alice")],
+            [alice.task_id],
+        )
+        self.assertEqual(
+            [task.task_id for task in self.runtime.list_tasks(actor_id="bob")],
+            [bob.task_id],
+        )
+        alice_summary = self.runtime.list_task_summaries(actor_id="alice")
+        self.assertEqual([item.task_id for item in alice_summary], [alice.task_id])
 
     def test_redacted_dashboard_summaries_exclude_task_payloads(self):
         task = self.runtime.enqueue(
