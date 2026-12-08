@@ -1,6 +1,7 @@
 import sqlite3
 from datetime import datetime, timedelta, timezone
 import tempfile
+from contextlib import closing
 import unittest
 import uuid
 from pathlib import Path
@@ -196,7 +197,7 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
 
     def test_tampered_payload_is_detected(self):
         self.append()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE specialist_tool_audit SET payload_json=? WHERE sequence=1",
                        ('{"agent_id":"changed","tool":"workspace.read"}',))
         result = self.store.verify_integrity()
