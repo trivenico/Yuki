@@ -5,6 +5,7 @@ from pathlib import Path
 from core.auth import BuiltInAuthService
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
+from automation.agent_coordinator import SpecialistAgentCoordinator, SpecialistAgent
 from automation.agent_health import AgentHealthStore
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.specialist_worker_host import (
@@ -40,7 +41,7 @@ class SpecialistWorkerHostCompositionTests(unittest.TestCase):
             self.catalog,
             {"research": TrustedHandlerBinding(
                 lambda value: "result:" + value,
-                frozenset({"research"}),
+                frozenset({"research-analyst"}),
                 frozenset(),
             )},
         )
@@ -48,7 +49,7 @@ class SpecialistWorkerHostCompositionTests(unittest.TestCase):
             "agent_id": "research",
             "name": "Research",
             "version": "1.0.0",
-            "capabilities": ["research"],
+            "capabilities": ["research-analyst"],
             "action": "emit",
             "permissions": [],
         })
@@ -67,6 +68,17 @@ class SpecialistWorkerHostCompositionTests(unittest.TestCase):
         )
         self.health = AgentHealthStore(str(root / "health.sqlite"))
         self.principal = WorkerServicePrincipal("svc:yuki-workers")
+        self.coordinator_factory = lambda runtime: SpecialistAgentCoordinator(
+            runtime,
+            str(root / "coordinator.sqlite"),
+            [SpecialistAgent(
+                agent_id="research", name="Research",
+                capabilities=frozenset({"research-analyst"}), action="emit",
+            )],
+            authorize=lambda actor, action, _task: (
+                actor == "owner-admin" and action == "agent:read"
+            ),
+        )
         self.spec = SpecialistWorkerSpec(
             worker_id="research-worker",
             agent_ids=("research",),
@@ -84,6 +96,8 @@ class SpecialistWorkerHostCompositionTests(unittest.TestCase):
             "activation_registry": self.registry,
             "agent_health_store": self.health,
             "worker_specs": (self.spec,),
+            "coordinator_factory": self.coordinator_factory,
+            "registry_actor_id": "owner-admin",
         }
         values.update(overrides)
         return compose_specialist_worker_host(**values)
@@ -119,6 +133,19 @@ class SpecialistWorkerHostCompositionTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "agent_not_activatable"):
             self._compose()
+
+    def test_disabled_coordinator_agent_fails_preflight(self):
+        disabled_factory = lambda runtime: SpecialistAgentCoordinator(
+            runtime,
+            str(Path(self.tmp.name) / "disabled-coordinator.sqlite"),
+            [SpecialistAgent(
+                agent_id="research", name="Research",
+                capabilities=frozenset({"research-analyst"}), action="emit", enabled=False,
+            )],
+            authorize=lambda actor, action, _task: actor == "owner-admin" and action == "agent:read",
+        )
+        with self.assertRaisesRegex(ValueError, "worker_agent_not_registered_or_enabled"):
+            self._compose(coordinator_factory=disabled_factory)
 
     def test_duplicate_worker_ids_fail_preflight(self):
         duplicate = SpecialistWorkerSpec(
