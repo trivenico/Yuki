@@ -353,14 +353,18 @@ class TaskRuntime:
         if original.state not in {"failed", "interrupted"}:
             raise WorkflowTransitionError("only failed or interrupted tasks can be retried.")
         # A stable key makes duplicate submissions for the same observed version idempotent.
-        retry_key = f"retry:{original.run_id}:{expected_version}"
-        if original.owner_hash is not None:
-            retry_key = self._owner_scoped_key(original.owner_hash, retry_key)
+        # New retries must always enter the owner-scoped namespace. Legacy
+        # unowned tasks are assigned to the explicitly authorized retrying actor;
+        # existing owned tasks retain their original owner.
+        retry_owner_hash = original.owner_hash or self.store.owner_digest(actor)
+        retry_key = self._owner_scoped_key(
+            retry_owner_hash, f"retry:{original.run_id}:{expected_version}",
+        )
         retried = self.store.create(
             idempotency_key=retry_key,
             workflow_name=original.workflow_name,
             definition=original.definition,
-            owner_hash=original.owner_hash,
+            owner_hash=retry_owner_hash,
         )
         existing_events = self.store.list_task_events(retried.run_id, limit=1)
         if not existing_events:
