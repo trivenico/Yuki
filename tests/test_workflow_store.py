@@ -247,6 +247,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
         receipts = DelegationExecutionReceiptStore(database)
         run = self.store.create(
             idempotency_key="signed-expired-task", workflow_name="release-check",
+        self.assertTrue(run.run_id.startswith("workflow_"))
             definition=[{"name": "review", "action": "emit", "argument": "check", "requires_approval": False}],
         )
         running = self.store.transition(
