@@ -172,33 +172,7 @@ class DockerGateContainerClient:
         truncated = False
         try:
             import selectors
-            import time
-            selector = selectors.DefaultSelector()
-            assert process.stdout is not None and process.stderr is not None
-            selector.register(process.stdout, selectors.EVENT_READ, stdout)
-            selector.register(process.stderr, selectors.EVENT_READ, stderr)
-            while selector.get_map():
-                if should_stop():
-                    reason = "cancelled"
-                    break
-                for key, _ in selector.select(timeout=float(poll_interval_seconds)):
-                    chunk = os.read(key.fileobj.fileno(), min(4096, output_limit_bytes + 1))
-                    if not chunk:
-                        selector.unregister(key.fileobj)
-                        continue
-                    target = key.data
-                    remaining = output_limit_bytes - len(stdout) - len(stderr)
-                    if len(chunk) > remaining:
-                        target.extend(chunk[:max(0, remaining)])
-                        truncated = True
-                        reason = "output_limit"
-                        break
-                    target.extend(chunk)
-                if truncated:
-                    break
-                if process.poll() is not None and not selector.get_map():
-                    break
-            selector.close()
+            selector = selectors.DefaultSelector()\n            if process.stdout is None or process.stderr is None:\n                selector.close()\n                raise ExecutionGateDockerLifecycleError("Docker log stream pipes were not created")\n            selector.register(process.stdout, selectors.EVENT_READ, stdout)\n            selector.register(process.stderr, selectors.EVENT_READ, stderr)\n            try:\n                while selector.get_map():\n                    if should_stop():\n                        reason = "cancelled"\n                        break\n                    for key, _ in selector.select(timeout=float(poll_interval_seconds)):\n                        chunk = os.read(key.fileobj.fileno(), min(4096, output_limit_bytes + 1))\n                        if not chunk:\n                            selector.unregister(key.fileobj)\n                            continue\n                        target = key.data\n                        remaining = output_limit_bytes - len(stdout) - len(stderr)\n                        if len(chunk) > remaining:\n                            target.extend(chunk[:max(0, remaining)])\n                            truncated = True\n                            reason = "output_limit"\n                            break\n                        target.extend(chunk)\n                    if truncated:\n                        break\n                    if process.poll() is not None and not selector.get_map():\n                        break\n            finally:\n                selector.close()
         finally:
             if process.poll() is None:
                 process.terminate()
