@@ -6,8 +6,8 @@ def single_authorization_header(scope):
     values = [
         value
         for key, value in scope.get("headers", [])
-        if isinstance(key, bytes)
-        and key.lower() == b"authorization"
-        and isinstance(value, bytes)
+        if isinstance(key, bytes) and key.lower() == b"authorization"
     ]
-    return values[0] if len(values) == 1 else None
+    if len(values) != 1 or not isinstance(values[0], bytes):
+        return None
+    return values[0]
