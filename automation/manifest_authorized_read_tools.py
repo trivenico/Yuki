@@ -124,6 +124,9 @@ def build_manifest_authorized_read_handler(
                     audit(correlation_id,"tool_authorization","denied",{"agent_id":agent_id,
                           "actor_id":service.actor_id,"tool":name,"required_permission":required,
                           "reason":"manifest_grant_missing","call_index":index})
+                    # Reuse the tool registry's authorization boundary for its
+                    # established denial audit; execute checks permission before dispatch.
+                    tools.execute(principal=effective,tool_name=name,arguments=arguments)
                     raise ToolAuthorizationError("manifest does not grant the required tool permission.")
                 audit(correlation_id,"tool_authorization","allowed",{"agent_id":agent_id,
                       "actor_id":service.actor_id,"tool":name,"required_permission":required,
