@@ -40,8 +40,10 @@ class RecoverySandboxTerminationTests(unittest.TestCase):
     def test_rejects_forged_receipt_and_mismatched_lease_or_run(self):
         bad = dict(self.payload)
         bad["no_matching_containers"] = False
+        forged = self.receipt(bad)
+        forged["signature"] = ("0" if forged["signature"][0] != "0" else "1") + forged["signature"][1:]
         with self.assertRaisesRegex(ValueError, "termination_receipt_signature_invalid"):
-            self.verifier.verify(self.receipt(bad), lease_token=self.token, expected_run_id="run-123")
+            self.verifier.verify(forged, lease_token=self.token, expected_run_id="run-123")
         with self.assertRaisesRegex(ValueError, "termination_receipt_lease_binding_mismatch"):
             self.verifier.verify(self.receipt(), lease_token="different-token", expected_run_id="run-123")
         with self.assertRaisesRegex(ValueError, "termination_receipt_run_binding_mismatch"):
