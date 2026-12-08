@@ -18,6 +18,8 @@ on:
       - 'automation/specialist_worker.py'
       - 'automation/task_runtime.py'
       - 'automation/workflow_store.py'
+      - 'automation/worker_service_principal.py'
+      - 'tests/test_worker_service_principal.py'
       - 'tests/test_worker_supervisor_service.py'
       - '.github/workflows/specialist-worker-service.yml'
   workflow_dispatch:
