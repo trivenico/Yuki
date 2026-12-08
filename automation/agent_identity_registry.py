@@ -6,6 +6,7 @@ trusted owner authorization callback and explicit confirmation.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
