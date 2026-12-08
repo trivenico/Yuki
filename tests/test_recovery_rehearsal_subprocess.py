@@ -323,7 +323,7 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
             self.assertEqual(supervisor.terminated["lease_token"], lease["lease_token"])
             self.assertEqual(supervisor.terminated["run_id"], "run-reconcile")
             self.assertEqual(result["verified"], {"signed": "receipt"})
-            self.assertEqual(store.health["state"], "quarantined")
+            self.assertEqual(store.health()["state"], "quarantined")
 
     def test_worker_host_quarantines_expired_lease_before_runtime_probe(self):
         import json
@@ -351,7 +351,7 @@ class SandboxedRecoveryAdapterTests(unittest.TestCase):
             self.assertEqual(health["status"], "not_ready")
             self.assertEqual(health["last_error_code"], "recovery_execution_lease_quarantined")
             run.assert_not_called()
-            self.assertEqual(store.health["state"], "quarantined")
+            self.assertEqual(store.health()["state"], "quarantined")
 
     def test_worker_host_rejects_runtime_or_image_probe_failures(self):
         from unittest.mock import patch
