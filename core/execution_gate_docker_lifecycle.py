@@ -1,0 +1,214 @@
+"""Validated Docker CLI lifecycle for gate-first sandbox containers.
+
+This client deliberately accepts argument vectors only. It never invokes a
+shell, follows a mutable container name after creation, or treats an
+unverified daemon response as a container identity.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+from typing import Callable, Sequence
+
+
+class ExecutionGateDockerLifecycleError(RuntimeError):
+    """Docker lifecycle operation failed or returned untrusted data."""
+
+
+_CONTAINER_NAME = re.compile(r"yuki-[a-f0-9]{32}\\Z")
+_CONTAINER_ID = re.compile(r"[a-f0-9]{64}\\Z")
+
+
+@dataclass(frozen=True)
+class CreatedGateContainer:
+    """Immutable daemon identity returned by a successful create operation."""
+
+    name: str
+    container_id: str
+
+    def __post_init__(self) -> None:
+        if type(self.name) is not str or not _CONTAINER_NAME.fullmatch(self.name):
+            raise ValueError("container name is invalid")
+        if type(self.container_id) is not str or not _CONTAINER_ID.fullmatch(self.container_id):
+            raise ValueError("container ID is invalid")
+
+
+class DockerGateContainerClient:
+    """Bounded, shell-free Docker CLI adapter for a single local daemon."""
+
+    def __init__(
+        self,
+        *,
+        docker_binary: str,
+        docker_host: str,
+        runner: Callable[..., object] | None = None,
+        command_timeout_seconds: float = 15.0,
+    ) -> None:
+        if type(docker_binary) is not str or not os.path.isabs(docker_binary):
+            raise ValueError("docker_binary must be an absolute path")
+        if type(docker_host) is not str or not docker_host.startswith("unix:///"):
+            raise ValueError("docker_host must identify an absolute Unix socket")
+        socket_path = docker_host.removeprefix("unix://")
+        if not os.path.isabs(socket_path) or "\\x00" in socket_path:
+            raise ValueError("docker_host socket path is invalid")
+        if isinstance(command_timeout_seconds, bool) or not isinstance(command_timeout_seconds, (int, float)) or not 0.1 <= command_timeout_seconds <= 60:
+            raise ValueError("command_timeout_seconds must be between 0.1 and 60")
+        if runner is not None and not callable(runner):
+            raise TypeError("runner must be callable")
+        self.docker_binary = os.path.realpath(docker_binary)
+        self.docker_host = docker_host
+        self.command_timeout_seconds = float(command_timeout_seconds)
+        self._runner = runner or subprocess.run
+
+    def _run(self, argv: Sequence[str]) -> object:
+        if type(argv) not in (tuple, list) or not argv:
+            raise TypeError("Docker argv must be a non-empty argument sequence")
+        if any(type(part) is not str or not part or "\\x00" in part for part in argv):
+            raise ValueError("Docker argv contains an invalid argument")
+        if argv[0] != self.docker_binary:
+            raise ValueError("Docker argv must use the configured executable")
+        command = list(argv)
+        try:
+            return self._runner(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=self.command_timeout_seconds,
+                env={"PATH": os.path.dirname(self.docker_binary), "DOCKER_HOST": self.docker_host},
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ExecutionGateDockerLifecycleError("Docker command exceeded its time limit") from exc
+        except OSError as exc:
+            raise ExecutionGateDockerLifecycleError("Docker command could not be started") from exc
+
+    @staticmethod
+    def _stdout_bytes(result: object) -> bytes:
+        value = getattr(result, "stdout", b"")
+        if isinstance(value, str):
+            value = value.encode("utf-8", errors="strict")
+        if not isinstance(value, bytes) or len(value) > 65_536:
+            raise ExecutionGateDockerLifecycleError("Docker returned invalid or oversized output")
+        return value
+
+    def create(self, *, argv: Sequence[str], container_name: str) -> CreatedGateContainer:
+        if type(container_name) is not str or not _CONTAINER_NAME.fullmatch(container_name):
+            raise ValueError("container_name is invalid")
+        if type(argv) not in (tuple, list) or len(argv) < 4:
+            raise ValueError("container create argv is incomplete")
+        if argv[0] != self.docker_binary or argv[1] != "create" or "--name" not in argv:
+            raise ValueError("container create argv is not a Docker create command")
+        name_index = list(argv).index("--name")
+        if name_index + 1 >= len(argv) or argv[name_index + 1] != container_name:
+            raise ValueError("container create argv name does not match requested identity")
+        result = self._run(argv)
+        if getattr(result, "returncode", None) != 0:
+            raise ExecutionGateDockerLifecycleError("Docker could not create the gate container")
+        raw_id = self._stdout_bytes(result).decode("ascii", errors="strict").strip()
+        if not _CONTAINER_ID.fullmatch(raw_id):
+            raise ExecutionGateDockerLifecycleError("Docker returned an invalid container ID")
+        return CreatedGateContainer(container_name, raw_id)
+
+    def start(self, container: CreatedGateContainer) -> None:
+        if not isinstance(container, CreatedGateContainer):
+            raise TypeError("container must be a CreatedGateContainer")
+        result = self._run([self.docker_binary, "start", container.container_id])
+        if getattr(result, "returncode", None) != 0:
+            raise ExecutionGateDockerLifecycleError("Docker could not start the created gate container")
+
+    def remove(self, *, container_name: str) -> bool:
+        if type(container_name) is not str or not _CONTAINER_NAME.fullmatch(container_name):
+            raise ValueError("container_name is invalid")
+        result = self._run([self.docker_binary, "rm", "-f", container_name])
+        if getattr(result, "returncode", None) == 0:
+            return True
+        stderr = getattr(result, "stderr", b"")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        # A missing container is already in the desired terminal state. Do not
+        # suppress daemon, permission, or transport failures.
+        if type(stderr) is str and "No such container" in stderr:
+            return True
+        return False
+
+    def follow_logs(
+        self,
+        *,
+        container_id: str,
+        output_limit_bytes: int,
+        should_stop: Callable[[], bool],
+        poll_interval_seconds: float = 0.05,
+    ) -> tuple[bytes, bytes, bool, str | None]:
+        """Read bounded live logs; terminate the log client on stop or overflow.
+
+        The callback is polled between bounded reads. Output is retained only
+        up to the aggregate byte ceiling; the Docker process is always reaped.
+        """
+        if type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id):
+            raise ValueError("container_id is invalid")
+        if type(output_limit_bytes) is not int or not 1 <= output_limit_bytes <= 65_536:
+            raise ValueError("output_limit_bytes is invalid")
+        if not callable(should_stop):
+            raise TypeError("should_stop must be callable")
+        if isinstance(poll_interval_seconds, bool) or not isinstance(poll_interval_seconds, (int, float)) or not 0.01 <= poll_interval_seconds <= 1:
+            raise ValueError("poll_interval_seconds is invalid")
+        try:
+            process = subprocess.Popen(
+                [self.docker_binary, "logs", "--follow", container_id],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env={"PATH": os.path.dirname(self.docker_binary), "DOCKER_HOST": self.docker_host},
+                bufsize=0,
+            )
+        except OSError as exc:
+            raise ExecutionGateDockerLifecycleError("Docker log stream could not be started") from exc
+        stdout = bytearray()
+        stderr = bytearray()
+        reason = None
+        truncated = False
+        try:
+            import selectors
+            import time
+            selector = selectors.DefaultSelector()
+            assert process.stdout is not None and process.stderr is not None
+            selector.register(process.stdout, selectors.EVENT_READ, stdout)
+            selector.register(process.stderr, selectors.EVENT_READ, stderr)
+            while selector.get_map():
+                if should_stop():
+                    reason = "cancelled"
+                    break
+                for key, _ in selector.select(timeout=float(poll_interval_seconds)):
+                    chunk = os.read(key.fileobj.fileno(), min(4096, output_limit_bytes + 1))
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    target = key.data
+                    remaining = output_limit_bytes - len(stdout) - len(stderr)
+                    if len(chunk) > remaining:
+                        target.extend(chunk[:max(0, remaining)])
+                        truncated = True
+                        reason = "output_limit"
+                        break
+                    target.extend(chunk)
+                if truncated:
+                    break
+                if process.poll() is not None and not selector.get_map():
+                    break
+            selector.close()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=1)
+            if process.stdout:
+                process.stdout.close()
+            if process.stderr:
+                process.stderr.close()
+        return bytes(stdout), bytes(stderr), truncated, reason
