@@ -1,5 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+
+from core.auth import BuiltInAuthService
 
 from automation.worker_service_principal import (
     WORKER_SERVICE_GRANTS,
@@ -83,6 +87,17 @@ class WorkerServicePrincipalTests(unittest.TestCase):
             validate_worker_service_identity(self.principal, auth_service=auth)
         with self.assertRaises(TypeError):
             validate_worker_service_identity(self.principal, auth_service=object())
+
+    def test_identity_validation_uses_real_builtin_auth_account_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite3"))
+            human = auth.bootstrap_admin("owner-admin", "a-secure-test-password")
+            validated = validate_worker_service_identity(self.principal, auth_service=auth)
+            self.assertIs(validated, self.principal)
+
+            colliding = WorkerServicePrincipal(human.user_id)
+            with self.assertRaisesRegex(ValueError, "conflicts_with_user"):
+                validate_worker_service_identity(colliding, auth_service=auth)
 
     def test_rejects_invalid_identity_and_policy(self):
         for actor_id in ("", "  ", " x ", "x" * 201, "bad\\x00actor", None):
