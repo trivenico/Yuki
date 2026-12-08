@@ -6,6 +6,8 @@ import json
 import re
 from typing import Any
 
+from api.auth_headers import single_authorization_header
+
 from core.device_pairing import DevicePairingError, DevicePairingService
 from core.inference_jobs import InferenceJobService
 
@@ -189,9 +191,10 @@ class AuthenticatedInferenceAPI:
 
     @staticmethod
     def _bearer(scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None
+        raw = raw_header.decode("latin-1")
         scheme, sep, token = raw.partition(" ")
         if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
