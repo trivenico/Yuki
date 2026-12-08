@@ -20,7 +20,7 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
                   "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         worker_grants = {
             "task:recover", "task:fail:any", "task:lease:renew:any",
-            "task:complete:any", "task:artifact:any", "task:progress:any",
+            "task:complete:any", "task:progress:any",
         }
         self.runtime = TaskRuntime(
             self.store,
