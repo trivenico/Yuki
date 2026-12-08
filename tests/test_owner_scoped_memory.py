@@ -12,6 +12,11 @@ class FakeEncryptedStore(EncryptedMemoryStore):
         MemoryStore.__init__(self, path)
         self.keyring_account = keyring_account
 
+    def _load(self):
+        # Pair the plaintext test persistence with the matching test-only reader.
+        # Production providers use EncryptedMemoryStore's authenticated envelope.
+        return MemoryStore._load(self)
+
     def _save(self, entries):
         # Test-only fake persistence; production providers use AES-GCM.
         MemoryStore._save(self, entries)
@@ -85,10 +90,10 @@ class OwnerScopedMemoryProviderTests(unittest.TestCase):
         first.enable_context()
         second.enable_context()
         self.assertEqual(
-            [entry["text"] for entry in first.context_entries("private preference")],
+            [entry["text"] for entry in first.context_entries(query="private preference")],
             ["Owner A private preference"],
         )
-        self.assertEqual(second.context_entries("private preference"), [])
+        self.assertEqual(second.context_entries(query="private preference"), [])
 
     def test_session_reset_discards_consent_but_preserves_encrypted_store(self):
         first = self.provider("owner-a")
