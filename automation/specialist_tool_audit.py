@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from contextlib import closing
 import uuid
 from typing import Any
 
@@ -35,7 +36,7 @@ class SpecialistToolAuditStore:
             raise ValueError("specialist_tool_audit_capacity_invalid")
         self.max_entries = max_entries
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_tool_incidents (
                     incident_id TEXT PRIMARY KEY,
@@ -141,7 +142,7 @@ class SpecialistToolAuditStore:
         if not isinstance(timestamp, str) or not timestamp or len(timestamp) > 64:
             raise ValueError("specialist_tool_audit_timestamp_invalid")
         event_id = str(uuid.uuid4())
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             last = db.execute(
                 "SELECT sequence, entry_hash FROM specialist_tool_audit ORDER BY sequence DESC LIMIT 1"
@@ -191,7 +192,7 @@ class SpecialistToolAuditStore:
             clauses.append("correlation_id = ?")
             params.append(correlation_id)
         params.append(limit)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("""
                 SELECT sequence,event_id,correlation_id,event_type,outcome,occurred_at,
                        payload_json,previous_hash,entry_hash
@@ -207,7 +208,7 @@ class SpecialistToolAuditStore:
 
     def get_status(self) -> dict:
         """Return bounded capacity metadata without exposing audit payloads."""
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             row = db.execute(
                 "SELECT COUNT(*) AS entries, MAX(sequence) AS last_sequence "
                 "FROM specialist_tool_audit"
@@ -235,7 +236,7 @@ class SpecialistToolAuditStore:
         now = datetime.now(timezone.utc)
         window_start = now - timedelta(seconds=window_seconds)
         cutoff = window_start.isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             grouped = db.execute("""
                 SELECT json_extract(payload_json, '$.agent_id') AS agent_id,
                        event_type, COUNT(*) AS event_count
@@ -308,7 +309,7 @@ class SpecialistToolAuditStore:
         now = datetime.now(timezone.utc)
         start = (now - timedelta(days=days - 1)).date().isoformat()
         end = now.date().isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("""
                 SELECT substr(occurred_at, 1, 10) AS day,
                        json_extract(payload_json, '$.agent_id') AS agent_id,
@@ -385,7 +386,7 @@ class SpecialistToolAuditStore:
         return current.astimezone(timezone.utc)
 
     def get_incident_scan_schedule(self) -> dict:
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             row = db.execute(
                 "SELECT * FROM specialist_incident_scan_schedule WHERE schedule_id=1"
             ).fetchone()
@@ -408,7 +409,7 @@ class SpecialistToolAuditStore:
             raise ValueError("incident_schedule_interval_out_of_range")
         current = self._schedule_now(now)
         next_run = current.isoformat() if enabled else None
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 UPDATE specialist_incident_scan_schedule
@@ -430,7 +431,7 @@ class SpecialistToolAuditStore:
         current = self._schedule_now(now)
         timestamp = current.isoformat()
         token = str(uuid.uuid4())
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT * FROM specialist_incident_scan_schedule WHERE schedule_id=1"
@@ -457,7 +458,7 @@ class SpecialistToolAuditStore:
             raise ValueError("incident_schedule_lease_token_invalid")
         current = self._schedule_now(now)
         timestamp = current.isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT interval_seconds, enabled FROM specialist_incident_scan_schedule "
@@ -481,7 +482,7 @@ class SpecialistToolAuditStore:
             raise ValueError("incident_schedule_lease_token_invalid")
         current = self._schedule_now(now)
         timestamp = current.isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT interval_seconds, consecutive_failures, enabled "
@@ -529,7 +530,7 @@ class SpecialistToolAuditStore:
                     "today": today_row, "history": days[-3:],
                 }
         created, updated, recovered = [], [], []
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
 
             def record_transition(incident_id, agent_id, transition, severity):
@@ -619,7 +620,7 @@ class SpecialistToolAuditStore:
                 uuid.UUID(after_event_id)
             except (ValueError, TypeError, AttributeError):
                 raise ValueError("incident_transition_cursor_invalid") from None
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             if after_event_id is None:
                 rows = db.execute("""
                     SELECT event_id, incident_id, agent_id, transition, severity, occurred_at
@@ -650,7 +651,7 @@ class SpecialistToolAuditStore:
             raise ValueError("incident_limit_out_of_range")
         where = "" if status == "all" else "WHERE status = ?"
         params = () if status == "all" else (status,)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute(f"""
                 SELECT incident_id,agent_id,status,severity,failure_rate,
                        terminal_events,first_detected_at,last_observed_at,
@@ -669,7 +670,7 @@ class SpecialistToolAuditStore:
         } for row in rows)
 
     def verify_integrity(self) -> dict:
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("""
                 SELECT sequence,event_id,correlation_id,event_type,outcome,occurred_at,
                        payload_json,previous_hash,entry_hash
