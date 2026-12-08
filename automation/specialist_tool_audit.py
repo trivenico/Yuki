@@ -625,11 +625,11 @@ class SpecialistToolAuditStore:
                 rows = db.execute("""
                     SELECT event_id, incident_id, agent_id, transition, severity, occurred_at
                     FROM specialist_incident_transitions
-                    ORDER BY occurred_at ASC, event_id ASC LIMIT ?
+                    ORDER BY rowid ASC LIMIT ?
                 """, (limit,)).fetchall()
             else:
                 cursor = db.execute("""
-                    SELECT occurred_at, event_id FROM specialist_incident_transitions
+                    SELECT rowid AS insertion_sequence FROM specialist_incident_transitions
                     WHERE event_id=?
                 """, (after_event_id,)).fetchone()
                 if cursor is None:
@@ -637,10 +637,9 @@ class SpecialistToolAuditStore:
                 rows = db.execute("""
                     SELECT event_id, incident_id, agent_id, transition, severity, occurred_at
                     FROM specialist_incident_transitions
-                    WHERE occurred_at > ? OR (occurred_at = ? AND event_id > ?)
-                    ORDER BY occurred_at ASC, event_id ASC LIMIT ?
-                """, (cursor["occurred_at"], cursor["occurred_at"],
-                      cursor["event_id"], limit)).fetchall()
+                    WHERE rowid > ?
+                    ORDER BY rowid ASC LIMIT ?
+                """, (cursor["insertion_sequence"], limit)).fetchall()
         return tuple(dict(row) for row in rows)
 
     def list_reliability_incidents(self, *, status: str = "open",
