@@ -36,7 +36,7 @@ class WorkerServicePrincipalTests(unittest.TestCase):
                 self.assertFalse(self.principal.authorize(self.principal.actor_id, action, "task-1"))
 
     def test_task_scoped_grants_require_a_valid_task_id(self):
-        for task_id in ("", " ", "x" * 201, "bad\\x00task", None):
+        for task_id in ("", " ", "x" * 201, "bad\x00task", None):
             with self.subTest(task_id=task_id):
                 self.assertFalse(self.principal.authorize(
                     self.principal.actor_id, "task:complete:any", task_id,
@@ -45,7 +45,7 @@ class WorkerServicePrincipalTests(unittest.TestCase):
             self.principal.actor_id, "task:recover", "unexpected-task",
         ))
         self.assertFalse(self.principal.authorize(
-            self.principal.actor_id, "task:complete:any", "bad\\x00task".replace("\\\\x00", "\\x00"),
+            self.principal.actor_id, "task:complete:any", "bad\x00task",
         ))
         self.assertFalse(self.principal.authorize(
             self.principal.actor_id, [], "task-1",
@@ -109,7 +109,7 @@ class WorkerServicePrincipalTests(unittest.TestCase):
                 validate_worker_service_identity(colliding, auth_service=auth)
 
     def test_rejects_invalid_identity_and_policy(self):
-        for actor_id in ("", "  ", " x ", "x" * 201, "bad\\x00actor", None):
+        for actor_id in ("", "  ", " x ", "x" * 201, "bad\x00actor", None):
             with self.subTest(actor_id=actor_id), self.assertRaises(ValueError):
                 WorkerServicePrincipal(actor_id)
         with self.assertRaises(TypeError):
