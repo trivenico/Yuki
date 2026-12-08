@@ -106,12 +106,12 @@ class DockerGatePostExecMonitor:
             # not interpreted as successful task completion.
             raise ExecutionGateDockerLifecycleError("Docker live log stream stopped unexpectedly")
         if cancelled or timed_out or output_truncated:
-            self.docker_client.remove(container_name=container.name)
+            self.docker_client.remove(container_id=container.container_id)
             exit_code = -1
         else:
             if time.monotonic() >= deadline:
                 timed_out = True
-                self.docker_client.remove(container_name=container.name)
+                self.docker_client.remove(container_id=container.container_id)
                 exit_code = -1
             else:
                 inspected = self.docker_client._run([
