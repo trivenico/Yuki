@@ -10,6 +10,8 @@ import asyncio
 import json
 from urllib.parse import parse_qs
 
+from api.auth_headers import single_authorization_header
+
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
 from automation.worker_fleet_observability import (
@@ -95,9 +97,10 @@ class AuthenticatedWorkerFleetAPI:
         return permission in getattr(user, "permissions", frozenset())
 
     async def _user(self, scope):
-        headers = {key.lower(): value for key, value in scope.get("headers", [])
-                   if isinstance(key, bytes) and isinstance(value, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None
+        raw = raw_header.decode("latin-1")
         scheme, separator, token = raw.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
