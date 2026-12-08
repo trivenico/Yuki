@@ -1,85 +1,28 @@
-# Phase 157 — PostgreSQL conversation persistence
+# PostgreSQL conversation storage and migrations
 
-## What changed
+The PostgreSQL adapter uses psycopg 3 and a bounded connection pool. SQLite remains the default local-first backend.
 
-Yuki now has a PostgreSQL implementation of the existing conversation-store contract. The existing SQLite store remains the default and continues to support portable, local-first installs.
+## Versioned schema
 
-The PostgreSQL adapter uses:
-- psycopg 3 with dictionary rows.
-- A bounded psycopg connection pool (defaults: 1–10 connections).
-- The same owner-scoped conversation, message, idempotency, generation lease and durable generation-run tables.
-- PostgreSQL transactions for multi-statement operations.
-- Parameterized queries and server-side constraints.
-- A configuration-driven store factory.
+The canonical PostgreSQL schema is represented by `migrations/postgres/0001_conversation_storage.sql`. It captures the four tables and indexes previously created inline by the adapter: conversations; messages with sequence/idempotency constraints; generation leases; and generation runs with status constraints.
 
-## Configuration
+`core.postgres_migrations` validates an explicit ordered manifest, computes SHA-256 checksums, validates that recorded history is a contiguous prefix, serializes concurrent migration attempts with a PostgreSQL advisory lock, and applies each migration and its ledger row in one transaction. The runner requires an autocommit psycopg connection.
 
-SQLite remains the default:
+## Safe adoption policy
 
-```yaml
-storage_backend: sqlite
-workspace: ./yuki_workspace
-```
+A database with existing public tables but no `yuki_schema_migrations` ledger is rejected. The runner cannot infer that an existing schema is equivalent to the baseline and will not silently mark it as migrated. Existing installations require a separately reviewed backup and baseline-adoption procedure. No automatic data rewrite or SQLite-to-PostgreSQL copy is performed.
 
-For production PostgreSQL, set secrets through the deployment environment rather than committing credentials:
+The adapter will invoke migrations during initialization. A new, empty database therefore needs permission to create the migration ledger and baseline schema. A future least-privilege split between schema-owner and application roles remains deployment work; never grant superuser to the application.
 
-```bash
-YUKI_STORAGE_BACKEND=postgres
-YUKI_DATABASE_URL='postgresql://yuki:REDACTED@db.example.net/yuki?sslmode=verify-full'
-```
+## Operational requirements
 
-Optional pool sizing is configured in YAML:
+SQLite remains the default. PostgreSQL is selected explicitly with `YUKI_STORAGE_BACKEND=postgres` and `YUKI_DATABASE_URL`. Remote connections must verify TLS certificates; prefer `sslmode=verify-full`.
 
-```yaml
-database_pool_min: 1
-database_pool_max: 10
-```
+Before production use:
+1. Provision a new, empty PostgreSQL database and a dedicated non-superuser migration identity.
+2. Back up and verify restore before upgrades.
+3. Run migrations as a controlled deployment step before application rollout.
+4. Restrict application role privileges to required tables and operations.
+5. Test migration interruption, restore and concurrency against each supported PostgreSQL major version.
 
-Remote PostgreSQL endpoints must use TLS with `sslmode=require`, `verify-ca`, or `verify-full`. Prefer `verify-full` with a trusted CA. Loopback PostgreSQL may use a local non-TLS connection for development only.
-
-Install the production dependencies from `requirements.txt`, which includes psycopg 3 and psycopg-pool.
-
-## Application wiring
-
-The embedding application creates the store once during startup:
-
-```python
-from core.config import load_config
-from core.conversation_store_factory import create_conversation_store
-
-config = load_config()
-store = create_conversation_store(config)
-# Inject store into ConversationService using the existing constructor.
-```
-
-Call `store.close()` during graceful application shutdown when using PostgreSQL. SQLite requires no explicit shutdown method.
-
-## Migration and deployment safety
-
-The PostgreSQL adapter creates its schema idempotently when initialized. It does not silently migrate an existing SQLite database. Existing installations must use a separately reviewed export/import migration before switching backends; never point the PostgreSQL adapter at a SQLite file or assume data was copied.
-
-Before production rollout:
-1. Provision a dedicated database and least-privilege application role.
-2. Enable TLS certificate verification and restrict network ingress.
-3. Configure encrypted, off-host backups and retention.
-4. Test restore into a clean database and verify conversation counts and ownership boundaries.
-5. Set pool limits against the database connection budget across all application replicas.
-6. Run integration and concurrency tests against the actual PostgreSQL major version.
-7. Keep SQLite as the rollback path until the PostgreSQL restore and cutover are verified.
-
-Example backup and restore commands (run in a protected operations environment; never expose credentials in shell history):
-
-```bash
-pg_dump --format=custom --no-owner --file=yuki.dump "$YUKI_DATABASE_URL"
-pg_restore --no-owner --dbname="$YUKI_RESTORE_DATABASE_URL" yuki.dump
-```
-
-## Known limitations
-
-- The current adapter is a pooled single-database implementation, not a distributed database topology.
-- Schema creation is idempotent but does not yet provide versioned migration tracking.
-- Automated SQLite-to-PostgreSQL data migration is not included.
-- Production acceptance still requires real PostgreSQL integration tests, failover/restore drills, load tests, and operational monitoring.
-- The conversation API is dependency-injected; deployments must construct the selected store and inject it into ConversationService at startup.
-
-This phase adds a real PostgreSQL storage implementation while being explicit about the operational work still required before claiming production readiness.
+The baseline has not yet been validated against a live PostgreSQL service in CI. Versioned migration support does not imply production database acceptance.
