@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Mapping
 
 
 MIGRATION_DIR = Path(__file__).resolve().parent.parent / "migrations" / "postgres"
@@ -72,10 +72,18 @@ def _validate_history(
             raise MigrationError(f"PostgreSQL migration history mismatch at version {version}")
 
 
+def _row_value(row: Any, key: str) -> Any:
+    if isinstance(row, Mapping):
+        return row[key]
+    return row[0]
+
+
 def _read_history(connection) -> tuple[bool, dict[int, tuple[str, str]]]:
     with connection.cursor() as cursor:
-        cursor.execute("SELECT to_regclass('public.yuki_schema_migrations')")
-        exists = cursor.fetchone()[0] is not None
+        cursor.execute(
+            "SELECT to_regclass('public.yuki_schema_migrations') AS ledger_table"
+        )
+        exists = _row_value(cursor.fetchone(), "ledger_table") is not None
         if not exists:
             cursor.execute(
                 "SELECT tablename FROM pg_catalog.pg_tables "
@@ -84,7 +92,7 @@ def _read_history(connection) -> tuple[bool, dict[int, tuple[str, str]]]:
             )
             existing = cursor.fetchall()
             if existing:
-                names = ", ".join(str(row[0]) for row in existing[:8])
+                names = ", ".join(str(_row_value(row, "tablename")) for row in existing[:8])
                 raise MigrationError(
                     "untracked PostgreSQL schema detected; backup and perform an explicit baseline adoption "
                     f"before enabling migrations (found: {names})"
@@ -93,9 +101,13 @@ def _read_history(connection) -> tuple[bool, dict[int, tuple[str, str]]]:
         cursor.execute(
             "SELECT version, name, checksum FROM public.yuki_schema_migrations ORDER BY version"
         )
+        rows = cursor.fetchall()
         return True, {
-            int(version): (str(name), str(checksum))
-            for version, name, checksum in cursor.fetchall()
+            int(row["version"] if isinstance(row, Mapping) else row[0]): (
+                str(row["name"] if isinstance(row, Mapping) else row[1]),
+                str(row["checksum"] if isinstance(row, Mapping) else row[2]),
+            )
+            for row in rows
         }
 
 
