@@ -165,7 +165,27 @@ def _schema_fingerprint(connection, schema: str) -> tuple[tuple[Any, ...], ...]:
         )
         indexes = tuple(tuple(row.values()) if isinstance(row, Mapping) else tuple(row)
                         for row in cursor.fetchall())
-    return relations, columns, constraints, indexes
+    # PostgreSQL may qualify index definitions with the owning schema. Remove
+    # only that schema qualifier so an identical schema can be compared with
+    # its temporary verification copy.
+    def normalize(rows):
+        prefix = schema + "."
+        quoted_prefix = '"' + schema.replace('"', '""') + '".'
+        return tuple(
+            tuple(
+                value.replace(quoted_prefix, "").replace(prefix, "")
+                if isinstance(value, str) else value
+                for value in row
+            )
+            for row in rows
+        )
+
+    return (
+        normalize(relations),
+        normalize(columns),
+        normalize(constraints),
+        normalize(indexes),
+    )
 
 
 def adopt_existing_schema(connection, *, confirm_backup: bool = False) -> None:
