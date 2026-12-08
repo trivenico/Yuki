@@ -356,7 +356,7 @@ class TaskRuntime:
         must be approved again before a worker can claim it.
         """
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:retry", task_id):
+        if not self._task_allowed(actor, "task:retry", task_id):
             raise PermissionError("task retry is not authorized.")
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200:
             raise ValueError("task_id must be non-empty bounded text.")
@@ -365,12 +365,6 @@ class TaskRuntime:
         original = self.store.get(task_id)
         if original is None:
             raise KeyError("task not found.")
-        if (
-            original.owner_hash is not None
-            and original.owner_hash != self.store.owner_digest(actor)
-            and not self._allowed(actor, "task:retry:any", task_id)
-        ):
-            raise PermissionError("task retry is not authorized for this owner.")
         if original.version != expected_version:
             raise WorkflowConflict("task version changed; reload before retrying.")
         if original.state not in {"failed", "interrupted"}:
