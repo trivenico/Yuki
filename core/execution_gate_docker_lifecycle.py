@@ -137,25 +137,25 @@ class DockerGateContainerClient:
         return False
 
     def inspect_state(self, *, container_id: str) -> dict[str, object]:
-        """Return a validated state snapshot for one immutable container ID."""
+        """Return a minimal validated state snapshot for one immutable ID."""
         if type(container_id) is not str or not _CONTAINER_ID.fullmatch(container_id):
             raise ValueError("container_id is invalid")
-        result = self._run([self.docker_binary, "inspect", container_id])
+        result = self._run([
+            self.docker_binary, "inspect", "--format",
+            "{{.Id}} {{json .State}}", container_id,
+        ])
         if getattr(result, "returncode", None) != 0:
             raise ExecutionGateDockerLifecycleError(
                 "Docker could not inspect the monitored gate container"
             )
         try:
-            raw = self._stdout_bytes(result).decode("utf-8", errors="strict")
-            payload = json.loads(raw)
-            if (
-                type(payload) is not list or len(payload) != 1
-                or not isinstance(payload[0], dict)
-                or payload[0].get("Id") != container_id
-                or not isinstance(payload[0].get("State"), dict)
-            ):
+            raw = self._stdout_bytes(result).decode("utf-8", errors="strict").strip()
+            returned_id, separator, state_json = raw.partition(" ")
+            if not separator or returned_id != container_id or not state_json:
                 raise ValueError("container identity mismatch")
-            state = payload[0]["State"]
+            state = json.loads(state_json)
+            if not isinstance(state, dict):
+                raise ValueError("invalid process state")
             running = state.get("Running")
             oom_killed = state.get("OOMKilled")
             if type(running) is not bool or type(oom_killed) is not bool:
