@@ -193,9 +193,9 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         for index in range(3):
             correlation = str(uuid.uuid4())
             self.store.append(correlation_id=correlation, event_type="invocation_started",
-                              outcome="started", payload={"agent_id": "research"})
+                              outcome="started", payload={"agent_id": "metrics-research"})
             self.store.append(correlation_id=correlation, event_type="invocation_completed",
-                              outcome="completed", payload={"agent_id": "research",
+                              outcome="completed", payload={"agent_id": "metrics-research",
                                                              "duration_ms": 10 + index})
         status, result = self.request(
             "GET", "/v1/specialist-tool-audit/metrics", query=b"window_seconds=86400",
@@ -204,7 +204,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         metrics = result["metrics"]
         self.assertEqual(metrics["window_seconds"], 86400)
         self.assertGreaterEqual(metrics["event_count"], 6)
-        research = next(item for item in metrics["agents"] if item["agent_id"] == "research")
+        research = next(item for item in metrics["agents"] if item["agent_id"] == "metrics-research")
         self.assertEqual(research["started"], 3)
         self.assertEqual(research["completed"], 3)
         self.assertEqual(research["latency_samples"], 3)
