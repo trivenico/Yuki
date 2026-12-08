@@ -51,7 +51,7 @@ class DockerGateContainerClient:
         if type(docker_host) is not str or not docker_host.startswith("unix:///"):
             raise ValueError("docker_host must identify an absolute Unix socket")
         socket_path = docker_host.removeprefix("unix://")
-        if not os.path.isabs(socket_path) or "\\x00" in socket_path:
+        if not os.path.isabs(socket_path) or "\x00" in socket_path:
             raise ValueError("docker_host socket path is invalid")
         if isinstance(command_timeout_seconds, bool) or not isinstance(command_timeout_seconds, (int, float)) or not 0.1 <= command_timeout_seconds <= 60:
             raise ValueError("command_timeout_seconds must be between 0.1 and 60")
@@ -65,7 +65,7 @@ class DockerGateContainerClient:
     def _run(self, argv: Sequence[str]) -> object:
         if type(argv) not in (tuple, list) or not argv:
             raise TypeError("Docker argv must be a non-empty argument sequence")
-        if any(type(part) is not str or not part or "\\x00" in part for part in argv):
+        if any(type(part) is not str or not part or "\x00" in part for part in argv):
             raise ValueError("Docker argv contains an invalid argument")
         if argv[0] != self.docker_binary:
             raise ValueError("Docker argv must use the configured executable")
