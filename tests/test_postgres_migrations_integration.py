@@ -22,7 +22,7 @@ class PostgresMigrationIntegrationTests(unittest.TestCase):
             connection.execute("DROP SCHEMA public CASCADE")
             connection.execute("CREATE SCHEMA public")
 
-    def test_concurrent_fresh_database_migrations_are_serialized_and_idempotent(self):
+    def test_00_concurrent_fresh_database_migrations_are_serialized_and_idempotent(self):
         outcomes = []
         failures = []
         barrier = threading.Barrier(2)
@@ -65,7 +65,7 @@ class PostgresMigrationIntegrationTests(unittest.TestCase):
                 ).fetchone()["relation"]
                 self.assertIsNotNone(exists)
 
-    def test_checksum_drift_is_rejected_against_live_ledger(self):
+    def test_10_checksum_drift_is_rejected_against_live_ledger(self):
         item = migrations.load_migrations()[0]
         with psycopg.connect(DATABASE_URL, autocommit=True, row_factory=dict_row) as connection:
             connection.execute(
