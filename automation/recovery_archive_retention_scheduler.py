@@ -104,7 +104,7 @@ class RecoveryArchiveRetentionScheduler:
                             "already_alerted": 0, "invalid_receipts": 0}
             result = self.monitor.scan(receipts, now=now)
             result["inventory_truncated"] = (
-                self.receipts_provider is None and len(receipts) >= self.max_inventory_items
+                self.receipts_provider is None and next_inventory_cursor is not None
             )
             self.monitor.complete_scan(lease_token=lease["lease_token"], now=now,
                                        inventory_cursor=(next_inventory_cursor if self.receipts_provider is None else None))
