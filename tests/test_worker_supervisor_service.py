@@ -51,6 +51,24 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         return plan.subtasks[0].task_id
 
+    def test_worker_service_has_narrow_cross_owner_execution_grants(self):
+        task_id = self.create_task("worker-grants")
+        self.assertTrue(
+            self.runtime._task_allowed("worker-service", "task:complete", task_id)
+        )
+        self.assertTrue(
+            self.runtime._task_allowed("worker-service", "task:lease:renew", task_id)
+        )
+        self.assertFalse(
+            self.runtime._task_allowed("worker-service", "task:read", task_id)
+        )
+        self.assertFalse(
+            self.runtime._task_allowed("worker-service", "task:cancel", task_id)
+        )
+        self.assertTrue(
+            self.runtime._task_allowed("alice", "task:read", task_id)
+        )
+
     def test_run_forever_stops_cooperatively_and_publishes_health(self):
         self.create_task("one")
         stop = Event()
