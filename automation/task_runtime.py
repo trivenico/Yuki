@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import re
 from typing import Any, Callable
 
@@ -88,11 +89,22 @@ class TaskRuntime:
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
                           run.lease_owner, run.lease_expires_at)
 
+    @staticmethod
+    def _owner_scoped_key(owner_hash: str, key: str) -> str:
+        """Namespace caller idempotency keys without leaking owner identifiers."""
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        return f"owner:{owner_hash}:{digest}"
+
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
-        run = self.store.create(idempotency_key=idempotency_key, workflow_name=name, definition=steps)
+        owner_hash = self.store.owner_digest(actor)
+        scoped_key = self._owner_scoped_key(owner_hash, idempotency_key)
+        run = self.store.create(
+            idempotency_key=scoped_key, workflow_name=name,
+            definition=steps, owner_hash=owner_hash,
+        )
         existing = self.store.list_task_events(run.run_id, limit=1)
         if not existing:
             self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
@@ -110,9 +122,13 @@ class TaskRuntime:
         first and bounded by the store to at most 100 records.
         """
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:list", ""):
+        if self._allowed(actor, "task:list:any", ""):
+            runs = self.store.list_runs(state=state, limit=limit)
+        elif self._allowed(actor, "task:list", ""):
+            runs = self.store.list_for_owner(owner_id=actor, state=state, limit=limit)
+        else:
             raise PermissionError("task listing is not authorized.")
-        return [self._record(run) for run in self.store.list_runs(state=state, limit=limit)]
+        return [self._record(run) for run in runs]
 
     def list_task_summaries(
         self, *, actor_id: str, state: str | None = None, limit: int = 50,
@@ -123,9 +139,12 @@ class TaskRuntime:
         hold task:read for any task detail or event stream it subsequently opens.
         """
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:list", ""):
+        if self._allowed(actor, "task:list:any", ""):
+            runs = self.store.list_runs(state=state, limit=limit)
+        elif self._allowed(actor, "task:list", ""):
+            runs = self.store.list_for_owner(owner_id=actor, state=state, limit=limit)
+        else:
             raise PermissionError("task listing is not authorized.")
-        runs = self.store.list_runs(state=state, limit=limit)
         return [
             TaskSummary(
                 task_id=run.run_id,
@@ -335,10 +354,13 @@ class TaskRuntime:
             raise WorkflowTransitionError("only failed or interrupted tasks can be retried.")
         # A stable key makes duplicate submissions for the same observed version idempotent.
         retry_key = f"retry:{original.run_id}:{expected_version}"
+        if original.owner_hash is not None:
+            retry_key = self._owner_scoped_key(original.owner_hash, retry_key)
         retried = self.store.create(
             idempotency_key=retry_key,
             workflow_name=original.workflow_name,
             definition=original.definition,
+            owner_hash=original.owner_hash,
         )
         existing_events = self.store.list_task_events(retried.run_id, limit=1)
         if not existing_events:
