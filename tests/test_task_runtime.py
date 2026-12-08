@@ -16,10 +16,20 @@ class TaskRuntimeTests(unittest.TestCase):
                        "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve"}
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, task: (actor in {"alice", "bob"} and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
+            authorize=self.authorize_task_action,
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "inspect",
                        "requires_approval": False}]
+
+    def authorize_task_action(self, actor, action, task_id):
+        if actor == "supervisor":
+            return action == "task:recover"
+        if actor not in {"alice", "bob"} or action not in self.grants:
+            return False
+        if action in {"task:create", "task:list"}:
+            return True
+        run = self.store.get(task_id)
+        return run is not None and run.owner_hash == self.store.owner_digest(actor)
 
     def create(self, key="task-1"):
         return self.runtime.enqueue(actor_id="alice", idempotency_key=key,
@@ -69,6 +79,24 @@ class TaskRuntimeTests(unittest.TestCase):
         )
         alice_summary = self.runtime.list_task_summaries(actor_id="alice")
         self.assertEqual([item.task_id for item in alice_summary], [alice.task_id])
+
+    def test_owner_cannot_read_cancel_or_retry_another_owners_task(self):
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="alice-private-task",
+            name="alice-private", steps=self.steps,
+        )
+        with self.assertRaises(PermissionError):
+            self.runtime.get(actor_id="bob", task_id=task.task_id)
+        with self.assertRaises(PermissionError):
+            self.runtime.cancel(
+                actor_id="bob", task_id=task.task_id,
+                expected_version=task.version,
+            )
+        with self.assertRaises(PermissionError):
+            self.runtime.retry_failed(
+                actor_id="bob", task_id=task.task_id,
+                expected_version=task.version,
+            )
 
     def test_redacted_dashboard_summaries_exclude_task_payloads(self):
         task = self.runtime.enqueue(
