@@ -10,6 +10,7 @@ from automation.worker_service_principal import (
     WorkerServicePrincipal,
     compose_task_authorizer,
     validate_worker_service_identity,
+    build_worker_task_runtime,
 )
 
 
@@ -107,6 +108,44 @@ class WorkerServicePrincipalTests(unittest.TestCase):
             colliding = WorkerServicePrincipal(human.user_id)
             with self.assertRaisesRegex(ValueError, "conflicts_with_user"):
                 validate_worker_service_identity(colliding, auth_service=auth)
+
+    def test_worker_task_runtime_uses_injected_shared_store_and_validated_identity(self):
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite3"))
+            auth.bootstrap_admin("owner-admin", "a-secure-test-password")
+            store = WorkflowRunStore(str(Path(directory) / "workflow.sqlite3"))
+            calls = []
+
+            def user_authorize(actor, action, task_id):
+                calls.append((actor, action, task_id))
+                return actor == "owner-admin" and action == "task:create"
+
+            runtime = build_worker_task_runtime(
+                store=store, service_principal=self.principal,
+                auth_service=auth, user_authorize=user_authorize,
+            )
+            self.assertIs(runtime.store, store)
+            self.assertTrue(runtime._allowed(self.principal.actor_id, "task:recover", ""))
+            self.assertFalse(runtime._allowed(self.principal.actor_id, "users:manage", ""))
+            self.assertTrue(runtime._allowed("owner-admin", "task:create", ""))
+            self.assertEqual(calls, [("owner-admin", "task:create", "")])
+
+    def test_worker_task_runtime_rejects_human_identity_collision(self):
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite3"))
+            human = auth.bootstrap_admin("owner-admin", "a-secure-test-password")
+            store = WorkflowRunStore(str(Path(directory) / "workflow.sqlite3"))
+            with self.assertRaisesRegex(ValueError, "conflicts_with_user"):
+                build_worker_task_runtime(
+                    store=store,
+                    service_principal=WorkerServicePrincipal(human.user_id),
+                    auth_service=auth,
+                    user_authorize=lambda *_: True,
+                )
 
     def test_rejects_invalid_identity_and_policy(self):
         for actor_id in ("", "  ", " x ", "x" * 201, "bad\x00actor", None):
