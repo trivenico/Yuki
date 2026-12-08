@@ -31,9 +31,8 @@ class TaskRuntimeTests(unittest.TestCase):
         run = self.store.get(task_id)
         if run is None:
             return False
-        # Explicit migration permission for a legacy unowned task; ordinary
-        # task actions still require an exact owner match.
-        if run.owner_hash is None and actor == "alice" and action == "task:retry":
+        # Legacy unowned tasks require a separate, explicit migration privilege.
+        if run.owner_hash is None and actor == "alice" and action == "task:retry:any":
             return True
         return run.owner_hash == self.store.owner_digest(actor)
 
@@ -162,6 +161,28 @@ class TaskRuntimeTests(unittest.TestCase):
             expected_version=claimed.version, message="working", percent=25,
         )
         self.assertEqual(updated.task_id, task.task_id)
+
+    def test_generic_retry_cannot_claim_legacy_unowned_task(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned-denied",
+            workflow_name="legacy-task",
+            definition=self.steps,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET state='failed', error_code='legacy_failure' WHERE run_id=?",
+                (legacy.run_id,),
+            )
+        source = self.store.get(legacy.run_id)
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task_id: action == "task:retry",
+        )
+        with self.assertRaises(PermissionError):
+            runtime.retry_failed(
+                actor_id="alice", task_id=legacy.run_id,
+                expected_version=source.version,
+            )
 
     def test_retry_assigns_owner_to_legacy_unowned_task(self):
         legacy = self.store.create(
