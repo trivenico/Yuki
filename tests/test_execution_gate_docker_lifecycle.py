@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -174,3 +177,48 @@ def test_inspect_state_rejects_untrusted_identity_or_state(tmp_path, container_i
         client.inspect_state(container_id=container_id)
     if container_id == "invalid":
         assert calls == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="selector-based pipe test requires POSIX")
+@pytest.mark.parametrize("exit_code,should_raise", [(0, False), (9, True)])
+def test_follow_logs_checks_docker_client_exit_status(
+    tmp_path, monkeypatch, exit_code, should_raise
+):
+    client = _client(tmp_path, lambda *args, **kwargs: None)
+    real_popen = subprocess.Popen
+
+    def fake_popen(*args, **kwargs):
+        script = (
+            "import sys; "
+            "sys.stdout.buffer.write(b'workload-out'); "
+            "sys.stderr.buffer.write(b'workload-err'); "
+            f"sys.exit({exit_code})"
+        )
+        return real_popen(
+            [sys.executable, "-c", script],
+            stdin=kwargs["stdin"],
+            stdout=kwargs["stdout"],
+            stderr=kwargs["stderr"],
+            env=kwargs["env"],
+            bufsize=kwargs["bufsize"],
+        )
+
+    monkeypatch.setattr(
+        "core.execution_gate_docker_lifecycle.subprocess.Popen", fake_popen
+    )
+    if should_raise:
+        with pytest.raises(ExecutionGateDockerLifecycleError):
+            client.follow_logs(
+                container_id="a" * 64,
+                output_limit_bytes=1024,
+                should_stop=lambda: False,
+                poll_interval_seconds=0.01,
+            )
+    else:
+        result = client.follow_logs(
+            container_id="a" * 64,
+            output_limit_bytes=1024,
+            should_stop=lambda: False,
+            poll_interval_seconds=0.01,
+        )
+        assert result == (b"workload-out", b"workload-err", False, None)
