@@ -212,8 +212,12 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             self.runtime, str(Path(self.tmp.name) / "cancel-denied.sqlite3"),
             self.agents, authorize=lambda actor, action, resource: action != "agent:cancel"
         )
+        denied_plan = denied.submit(
+            actor_id="alice", idempotency_key="denied-cancel-plan",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
         with self.assertRaises(PermissionError):
-            denied.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+            denied.cancel_plan(actor_id="alice", plan_id=denied_plan.plan_id)
         with self.assertRaises(KeyError):
             self.coordinator.cancel_plan(actor_id="alice", plan_id="missing-plan")
 
