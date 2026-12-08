@@ -147,7 +147,7 @@ def test_post_exec_monitor_polls_exact_container_and_bounds_logs(tmp_path):
         calls.append(argv)
         if "inspect" in argv:
             payload = [{"Id": "c" * 64, "State": {"Running": False, "ExitCode": 0, "OOMKilled": False}}]
-            return SimpleNamespace(returncode=0, stdout=json.dumps(payload).encode(), stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=(payload[0]["Id"] + " " + json.dumps(payload[0]["State"])).encode(), stderr=b"")
         return SimpleNamespace(returncode=0, stdout=b"hello", stderr=b"error")
 
     client = _docker_client(tmp_path, runner)
@@ -220,3 +220,24 @@ def test_post_exec_monitor_stops_and_removes_on_live_output_overflow(tmp_path):
     assert result.output_truncated is True
     assert result.exit_code == -1
     assert calls[0][-3:] == ["rm", "-f", container.container_id]
+
+
+def test_post_exec_monitor_fails_closed_on_oom_killed_container(tmp_path):
+    client = _docker_client(tmp_path)
+    client.follow_logs = lambda **kwargs: (b"", b"", False, None)
+    client.inspect_state = lambda **kwargs: {
+        "running": False, "oom_killed": True, "exit_code": 137,
+    }
+    monitor = DockerGatePostExecMonitor(docker_client=client)
+    profile = SandboxExecutionProfile(
+        spec_id="spec-1", image="python@sha256:" + "a" * 64,
+        policy=SandboxPolicy().validate(), command=("python", "-V"),
+        workspace_resolver=lambda task: "/tmp",
+    )
+    container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
+    with pytest.raises(Exception, match="out-of-memory"):
+        monitor(
+            container=container, snapshot=object(), task=object(),
+            execution_spec=object(), profile=profile,
+            started_at=__import__("time").monotonic(),
+        )
