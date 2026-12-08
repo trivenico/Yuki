@@ -12,6 +12,8 @@ from typing import Callable, Sequence
 
 from automation.agent_activation import AgentActivationRegistry
 from automation.agent_health import AgentHealthStore
+from automation.agent_coordinator import SpecialistAgentCoordinator
+from automation.capability_catalog import CAPABILITIES
 from automation.specialist_worker_deployment import (
     SpecialistWorkerFleet,
     build_specialist_worker_deployment,
@@ -73,6 +75,8 @@ def compose_specialist_worker_host(
     activation_registry: AgentActivationRegistry,
     agent_health_store: AgentHealthStore,
     worker_specs: Sequence[SpecialistWorkerSpec],
+    coordinator_factory: Callable[[TaskRuntime], SpecialistAgentCoordinator],
+    registry_actor_id: str,
 ) -> SpecialistWorkerHost:
     """Compose one shared task runtime and a preflighted fleet from trusted inputs.
 
@@ -88,6 +92,11 @@ def compose_specialist_worker_host(
         raise TypeError("service_principal_invalid")
     if not callable(user_authorize):
         raise TypeError("user_authorize_invalid")
+    if not callable(coordinator_factory):
+        raise TypeError("coordinator_factory_invalid")
+    if (not isinstance(registry_actor_id, str) or not registry_actor_id.strip()
+            or registry_actor_id != registry_actor_id.strip() or len(registry_actor_id) > 200):
+        raise ValueError("registry_actor_id_invalid")
     if not isinstance(activation_registry, AgentActivationRegistry):
         raise TypeError("activation_registry_invalid")
     if not isinstance(agent_health_store, AgentHealthStore):
@@ -104,6 +113,16 @@ def compose_specialist_worker_host(
         user_authorize=user_authorize,
     )
 
+    coordinator = coordinator_factory(runtime)
+    if (not isinstance(coordinator, SpecialistAgentCoordinator)
+            or coordinator.runtime is not runtime):
+        raise ValueError("coordinator_runtime_mismatch")
+    registered_agents = {
+        item["agent_id"]: item
+        for item in coordinator.list_agents(actor_id=registry_actor_id)
+    }
+    supported_capabilities = frozenset(item.capability_id for item in CAPABILITIES)
+
     deployments = []
     seen_workers: set[str] = set()
     for spec in worker_specs:
@@ -117,11 +136,17 @@ def compose_specialist_worker_host(
             raise ValueError("worker_id_duplicate")
         seen_workers.add(spec.worker_id)
         if (not isinstance(spec.agent_ids, tuple) or not 1 <= len(spec.agent_ids) <= 32
+                or any(not isinstance(agent_id, str) or not agent_id for agent_id in spec.agent_ids)
                 or len(set(spec.agent_ids)) != len(spec.agent_ids)):
             raise ValueError("worker_agent_ids_invalid")
 
         handlers = {}
         for agent_id in spec.agent_ids:
+            registered = registered_agents.get(agent_id)
+            if (registered is None or registered.get("enabled") is not True
+                    or registered.get("action") != "emit"
+                    or not (supported_capabilities & set(registered.get("capabilities", ())))):
+                raise ValueError("worker_agent_not_registered_or_enabled:" + agent_id)
             binding = activation_registry.resolve(agent_id=agent_id)
             if binding is None or not callable(binding.handler):
                 raise ValueError("agent_not_activatable:" + str(agent_id))
