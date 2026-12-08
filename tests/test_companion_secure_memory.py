@@ -1,11 +1,15 @@
 import base64
 import json
+import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from companion.secure_memory import EncryptedMemoryStore
+from companion.memory import MemoryStore
+from companion.memory_consent import CompanionMemory, MemoryConsentError
+from companion.secure_memory import EncryptedMemoryStore, _AAD
 
 
 class FakeKeyring:
@@ -37,6 +41,205 @@ class EncryptedMemoryTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_memory_store_correction_preserves_identity_and_creation_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            created = store.add("Old note", category="note")
+            updated = store.update(created["id"], "Corrected note", category="preference")
+            self.assertEqual(updated["id"], created["id"])
+            self.assertEqual(updated["created_at"], created["created_at"])
+            self.assertEqual(updated["text"], "Corrected note")
+            self.assertEqual(updated["category"], "preference")
+            self.assertIn("updated_at", updated)
+            self.assertEqual(updated["provenance"], "owner_confirmed")
+            self.assertEqual(updated["confidence"], 1.0)
+            self.assertIsNone(store.update("missing", "Not present"))
+
+    def test_encrypted_retention_policy_persists_and_applies_only_to_new_memories(self):
+        existing = self.store.add("saved before policy")
+        policy = self.store.get_retention_policy()
+        self.assertEqual(policy["category_days"], {"note": None, "preference": None, "lesson": None})
+        updated = self.store.set_retention_policy("preference", 30)
+        self.assertEqual(updated["category_days"]["preference"], 30)
+        reopened = EncryptedMemoryStore(self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm)
+        persisted = reopened.get_retention_policy()
+        self.assertEqual(persisted["category_days"]["preference"], 30)
+        item = reopened.add("a preference with default expiry", category="preference")
+        expiry = datetime.fromisoformat(item["expires_at"])
+        self.assertGreater(expiry, datetime.now(timezone.utc) + timedelta(days=29))
+        explicit = reopened.add(
+            "explicit expiry overrides profile", category="preference",
+            expires_at=(datetime.now(timezone.utc) + timedelta(days=5)).isoformat(),
+        )
+        self.assertLess(datetime.fromisoformat(explicit["expires_at"]), expiry)
+        reopened.set_retention_policy("preference", None)
+        no_expiry = reopened.add("profile disabled", category="preference")
+        self.assertIsNone(no_expiry["expires_at"])
+        self.assertIsNone(reopened.get(existing["id"])["expires_at"])
+
+    def test_encrypted_store_rejects_non_boolean_retention_pin_metadata(self):
+        with self.assertRaises(ValueError):
+            self.store._validate_entries([{
+                "id": "x", "created_at": "2026-01-01T00:00:00+00:00",
+                "text": "pinned", "retention_pinned": "yes",
+            }])
+
+    def test_memory_export_is_versioned_and_excludes_key_material(self):
+        facade = CompanionMemory(self.store)
+        facade.enable()
+        facade.remember("Export this note", category="preference")
+        exported = json.loads(facade.export_json().decode("utf-8"))
+        self.assertEqual(exported["schema_version"], 1)
+        self.assertEqual(exported["memories"][0]["text"], "Export this note")
+        self.assertNotIn("key", exported)
+        self.assertNotIn("ciphertext", exported)
+
+    def test_memory_retention_pin_persists_and_rejects_invalid_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            store = MemoryStore(path)
+            item = store.add("keep this", expires_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat())
+            pinned = store.set_retention_pinned(item["id"], True)
+            self.assertTrue(pinned["retention_pinned"])
+            self.assertEqual(store.retention_status()[0]["status"], "pinned")
+            self.assertEqual(store.delete_expired([item["id"]])["skipped_ids"], [item["id"]])
+            reopened = MemoryStore(path)
+            self.assertTrue(reopened.list()[0]["retention_pinned"])
+            with self.assertRaises(RuntimeError):
+                reopened._save([dict(reopened.list()[0], retention_pinned="yes")])
+                reopened._load()
+
+    def test_time_aware_memory_metadata_and_expiry_are_non_destructive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            legacy = {"id": "legacy", "created_at": "2025-01-01T00:00:00+00:00", "text": "legacy entry"}
+            store._save([legacy])
+            fixed_now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            active = store.add("active preference", category="preference", importance=0.9, expires_at="2026-01-02T00:00:00Z")
+            expired = store.add("expired note", importance=0.2, expires_at="2025-12-31T23:59:59+00:00")
+            statuses = {item["id"]: item["status"] for item in store.retention_status(now=fixed_now)}
+            self.assertEqual(statuses["legacy"], "active")
+            self.assertEqual(statuses[active["id"]], "active")
+            self.assertEqual(statuses[expired["id"]], "expired")
+            before = store.export_all()
+            self.assertEqual(len(before), 3)
+            self.assertEqual(store.export_all(), before)
+
+    def test_expired_entries_remain_listable_but_are_not_context_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            facade = CompanionMemory(store)
+            facade.enable()
+            expired = facade.remember("old expired topic", expires_at="2000-01-01T00:00:00Z")
+            active = facade.remember("current active topic", expires_at="2099-01-01T00:00:00Z")
+            facade.enable_context()
+            self.assertEqual({item["id"] for item in facade.list_memories(limit=10)}, {expired["id"], active["id"]})
+            self.assertEqual([item["id"] for item in facade.context_entries(query="", limit=10)], [active["id"]])
+
+    def test_invalid_persisted_metadata_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            store = MemoryStore(path)
+            store._save([{
+                "id": "bad", "created_at": "2025-01-01T00:00:00Z",
+                "text": "bad metadata", "importance": 2.0,
+            }])
+            with self.assertRaises(ValueError):
+                store.list()
+
+    def test_provenance_and_confidence_are_explicit_and_legacy_safe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            legacy = {"id": "legacy", "created_at": "2025-01-01T00:00:00+00:00", "text": "old entry"}
+            store._save([legacy])
+            added = store.add("Owner supplied fact", confidence=0.8)
+            status = {row["id"]: row for row in store.retention_status()}
+            self.assertEqual(status["legacy"]["provenance"], "legacy_unknown")
+            self.assertIsNone(status["legacy"]["confidence"])
+            self.assertEqual(status[added["id"]]["provenance"], "owner_explicit")
+            self.assertEqual(status[added["id"]]["confidence"], 0.8)
+            for confidence in (float("nan"), -0.1, 1.1, True):
+                with self.assertRaises(ValueError):
+                    store.add("bad confidence", confidence=confidence)
+            with self.assertRaises(ValueError):
+                store.add("bad provenance", provenance="model_inferred")
+
+    def test_expiry_validation_rejects_naive_and_invalid_timestamps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            for value in ("2026-01-01T00:00:00", "not-a-date"):
+                with self.assertRaises(ValueError):
+                    store.add("invalid expiry", expires_at=value)
+            for value in (float("nan"), float("inf"), -0.1, 1.1, True):
+                with self.assertRaises(ValueError):
+                    store.add("invalid importance", importance=value)
+
+    def test_duplicate_candidates_are_bounded_read_only_and_category_scoped(self):
+        facade = CompanionMemory(self.store)
+        facade.enable()
+        first = facade.remember("User prefers concise technical explanations", category="preference")
+        second = facade.remember("User prefers concise technical explanations please", category="preference")
+        facade.remember("User prefers concise technical explanations", category="note")
+        before = self.store.export_all()
+        candidates = facade.duplicate_candidates(threshold=0.75, limit=20)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual({candidates[0]["left_id"], candidates[0]["right_id"]}, {first["id"], second["id"]})
+        self.assertGreaterEqual(candidates[0]["similarity"], 0.75)
+        self.assertEqual(self.store.export_all(), before)
+        with self.assertRaises(ValueError):
+            facade.duplicate_candidates(threshold=0.49)
+        with self.assertRaises(ValueError):
+            facade.duplicate_candidates(limit=1)
+    def test_contradiction_candidates_are_conservative_read_only_and_category_scoped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            facade = CompanionMemory(store)
+            positive = store.add("I prefer tea every morning", category="preference")
+            negative = store.add("I do not prefer tea every morning", category="preference")
+            store.add("I prefer tea every morning", category="note")
+            before = store.export_all()
+            candidates = facade.contradiction_candidates(min_overlap=0.5, limit=20)
+            self.assertEqual(len(candidates), 1)
+            candidate = candidates[0]
+            self.assertEqual({candidate["left_id"], candidate["right_id"]}, {positive["id"], negative["id"]})
+            self.assertIn("negation_polarity", candidate["signals"])
+            self.assertNotIn("text", candidate)
+            self.assertEqual(store.export_all(), before)
+
+    def test_contradiction_candidates_detect_opposing_terms_and_numeric_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            store.add("I prefer tea in the morning", category="preference")
+            store.add("I avoid tea in the morning", category="preference")
+            store.add("My daily target is 2 cups of tea", category="note")
+            store.add("My daily target is 4 cups of tea", category="note")
+            candidates = store.contradiction_candidates(min_overlap=0.5, limit=20)
+            self.assertEqual(len(candidates), 2)
+            signals = [set(item["signals"]) for item in candidates]
+            self.assertIn({"opposing_terms"}, signals)
+            self.assertIn({"different_numeric_values"}, signals)
+
+    def test_contradiction_candidate_validation_and_low_overlap_suppression(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            store.add("I like tea")
+            store.add("I do not like completely unrelated astronomy")
+            self.assertEqual(store.contradiction_candidates(), [])
+            with self.assertRaises(ValueError):
+                store.contradiction_candidates(min_overlap=0.2)
+            with self.assertRaises(ValueError):
+                store.contradiction_candidates(limit=1)
+
+    def test_memory_correction_requires_explicit_consent(self):
+        facade = CompanionMemory(self.store)
+        created = self.store.add("Original")
+        with self.assertRaises(MemoryConsentError):
+            facade.correct(created["id"], "Corrected")
+        facade.enable()
+        corrected = facade.correct(created["id"], "Corrected", category="lesson")
+        self.assertEqual(corrected["text"], "Corrected")
+        self.assertEqual(corrected["category"], "lesson")
 
     def test_round_trip_is_encrypted_and_key_is_outside_file(self):
         saved = self.store.add("private memory")
@@ -133,6 +336,96 @@ class EncryptedMemoryTests(unittest.TestCase):
         keyring.backend.priority = 0
         with self.assertRaisesRegex(RuntimeError, "secure operating-system keyring"):
             EncryptedMemoryStore(self.path, keyring_module=keyring, aesgcm_class=self.aesgcm)
+
+
+    def test_review_dismissal_is_encrypted_and_survives_store_restart(self):
+        left = self.store.add("left review candidate")
+        right = self.store.add("right review candidate")
+        self.assertTrue(self.store.dismiss_review_pair(left["id"], right["id"]))
+        self.assertFalse(self.store.dismiss_review_pair(right["id"], left["id"]))
+        sidecar = self.path.with_name(self.path.name + ".review.enc")
+        raw = sidecar.read_text(encoding="utf-8")
+        self.assertNotIn(left["id"], raw)
+        self.assertNotIn(right["id"], raw)
+        reopened = EncryptedMemoryStore(
+            self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm,
+        )
+        self.assertEqual(
+            reopened.dismissed_review_pairs(),
+            {tuple(sorted((left["id"], right["id"])))},
+        )
+
+    def test_review_dismissal_history_is_encrypted_timestamped_and_persistent(self):
+        left = self.store.add("history left memory")
+        right = self.store.add("history right memory")
+        self.store.dismiss_review_pair(left["id"], right["id"])
+        history = self.store.review_dismissal_history()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(set(history[0]), {"left_id", "right_id", "dismissed_at"})
+        self.assertNotEqual(history[0]["dismissed_at"], "unknown")
+        sidecar = self.path.with_name(self.path.name + ".review.enc")
+        serialized = sidecar.read_text(encoding="utf-8")
+        self.assertNotIn(left["id"], serialized)
+        self.assertNotIn(right["id"], serialized)
+        reopened = EncryptedMemoryStore(
+            self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm,
+        )
+        self.assertEqual(reopened.review_dismissal_history(), history)
+
+    def test_review_dismissal_history_reads_legacy_entries_without_timestamp(self):
+        left = self.store.add("legacy left")
+        right = self.store.add("legacy right")
+        pair = sorted((left["id"], right["id"]))
+        nonce = os.urandom(12)
+        ciphertext = self.store._aesgcm(self.store._key).encrypt(
+            nonce, json.dumps([pair]).encode("utf-8"),
+            _AAD + b":review-dismissals:v1",
+        )
+        envelope = {
+            "version": 1,
+            "nonce": base64.b64encode(nonce).decode("ascii"),
+            "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+        }
+        sidecar = self.path.with_name(self.path.name + ".review.enc")
+        sidecar.write_text(json.dumps(envelope), encoding="utf-8")
+        self.assertEqual(self.store.review_dismissal_history()[0]["dismissed_at"], "unknown")
+        self.assertIn(tuple(pair), self.store.dismissed_review_pairs())
+
+    def test_review_dismissal_can_be_restored_after_restart(self):
+        left = self.store.add("left review candidate")
+        right = self.store.add("right review candidate")
+        self.store.dismiss_review_pair(left["id"], right["id"])
+        reopened = EncryptedMemoryStore(
+            self.path, keyring_module=self.keyring, aesgcm_class=self.aesgcm,
+        )
+        self.assertTrue(reopened.restore_review_pair(right["id"], left["id"]))
+        self.assertFalse(reopened.restore_review_pair(left["id"], right["id"]))
+        self.assertEqual(reopened.dismissed_review_pairs(), set())
+
+    def test_encrypted_review_dismissal_rejects_tampered_sidecar(self):
+        left = self.store.add("left")
+        right = self.store.add("right")
+        self.store.dismiss_review_pair(left["id"], right["id"])
+        sidecar = self.path.with_name(self.path.name + ".review.enc")
+        envelope = json.loads(sidecar.read_text(encoding="utf-8"))
+        envelope["ciphertext"] = base64.b64encode(b"x" * 64).decode("ascii")
+        sidecar.write_text(json.dumps(envelope), encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            self.store.dismissed_review_pairs()
+
+
+    def test_portable_backup_file_reader_rejects_symlink_sidecar(self):
+        from companion.secure_memory import _read_bounded_regular_file
+
+        sidecar = self.path.with_name(self.path.name + ".retention.enc")
+        external = self.path.with_name("external-retention.enc")
+        external.write_text("not a sidecar", encoding="utf-8")
+        try:
+            sidecar.symlink_to(external)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises((OSError, ValueError)):
+            _read_bounded_regular_file(sidecar, 16_384)
 
 
 if __name__ == "__main__":

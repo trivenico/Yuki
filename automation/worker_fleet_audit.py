@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from contextlib import closing
 import uuid
 from typing import Any
 
@@ -30,7 +31,7 @@ class WorkerFleetAuditStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS worker_fleet_audit (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,7 +83,7 @@ class WorkerFleetAuditStore:
         if not isinstance(timestamp, str) or not timestamp or len(timestamp) > 64:
             raise ValueError("worker_fleet_audit_timestamp_invalid")
         event_id = str(uuid.uuid4())
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute(
                 "SELECT sequence, entry_hash FROM worker_fleet_audit ORDER BY sequence DESC LIMIT 1"
@@ -112,7 +113,7 @@ class WorkerFleetAuditStore:
             raise ValueError("after_sequence_invalid")
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("limit_out_of_range")
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("""
                 SELECT sequence, event_id, operation, outcome, occurred_at,
                        payload_json, previous_hash, entry_hash
@@ -129,7 +130,7 @@ class WorkerFleetAuditStore:
 
     def verify_integrity(self) -> dict:
         """Verify the complete local chain; this cannot detect full-chain rewrites."""
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("""
                 SELECT sequence, event_id, operation, outcome, occurred_at,
                        payload_json, previous_hash, entry_hash

@@ -73,6 +73,12 @@ class PostgresConversationStore(ConversationStore):
             yield _PostgresConnection(db)
 
     def _initialize_schema(self) -> None:
+        """Preserve legacy schema bootstrap until an existing DB is baselined.
+
+        Versioned migrations are deliberately not auto-applied here: deployed
+        databases created by the former inline bootstrap have no migration
+        ledger and require an explicit, verified adoption operation.
+        """
         statements = [
             """CREATE TABLE IF NOT EXISTS conversations (
                 conversation_id TEXT PRIMARY KEY,

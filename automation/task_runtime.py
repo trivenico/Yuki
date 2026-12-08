@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import re
 from typing import Any, Callable
 
@@ -82,17 +83,45 @@ class TaskRuntime:
         except Exception:
             return False
 
+    def _task_allowed(self, actor: str, action: str, task_id: str) -> bool:
+        """Require persisted ownership unless the host grants explicit cross-owner access."""
+        if self._allowed(actor, action + ":any", task_id):
+            return True
+        if not self._allowed(actor, action, task_id):
+            return False
+        try:
+            run = self.store.get(task_id)
+            return (
+                run is not None
+                and run.owner_hash is not None
+                and run.owner_hash == self.store.owner_digest(actor)
+            )
+        except Exception:
+            # Authorization must fail closed if persistence cannot be checked.
+            return False
+
     @staticmethod
     def _record(run: WorkflowRun) -> TaskRecord:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
                           run.error_code, run.version, run.attempts, run.created_at, run.updated_at,
                           run.lease_owner, run.lease_expires_at)
 
+    @staticmethod
+    def _owner_scoped_key(owner_hash: str, key: str) -> str:
+        """Namespace caller idempotency keys without leaking owner identifiers."""
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        return f"owner:{owner_hash}:{digest}"
+
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
-        run = self.store.create(idempotency_key=idempotency_key, workflow_name=name, definition=steps)
+        owner_hash = self.store.owner_digest(actor)
+        scoped_key = self._owner_scoped_key(owner_hash, idempotency_key)
+        run = self.store.create(
+            idempotency_key=scoped_key, workflow_name=name,
+            definition=steps, owner_hash=owner_hash,
+        )
         existing = self.store.list_task_events(run.run_id, limit=1)
         if not existing:
             self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
@@ -110,9 +139,13 @@ class TaskRuntime:
         first and bounded by the store to at most 100 records.
         """
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:list", ""):
+        if self._allowed(actor, "task:list:any", ""):
+            runs = self.store.list_runs(state=state, limit=limit)
+        elif self._allowed(actor, "task:list", ""):
+            runs = self.store.list_for_owner(owner_id=actor, state=state, limit=limit)
+        else:
             raise PermissionError("task listing is not authorized.")
-        return [self._record(run) for run in self.store.list_runs(state=state, limit=limit)]
+        return [self._record(run) for run in runs]
 
     def list_task_summaries(
         self, *, actor_id: str, state: str | None = None, limit: int = 50,
@@ -123,9 +156,12 @@ class TaskRuntime:
         hold task:read for any task detail or event stream it subsequently opens.
         """
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:list", ""):
+        if self._allowed(actor, "task:list:any", ""):
+            runs = self.store.list_runs(state=state, limit=limit)
+        elif self._allowed(actor, "task:list", ""):
+            runs = self.store.list_for_owner(owner_id=actor, state=state, limit=limit)
+        else:
             raise PermissionError("task listing is not authorized.")
-        runs = self.store.list_runs(state=state, limit=limit)
         return [
             TaskSummary(
                 task_id=run.run_id,
@@ -143,7 +179,7 @@ class TaskRuntime:
 
     def get(self, *, actor_id: str, task_id: str) -> TaskRecord:
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:read", task_id):
+        if not self._task_allowed(actor, "task:read", task_id):
             raise PermissionError("task read is not authorized.")
         run = self.store.get(task_id)
         if run is None:
@@ -153,7 +189,7 @@ class TaskRuntime:
     def approve(self, *, actor_id: str, task_id: str, session_id: str, expected_version: int) -> TaskRecord:
         """Approve the exact queued workflow version for the authenticated session."""
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:approve", task_id):
+        if not self._task_allowed(actor, "task:approve", task_id):
             raise PermissionError("task approval is not authorized.")
         run = self.store.get(task_id)
         if run is None:
@@ -205,7 +241,7 @@ class TaskRuntime:
         as after_sequence. Event payloads remain behind task:read authorization.
         """
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:read", task_id):
+        if not self._task_allowed(actor, "task:read", task_id):
             raise PermissionError("task event read is not authorized.")
         return self.store.list_task_events(
             task_id, after_sequence=after_sequence, limit=limit,
@@ -214,7 +250,7 @@ class TaskRuntime:
     def record_progress(self, *, actor_id: str, task_id: str, expected_version: int,
                         message: str, percent: int | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:progress", task_id):
+        if not self._task_allowed(actor, "task:progress", task_id):
             raise PermissionError("task progress update is not authorized.")
         if not isinstance(message, str) or not message.strip() or len(message) > 1000 or "\x00" in message:
             raise ValueError("message must be non-empty bounded text.")
@@ -236,7 +272,7 @@ class TaskRuntime:
     ) -> TaskRecord:
         """Renew the current worker lease with authorization and compare-and-swap."""
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:lease:renew", task_id):
+        if not self._task_allowed(actor, "task:lease:renew", task_id):
             raise PermissionError("task lease renewal is not authorized.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
@@ -251,7 +287,7 @@ class TaskRuntime:
     def record_artifact(self, *, actor_id: str, task_id: str, expected_version: int,
                         artifact_type: str, reference: str, metadata: dict[str, Any] | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:artifact", task_id):
+        if not self._task_allowed(actor, "task:artifact", task_id):
             raise PermissionError("task artifact update is not authorized.")
         if not isinstance(artifact_type, str) or not _CODE.fullmatch(artifact_type):
             raise ValueError("artifact_type must be a bounded identifier.")
@@ -275,7 +311,7 @@ class TaskRuntime:
     def complete(self, *, actor_id: str, task_id: str, expected_version: int,
                  worker_id: str, result: dict[str, Any] | list[Any]) -> TaskRecord:
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:complete", task_id):
+        if not self._task_allowed(actor, "task:complete", task_id):
             raise PermissionError("task completion is not authorized.")
         run = self.store.get(task_id)
         if run is None:
@@ -294,7 +330,7 @@ class TaskRuntime:
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
              worker_id: str, error_code: str) -> TaskRecord:
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:fail", task_id):
+        if not self._task_allowed(actor, "task:fail", task_id):
             raise PermissionError("task failure update is not authorized.")
         run = self.store.get(task_id)
         if run is None:
@@ -320,7 +356,7 @@ class TaskRuntime:
         must be approved again before a worker can claim it.
         """
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:retry", task_id):
+        if not self._task_allowed(actor, "task:retry", task_id):
             raise PermissionError("task retry is not authorized.")
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 200:
             raise ValueError("task_id must be non-empty bounded text.")
@@ -334,11 +370,18 @@ class TaskRuntime:
         if original.state not in {"failed", "interrupted"}:
             raise WorkflowTransitionError("only failed or interrupted tasks can be retried.")
         # A stable key makes duplicate submissions for the same observed version idempotent.
-        retry_key = f"retry:{original.run_id}:{expected_version}"
+        # New retries must always enter the owner-scoped namespace. Legacy
+        # unowned tasks are assigned to the explicitly authorized retrying actor;
+        # existing owned tasks retain their original owner.
+        retry_owner_hash = original.owner_hash or self.store.owner_digest(actor)
+        retry_key = self._owner_scoped_key(
+            retry_owner_hash, f"retry:{original.run_id}:{expected_version}",
+        )
         retried = self.store.create(
             idempotency_key=retry_key,
             workflow_name=original.workflow_name,
             definition=original.definition,
+            owner_hash=retry_owner_hash,
         )
         existing_events = self.store.list_task_events(retried.run_id, limit=1)
         if not existing_events:
@@ -364,7 +407,7 @@ class TaskRuntime:
 
     def cancel(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
         actor = self._actor(actor_id)
-        if not self._allowed(actor, "task:cancel", task_id):
+        if not self._task_allowed(actor, "task:cancel", task_id):
             raise PermissionError("task cancellation is not authorized.")
         run = self.store.get(task_id)
         if run is None:

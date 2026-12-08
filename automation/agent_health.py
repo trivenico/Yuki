@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import re
 import sqlite3
+from contextlib import closing
 from typing import Iterable
 
 from core.sqlite_file_security import prepare_private_sqlite_path
@@ -23,7 +24,7 @@ class AgentHealthStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agent_heartbeats (
                     agent_id TEXT NOT NULL,
@@ -61,7 +62,7 @@ class AgentHealthStore:
         if not 1 <= len(ids) <= 32 or any(not isinstance(value, str) or not _AGENT_ID.fullmatch(value) for value in ids):
             raise ValueError("agent_ids_invalid")
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.executemany("""
                 INSERT INTO specialist_agent_heartbeats(
@@ -75,7 +76,7 @@ class AgentHealthStore:
     def snapshot(self, *, stale_after_seconds: int = 90) -> tuple[dict, ...]:
         if type(stale_after_seconds) is not int or not 5 <= stale_after_seconds <= 3600:
             raise ValueError("stale_after_seconds_out_of_range")
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             rows = db.execute("""
                 SELECT agent_id, worker_id, status, last_seen_at, last_error_code
                 FROM specialist_agent_heartbeats

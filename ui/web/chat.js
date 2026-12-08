@@ -353,14 +353,92 @@
   };
   const loadSpecialistAuditStatus = async () => {
     const statusNode = $("specialist-audit-status");
+    const metricsNode = $("specialist-reliability-metrics");
+    const trendsNode = $("specialist-reliability-trends");
+    const incidentsNode = $("specialist-reliability-incidents");
+    const reconciliationNode = $("notification-reconciliation-list");
+    if (reconciliationNode) {
+      reconciliationNode.replaceChildren(recurringNode("p", "integration-empty",
+        "Loading quarantined notification claims…"));
+      {
+        try {
+          const claims = await api("/v1/specialist-tool-audit/notification-reconciliation/expired?limit=100");
+          reconciliationNode.replaceChildren();
+          const items = Array.isArray(claims.expired_claims) ? claims.expired_claims : [];
+          if (!items.length) {
+            reconciliationNode.append(recurringNode("p", "integration-empty",
+              "No expired notification claims are awaiting reconciliation."));
+          }
+          items.forEach((item) => {
+            const card = recurringNode("article", "agent-review-card");
+            card.append(
+              recurringNode("strong", "", item.category || "Notification"),
+              recurringNode("p", "agent-review-digest", "ID " + item.notification_id),
+              recurringNode("p", "recurring-detail", "Created " + item.created_at +
+                " · attempts " + item.attempts + " · lease expired " + item.lease_expires_at),
+              recurringNode("p", "recurring-detail", "Last error class: " +
+                (item.last_error_type || "not recorded"))
+            );
+            const actions = recurringNode("div", "agent-review-actions");
+            const resolve = async (decision) => {
+              const isRetry = decision === "confirmed_not_delivered";
+              const warning = isRetry
+                ? "Only proceed after provider-side evidence confirms the message was NOT delivered. This returns it to the pending queue and permits another delivery attempt. Continue?"
+                : "Only proceed after provider-side evidence confirms delivery. This permanently marks the notification delivered. Continue?";
+              if (!window.confirm(warning)) return;
+              const evidenceRef = window.prompt("Enter the bounded provider evidence reference (not a secret or free-form note):");
+              if (evidenceRef === null) return;
+              const button = actions.querySelectorAll("button");
+              button.forEach((control) => { control.disabled = true; });
+              try {
+                await api("/v1/specialist-tool-audit/notification-reconciliation/" +
+                  encodeURIComponent(item.notification_id), {
+                    method: "POST",
+                    body: JSON.stringify({ decision, evidence_ref: evidenceRef })
+                  });
+                toast("Notification reconciliation recorded.");
+                await loadSpecialistAuditStatus();
+              } catch (error) {
+                toast("Reconciliation failed: " + error.message);
+                button.forEach((control) => { control.disabled = false; });
+              }
+            };
+            const delivered = recurringNode("button", "integration-action", "Confirm delivered");
+            delivered.type = "button";
+            delivered.addEventListener("click", () => resolve("confirmed_delivered"));
+            const notDelivered = recurringNode("button", "integration-action danger-action",
+              "Confirm not delivered · retry");
+            notDelivered.type = "button";
+            notDelivered.addEventListener("click", () => resolve("confirmed_not_delivered"));
+            actions.append(delivered, notDelivered);
+            card.append(actions);
+            reconciliationNode.append(card);
+          });
+        } catch (error) {
+          reconciliationNode.replaceChildren(recurringNode("p", "integration-empty",
+            error.message === "forbidden"
+            ? "Quarantined claims require agents:manage."
+            : "Quarantined claims unavailable: " + error.message));
+        }
+      }
+    }
+    const evaluateButton = $("evaluate-specialist-incidents");
+    if (evaluateButton) evaluateButton.hidden = !state.user;
     if (!statusNode || !state.user) return;
     statusNode.replaceChildren(recurringNode("p", "integration-empty", "Checking audit ledger…"));
-    const [statusResult, integrityResult] = await Promise.allSettled([
+    if (metricsNode) metricsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading 24-hour reliability window…"));
+    if (trendsNode) trendsNode.replaceChildren(recurringNode("p", "integration-empty", "Loading daily reliability trends…"));
+    const [statusResult, integrityResult, metricsResult, trendsResult, incidentsResult, scheduleResult, reconciliationIntegrityResult] = await Promise.allSettled([
       api("/v1/specialist-tool-audit/status"),
-      api("/v1/specialist-tool-audit/integrity")
+      api("/v1/specialist-tool-audit/integrity"),
+      api("/v1/specialist-tool-audit/metrics?window_seconds=86400"),
+      api("/v1/specialist-tool-audit/trends?days=7"),
+      api("/v1/specialist-tool-audit/incidents?status=open&limit=100"),
+      api("/v1/specialist-tool-audit/incidents/schedule"),
+      api("/v1/specialist-tool-audit/notification-reconciliation/integrity")
     ]);
     statusNode.replaceChildren();
-    const addMetric = (label, value, detail, status) => {
+    const addMetric = (container, label, value, detail, status) => {
       const card = recurringNode("article", "agent-operations-metric");
       card.dataset.status = status;
       card.append(
@@ -368,27 +446,432 @@
         recurringNode("strong", "agent-operations-value", String(value)),
         recurringNode("span", "agent-operations-detail", detail)
       );
-      statusNode.append(card);
+      container.append(card);
     };
     if (statusResult.status === "fulfilled") {
       const capacity = statusResult.value.capacity || {};
       const remaining = Number(capacity.remaining);
       const reached = capacity.capacity_reached === true;
-      addMetric("AUDIT ENTRIES", capacity.entries ?? "—",
+      addMetric(statusNode, "AUDIT ENTRIES", capacity.entries ?? "—",
         "Last sequence: " + (capacity.last_sequence ?? "—"), "neutral");
-      addMetric("REMAINING CAPACITY", Number.isFinite(remaining) ? remaining : "—",
+      addMetric(statusNode, "REMAINING CAPACITY", Number.isFinite(remaining) ? remaining : "—",
         "Configured limit: " + (capacity.capacity ?? "—"),
         reached || (Number.isFinite(remaining) && remaining < 1000) ? "warning" : "good");
     } else {
-      addMetric("AUDIT CAPACITY", "Unavailable", statusResult.reason?.message || "Operations API unavailable", "warning");
+      addMetric(statusNode, "AUDIT CAPACITY", "Unavailable",
+        statusResult.reason?.message || "Operations API unavailable", "warning");
     }
     if (integrityResult.status === "fulfilled") {
       const integrity = integrityResult.value.integrity || {};
-      addMetric("CHAIN INTEGRITY", integrity.valid === true ? "Valid" : "Invalid",
+      addMetric(statusNode, "CHAIN INTEGRITY", integrity.valid === true ? "Valid" : "Invalid",
         (integrity.verified_entries ?? 0) + " entries verified",
         integrity.valid === true ? "good" : "warning");
     } else {
-      addMetric("CHAIN INTEGRITY", "Unavailable", integrityResult.reason?.message || "Verification unavailable", "warning");
+      addMetric(statusNode, "CHAIN INTEGRITY", "Unavailable",
+        integrityResult.reason?.message || "Verification unavailable", "warning");
+    }
+    if (!metricsNode) return;
+    metricsNode.replaceChildren();
+    if (metricsResult.status !== "fulfilled") {
+      metricsNode.append(recurringNode("p", "integration-empty",
+        "Reliability metrics unavailable: " + (metricsResult.reason?.message || "request failed")));
+      return;
+    }
+    const metrics = metricsResult.value.metrics || {};
+    const agents = Array.isArray(metrics.agents) ? metrics.agents : [];
+    const truncated = metrics.sample_truncated === true;
+    const windowLabel = metrics.window_started_at && metrics.window_ended_at
+      ? metrics.window_started_at + " → " + metrics.window_ended_at : "Window boundaries unavailable";
+    const header = recurringNode("p", "provider-health-note",
+      "24-hour event window · " + windowLabel + " · " +
+      (metrics.terminal_event_sample_count ?? 0) + "/" + (metrics.sample_limit ?? "—") +
+      " terminal events sampled");
+    metricsNode.append(header);
+    if (truncated) {
+      metricsNode.append(recurringNode("p", "provider-health-note",
+        "Latency sample truncated: latency summaries cover only the newest bounded terminal-event sample. Event counts remain exact for the reported window."));
+    }
+    if (!agents.length) {
+      metricsNode.append(recurringNode("p", "integration-empty",
+        "No valid specialist invocation events were recorded in this window."));
+    }
+    agents.forEach((agent) => {
+      const card = recurringNode("article", "agent-operations-metric");
+      card.dataset.status = Number(agent.failed || 0) > 0 ? "warning" : "good";
+      const denied = Number(agent.denied || 0);
+      const failed = Number(agent.failed || 0) + denied;
+      const terminal = Number(agent.completed || 0) + failed;
+      const failureRate = terminal > 0
+        ? (failed / terminal * 100).toFixed(1) + "%" : "—";
+      card.append(
+        recurringNode("span", "agent-operations-label", agent.agent_id || "Unknown specialist"),
+        recurringNode("strong", "agent-operations-value", failureRate + " failed"),
+        recurringNode("span", "agent-operations-detail",
+          (agent.started || 0) + " started · " + (agent.completed || 0) + " completed · " +
+          (agent.failed || 0) + " failed · " + denied + " denied"),
+        recurringNode("span", "agent-operations-detail",
+          "Latency avg " + (agent.latency_avg_ms == null ? "—" : agent.latency_avg_ms + " ms") +
+          " · min " + (agent.latency_min_ms == null ? "—" : agent.latency_min_ms + " ms") +
+          " · max " + (agent.latency_max_ms == null ? "—" : agent.latency_max_ms + " ms") +
+          " · n=" + (agent.latency_samples || 0))
+      );
+      metricsNode.append(card);
+    });
+    if (trendsNode) {
+      trendsNode.replaceChildren();
+      if (trendsResult.status !== "fulfilled") {
+        trendsNode.append(recurringNode("p", "integration-empty",
+          "Trend history unavailable: " + (trendsResult.reason?.message || "request failed")));
+      } else {
+        const trends = trendsResult.value.trends || {};
+        const agentsWithHistory = Array.isArray(trends.agents) ? trends.agents : [];
+        trendsNode.append(recurringNode("p", "provider-health-note",
+          "Daily UTC buckets · " + (trends.window_started_date || "—") + " → " +
+          (trends.window_ended_date || "—") + " · " + (trends.event_count ?? 0) +
+          " invocation events · exact aggregation"));
+        if (!agentsWithHistory.length) {
+          trendsNode.append(recurringNode("p", "integration-empty",
+            "No specialist trend history is available for this window."));
+        }
+        agentsWithHistory.forEach((agent) => {
+          const card = recurringNode("article", "agent-operations-metric");
+          card.append(recurringNode("span", "agent-operations-label", agent.agent_id || "Unknown specialist"));
+          (agent.days || []).slice(-7).forEach((day) => {
+            const signal = day.signal || "insufficient_data";
+            const status = signal === "severe_degradation" || signal === "degradation"
+              ? "warning" : signal === "within_threshold" ? "good" : "neutral";
+            const row = recurringNode("div", "agent-operations-detail");
+            row.dataset.status = status;
+            const rate = day.failure_rate == null ? "not enough data" :
+              (Number(day.failure_rate) * 100).toFixed(1) + "% failure";
+            row.textContent = day.date + " · " + rate + " · " + signal.replaceAll("_", " ") +
+              " · " + day.terminal_events + " terminal";
+            card.append(row);
+          });
+          trendsNode.append(card);
+        });
+        trendsNode.append(recurringNode("p", "provider-health-note",
+          "Signals require at least " + (trends.minimum_terminal_events || 5) +
+          " terminal events per day. Degradation ≥20% failures; severe degradation ≥50%. " +
+          "Denied invocations count as failures. Low-volume days remain insufficient data."));
+      }
+    }
+    const reconciliationIntegrityNode = $("notification-reconciliation-integrity");
+    if (reconciliationIntegrityNode) {
+      if (reconciliationIntegrityResult.status === "fulfilled") {
+        const integrity = reconciliationIntegrityResult.value.integrity || {};
+        reconciliationIntegrityNode.textContent = integrity.valid === true
+          ? "Reconciliation ledger integrity valid · " + (integrity.verified_entries || 0) + " records verified"
+          : "Reconciliation ledger integrity FAILED · " + (integrity.failure || "unknown verification error");
+        reconciliationIntegrityNode.dataset.status = integrity.valid === true ? "good" : "warning";
+      } else {
+        reconciliationIntegrityNode.textContent =
+          "Reconciliation ledger integrity unavailable: " + reconciliationIntegrityResult.reason.message;
+        reconciliationIntegrityNode.dataset.status = "warning";
+      }
+    }
+    const scheduleNode = $("specialist-incident-schedule-status");
+    const scheduleButton = $("toggle-specialist-incident-schedule");
+    if (scheduleResult.status === "fulfilled") {
+      const schedule = scheduleResult.value.schedule || {};
+      if (scheduleNode) scheduleNode.textContent = schedule.enabled
+        ? "Scheduled scans enabled · every " + Math.round(schedule.interval_seconds / 60) +
+          " minutes · next " + (schedule.next_run_at || "pending")
+        : "Scheduled scans disabled";
+      if (scheduleButton) scheduleButton.textContent = schedule.enabled
+        ? "Disable schedule" : "Enable schedule";
+      const intervalSelect = $("specialist-incident-schedule-interval");
+      if (intervalSelect) intervalSelect.value = String(schedule.interval_seconds || 3600);
+    } else if (scheduleNode) {
+      scheduleNode.textContent = "Schedule status unavailable";
+    }
+    if (incidentsNode) {
+      incidentsNode.replaceChildren();
+      if (incidentsResult.status !== "fulfilled") {
+        incidentsNode.append(recurringNode("p", "integration-empty",
+          "Incident history unavailable: " + (incidentsResult.reason?.message || "request failed")));
+      } else {
+        const incidents = Array.isArray(incidentsResult.value.incidents) ? incidentsResult.value.incidents : [];
+        if (!incidents.length) {
+          incidentsNode.append(recurringNode("p", "integration-empty",
+            "No open specialist reliability incidents."));
+        }
+        incidents.forEach((incident) => {
+          const card = recurringNode("article", "agent-review-card");
+          const heading = recurringNode("div", "recurring-card-heading");
+          heading.append(
+            recurringNode("strong", "", (incident.agent_id || "Specialist") + " · " +
+              (incident.severity || "degradation").replaceAll("_", " ")),
+            recurringNode("span", "recurring-status", "OPEN")
+          );
+          card.append(heading);
+          card.append(recurringNode("p", "recurring-detail",
+            (Number(incident.failure_rate) * 100).toFixed(1) + "% failure · " +
+            incident.terminal_events + " terminal events"));
+          card.append(recurringNode("p", "agent-review-digest",
+            "First detected " + incident.first_detected_at + " · Last observed " + incident.last_observed_at));
+          incidentsNode.append(card);
+        });
+      }
+    }
+  };
+  const evaluateSpecialistIncidents = async () => {
+    const button = $("evaluate-specialist-incidents");
+    if (!button || !state.user) return;
+    button.disabled = true;
+    try {
+      const result = await api("/v1/specialist-tool-audit/incidents/evaluate", {
+        method: "POST", body: "{}"
+      });
+      const evaluation = result.evaluation || {};
+      toast("Incident evaluation complete · " + (evaluation.created || []).length +
+        " new · " + (evaluation.updated || []).length + " updated · " +
+        (evaluation.recovered || []).length + " recovered");
+      await loadSpecialistAuditStatus();
+    } catch (error) {
+      toast("Incident evaluation failed: " + error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const toggleSpecialistIncidentSchedule = async () => {
+    const button = $("toggle-specialist-incident-schedule");
+    const interval = Number($("specialist-incident-schedule-interval")?.value || 3600);
+    if (!button) return;
+    button.disabled = true;
+    try {
+      const current = await api("/v1/specialist-tool-audit/incidents/schedule");
+      const enabled = !(current.schedule && current.schedule.enabled);
+      await api("/v1/specialist-tool-audit/incidents/schedule?enabled=" +
+        (enabled ? "true" : "false") + "&interval_seconds=" + interval, { method: "PUT" });
+      toast(enabled ? "Scheduled incident scans enabled." : "Scheduled incident scans disabled.");
+      await loadSpecialistAuditStatus();
+    } catch (error) {
+      toast("Could not update incident schedule: " + error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const assessCheckpointRecovery = async () => {
+    const button = $("assess-checkpoint-recovery");
+    const input = $("checkpoint-recovery-receipts");
+    const results = $("checkpoint-recovery-results");
+    if (!button || !input || !results || !state.user) return;
+    let payload;
+    try {
+      payload = JSON.parse(input.value);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+          !Array.isArray(payload.receipts) || payload.receipts.length < 1 ||
+          payload.receipts.length > 25) {
+        throw new Error("Provide a JSON object with 1–25 receipts in a receipts array.");
+      }
+    } catch (error) {
+      results.replaceChildren(recurringNode("p", "integration-empty",
+        "Invalid receipt JSON: " + error.message));
+      return;
+    }
+    button.disabled = true;
+    results.replaceChildren(recurringNode("p", "integration-empty",
+      "Verifying archived checkpoint objects and local ledger prefixes…"));
+    try {
+      const response = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/assess",
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+      const assessment = response.recovery_assessment || {};
+      results.replaceChildren();
+      const summary = recurringNode("article", "agent-review-card");
+      summary.append(
+        recurringNode("strong", "", "Recovery recommendation"),
+        recurringNode("p", "recurring-detail",
+          String(assessment.recommendation || "No recommendation returned").replaceAll("_", " ")),
+        recurringNode("p", "agent-review-digest",
+          (assessment.authenticated_checkpoints || 0) + " authenticated of " +
+          (assessment.receipts_assessed || 0) + " receipts assessed"),
+        recurringNode("p", "provider-health-note",
+          "Read-only assessment · automatic restore: " +
+          (assessment.automatic_restore_performed === true ? "reported" : "not performed"))
+      );
+      if (Array.isArray(assessment.conflicting_signed_sequences) &&
+          assessment.conflicting_signed_sequences.length) {
+        summary.append(recurringNode("p", "recurring-detail",
+          "Conflicting signed sequences: " + assessment.conflicting_signed_sequences.join(", ")));
+      }
+      results.append(summary);
+      (Array.isArray(assessment.assessments) ? assessment.assessments : []).forEach((item) => {
+        const card = recurringNode("article", "agent-review-card");
+        const label = item.valid ? "Verified local prefix" :
+          item.signature_verified ? "Authenticated checkpoint · local history issue" : "Not authenticated";
+        card.append(
+          recurringNode("strong", "", "Receipt " + (Number(item.index) + 1) + " · " + label),
+          recurringNode("p", "recurring-detail",
+            "Sequence " + (item.checkpoint_sequence ?? "unknown") + " · " +
+            String(item.reason || "verified").replaceAll("_", " ")),
+          recurringNode("p", "agent-review-digest",
+            "Local entries " + (item.local_chain_entries ?? "unknown") +
+            (item.checkpoint_is_current_head ? " · current local head" : ""))
+        );
+        if (item.object_key) card.append(recurringNode("p", "recurring-detail",
+          "Object " + item.object_key + (item.version_id ? " · version " + item.version_id : "")));
+        results.append(card);
+      });
+      if (!assessment.candidate) {
+        results.append(recurringNode("p", "provider-health-note",
+          "No recovery candidate was selected. Resolve conflicts or invalid evidence before any recovery operation."));
+      } else {
+        results.append(recurringNode("p", "provider-health-note",
+          "A candidate is evidence for operator review, not an instruction to restore or promote a database."));
+      }
+    } catch (error) {
+      results.replaceChildren(recurringNode("p", "integration-empty",
+        "Recovery assessment failed: " + error.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const recordCheckpointRecoveryReview = async () => {
+    const button = $("record-checkpoint-recovery-review");
+    const input = $("checkpoint-recovery-receipts");
+    const evidence = $("checkpoint-recovery-evidence");
+    const decision = $("checkpoint-recovery-decision");
+    const history = $("checkpoint-recovery-review-history");
+    if (!button || !input || !evidence || !decision || !history || !state.user) return;
+    let receipts;
+    try {
+      const parsed = JSON.parse(input.value);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+          !Array.isArray(parsed.receipts) || parsed.receipts.length < 1 || parsed.receipts.length > 25) {
+        throw new Error("Provide 1–25 receipts in a receipts array.");
+      }
+      receipts = parsed.receipts;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,299}$/.test(evidence.value.trim())) {
+        throw new Error("Enter a bounded, non-secret evidence reference.");
+      }
+    } catch (error) {
+      history.replaceChildren(recurringNode("p", "integration-empty", "Review not recorded: " + error.message));
+      return;
+    }
+    if (decision.value === "approved_for_manual_recovery" &&
+        !window.confirm("This records approval for a separately controlled manual recovery only. It does not restore data. Continue?")) return;
+    button.disabled = true;
+    try {
+      const result = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/reviews",
+        { method: "POST", body: JSON.stringify({
+          receipts, decision: decision.value, evidence_ref: evidence.value.trim()
+        }) }
+      );
+      toast("Operator recovery review recorded · " + result.recovery_review.review_id);
+      const listed = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/reviews?limit=50"
+      );
+      history.replaceChildren();
+      (listed.reviews || []).forEach((review) => {
+        const card = recurringNode("article", "agent-review-card");
+        card.append(
+          recurringNode("strong", "", String(review.decision || "").replaceAll("_", " ")),
+          recurringNode("p", "recurring-detail",
+            (review.reviewed_at || "") + " · " + (review.actor_id || "Operator") +
+            " · " + (review.evidence_ref || "No evidence reference")),
+          recurringNode("p", "agent-review-digest",
+            "Candidate sequence " + (review.candidate_sequence ?? "none") +
+            " · assessment SHA-256 " + (review.assessment_sha256 || "unavailable")),
+          recurringNode("p", "provider-health-note",
+            "Audit record only · automatic restore was not performed")
+        );
+        history.append(card);
+      });
+      if (!(listed.reviews || []).length) {
+        history.append(recurringNode("p", "integration-empty", "No operator reviews recorded."));
+      }
+    } catch (error) {
+      history.replaceChildren(recurringNode("p", "integration-empty", "Review failed: " + error.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const runCheckpointRecoveryRehearsal = async () => {
+    const button = $("run-checkpoint-recovery-rehearsal");
+    const history = $("checkpoint-recovery-gate-history");
+    const reviewId = $("checkpoint-recovery-review-id")?.value.trim();
+    if (!button || !history || !reviewId || !state.user) return;
+    if (!window.confirm("This will verify the backup and execute an isolated recovery rehearsal using the configured host adapters. It will not restore production or replay notifications. Continue?")) return;
+    button.disabled = true;
+    try {
+      const result = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/rehearsals",
+        { method: "POST", body: JSON.stringify({ review_id: reviewId }) }
+      );
+      const evidence = result.rehearsal_evidence;
+      $("checkpoint-recovery-evidence-receipt").value = JSON.stringify(evidence.receipt, null, 2);
+      toast("Signed rehearsal evidence archived · run " + evidence.run_id);
+      history.replaceChildren(recurringNode("p", "integration-empty",
+        "Rehearsal passed and evidence was archived. A different admin must review and authorize the recovery gate."));
+    } catch (error) {
+      history.replaceChildren(recurringNode("p", "integration-empty",
+        "Recovery rehearsal failed closed: " + error.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const authorizeCheckpointRecoveryGate = async () => {
+    const button = $("authorize-checkpoint-recovery-gate");
+    const history = $("checkpoint-recovery-gate-history");
+    const value = (id) => $(id)?.value.trim() || "";
+    if (!button || !history || !state.user) return;
+    let evidenceReceipt;
+    try {
+      evidenceReceipt = JSON.parse(value("checkpoint-recovery-evidence-receipt"));
+    } catch {
+      history.replaceChildren(recurringNode("p", "integration-empty",
+        "Paste a valid signed immutable rehearsal evidence receipt in JSON format."));
+      return;
+    }
+    const payload = {
+      review_id: value("checkpoint-recovery-review-id"),
+      evidence_receipt: evidenceReceipt
+    };
+    if (!payload.review_id || !evidenceReceipt || typeof evidenceReceipt !== "object" ||
+        Array.isArray(evidenceReceipt)) {
+      history.replaceChildren(recurringNode("p", "integration-empty",
+        "Provide the approved review ID and a valid evidence receipt."));
+      return;
+    }
+    if (!window.confirm("The server will verify signed rehearsal evidence and its immutable archive version. This records manual recovery authorization only; no restore or replay will occur. Continue?")) return;
+    button.disabled = true;
+    try {
+      const result = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates",
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+      toast("Verified recovery gate recorded · " + result.recovery_gate.gate_id);
+      const listed = await api(
+        "/v1/specialist-tool-audit/notification-reconciliation/checkpoint/restore/gates?limit=50"
+      );
+      history.replaceChildren();
+      (listed.recovery_gates || []).forEach((gate) => {
+        const card = recurringNode("article", "agent-review-card");
+        card.append(
+          recurringNode("strong", "", "Verified manual recovery authorization recorded"),
+          recurringNode("p", "recurring-detail",
+            (gate.authorized_at || "") + " · independent approver " + (gate.approver_id || "")),
+          recurringNode("p", "agent-review-digest",
+            "Review " + (gate.review_id || "") + " · candidate sequence " + gate.candidate_sequence),
+          recurringNode("p", "provider-health-note",
+            "Rehearsal run " + gate.rehearsal_run_id + " · signer " +
+            gate.rehearsal_signer_key_id + " · evidence SHA-256 " + gate.rehearsal_evidence_sha256),
+          recurringNode("p", "provider-health-note",
+            "Authorization record only · automatic restore was not performed")
+        );
+        history.append(card);
+      });
+      if (!(listed.recovery_gates || []).length) {
+        history.append(recurringNode("p", "integration-empty", "No independent recovery gates recorded."));
+      }
+    } catch (error) {
+      history.replaceChildren(recurringNode("p", "integration-empty", "Authorization failed: " + error.message));
+    } finally {
+      button.disabled = false;
     }
   };
   const searchSpecialistAudit = async () => {
@@ -407,6 +890,173 @@
       results.replaceChildren(recurringNode("p", "integration-empty",
         error.message === "forbidden" ? "Audit inspection requires agents:read." :
           "Specialist audit unavailable: " + error.message));
+    }
+  };
+  const renderWorkflowEvents = (container, events) => {
+    container.replaceChildren();
+    if (!events.length) {
+      container.append(recurringNode("p", "integration-empty", "No workflow events recorded."));
+      return;
+    }
+    const specialistLink = /^Specialist invocation: agent=([A-Za-z0-9][A-Za-z0-9_.-]{0,79}); correlation_id=([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
+    events.forEach((event) => {
+      const card = recurringNode("article", "agent-review-card");
+      const heading = recurringNode("div", "recurring-card-heading");
+      heading.append(
+        recurringNode("strong", "", event.kind || "Workflow event"),
+        recurringNode("span", "recurring-status", "#" + event.sequence)
+      );
+      card.append(heading);
+      card.append(recurringNode("p", "recurring-detail",
+        (event.created_at || "Timestamp unavailable") + " · " + (event.actor_id || "System actor")));
+      const message = event.payload && typeof event.payload.message === "string"
+        ? event.payload.message : "";
+      const match = specialistLink.exec(message);
+      if (match) {
+        card.append(recurringNode("p", "recurring-detail",
+          "Specialist invocation reference · " + match[1]));
+        const inspect = recurringNode("button", "quiet-button", "Open specialist audit trace");
+        inspect.type = "button";
+        inspect.addEventListener("click", () => {
+          $("specialist-audit-agent").value = match[1];
+          $("specialist-audit-correlation").value = match[2];
+          searchSpecialistAudit();
+          $("specialist-audit-results").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+        card.append(inspect);
+      }
+      container.append(card);
+    });
+  };
+  const renderUnifiedSpecialistTraces = (container, result) => {
+    container.replaceChildren();
+    const traces = Array.isArray(result.traces) ? result.traces : [];
+    if (!traces.length) {
+      container.append(recurringNode("p", "integration-empty",
+        result.task_events_has_more
+          ? "No specialist invocation is linked in this event page. More task events remain; inspect the lifecycle timeline for later checkpoints."
+          : "No linked specialist invocation was found in the available task events."));
+      return;
+    }
+    traces.forEach((trace) => {
+      const card = recurringNode("article", "workflow-specialist-trace-card");
+      const heading = recurringNode("div", "recurring-card-heading");
+      heading.append(
+        recurringNode("strong", "", "Specialist · " + trace.agent_id),
+        recurringNode("span", "recurring-status",
+          trace.audit_has_more ? "Partial audit trace" : "Audit page loaded")
+      );
+      card.append(heading);
+      card.append(recurringNode("p", "recurring-detail",
+        "Task event #" + trace.task_event_sequence + " · " + trace.correlation_id));
+      const auditEvents = Array.isArray(trace.audit_events) ? trace.audit_events : [];
+      if (!auditEvents.length) {
+        card.append(recurringNode("p", "integration-empty",
+          "Audit evidence is unavailable for this correlation. Treat this trace as incomplete."));
+      } else {
+        auditEvents.forEach((event) => {
+          card.append(recurringNode("p", "workflow-specialist-audit-event",
+            "#" + event.sequence + " · " + (event.event_type || "Audit event") + " · " +
+            (event.outcome || "outcome unavailable") + " · " + (event.occurred_at || "timestamp unavailable")));
+        });
+      }
+      if (trace.audit_has_more) {
+        card.append(recurringNode("p", "provider-health-note",
+          "Showing the first 50 correlated audit events. Additional evidence remains."));
+      }
+      const inspect = recurringNode("button", "quiet-button",
+        trace.audit_has_more ? "Open full audit history" : "Open audit history");
+      inspect.type = "button";
+      inspect.addEventListener("click", () => {
+        $("specialist-audit-agent").value = trace.agent_id;
+        $("specialist-audit-correlation").value = trace.correlation_id;
+        searchSpecialistAudit();
+        $("specialist-audit-results").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+      card.append(inspect);
+      container.append(card);
+    });
+    if (result.task_events_has_more) {
+      container.append(recurringNode("p", "provider-health-note",
+        "This trace view scanned only the current 20-task-event page. Additional task events may contain more specialist checkpoints."));
+    }
+  };
+  const loadWorkflowTimeline = async () => {
+    const list = $("workflow-timeline-list");
+    const panel = $("workflow-timeline-panel");
+    if (!list || !panel || !state.user) return;
+    if (state.user.role !== "admin") {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    list.replaceChildren(recurringNode("p", "integration-empty", "Loading recent workflow runs…"));
+    try {
+      const result = await api("/v1/workflows?limit=25");
+      const workflows = result.workflows || [];
+      list.replaceChildren();
+      if (!workflows.length) {
+        list.append(recurringNode("p", "integration-empty", "No workflow runs are available."));
+        return;
+      }
+      workflows.forEach((workflow) => {
+        const card = recurringNode("article", "workflow-timeline-card");
+        const heading = recurringNode("div", "recurring-card-heading");
+        heading.append(
+          recurringNode("strong", "", workflow.workflow_name || "Workflow"),
+          recurringNode("span", "recurring-status", workflow.state || "unknown")
+        );
+        card.append(heading);
+        card.append(recurringNode("p", "recurring-detail",
+          "Run " + workflow.run_id + " · version " + workflow.version + " · attempts " + workflow.attempts));
+        card.append(recurringNode("p", "recurring-detail",
+          "Updated " + (workflow.updated_at || "timestamp unavailable")));
+        const inspect = recurringNode("button", "quiet-button", "Inspect lifecycle timeline");
+        inspect.type = "button";
+        inspect.addEventListener("click", async () => {
+          inspect.disabled = true;
+          let timeline = card.querySelector(".workflow-timeline-events");
+          if (timeline) timeline.remove();
+          timeline = recurringNode("div", "workflow-timeline-events");
+          timeline.append(recurringNode("p", "integration-empty", "Loading workflow events…"));
+          card.append(timeline);
+          try {
+            const data = await api("/v1/workflows/" + encodeURIComponent(workflow.run_id) + "/events?limit=100");
+            renderWorkflowEvents(timeline, data.events || []);
+          } catch (error) {
+            timeline.replaceChildren(recurringNode("p", "integration-empty",
+              error.message === "forbidden" ? "Workflow history requires administrator access." :
+                "Workflow timeline unavailable: " + error.message));
+          } finally { inspect.disabled = false; }
+        });
+        card.append(inspect);
+        const specialistInspect = recurringNode("button", "quiet-button", "Inspect specialist execution");
+        specialistInspect.type = "button";
+        specialistInspect.addEventListener("click", async () => {
+          specialistInspect.disabled = true;
+          let tracePanel = card.querySelector(".workflow-specialist-traces");
+          if (tracePanel) tracePanel.remove();
+          tracePanel = recurringNode("div", "workflow-specialist-traces");
+          tracePanel.append(recurringNode("p", "integration-empty", "Loading correlated specialist audit evidence…"));
+          card.append(tracePanel);
+          try {
+            const traceResult = await api("/v1/workflows/" +
+              encodeURIComponent(workflow.run_id) + "/specialist-traces?limit=20");
+            renderUnifiedSpecialistTraces(tracePanel, traceResult);
+          } catch (error) {
+            tracePanel.replaceChildren(recurringNode("p", "integration-empty",
+              error.message === "forbidden"
+                ? "This workflow trace is not available to the current account."
+                : "Unified specialist trace unavailable: " + error.message));
+          } finally { specialistInspect.disabled = false; }
+        });
+        card.append(specialistInspect);
+        list.append(card);
+      });
+    } catch (error) {
+      list.replaceChildren(recurringNode("p", "integration-empty",
+        error.message === "forbidden" ? "Workflow operations require administrator access." :
+          "Workflow operations unavailable: " + error.message));
     }
   };
   const loadAgentOperationsOverview = async () => {
@@ -1115,12 +1765,147 @@
       try { await openConversation(state.active); } catch (_) {}
     } finally { state.abort = null; state.requestId = null; setBusy(false); $("message-input").focus(); }
   };
+  const loadMemoryReview = async () => {
+    const list = $("memory-review-list");
+    const detail = $("memory-review-detail");
+    if (!list || !state.user) return;
+    list.replaceChildren();
+    detail.hidden = true;
+    detail.replaceChildren();
+    try {
+      const data = await api("/v1/memory/review?limit=100");
+      const groups = [
+        ["Possible contradictions", data.contradictions || []],
+        ["Possible duplicates", data.duplicates || []]
+      ];
+      let count = 0;
+      groups.forEach(([label, candidates]) => {
+        const heading = document.createElement("p");
+        heading.className = "integration-subheading";
+        heading.textContent = label + " · " + candidates.length;
+        list.append(heading);
+        candidates.forEach((candidate) => {
+          count += 1;
+          const row = document.createElement("div");
+          row.className = "integration-row";
+          const info = document.createElement("div");
+          info.className = "integration-detail";
+          const title = document.createElement("strong");
+          title.textContent = (candidate.signals || []).join(", ") || "Shared-content candidate";
+          const meta = document.createElement("span");
+          meta.textContent = "Match " + Number(candidate.shared_context_overlap ?? candidate.similarity ?? 0).toFixed(2) + " · " + candidate.category;
+          info.append(title, meta);
+          const inspect = document.createElement("button");
+          inspect.className = "integration-action";
+          inspect.type = "button";
+          inspect.textContent = "Inspect";
+          inspect.addEventListener("click", async () => {
+            inspect.disabled = true;
+            try {
+              const pair = await api("/v1/memory/review/" + encodeURIComponent(candidate.left_id) + "/" + encodeURIComponent(candidate.right_id));
+              detail.replaceChildren();
+              pair.memories.forEach((memory) => {
+                const article = document.createElement("article");
+                article.className = "memory-review-entry";
+                const heading = document.createElement("strong");
+                heading.textContent = memory.category + " · " + memory.id;
+                const content = document.createElement("p");
+                content.textContent = memory.text;
+                const editor = document.createElement("textarea");
+                editor.className = "memory-review-editor";
+                editor.rows = 3;
+                editor.maxLength = 4000;
+                editor.value = memory.text;
+                editor.setAttribute("aria-label", "Correct memory text");
+                const category = document.createElement("select");
+                category.className = "memory-review-category";
+                ["note", "preference", "lesson"].forEach((value) => {
+                  const option = document.createElement("option");
+                  option.value = value;
+                  option.textContent = value;
+                  option.selected = value === memory.category;
+                  category.append(option);
+                });
+                const actions = document.createElement("div");
+                actions.className = "memory-review-actions";
+                const saveCorrection = document.createElement("button");
+                saveCorrection.className = "integration-action";
+                saveCorrection.type = "button";
+                saveCorrection.textContent = "Save correction";
+                saveCorrection.addEventListener("click", async () => {
+                  if (!editor.value.trim()) { toast("Memory text cannot be empty."); return; }
+                  if (!window.confirm("Save this correction? It will mark the entry as owner-confirmed.")) return;
+                  saveCorrection.disabled = true;
+                  try {
+                    const result = await api("/v1/memory/" + encodeURIComponent(memory.id), {
+                      method: "PATCH",
+                      body: JSON.stringify({ text: editor.value, category: category.value })
+                    });
+                    content.textContent = result.memory.text;
+                    heading.textContent = result.memory.category + " · " + result.memory.id;
+                    editor.value = result.memory.text;
+                    category.value = result.memory.category;
+                    toast("Memory correction saved.");
+                  } catch (error) { toast(error.message); }
+                  finally { saveCorrection.disabled = false; }
+                });
+                const confirmMemory = document.createElement("button");
+                confirmMemory.className = "integration-action";
+                confirmMemory.type = "button";
+                confirmMemory.textContent = "Confirm accurate";
+                confirmMemory.addEventListener("click", async () => {
+                  if (!window.confirm("Confirm this saved memory is accurate? This records your confirmation; it does not resolve the other candidate.")) return;
+                  confirmMemory.disabled = true;
+                  try {
+                    await api("/v1/memory/" + encodeURIComponent(memory.id) + "/confirm", { method: "POST", body: "{}" });
+                    confirmMemory.textContent = "Owner confirmed";
+                    toast("Memory confirmation recorded.");
+                  } catch (error) { toast(error.message); confirmMemory.disabled = false; }
+                });
+                actions.append(saveCorrection, confirmMemory);
+                article.append(heading, content, editor, category, actions);
+                detail.append(article);
+              });
+              detail.hidden = false;
+            } catch (error) { toast(error.message); }
+            finally { inspect.disabled = false; }
+          });
+          const dismiss = document.createElement("button");
+          dismiss.className = "integration-action";
+          dismiss.type = "button";
+          dismiss.textContent = "Hide this suggestion";
+          dismiss.addEventListener("click", async () => {
+            dismiss.disabled = true;
+            const pairPath = "/v1/memory/review/" + encodeURIComponent(candidate.left_id) + "/" + encodeURIComponent(candidate.right_id);
+            try {
+              if (dismiss.dataset.dismissed === "true") {
+                await api(pairPath + "/restore", { method: "POST", body: "{}" });
+                toast("Suggestion restored to the review queue.");
+                await loadMemoryReview();
+                return;
+              }
+              await api(pairPath + "/dismiss", { method: "POST", body: "{}" });
+              dismiss.textContent = "Undo dismissal";
+              dismiss.disabled = false;
+              dismiss.dataset.dismissed = "true";
+              toast("Suggestion dismissed for this owner. The decision is stored encrypted.");
+            } catch (error) { toast(error.message); dismiss.disabled = false; }
+          });
+          row.append(info, inspect, dismiss);
+          list.append(row);
+        });
+      });
+      if (!count) list.append(recurringNode("p", "integration-empty", "No review candidates found."));
+    } catch (error) {
+      list.append(recurringNode("p", "integration-empty", "Unable to load memory review: " + error.message));
+    }
+  };
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault(); $("login-error").textContent = "";
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadMemoryReview(); await loadMemoryRetention(); await loadMemoryRetentionPolicy(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await loadWorkflowTimeline(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -1145,14 +1930,180 @@
       await loadProviderStatus();
     } finally { select.disabled = false; }
   });
+  const loadMemoryRetentionPolicy = async () => {
+    const category = $("memory-retention-category");
+    const days = $("memory-retention-days");
+    if (!category || !days || !state.user) return;
+    try {
+      const policy = await api("/v1/memory/retention/policy");
+      days.value = policy.category_days?.[category.value] ?? "";
+    } catch (error) { toast("Unable to load encrypted retention profile: " + error.message); }
+  };
+  $("memory-retention-category")?.addEventListener("change", () => loadMemoryRetentionPolicy());
+  $("save-memory-retention-policy")?.addEventListener("click", async () => {
+    const category = $("memory-retention-category")?.value;
+    const raw = $("memory-retention-days")?.value.trim();
+    const days = raw === "" ? null : Number(raw);
+    if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650)) {
+      toast("Choose no expiry or a whole number from 1 to 3650 days.");
+      return;
+    }
+    try {
+      await api("/v1/memory/retention/policy", {
+        method: "PUT", body: JSON.stringify({ category, days })
+      });
+      toast("Retention profile saved. Existing memories were not changed.");
+      await loadMemoryRetentionPolicy();
+    } catch (error) { toast(error.message); }
+  });
+  const loadMemoryRetention = async () => {
+    const panel = $("memory-retention-list");
+    if (!panel || !state.user) return;
+    panel.hidden = false;
+    panel.replaceChildren();
+    try {
+      const data = await api("/v1/memory/retention");
+      const entries = data.entries || [];
+      const expired = entries.filter((entry) => entry.status === "expired");
+      const summary = document.createElement("p");
+      summary.className = "integration-subheading";
+      summary.textContent = "Expired memories · " + expired.length + " / " + entries.length + " · pinned " + entries.filter((entry) => entry.retention_pinned).length;
+      panel.append(summary);
+      if (!entries.length) {
+        panel.append(recurringNode("p", "integration-empty", "No saved memories to manage."));
+        return;
+      }
+      const selected = new Set();
+      const cleanup = document.createElement("button");
+      cleanup.className = "integration-action";
+      cleanup.type = "button";
+      cleanup.textContent = "Delete selected expired memories";
+      cleanup.disabled = true;
+      entries.forEach((entry) => {
+        const row = document.createElement("div");
+        row.className = "integration-row";
+        if (entry.status === "expired") {
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.setAttribute("aria-label", "Select expired memory " + entry.id + " for deletion");
+          checkbox.addEventListener("change", () => {
+            if (checkbox.checked) selected.add(entry.id);
+            else selected.delete(entry.id);
+            cleanup.disabled = selected.size === 0;
+          });
+          row.append(checkbox);
+        }
+        const info = document.createElement("span");
+        info.className = "integration-detail";
+        const title = document.createElement("strong");
+        title.textContent = (entry.retention_pinned ? "Pinned memory · " : entry.status === "expired" ? "Expired memory · " : "Active memory · ") + entry.id;
+        const meta = document.createElement("span");
+        meta.textContent = (entry.expires_at ? (entry.status === "expired" ? "Expired " : "Expires ") + new Date(entry.expires_at).toLocaleString() : "No expiry set") + " · importance " + Number(entry.importance).toFixed(2);
+        info.append(title, meta);
+        const pin = document.createElement("button");
+        pin.className = "quiet-button";
+        pin.type = "button";
+        pin.textContent = entry.retention_pinned ? "Unpin" : "Pin";
+        pin.setAttribute("aria-label", (entry.retention_pinned ? "Remove retention pin from " : "Protect from retention cleanup ") + entry.id);
+        pin.addEventListener("click", async () => {
+          pin.disabled = true;
+          try {
+            await api("/v1/memory/" + encodeURIComponent(entry.id) + "/retention-pin", {
+              method: "POST", body: JSON.stringify({ pinned: !entry.retention_pinned })
+            });
+            toast(entry.retention_pinned ? "Retention pin removed." : "Memory protected from retention cleanup.");
+            await loadMemoryRetention();
+          } catch (error) { toast(error.message); pin.disabled = false; }
+        });
+        row.append(info, pin);
+        panel.append(row);
+      });
+      if (expired.length) {
+        cleanup.addEventListener("click", async () => {
+          const ids = Array.from(selected);
+          if (!ids.length || !window.confirm("Permanently delete " + ids.length + " selected memories that are still expired and not pinned? This cannot be undone.")) return;
+          cleanup.disabled = true;
+          try {
+            const result = await api("/v1/memory/retention/cleanup", {
+              method: "POST",
+              body: JSON.stringify({ memory_ids: ids, confirmation: "DELETE_EXPIRED_MEMORIES" })
+            });
+            toast("Deleted " + result.deleted_count + "; kept " + result.skipped_count + " that were pinned or no longer expired.");
+            await loadMemoryRetention();
+          } catch (error) { toast(error.message); cleanup.disabled = selected.size === 0; }
+        });
+        panel.append(cleanup);
+      } else {
+        panel.append(recurringNode("p", "integration-empty", "No expired memories need cleanup."));
+      }
+    } catch (error) {
+      panel.append(recurringNode("p", "integration-empty", "Unable to load retention preview: " + error.message));
+    }
+  };
+  $("refresh-memory-retention")?.addEventListener("click", () => loadMemoryRetention());
+  const loadMemoryReviewHistory = async () => {
+    const panel = $("memory-review-history");
+    if (!panel || !state.user) return;
+    panel.hidden = false;
+    panel.replaceChildren();
+    try {
+      const data = await api("/v1/memory/review/history?limit=100");
+      const heading = document.createElement("p");
+      heading.className = "integration-subheading";
+      heading.textContent = "Dismissed suggestions · " + (data.history || []).length;
+      panel.append(heading);
+      if (!(data.history || []).length) {
+        panel.append(recurringNode("p", "integration-empty", "No dismissed suggestions."));
+        return;
+      }
+      data.history.forEach((entry) => {
+        const row = document.createElement("div");
+        row.className = "integration-row";
+        const info = document.createElement("div");
+        info.className = "integration-detail";
+        const title = document.createElement("strong");
+        title.textContent = entry.left_id + " · " + entry.right_id;
+        const meta = document.createElement("span");
+        meta.textContent = entry.dismissed_at === "unknown" ? "Dismissed before history timestamps were introduced" : "Dismissed " + new Date(entry.dismissed_at).toLocaleString();
+        info.append(title, meta);
+        const restore = document.createElement("button");
+        restore.className = "integration-action";
+        restore.type = "button";
+        restore.textContent = "Restore";
+        restore.addEventListener("click", async () => {
+          restore.disabled = true;
+          try {
+            const path = "/v1/memory/review/" + encodeURIComponent(entry.left_id) + "/" + encodeURIComponent(entry.right_id) + "/restore";
+            await api(path, { method: "POST", body: "{}" });
+            toast("Suggestion restored to the review queue.");
+            await loadMemoryReviewHistory();
+            await loadMemoryReview();
+          } catch (error) { toast(error.message); restore.disabled = false; }
+        });
+        row.append(info, restore);
+        panel.append(row);
+      });
+    } catch (error) {
+      panel.append(recurringNode("p", "integration-empty", "Unable to load dismissal history: " + error.message));
+    }
+  };
+  $("refresh-memory-review-history")?.addEventListener("click", () => loadMemoryReviewHistory());
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
+  $("refresh-memory-review")?.addEventListener("click", () => loadMemoryReview());
   $("refresh-recurring").addEventListener("click", () => loadRecurring());
   $("refresh-provider-health").addEventListener("click", () => loadProviderHealth());
   $("refresh-notification-preferences").addEventListener("click", () => loadNotificationPreferences());
   $("refresh-worker-fleet").addEventListener("click", () => loadWorkerFleet());
   $("refresh-agent-operations").addEventListener("click", () => loadAgentOperationsOverview());
   $("refresh-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus());
+  $("evaluate-specialist-incidents")?.addEventListener("click", () => evaluateSpecialistIncidents());
+  $("assess-checkpoint-recovery")?.addEventListener("click", () => assessCheckpointRecovery());
+  $("record-checkpoint-recovery-review")?.addEventListener("click", () => recordCheckpointRecoveryReview());
+  $("run-checkpoint-recovery-rehearsal")?.addEventListener("click", () => runCheckpointRecoveryRehearsal());
+  $("authorize-checkpoint-recovery-gate")?.addEventListener("click", () => authorizeCheckpointRecoveryGate());
+  $("toggle-specialist-incident-schedule")?.addEventListener("click", () => toggleSpecialistIncidentSchedule());
+  $("refresh-workflow-timeline")?.addEventListener("click", () => loadWorkflowTimeline());
   $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
   $("refresh-agent-activations").addEventListener("click", () => loadAgentActivations());
   $("refresh-agent-governance").addEventListener("click", () => loadAgentGovernance());
@@ -1172,7 +2123,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await loadProviderHealth(); await loadNotificationPreferences(); await loadWorkerFleet(); await loadAgentActivations(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await loadSpecialistAuditStatus(); await loadWorkflowTimeline(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };

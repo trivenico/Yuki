@@ -5,6 +5,8 @@ import asyncio
 import json
 import re
 
+from api.auth_headers import single_authorization_header
+
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 
 _PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
@@ -82,11 +84,10 @@ class AuthenticatedOAuthConnectionAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
 
     async def _user(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None
+        raw = raw_header.decode("latin-1")
         scheme, separator, token = raw.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None

@@ -13,6 +13,8 @@ from typing import Callable, Iterable
 
 from core.proactive_alerts import ProactiveAlertStore
 from core.notification_preferences import NotificationPreferenceStore
+from automation.agent_catalog import AgentManifestStore
+from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,37 @@ class PermanentNotificationDeliveryError(Exception):
     """Adapter signal that a notification cannot succeed with another attempt."""
 
 
+class SpecialistIncidentDeliveryAuthorizer:
+    """Recheck opt-in and current approved-manifest ownership at dispatch time."""
+
+    def __init__(self, *, subscription_store: SpecialistIncidentSubscriptionStore,
+                 manifest_store: AgentManifestStore) -> None:
+        if not isinstance(subscription_store, SpecialistIncidentSubscriptionStore):
+            raise TypeError("subscription_store must be a SpecialistIncidentSubscriptionStore")
+        if not isinstance(manifest_store, AgentManifestStore):
+            raise TypeError("manifest_store must be an AgentManifestStore")
+        self.subscription_store = subscription_store
+        self.manifest_store = manifest_store
+
+    def __call__(self, *, owner_id: str, category: str, subject: str,
+                 notification_id: str) -> bool:
+        if category != "specialist_incident":
+            return True
+        if not isinstance(subject, str) or ":" not in subject:
+            return False
+        agent_id, transition = subject.rsplit(":", 1)
+        if transition not in {"opened", "severity_changed", "recovered"}:
+            return False
+        return (
+            self.subscription_store.is_enabled_for_owner(
+                owner_id=owner_id, agent_id=agent_id,
+            )
+            and self.manifest_store.owner_can_observe_agent(
+                owner_id=owner_id, agent_id=agent_id,
+            )
+        )
+
+
 class ProactiveNotificationWorker:
     """Deliver only explicitly consented alerts for configured owners."""
 
@@ -57,6 +90,7 @@ class ProactiveNotificationWorker:
         max_attempts: int = 5,
         preference_store: NotificationPreferenceStore | None = None,
         channel: str = "in_app",
+        authorize_delivery: Callable[..., bool] | None = None,
     ) -> None:
         if not isinstance(store, ProactiveAlertStore):
             raise TypeError("store must be a ProactiveAlertStore.")
@@ -72,6 +106,8 @@ class ProactiveNotificationWorker:
             raise TypeError("preference_store must be a NotificationPreferenceStore.")
         if channel not in {"email", "push", "in_app"}:
             raise ValueError("unsupported notification channel.")
+        if authorize_delivery is not None and not callable(authorize_delivery):
+            raise TypeError("authorize_delivery must be callable when provided.")
         if (preference_store is None and not callable(consent_for_owner)) or not callable(deliver):
             raise TypeError("a consent resolver or preference store and a delivery adapter are required.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
@@ -85,6 +121,7 @@ class ProactiveNotificationWorker:
         self.consent_for_owner = consent_for_owner
         self.preference_store = preference_store
         self.channel = channel
+        self.authorize_delivery = authorize_delivery
         self.deliver = deliver
         self.worker_id = worker_id.strip()
         self.lease_seconds = lease_seconds
@@ -206,6 +243,16 @@ class ProactiveNotificationWorker:
                     consented = self.consent_for_owner(owner_id) is True
             except Exception:
                 consented = False
+            if consented and self.authorize_delivery is not None:
+                try:
+                    consented = self.authorize_delivery(
+                        owner_id=owner_id,
+                        category=item["category"],
+                        subject=item["subject"],
+                        notification_id=item["notification_id"],
+                    ) is True
+                except Exception:
+                    consented = False
             if not consented:
                 settled = self.store.settle_notification(
                     owner_id=owner_id, notification_id=item["notification_id"],

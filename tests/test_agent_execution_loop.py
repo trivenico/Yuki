@@ -121,6 +121,50 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(model_calls, [])
 
+    def test_cancellation_arriving_during_model_call_discards_late_answer(self):
+        import threading
+
+        cancellation = threading.Event()
+        model_calls = []
+
+        def model(**kwargs):
+            model_calls.append(True)
+            cancellation.set()
+            return {"text": "Late answer must be discarded",
+                    "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(
+            model, self.protocol, cancellation_requested=cancellation.is_set,
+        ).run("Cancel while provider is responding", tools=[])
+
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.text, "")
+        self.assertEqual(result.model_turns, 1)
+        self.assertEqual(len(model_calls), 1)
+
+    def test_cancellation_during_model_call_discards_late_tool_proposal(self):
+        import threading
+
+        cancellation = threading.Event()
+        model_calls = []
+
+        def model(**kwargs):
+            model_calls.append(True)
+            cancellation.set()
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "late-call", "name": "echo", "arguments": {"value": "must-not-run"}}
+            ]}}
+
+        result = AgentExecutionLoop(
+            model, self.protocol, cancellation_requested=cancellation.is_set,
+        ).run("Cancel while provider proposes a tool", tools=self.tools)
+
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.text, "")
+        self.assertEqual(result.tool_calls, 0)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(len(model_calls), 1)
+
     def test_cancellation_after_model_before_tool_dispatch(self):
         def model(**kwargs):
             return {"text": "", "tool_calls": {"tool_calls": [
@@ -132,6 +176,39 @@ class AgentExecutionLoopTests(unittest.TestCase):
         ).run("Stop before dispatch", tools=self.tools)
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(self.invocations, [])
+
+    def test_cancellation_during_tool_dispatch_prevents_followup_model_turn(self):
+        import threading
+
+        cancellation = threading.Event()
+        tool_calls = []
+        model_calls = []
+
+        def side_effect(raw):
+            tool_calls.append(json.loads(raw))
+            # Simulate cancellation arriving while the guarded operation is
+            # executing. The operation is not replayed or retroactively undone.
+            cancellation.set()
+            return raw
+
+        runtime = GuardedToolRuntime({"echo": side_effect}, AllowPolicy())
+        protocol = StructuredToolProtocol(runtime)
+
+        def model(**kwargs):
+            model_calls.append(True)
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "call_once", "name": "echo", "arguments": {"value": "committed"}}
+            ]}}
+
+        result = AgentExecutionLoop(
+            model, protocol, cancellation_requested=cancellation.is_set,
+        ).run("Perform the guarded action", tools=self.tools)
+
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.model_turns, 1)
+        self.assertEqual(result.tool_calls, 1)
+        self.assertEqual(len(model_calls), 1)
+        self.assertEqual(tool_calls, [{"value": "committed"}])
 
     def test_transcript_limit_stops_before_next_model_call(self):
         calls = []

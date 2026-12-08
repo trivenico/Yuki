@@ -49,6 +49,38 @@
             <p class="integration-empty">Loading schedules…</p>
           </div>
         </section>
+        <section class="memory-review-panel" aria-labelledby="memory-retention-heading">
+          <div class="integration-heading">
+            <span id="memory-retention-heading" class="section-label">MEMORY RETENTION</span>
+            <button id="refresh-memory-retention" class="quiet-button" type="button">Preview cleanup</button>
+          </div>
+          <p class="provider-health-note">Set category defaults for newly saved memories. Existing entries are never rewritten; explicit expiry dates always take priority.</p>
+          <div class="memory-retention-policy">
+            <label for="memory-retention-category">Category</label>
+            <select id="memory-retention-category">
+              <option value="note">Notes</option>
+              <option value="preference">Preferences</option>
+              <option value="lesson">Lessons</option>
+            </select>
+            <label for="memory-retention-days">Default lifetime in days (blank = no expiry)</label>
+            <input id="memory-retention-days" type="number" min="1" max="3650" step="1" placeholder="No expiry">
+            <button id="save-memory-retention-policy" class="quiet-button" type="button">Save category policy</button>
+          </div>
+          <div id="memory-retention-list" class="integration-list" aria-live="polite" hidden></div>
+        </section>
+        <section class="memory-review-panel" aria-labelledby="memory-review-heading">
+          <div class="integration-heading">
+            <span id="memory-review-heading" class="section-label">MEMORY REVIEW</span>
+            <button id="refresh-memory-review" class="quiet-button" type="button">Refresh</button>
+            <button id="refresh-memory-review-history" class="quiet-button" type="button">Dismissed history</button>
+          </div>
+          <p class="provider-health-note">Review possible duplicates and contradictions. Suggestions never change saved memories.</p>
+          <div id="memory-review-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Memory review has not been loaded.</p>
+          </div>
+          <div id="memory-review-detail" class="integration-list" aria-live="polite" hidden></div>
+          <div id="memory-review-history" class="integration-list" aria-live="polite" hidden></div>
+        </section>
         <section class="provider-health-panel" aria-labelledby="provider-health-heading">
           <div class="integration-heading">
             <span id="provider-health-heading" class="section-label">PROVIDER HEALTH</span>
@@ -85,6 +117,69 @@
           <div id="specialist-audit-status" class="agent-operations-grid" aria-live="polite">
             <p class="integration-empty">Audit status has not been loaded.</p>
           </div>
+          <div class="integration-heading">
+            <span class="agent-operations-subheading">ACTIVE SPECIALIST INCIDENTS</span>
+            <button id="evaluate-specialist-incidents" class="quiet-button" type="button" hidden>Evaluate now</button>
+          </div>
+          <div class="integration-heading">
+            <span id="specialist-incident-schedule-status" class="integration-empty">Scheduled scans disabled</span>
+            <select id="specialist-incident-schedule-interval" aria-label="Incident scan interval">
+              <option value="900">Every 15 minutes</option>
+              <option value="3600" selected>Every hour</option>
+              <option value="21600">Every 6 hours</option>
+              <option value="86400">Every 24 hours</option>
+            </select>
+            <button id="toggle-specialist-incident-schedule" class="quiet-button" type="button">Enable schedule</button>
+          </div>
+          <div id="specialist-reliability-incidents" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Incident history loads on refresh.</p>
+          </div>
+          <p id="notification-reconciliation-integrity" class="provider-health-note" aria-live="polite">Reconciliation ledger integrity loads on sign-in.</p>
+          <div class="agent-operations-subheading">CHECKPOINT RECOVERY READINESS</div>
+          <p class="provider-health-note">Paste 1–25 previously exported archive receipts as JSON. This assessment verifies archived evidence and local ledger history only; it never restores data or retries notifications.</p>
+          <label class="provider-health-note" for="checkpoint-recovery-receipts">Archive receipts JSON</label>
+          <textarea id="checkpoint-recovery-receipts" class="checkpoint-recovery-input" rows="5" maxlength="262144" spellcheck="false" placeholder='{"receipts":[{"object_key":"…","version_id":"…","content_sha256":"…"}]}'></textarea>
+          <button id="assess-checkpoint-recovery" class="quiet-button" type="button">Assess recovery readiness</button>
+          <div id="checkpoint-recovery-results" class="integration-list" aria-live="polite">
+            <p class="integration-empty">No recovery assessment has been run.</p>
+          </div>
+          <label class="provider-health-note" for="checkpoint-recovery-decision">Operator review decision</label>
+          <select id="checkpoint-recovery-decision" aria-label="Recovery review decision">
+            <option value="deferred">Defer for further evidence</option>
+            <option value="rejected">Reject candidate</option>
+            <option value="approved_for_manual_recovery">Approve for separately controlled manual recovery</option>
+          </select>
+          <label class="provider-health-note" for="checkpoint-recovery-evidence">Evidence reference (non-secret identifier)</label>
+          <input id="checkpoint-recovery-evidence" type="text" maxlength="300" autocomplete="off" placeholder="incident/REC-1234">
+          <button id="record-checkpoint-recovery-review" class="quiet-button" type="button">Record operator review</button>
+          <div id="checkpoint-recovery-review-history" class="integration-list" aria-live="polite">
+            <p class="integration-empty">No operator reviews recorded.</p>
+          </div>
+          <h4>Independent recovery gate</h4>
+          <p class="provider-health-note">Requires a separate operator, verified backup evidence, and a passed isolated restore rehearsal. This records authorization only; it does not execute recovery.</p>
+          <label class="provider-health-note" for="checkpoint-recovery-review-id">Approved review ID</label>
+          <input id="checkpoint-recovery-review-id" type="text" maxlength="64" autocomplete="off" placeholder="Review ID">
+          <button id="run-checkpoint-recovery-rehearsal" class="quiet-button" type="button">Verify backup and run isolated rehearsal</button>
+          <label class="provider-health-note" for="checkpoint-recovery-evidence-receipt">Signed immutable rehearsal evidence receipt (JSON)</label>
+          <textarea id="checkpoint-recovery-evidence-receipt" rows="5" maxlength="8192" spellcheck="false" placeholder='{"object_key":"yuki/recovery-rehearsals/run-id/evidence.json","version_id":"provider-version-id","content_sha256":"64-character-sha256","retention_until":"2027-03-07T00:00:00+00:00"}'></textarea>
+          <p class="provider-health-note">The server verifies the signed manifest, exact archive version, retention, review and candidate binding. A checkbox or operator-entered PASS claim is not accepted.</p>
+          <button id="authorize-checkpoint-recovery-gate" class="quiet-button" type="button">Record independent recovery authorization</button>
+          <div id="checkpoint-recovery-gate-history" class="integration-list" aria-live="polite">
+            <p class="integration-empty">No independent recovery gates recorded.</p>
+          </div>
+
+          <div class="agent-operations-subheading">QUARANTINED NOTIFICATION CLAIMS</div>
+          <div id="notification-reconciliation-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Expired claims load for authorized operators.</p>
+          </div>
+          <div class="agent-operations-subheading">INVOCATION RELIABILITY · LAST 24 HOURS</div>
+          <div id="specialist-reliability-metrics" class="agent-operations-grid" aria-live="polite">
+            <p class="integration-empty">Reliability metrics load on request.</p>
+          </div>
+          <div class="agent-operations-subheading">DAILY RELIABILITY HISTORY · LAST 7 UTC DAYS</div>
+          <div id="specialist-reliability-trends" class="agent-operations-grid" aria-live="polite">
+            <p class="integration-empty">Daily trend history loads on request.</p>
+          </div>
           <div class="specialist-audit-filters">
             <label for="specialist-audit-agent">Specialist ID</label>
             <input id="specialist-audit-agent" type="text" maxlength="80" autocomplete="off" placeholder="e.g. research">
@@ -96,6 +191,16 @@
             <p class="integration-empty">Audit history is loaded on request.</p>
           </div>
           <p class="provider-health-note">Read-only operational evidence. Full integrity verification may scan the complete ledger; avoid repeated checks on large histories.</p>
+        </section>
+        <section id="workflow-timeline-panel" class="workflow-timeline-panel" aria-labelledby="workflow-timeline-heading" hidden>
+          <div class="integration-heading">
+            <span id="workflow-timeline-heading" class="section-label">WORKFLOW LIFECYCLE TIMELINE</span>
+            <button id="refresh-workflow-timeline" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="workflow-timeline-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Administrator workflow history loads on sign-in.</p>
+          </div>
+          <p class="provider-health-note">Administrator-only, read-only workflow metadata. Specialist audit links are shown only when a task checkpoint contains a validated correlation reference; task payloads and workflow definitions are not displayed.</p>
         </section>
         <section class="agent-activation-panel" aria-labelledby="agent-activation-heading">
           <div class="integration-heading">

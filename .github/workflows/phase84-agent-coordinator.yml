@@ -32,9 +32,11 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
       - name: Compile coordinator and task runtime
-        run: python -m compileall -q automation/agent_coordinator.py automation/task_runtime.py automation/workflow_store.py tests/test_agent_coordinator.py
+        run: python -m compileall -q automation/agent_coordinator.py automation/agent_task_journal.py automation/task_runtime.py automation/workflow_store.py tests/test_agent_coordinator.py tests/test_agent_task_journal.py
       - name: Test specialist coordinator
         run: python -m unittest discover -s tests -p 'test_agent_coordinator.py' -v
+      - name: Test agent task journal correlation
+        run: python -m unittest discover -s tests -p 'test_agent_task_journal.py' -v
       - name: Test task runtime regressions
         run: python -m unittest discover -s tests -p 'test_task_runtime.py' -v
       - name: Test workflow store regressions

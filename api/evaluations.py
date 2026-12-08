@@ -12,6 +12,8 @@ from evaluation.service import EvaluationCapacityError, EvaluationService
 
 _MAX_BODY = 4_096
 _MAX_QUERY = 1_024
+from api.auth_headers import single_authorization_header
+
 _PREFIX = "/v1/evaluations/runs"
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{16,100}$")
 _ALLOWED_CREATE = frozenset({
@@ -127,7 +129,10 @@ class AuthenticatedEvaluationAPI:
         }
 
     async def _user(self, scope):
-        raw = self._headers(scope).get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None
+        raw = raw_header.decode("latin-1")
         scheme, separator, token = raw.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None

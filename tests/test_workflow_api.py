@@ -6,6 +6,8 @@ from pathlib import Path
 
 from api.workflows import AuthenticatedWorkflowAPI
 from automation.workflow_store import WorkflowRunStore
+from automation.specialist_tool_audit import SpecialistToolAuditStore
+import uuid
 from core.auth import BuiltInAuthService
 
 
@@ -28,7 +30,8 @@ class AuthenticatedWorkflowAPITests(unittest.TestCase):
         self.one_session = self.auth.authenticate("owner-one", "a-secure-owner-password")
         self.two_session = self.auth.authenticate("owner-two", "another-secure-password")
         self.store = WorkflowRunStore(str(root / "workflow.sqlite3"))
-        self.app = AuthenticatedWorkflowAPI(_Downstream(), self.auth, self.store)
+        self.audit = SpecialistToolAuditStore(str(root / "audit.sqlite3"))
+        self.app = AuthenticatedWorkflowAPI(_Downstream(), self.auth, self.store, self.audit)
 
     def request(self, method, path, payload=None, token=None, query=b""):
         async def run():
@@ -108,6 +111,71 @@ class AuthenticatedWorkflowAPITests(unittest.TestCase):
         self.assertEqual(self.request("POST", f"/v1/workflows/{run.run_id}/cancel",
                          {"expected_version": run.version, "owner_id": self.two.user_id},
                          self.one_session.token)[0], 400)
+
+    def test_specialist_trace_is_owner_scoped_and_metadata_only(self):
+        run = self.create(key="trace")
+        correlation = str(uuid.uuid4())
+        self.store.append_task_event(
+            run.run_id, kind="task.progress", actor_id="worker",
+            payload={"message": f"Specialist invocation: agent=research; correlation_id={correlation}",
+                     "percent": None},
+            expected_version=run.version,
+        )
+        self.audit.append(correlation_id=correlation, event_type="invocation_started",
+                          outcome="started", payload={"agent_id":"research","actor_id":"worker"})
+        self.audit.append(correlation_id=correlation, event_type="tool_execution",
+                          outcome="completed", payload={"agent_id":"research","actor_id":"worker",
+                                                        "tool":"workspace.read"})
+        status, body = self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
+                                    token=self.one_session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body["traces"]), 1)
+        self.assertEqual(body["traces"][0]["correlation_id"], correlation)
+        self.assertEqual(len(body["traces"][0]["audit_events"]), 2)
+        self.assertNotIn("definition", body)
+        self.assertNotIn("result", body)
+        self.assertEqual(self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
+                         token=self.two_session.token)[0], 404)
+
+    def test_specialist_trace_requires_matching_trusted_actor(self):
+        run = self.create(key="trace-actor-binding")
+        correlation = str(uuid.uuid4())
+        self.store.append_task_event(
+            run.run_id, kind="task.progress", actor_id="worker-one",
+            payload={"message": f"Specialist invocation: agent=research; correlation_id={correlation}",
+                     "percent": None},
+            expected_version=run.version,
+        )
+        self.audit.append(correlation_id=correlation, event_type="invocation_started",
+                          outcome="started", payload={"agent_id":"research","actor_id":"worker-two"})
+        status, body = self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
+                                    token=self.one_session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["traces"], [])
+
+    def test_specialist_trace_rejects_untrusted_marker_and_bounds_page(self):
+        run = self.create(key="trace-invalid")
+        self.store.append_task_event(
+            run.run_id, kind="task.progress", actor_id="worker",
+            payload={"message": "Specialist invocation: agent=research; correlation_id=not-a-uuid",
+                     "percent": None},
+            expected_version=run.version,
+        )
+        status, body = self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
+                                    token=self.one_session.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["traces"], [])
+        self.assertEqual(self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
+                         token=self.one_session.token, query=b"limit=21")[0], 400)
+
+    def test_specialist_trace_unavailable_without_audit_store(self):
+        run = self.create(key="trace-unavailable")
+        app = AuthenticatedWorkflowAPI(_Downstream(), self.auth, self.store)
+        original = self.app
+        self.app = app
+        self.assertEqual(self.request("GET", f"/v1/workflows/{run.run_id}/specialist-traces",
+                         token=self.one_session.token)[0], 503)
+        self.app = original
 
     def test_admin_resource_authorizer_can_read_other_owner(self):
         run = self.create(owner="two", key="admin-read")

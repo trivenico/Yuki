@@ -608,6 +608,42 @@ def run() -> int:
             tabs = QTabWidget()
             tabs.addTab(chat, "Chat")
 
+            memory_page = QWidget()
+            memory_layout = QVBoxLayout(memory_page)
+            memory_layout.addWidget(QLabel("Review and manage saved memories for this signed-in profile. Yuki does not automatically save chat messages."))
+            self.memory_write_toggle = QCheckBox("Allow explicit memory saving and corrections in this session")
+            self.memory_write_toggle.toggled.connect(self._set_memory_write_enabled)
+            memory_layout.addWidget(self.memory_write_toggle)
+            self.memory_list = QListWidget()
+            self.memory_list.currentItemChanged.connect(self._select_memory_entry)
+            memory_layout.addWidget(self.memory_list, 1)
+            self.memory_edit = QLineEdit()
+            self.memory_edit.setMaxLength(4000)
+            self.memory_edit.setPlaceholderText("Select a saved memory to review or correct…")
+            memory_layout.addWidget(self.memory_edit)
+            self.memory_category = QLineEdit()
+            self.memory_category.setMaxLength(16)
+            self.memory_category.setPlaceholderText("Category: note / preference / lesson")
+            memory_layout.addWidget(self.memory_category)
+            memory_actions = QHBoxLayout()
+            self.memory_refresh_button = QPushButton("Refresh")
+            self.memory_refresh_button.clicked.connect(self._refresh_memories)
+            self.memory_save_button = QPushButton("Save correction")
+            self.memory_save_button.clicked.connect(self._correct_selected_memory)
+            self.memory_delete_button = QPushButton("Delete selected")
+            self.memory_delete_button.clicked.connect(self._forget_selected_memory)
+            self.memory_export_button = QPushButton("Export JSON…")
+            self.memory_export_button.clicked.connect(self._export_memories)
+            self.memory_clear_button = QPushButton("Delete all…")
+            self.memory_clear_button.clicked.connect(self._clear_all_memories)
+            for control in (self.memory_refresh_button, self.memory_save_button, self.memory_delete_button, self.memory_export_button, self.memory_clear_button):
+                memory_actions.addWidget(control)
+            memory_layout.addLayout(memory_actions)
+            self.memory_status = QLabel("Memory is private to this profile. Write consent is off by default.")
+            self.memory_status.setWordWrap(True)
+            memory_layout.addWidget(self.memory_status)
+            tabs.addTab(memory_page, "Memory")
+
             specialists_page = QWidget()
             specialists_layout = QVBoxLayout(specialists_page)
             specialists_layout.addWidget(QLabel("Registered specialists and their routing capabilities"))
@@ -1200,6 +1236,13 @@ MIGRATION COMPLETE — verified manifest written to destination."
             )
             self.identity_label.setText("Signed in · " + identity.actor_id[:12])
             self.memory_toggle.setChecked(False)
+            self.memory_write_toggle.blockSignals(True)
+            self.memory_write_toggle.setChecked(False)
+            self.memory_write_toggle.blockSignals(False)
+            self.memory_list.clear()
+            self.memory_edit.clear()
+            self.memory_category.clear()
+            self._refresh_memories()
             self.transcript.clear()
             self.chat_status.setText("Connected to your configured provider.")
             self.pages.setCurrentIndex(1)
@@ -1207,6 +1250,125 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self._refresh_tasks()
             self.message.setFocus()
 
+        def _selected_memory_id(self):
+            item = self.memory_list.currentItem()
+            return item.data(256) if item is not None else None
+
+        def _set_memory_write_enabled(self, enabled: bool):
+            if self.controller is None:
+                return
+            try:
+                self.controller.set_memory_enabled(enabled)
+                self.memory_status.setText("Explicit memory writes enabled for this session." if enabled else "Memory write consent revoked for this session.")
+            except Exception as exc:
+                self.memory_write_toggle.blockSignals(True)
+                self.memory_write_toggle.setChecked(False)
+                self.memory_write_toggle.blockSignals(False)
+                self.memory_status.setText("Memory consent failed (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _refresh_memories(self):
+            if self.controller is None:
+                return
+            try:
+                selected_id = self._selected_memory_id()
+                self.memory_list.clear()
+                entries = self.controller.list_memories(limit=50)
+                for entry in entries:
+                    memory_id = entry.get("id")
+                    if not isinstance(memory_id, str):
+                        continue
+                    item = QListWidgetItem("[" + str(entry.get("category", "note")) + "] " + str(entry.get("text", "")))
+                    item.setData(256, memory_id)
+                    self.memory_list.addItem(item)
+                    if memory_id == selected_id:
+                        self.memory_list.setCurrentItem(item)
+                self.memory_status.setText(str(len(entries)) + " saved memories · showing at most 50")
+            except Exception as exc:
+                self.memory_status.setText("Could not load memories (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _select_memory_entry(self, current, previous):
+            if current is None or self.controller is None:
+                self.memory_edit.clear()
+                self.memory_category.clear()
+                return
+            try:
+                memory_id = current.data(256)
+                entry = next((value for value in self.controller.list_memories(limit=50) if value.get("id") == memory_id), None)
+                if entry is None:
+                    self.memory_edit.clear()
+                    self.memory_category.clear()
+                    self.memory_status.setText("Memory no longer exists. Refresh the list.")
+                    return
+                self.memory_edit.setText(entry.get("text", ""))
+                self.memory_category.setText(entry.get("category", "note"))
+            except Exception as exc:
+                self.memory_status.setText("Could not open memory (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _correct_selected_memory(self):
+            memory_id = self._selected_memory_id()
+            if self.controller is None or memory_id is None:
+                self.memory_status.setText("Select a memory to correct.")
+                return
+            try:
+                result = self.controller.correct_memory(memory_id, self.memory_edit.text(), category=self.memory_category.text().strip() or "note")
+                self.memory_status.setText("Memory correction saved." if result is not None else "Memory no longer exists.")
+                self._refresh_memories()
+            except Exception as exc:
+                self.memory_status.setText("Correction failed (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _forget_selected_memory(self):
+            memory_id = self._selected_memory_id()
+            if self.controller is None or memory_id is None:
+                self.memory_status.setText("Select a memory to delete.")
+                return
+            answer = QMessageBox.question(self, "Delete saved memory", "Delete this saved memory? This cannot be undone.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+            try:
+                deleted = self.controller.forget_memory(memory_id)
+                self.memory_status.setText("Memory deleted." if deleted else "Memory was already absent.")
+                self._refresh_memories()
+            except Exception as exc:
+                self.memory_status.setText("Deletion failed (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _export_memories(self):
+            if self.controller is None:
+                return
+            path, _ = QFileDialog.getSaveFileName(self, "Export Yuki memories", "yuki-memories.json", "JSON files (*.json)")
+            if not path:
+                return
+            try:
+                Path(path).write_bytes(self.controller.export_memory())
+                self.memory_status.setText("Memory export written to the selected file.")
+            except Exception as exc:
+                self.memory_status.setText("Export failed (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _clear_all_memories(self):
+            if self.controller is None:
+                return
+            answer = QMessageBox.warning(self, "Delete all saved memories", "Permanently delete every saved memory for this profile? This cannot be undone. The encrypted store and key association will remain.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+            try:
+                count = self.controller.clear_memories(confirmed=True)
+                self.memory_status.setText("Deleted " + str(count) + " saved memories.")
+                self._refresh_memories()
+            except Exception as exc:
+                self.memory_status.setText("Bulk deletion failed (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
         def _set_memory_context(self, enabled: bool):
             if self.controller is None:
                 return
@@ -1782,6 +1944,13 @@ Version: {version}",
             self.memory_toggle.blockSignals(True)
             self.memory_toggle.setChecked(False)
             self.memory_toggle.blockSignals(False)
+            self.memory_write_toggle.blockSignals(True)
+            self.memory_write_toggle.setChecked(False)
+            self.memory_write_toggle.blockSignals(False)
+            self.memory_list.clear()
+            self.memory_edit.clear()
+            self.memory_category.clear()
+            self.memory_status.setText("Sign in to review saved memories.")
             self.transcript.clear()
             self.specialist_list.clear()
             self.task_list.clear()
@@ -1834,7 +2003,10 @@ Version: {version}",
             _restrict_session_to_logout_retry(
                 self.authenticated_tabs,
                 (
-                    self.memory_toggle, self.transcript, self.message, self.send_button,
+                    self.memory_toggle, self.memory_write_toggle, self.memory_list,
+                    self.memory_edit, self.memory_category, self.memory_refresh_button,
+                    self.memory_save_button, self.memory_delete_button, self.memory_export_button,
+                    self.memory_clear_button, self.transcript, self.message, self.send_button,
                     self.voice_checkbox, self.voice_button, self.voice_stop_button,
                     self.voice_status,
                 ),

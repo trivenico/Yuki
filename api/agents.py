@@ -10,6 +10,8 @@ import asyncio
 import json
 import re
 
+from api.auth_headers import single_authorization_header
+
 from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestConflict, AgentManifestStore
 from automation.agent_activation import AgentActivationConflict, AgentActivationRegistry
@@ -17,12 +19,14 @@ from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
 from core.proactive_alerts import ProactiveAlertStore
 from core.notification_preferences import NotificationPreferenceStore
+from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 
 _PREFIX = "/v1/agents"
 _PROVIDER_HEALTH_PATH = "/v1/providers/health"
 _PROVIDER_ALERTS_PATH = "/v1/providers/alerts"
 _PROVIDER_NOTIFICATIONS_PATH = "/v1/providers/notifications"
 _NOTIFICATION_PREFERENCES_PATH = "/v1/notifications/preferences"
+_SPECIALIST_INCIDENT_SUBSCRIPTIONS_PATH = "/v1/agent-incident-subscriptions"
 _AGENT_MANIFESTS_PATH = "/v1/agent-manifests"
 _AGENT_ACTIVATIONS_PATH = "/v1/agent-activations"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -39,7 +43,8 @@ class AuthenticatedAgentRegistryAPI:
                  proactive_alert_store: ProactiveAlertStore | None = None,
                  notification_preference_store: NotificationPreferenceStore | None = None,
                  agent_manifest_store: AgentManifestStore | None = None,
-                 agent_activation_registry: AgentActivationRegistry | None = None):
+                 agent_activation_registry: AgentActivationRegistry | None = None,
+                 specialist_incident_subscription_store: SpecialistIncidentSubscriptionStore | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
         if health_store is not None and not isinstance(health_store, AgentHealthStore):
@@ -55,6 +60,10 @@ class AuthenticatedAgentRegistryAPI:
         self.provider_health_store = provider_health_store
         self.proactive_alert_store = proactive_alert_store
         self.notification_preference_store = notification_preference_store
+        if (specialist_incident_subscription_store is not None
+                and not isinstance(specialist_incident_subscription_store, SpecialistIncidentSubscriptionStore)):
+            raise TypeError("specialist_incident_subscription_store must be a SpecialistIncidentSubscriptionStore")
+        self.specialist_incident_subscription_store = specialist_incident_subscription_store
         if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
             raise TypeError("agent_manifest_store must be an AgentManifestStore")
         if agent_activation_registry is not None and not isinstance(agent_activation_registry, AgentActivationRegistry):
@@ -68,6 +77,9 @@ class AuthenticatedAgentRegistryAPI:
             if agent_manifest_store is not None
             else (agent_activation_registry.catalog if agent_activation_registry is not None else None)
         )
+        if (self.specialist_incident_subscription_store is not None
+                and self.agent_manifest_store is None):
+            raise ValueError("incident subscriptions require the authoritative agent manifest store")
 
     def __getattr__(self, name):
         return getattr(self.app, name)
@@ -80,7 +92,7 @@ class AuthenticatedAgentRegistryAPI:
         if (
             path != _PREFIX
             and not path.startswith(_PREFIX + "/")
-            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH, _NOTIFICATION_PREFERENCES_PATH, _AGENT_MANIFESTS_PATH, _AGENT_MANIFESTS_PATH + "/pending"}
+            and path not in {_PROVIDER_HEALTH_PATH, _PROVIDER_ALERTS_PATH, _PROVIDER_NOTIFICATIONS_PATH, _NOTIFICATION_PREFERENCES_PATH, _SPECIALIST_INCIDENT_SUBSCRIPTIONS_PATH, _AGENT_MANIFESTS_PATH, _AGENT_MANIFESTS_PATH + "/pending"}
             and not path.startswith(_AGENT_MANIFESTS_PATH + "/")
             and path != _AGENT_ACTIVATIONS_PATH
             and not path.startswith(_AGENT_ACTIVATIONS_PATH + "/")
@@ -245,6 +257,47 @@ class AuthenticatedAgentRegistryAPI:
                     )
                 return await self._respond(send, 200, {"manifest": record})
 
+            if path == _SPECIALIST_INCIDENT_SUBSCRIPTIONS_PATH:
+                if self.specialist_incident_subscription_store is None:
+                    return await self._respond(send, 503, {"error": "specialist_incident_subscriptions_unavailable"})
+                if self.agent_manifest_store is None:
+                    return await self._respond(send, 503, {"error": "agent_catalog_unavailable"})
+                # The authenticated submitter of an approved manifest is the
+                # only principal permitted to subscribe to that specialist.
+                if method == "GET":
+                    subscriptions = await asyncio.to_thread(
+                        self.specialist_incident_subscription_store.list_subscriptions,
+                        owner_id=user.user_id,
+                    )
+                    return await self._respond(send, 200, {"subscriptions": subscriptions})
+                if method == "PUT":
+                    body = await self._body(receive)
+                    if (not isinstance(body, dict) or set(body) != {"agent_id", "enabled"}
+                            or type(body.get("enabled")) is not bool):
+                        return await self._respond(send, 400, {"error": "invalid_subscription"})
+                    agent_id = body["agent_id"]
+                    if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
+                        return await self._respond(send, 400, {"error": "invalid_subscription"})
+                    can_observe = await asyncio.to_thread(
+                        self.agent_manifest_store.owner_can_observe_agent,
+                        owner_id=user.user_id, agent_id=agent_id,
+                    )
+                    if body["enabled"] and not can_observe:
+                        # Do not reveal whether another owner has submitted it.
+                        return await self._respond(send, 404, {"error": "not_found"})
+                    if not body["enabled"] and not can_observe:
+                        existing = await asyncio.to_thread(
+                            self.specialist_incident_subscription_store.list_subscriptions,
+                            owner_id=user.user_id,
+                        )
+                        if agent_id not in {item["agent_id"] for item in existing}:
+                            return await self._respond(send, 404, {"error": "not_found"})
+                    subscription = await asyncio.to_thread(
+                        self.specialist_incident_subscription_store.set_subscription,
+                        owner_id=user.user_id, agent_id=agent_id, enabled=body["enabled"],
+                    )
+                    return await self._respond(send, 200, {"subscription": subscription})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _NOTIFICATION_PREFERENCES_PATH:
                 # Any authenticated owner may manage only their own notification choices.
                 if self.notification_preference_store is None:
@@ -407,6 +460,8 @@ class AuthenticatedAgentRegistryAPI:
             return await self._respond(send, 403, {"error": "forbidden"})
         except AgentActivationConflict:
             return await self._respond(send, 409, {"error": "activation_conflict"})
+        except AgentManifestConflict:
+            return await self._respond(send, 409, {"error": "manifest_conflict"})
         except AgentPlanError:
             return await self._respond(send, 409, {"error": "registry_conflict"})
         except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
@@ -419,9 +474,10 @@ class AuthenticatedAgentRegistryAPI:
         return permission in getattr(user, "permissions", frozenset())
 
     async def _user(self, scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None
+        raw = raw_header.decode("latin-1")
         scheme, sep, token = raw.partition(" ")
         if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None

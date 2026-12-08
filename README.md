@@ -14,6 +14,10 @@ Yuki owns its identity, memory, planning, permissions, task execution, and local
 
 See [release readiness and progress](docs/RELEASE_READINESS.md) for the current estimated completion, what is usable today, and the explicit gates for a practical personal MVP. The percentage is an engineering estimate, not a test-derived score.
 
+## Configure a real model provider
+
+Follow the [provider setup and live acceptance guide](docs/PROVIDER_SETUP.md) to configure OpenAI-compatible, local Ollama, or Gemini CLI inference without storing credentials in the repository. A successful mock test is not real-provider acceptance.
+
 ## Minimal project structure and navigation
 
 Keep the repository easy to navigate by giving each responsibility one clear home. The current codebase still has legacy root-level Python modules; they are kept in place during the first cleanup pass to avoid breaking imports, scripts, and Windows launchers. **Do not bulk-move files until the import graph and packaging tests are in place.**

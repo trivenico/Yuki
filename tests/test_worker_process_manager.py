@@ -42,8 +42,13 @@ class FakeHandle:
         self.alive = True
         self.join_calls = []
         self.stop_responsive = True
+        self.exit_after_first_check = False
+        self.alive_checks = 0
 
     def is_alive(self):
+        if self.exit_after_first_check and self.alive_checks >= 1:
+            self.alive = False
+        self.alive_checks += 1
         return self.alive
 
     def join(self, timeout):
@@ -77,7 +82,7 @@ class FakeProcessAdapter:
         if self.exit_immediately:
             handle.alive = False
         elif self.exit_before_ready:
-            handle.alive = False
+            handle.exit_after_first_check = True
         elif self.signal_ready:
             # Model the child process completing supervisor initialization.
             ready_event.set()

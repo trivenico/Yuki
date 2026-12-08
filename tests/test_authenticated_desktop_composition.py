@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 from core.conversation_store import ConversationStore
+from companion.memory import MemoryStore
+from companion.memory_consent import CompanionMemory, MemoryConsentError
 from ui.desktop.shared_conversation_session import build_authenticated_desktop_conversation
 
 
@@ -78,6 +80,37 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
             session.close()
         self.assertEqual(self.provider.close_count, 0)
         self.assertTrue(session.runtime.closed)
+
+    def test_owner_memory_provider_is_passed_authenticated_actor_and_closed_on_logout(self):
+        class MemoryProvider:
+            def __init__(self):
+                self.owners = []
+                self.closed = 0
+            def __call__(self, owner_id):
+                self.owners.append(owner_id)
+                class Memory:
+                    context_enabled = False
+                return Memory()
+            def close(self):
+                self.closed += 1
+
+        memory_provider = MemoryProvider()
+        session = build_authenticated_desktop_conversation(
+            {"workspace": self.tempdir.name},
+            provider=self.provider,
+            identity=self.identity,
+            sessions=self.sessions,
+            memory_for_owner=memory_provider,
+            store_factory=lambda config: ConversationStore(
+                Path(config["workspace"]) / "memory-provider-conversations.sqlite3"
+            ),
+        )
+        try:
+            session.conversation.send("Hello", request_id="desktop-owner-memory")
+            self.assertEqual(memory_provider.owners, ["desktop-owner"])
+        finally:
+            session.close()
+        self.assertEqual(memory_provider.closed, 1)
 
     def test_rejects_identity_not_verified_by_current_session(self):
         self.sessions.identity = None
@@ -222,6 +255,55 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         self.assertEqual(len(send_errors), 1)
         self.assertIsInstance(send_errors[0], PermissionError)
         self.assertEqual(self.provider.close_count, 0)
+
+    def test_desktop_memory_controls_are_owner_session_checked_and_consent_gated(self):
+        memory = CompanionMemory(MemoryStore(Path(self.tempdir.name) / "desktop-memory.json"))
+        session = self.build(memory=memory)
+        try:
+            with self.assertRaises(MemoryConsentError):
+                session.conversation.remember_memory("not consented")
+            session.conversation.set_memory_enabled(True)
+            saved = session.conversation.remember_memory("Remember my local-first preference", category="preference")
+            self.assertTrue(session.conversation.memory_enabled())
+            self.assertEqual(session.conversation.list_memories()[0]["id"], saved["id"])
+            corrected = session.conversation.correct_memory(saved["id"], "Prefer local models")
+            self.assertEqual(corrected["text"], "Prefer local models")
+            exported = session.conversation.export_memory()
+            self.assertIn(b"Prefer local models", exported)
+            with self.assertRaises(PermissionError):
+                session.conversation.clear_memories()
+            self.assertTrue(session.conversation.forget_memory(saved["id"]))
+            session.conversation.remember_memory("Temporary entry")
+            self.assertEqual(session.conversation.clear_memories(confirmed=True), 1)
+        finally:
+            session.close()
+        self.assertFalse(memory.enabled)
+        self.assertFalse(memory.context_enabled)
+        with self.assertRaises(PermissionError):
+            session.conversation.list_memories()
+
+    def test_memory_review_is_owner_session_checked_and_never_mutates_entries(self):
+        memory = CompanionMemory(MemoryStore(Path(self.tempdir.name) / "review-memory.json"))
+        memory.enable()
+        first = memory.remember("I prefer tea every morning", category="preference")
+        second = memory.remember("I do not prefer tea every morning", category="preference")
+        session = self.build(memory=memory)
+        try:
+            before = memory.list_memories(limit=10)
+            candidates = session.conversation.memory_review_candidates(limit=20)
+            self.assertEqual(len(candidates["contradictions"]), 1)
+            pair = candidates["contradictions"][0]
+            inspected = session.conversation.inspect_memory_pair(pair["left_id"], pair["right_id"])
+            self.assertEqual({item["id"] for item in inspected}, {first["id"], second["id"]})
+            self.assertEqual(memory.list_memories(limit=10), before)
+            self.sessions.identity = None
+            with self.assertRaises(PermissionError):
+                session.conversation.memory_review_candidates()
+            with self.assertRaises(PermissionError):
+                session.conversation.inspect_memory_pair(first["id"], second["id"])
+        finally:
+            self.sessions.identity = self.identity
+            session.close()
 
     def test_memory_context_is_bound_to_verified_desktop_session(self):
         class Memory:

@@ -13,6 +13,8 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
+from core.memory_context import MemoryContextError, build_memory_context_system_text
+from core.context_assembler import assemble_recent_history
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -64,13 +66,15 @@ class ConversationService:
     lease additionally coordinates independent service instances sharing storage.
     """
 
-    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0):
+    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0):
         if not isinstance(store, ConversationStore):
             raise TypeError("store must be a ConversationStore.")
         if not isinstance(agent_loop, AgentExecutionLoop):
             raise TypeError("agent_loop must be an AgentExecutionLoop.")
         if agent_loop_for_owner is not None and not callable(agent_loop_for_owner):
             raise TypeError("agent_loop_for_owner must be callable.")
+        if memory_for_owner is not None and not callable(memory_for_owner):
+            raise TypeError("memory_for_owner must be callable.")
         self.store = store
         if not isinstance(persona, Persona):
             raise TypeError("persona must be a Persona instance.")
@@ -78,6 +82,7 @@ class ConversationService:
             raise TypeError("role_engine must be a RoleEngine instance.")
         self.agent_loop = agent_loop
         self.agent_loop_for_owner = agent_loop_for_owner
+        self.memory_for_owner = memory_for_owner
         self.persona = persona
         self.role_engine = role_engine or RoleEngine()
         if type(lease_ttl_seconds) is not int or not 5 <= lease_ttl_seconds <= 3600:
@@ -261,6 +266,34 @@ class ConversationService:
             # Resolve the owner-specific model only after ownership, version,
             # interrupted-generation and idempotent-replay checks have passed.
             # Replays and rejected requests must not construct provider clients.
+            # Resolve memory only after ownership and replay checks. The
+            # application must supply an owner-scoped facade; never share a
+            # process-global memory store across authenticated owners.
+            if self.memory_for_owner is not None:
+                try:
+                    memory = self.memory_for_owner(owner_id)
+                    if memory is None:
+                        raise MemoryContextError(
+                            "Owner-scoped memory provider returned no memory facade."
+                        )
+                    remaining_chars = 10_000 - len(system_text or "") - 2
+                    if remaining_chars < 256:
+                        raise MemoryContextError(
+                            "No safe system-context budget remains for opted-in memory."
+                        )
+                    memory_text = build_memory_context_system_text(
+                        memory, user_text, max_chars=min(6000, remaining_chars),
+                    )
+                except MemoryContextError:
+                    raise
+                except Exception as exc:
+                    raise MemoryContextError(
+                        "Owner-scoped memory could not be safely resolved; no model request was sent."
+                    ) from exc
+                if memory_text is not None:
+                    system_text = (system_text or "") + "\n\n" + memory_text
+                    if len(system_text) > 10_000:
+                        raise ValueError("combined system and memory context exceeds the agent-loop limit.")
             agent_loop = self.agent_loop
             if self.agent_loop_for_owner is not None:
                 agent_loop = self.agent_loop_for_owner(owner_id)
@@ -278,10 +311,10 @@ class ConversationService:
                     user_message=user_result["message"],
                 )
 
-            history = [
+            history = assemble_recent_history([
                 {"role": item["role"], "content": item["content"]}
                 for item in existing_messages[-126:]
-            ]
+            ])
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             self.store.update_generation_checkpoint(
                 owner_id=owner_id, conversation_id=conversation_id,

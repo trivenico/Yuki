@@ -261,6 +261,35 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
             ), self.assertRaisesRegex(RuntimeError, message):
                 self.provider.generate_with_tools("Find", self.tools, tool_choice=choice)
 
+    def test_stream_cancellation_before_connect_avoids_provider_request(self):
+        cancelled = lambda: True
+        events = list(self.provider.generate_chat_stream(
+            messages=[{"role": "user", "content": "Hi"}], tools=self.tools,
+            cancellation_requested=cancelled,
+        ))
+        self.assertEqual(events, [])
+        self.assertEqual(self.requests, [])
+
+    def test_stream_cancellation_after_read_closes_response_without_more_deltas(self):
+        event = {"choices": [{"delta": {"content": "first"}, "finish_reason": None}]}
+        opener = FakeStreamOpener([
+            "data: " + json.dumps(event) + "\\n",
+            "data: [DONE]\\n",
+        ], self.requests)
+        cancelled = {"value": False}
+        def check_cancelled():
+            if opener.response.lines and len(self.requests) > 0:
+                cancelled["value"] = True
+            return cancelled["value"]
+        with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
+            events = list(self.provider.generate_chat_stream(
+                messages=[{"role": "user", "content": "Hi"}], tools=self.tools,
+                cancellation_requested=check_cancelled,
+            ))
+        self.assertEqual(events, [])
+        self.assertTrue(opener.response.closed)
+        self.assertEqual(len(opener.response.lines), 1)
+
     def test_native_sse_stream_emits_text_and_final_response(self):
         chunks = [
             {"choices": [{"delta": {"content": "Hello "}, "finish_reason": None}]},

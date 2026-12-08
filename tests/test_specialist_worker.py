@@ -39,9 +39,15 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
                   "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
+        worker_grants = {
+            "task:progress:any", "task:complete:any", "task:fail:any",
+            "task:lease:renew:any",
+        }
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
+            authorize=lambda actor, action, _task: (
+                actor == "alice" and action in grants
+            ) or (actor == "worker-service" and action in worker_grants),
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, db,
@@ -74,7 +80,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["specialist"], "code-review")
         self.assertEqual(result.result["output"], "reviewed: Propose a safe patch")
         self.assertEqual(result.result["execution"], "text-only")
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
+        self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.completed")
 
     def test_activation_registry_gates_execution_and_selects_trusted_host_handler(self):
@@ -104,7 +110,8 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="worker-task-activation-enabled",
-            subtasks=[SubtaskSpec("implement", "Propose an approved patch", ("coding",))],
+            subtasks=[SubtaskSpec("implement", "Propose an approved patch", ("coding",),
+                                          requires_approval=False)],
         )
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         task_id = plan.subtasks[0].task_id
@@ -160,7 +167,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertFalse(thread.is_alive(), "worker did not exit after handler returned")
         self.assertEqual(outcome["result"].state, "cancelled")
         self.assertEqual(self.store.get(task_id).state, "cancelled")
-        events = self.runtime.events(actor_id="worker-service", task_id=task_id)
+        events = self.runtime.events(actor_id="alice", task_id=task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
 
 
@@ -246,7 +253,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.error_code, "specialist_handler_failed")
         self.assertNotIn("secret", str(result.result))
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
+        self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.failed")
 
     def test_provider_handlers_are_bounded_and_role_specific(self):
@@ -421,6 +428,19 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(metrics["outcome_count"], 1)
         self.assertEqual(metrics["success_rate"], 1.0)
         self.assertGreaterEqual(metrics["median_latency_ms"], 0)
+
+    def test_provider_invocation_rejects_nul_before_health_accounting(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "nul-health.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=True)
+        called = []
+        observed = observe_provider_handler(
+            lambda request: called.append(request), health_store=health,
+            provider_id="provider-a", agent_id="research-agent",
+        )
+        with self.assertRaisesRegex(ValueError, "bounded non-empty text"):
+            observed("bad\x00request")
+        self.assertEqual(called, [])
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
 
     def test_provider_invocation_records_failure_and_opens_circuit(self):
         health = ProviderHealthStore(

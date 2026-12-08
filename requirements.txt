@@ -10,3 +10,6 @@ cryptography>=42,<47
 
 # Explicit native OS credential-store backends for OAuth key custody.
 keyring>=25,<27
+
+# Test runner used by pytest-style and unittest-compatible test modules.
+pytest>=8,<10

@@ -6,6 +6,8 @@ tool outputs are deliberately excluded from checkpoint event payloads.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
+import uuid
 from typing import Any
 
 from automation.task_runtime import TaskRuntime
@@ -89,6 +91,35 @@ class AgentTaskJournal:
             percent=percent,
         )
         self._version = updated.version
+
+    def record_specialist_invocation(self, *, agent_id: str, correlation_id: str) -> int:
+        """Link a task checkpoint to one specialist audit trace using safe IDs only.
+
+        The trusted orchestrator must obtain correlation_id from the specialist
+        invocation result; task/user input must never be treated as that source.
+        """
+        if not isinstance(agent_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", agent_id
+        ):
+            raise ValueError("agent_id_invalid")
+        try:
+            parsed = uuid.UUID(correlation_id)
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("correlation_id_invalid") from exc
+        if str(parsed) != correlation_id:
+            raise ValueError("correlation_id_invalid")
+        current = self.task_runtime.get(actor_id=self.actor_id, task_id=self.task_id)
+        self._assert_active_lease(current)
+        if current.version != self._version:
+            raise WorkflowConflict("task changed outside this agent journal; reload before continuing.")
+        updated = self.task_runtime.record_progress(
+            actor_id=self.actor_id,
+            task_id=self.task_id,
+            expected_version=self._version,
+            message=f"Specialist invocation: agent={agent_id}; correlation_id={correlation_id}",
+        )
+        self._version = updated.version
+        return self._version
 
     def renew_lease(self, *, lease_seconds: int = 60) -> int:
         """Renew this journal's worker lease and advance its CAS version.

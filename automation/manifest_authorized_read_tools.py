@@ -1,6 +1,7 @@
 """Manifest-scoped authorization bridge for specialist read-only tools."""
 from __future__ import annotations
 import json
+import time
 import uuid
 from typing import Callable
 from automation.agent_activation import AgentActivationRegistry
@@ -13,6 +14,17 @@ _MAX_TOOL_CALLS = 5
 _MAX_EVIDENCE_BYTES = 12_000
 _MAX_SINGLE_RESULT_BYTES = 5_000
 _MAX_PROVIDER_OUTPUT_CHARS = 12_000
+
+
+class SpecialistInvocationOutput(str):
+    """Trusted handler result carrying audit metadata outside model-controlled text."""
+
+    def __new__(cls, output: str, *, agent_id: str, correlation_id: str):
+        value = super().__new__(cls, output)
+        value.agent_id = agent_id
+        value.correlation_id = correlation_id
+        return value
+
 _DEFAULT_TOOLS = ("workspace.list", "workspace.read", "workspace.search")
 _TOOL_PERMISSIONS = {"workspace.list":"workspace:read", "workspace.read":"workspace:read",
                      "workspace.search":"workspace:read"}
@@ -82,6 +94,7 @@ def build_manifest_authorized_read_handler(
         if not isinstance(calls, list) or len(calls) > _MAX_TOOL_CALLS:
             raise ValueError("tool_calls must be a list with at most five entries.")
         service = service_principal()
+        invocation_started = time.monotonic()
         audit(correlation_id,"invocation_started","started",{"agent_id":agent_id,"actor_id":service.actor_id,
               "requested_tool_count":len(calls)})
         try:
@@ -111,6 +124,9 @@ def build_manifest_authorized_read_handler(
                     audit(correlation_id,"tool_authorization","denied",{"agent_id":agent_id,
                           "actor_id":service.actor_id,"tool":name,"required_permission":required,
                           "reason":"manifest_grant_missing","call_index":index})
+                    # Reuse the tool registry's authorization boundary for its
+                    # established denial audit; execute checks permission before dispatch.
+                    tools.execute(principal=effective,tool_name=name,arguments=arguments)
                     raise ToolAuthorizationError("manifest does not grant the required tool permission.")
                 audit(correlation_id,"tool_authorization","allowed",{"agent_id":agent_id,
                       "actor_id":service.actor_id,"tool":name,"required_permission":required,
@@ -147,13 +163,23 @@ def build_manifest_authorized_read_handler(
             output = provider.generate(prompt)
             if not isinstance(output, str) or not output.strip():
                 raise RuntimeError("specialist provider returned no text.")
+            duration_ms = min(86_400_000, max(0, int((time.monotonic() - invocation_started) * 1000)))
             audit(correlation_id,"invocation_completed","completed",{"agent_id":agent_id,
-                  "actor_id":service.actor_id,"tool_count":len(calls)})
-            return output.strip()[:_MAX_PROVIDER_OUTPUT_CHARS]
+                  "actor_id":service.actor_id,"tool_count":len(calls),"duration_ms":duration_ms})
+            return SpecialistInvocationOutput(
+                output.strip()[:_MAX_PROVIDER_OUTPUT_CHARS],
+                agent_id=agent_id, correlation_id=correlation_id,
+            )
         except Exception as exc:
             # A failed final audit is intentionally visible: the caller must not
             # treat an operation as cleanly completed if evidence could not persist.
+            failure_class = (
+                "authorization_denied" if isinstance(exc, (PermissionError, ToolAuthorizationError))
+                else "invalid_input" if isinstance(exc, (ValueError, TypeError))
+                else "execution_failed"
+            )
+            duration_ms = min(86_400_000, max(0, int((time.monotonic() - invocation_started) * 1000)))
             audit(correlation_id,"invocation_failed","failed",{"agent_id":agent_id,
-                  "actor_id":service.actor_id,"error_code":type(exc).__name__})
+                  "actor_id":service.actor_id,"failure_class":failure_class,"duration_ms":duration_ms})
             raise
     return handle

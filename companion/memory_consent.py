@@ -6,6 +6,7 @@ Disabling memory prevents future writes but does not silently erase existing dat
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -68,6 +69,13 @@ class CompanionMemory:
         if not isinstance(query, str) or len(query) > 4000:
             raise ValueError("memory retrieval query must be a string up to 4000 characters.")
         entries = self._store.list(limit=200)
+        from datetime import datetime, timezone
+        current = datetime.now(timezone.utc)
+        entries = [
+            entry for entry in entries
+            if self._store._parse_expiry(entry.get("expires_at")) is None
+            or self._store._parse_expiry(entry.get("expires_at")) > current
+        ]
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             return entries[-limit:]
@@ -87,16 +95,127 @@ class CompanionMemory:
             raise RuntimeError("Portable encrypted-memory backup requires the encrypted desktop memory backend.")
         return self._store.export_key_for_encrypted_backup(profile_id)
 
-    def remember(self, text: str, *, category: str = "note") -> dict:
+    def remember(
+        self, text: str, *, category: str = "note",
+        importance: float = 0.5, expires_at: str | None = None,
+        confidence: float | None = None,
+    ) -> dict:
         if not self._enabled:
             raise MemoryConsentError(
                 "Memory is off. Explicitly enable memory before saving anything."
             )
-        return self._store.add(text, category=category)
+        return self._store.add(text, category=category, importance=importance, expires_at=expires_at, confidence=confidence)
 
     def list_memories(self, *, limit: int = 50) -> list[dict]:
         """List saved entries; reading does not require write consent."""
         return self._store.list(limit=limit)
+
+    def get_retention_policy(self) -> dict:
+        """Read category defaults; encrypted storage is required for owner policy."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Owner retention profiles require encrypted memory storage.")
+        return self._store.get_retention_policy()
+
+    def set_retention_policy(self, category: str, days: int | None) -> dict:
+        """Update one category default; does not rewrite existing memory expiry."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Owner retention profiles require encrypted memory storage.")
+        return self._store.set_retention_policy(category, days)
+
+    def set_retention_pinned(self, memory_id: str, pinned: bool) -> dict | None:
+        """Set or clear an explicit owner retention pin."""
+        return self._store.set_retention_pinned(memory_id, pinned)
+
+    def delete_expired(self, memory_ids: list[str]) -> dict:
+        """Delete selected entries only if they remain expired at deletion time."""
+        return self._store.delete_expired(memory_ids)
+
+    def retention_status(self) -> list[dict]:
+        """Expose active/expired metadata for owner review; never delete entries."""
+        return self._store.retention_status()
+
+    def duplicate_candidates(self, *, threshold: float = 0.85, limit: int = 100) -> list[dict]:
+        """Inspect a bounded snapshot and return suggestions without changing stored data."""
+        return self._store.duplicate_candidates(threshold=threshold, limit=limit)
+    def contradiction_candidates(self, *, min_overlap: float = 0.5, limit: int = 100) -> list[dict]:
+        """Inspect related entries for possible conflicts; results are suggestions only."""
+        return self._store.contradiction_candidates(min_overlap=min_overlap, limit=limit)
+
+    def review_candidates(self, *, limit: int = 100) -> dict[str, list[dict]]:
+        """Return bounded duplicate/conflict suggestions for explicit owner review."""
+        result = {
+            "duplicates": self._store.duplicate_candidates(limit=limit),
+            "contradictions": self._store.contradiction_candidates(limit=limit),
+        }
+        from companion.secure_memory import EncryptedMemoryStore
+        if isinstance(self._store, EncryptedMemoryStore):
+            dismissed = self._store.dismissed_review_pairs()
+            for key in ("duplicates", "contradictions"):
+                result[key] = [
+                    candidate for candidate in result[key]
+                    if tuple(sorted((candidate["left_id"], candidate["right_id"]))) not in dismissed
+                ]
+        return result
+
+    def dismiss_review_pair(self, left_id: str, right_id: str) -> bool:
+        """Persist a review dismissal only when the owner uses encrypted memory."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Durable review dismissal requires encrypted owner memory.")
+        return self._store.dismiss_review_pair(left_id, right_id)
+
+    def review_dismissal_history(self, limit: int = 100) -> list[dict]:
+        """Read bounded encrypted dismissal history for the authenticated owner."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Review history requires encrypted owner memory.")
+        return self._store.review_dismissal_history(limit=limit)
+
+    def restore_review_pair(self, left_id: str, right_id: str) -> bool:
+        """Restore a dismissed pair to the queue on explicit owner request."""
+        from companion.secure_memory import EncryptedMemoryStore
+        if not isinstance(self._store, EncryptedMemoryStore):
+            raise RuntimeError("Review restoration requires encrypted owner memory.")
+        return self._store.restore_review_pair(left_id, right_id)
+
+    def inspect_pair(self, left_id: str, right_id: str) -> tuple[dict, dict] | None:
+        """Load both original entries for review without changing either one."""
+        if not isinstance(left_id, str) or not isinstance(right_id, str) or left_id == right_id:
+            raise ValueError("Two distinct memory IDs are required.")
+        left = self._store.get(left_id)
+        right = self._store.get(right_id)
+        if left is None or right is None:
+            return None
+        return left, right
+
+    def export_json(self) -> bytes:
+        """Export memory entries only (never encryption keys) in a bounded versioned format."""
+        entries = self._store.export_all()
+        payload = {"schema_version": 1, "memories": entries}
+        encoded = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        if len(encoded) > 2_000_000:
+            raise RuntimeError("Memory export exceeds the 2 MB safety limit.")
+        return encoded
+
+    def correct(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
+        """Correct an existing saved entry only after memory-write consent is enabled."""
+        if not self._enabled:
+            raise MemoryConsentError(
+                "Memory is off. Explicitly enable memory before correcting saved entries."
+            )
+        return self._store.update(memory_id, text, category=category)
+
+    def confirm(self, memory_id: str) -> dict | None:
+        """Mark an entry owner-confirmed only with explicit write consent."""
+        if not self._enabled:
+            raise MemoryConsentError(
+                "Memory is off. Explicitly enable memory before confirming saved entries."
+            )
+        return self._store.confirm(memory_id)
 
     def forget(self, memory_id: str) -> bool:
         """Delete one saved entry at the user's explicit request."""

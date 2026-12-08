@@ -162,7 +162,8 @@ class AgentExecutionLoop:
                     streamed_text = []
                     streamed_size = 0
                     stream_events = iter(self.stream_model(
-                        messages=list(messages), tools=list(tools), tool_choice="auto"
+                        messages=list(messages), tools=list(tools), tool_choice="auto",
+                        cancellation_requested=cancel_check,
                     ))
                     while True:
                         stop_reason = self._stop_reason(started, cancel_check)
@@ -220,6 +221,15 @@ class AgentExecutionLoop:
                 self._event("agent.model_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("model adapter request failed.") from exc
             turns += 1
+            # A synchronous provider may only return after its request timeout.
+            # If cancellation arrived while it was blocked, discard the late
+            # answer before it can be persisted or trigger a guarded tool call.
+            reason = self._stop_reason(started, cancel_check)
+            if reason:
+                self._event("agent.stopped", reason=reason,
+                            model_turns=turns, tool_calls=calls_total)
+                return AgentExecutionResult(reason, "", turns, calls_total,
+                                            max(0.0, self.clock() - started))
             if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
                 raise AgentExecutionError("model response must contain only text, tool_calls, and optional finish_reason.")
             text = response.get("text", "")

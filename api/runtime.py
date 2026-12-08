@@ -19,9 +19,11 @@ from api.coding_tasks import AuthenticatedCodingTaskAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from api.memory_management import AuthenticatedMemoryManagementAPI
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.specialist_incident_scheduler import SpecialistIncidentSchedulerDeployment
 from automation.workflow_store import WorkflowRunStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
@@ -33,7 +35,12 @@ from core.coding_tasks import CodingTaskStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.proactive_alerts import ProactiveAlertStore
+from automation.notification_checkpoint_archive import NotificationReconciliationCheckpointArchiver
+from automation.recovery_rehearsal_evidence import RecoveryRehearsalEvidenceVerifier
+from automation.recovery_rehearsal_producer import RecoveryRehearsalEvidenceProducer
+from automation.recovery_archive_retention import RecoveryArchiveRetentionMonitor
 from core.notification_preferences import NotificationPreferenceStore
+from core.specialist_incident_subscriptions import SpecialistIncidentSubscriptionStore
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -51,12 +58,14 @@ from automation.recurring_job_store import RecurringJobStore
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime):
+    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
         self.store = application.store
         self._closed = False
+        self.incident_scheduler_deployment = incident_scheduler_deployment
+        self._incident_scheduler_shutdown_error = None
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -67,18 +76,44 @@ class ConversationRuntime:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
+                try:
+                    if self.incident_scheduler_deployment is not None:
+                        self.incident_scheduler_deployment.start()
+                    await send({"type": "lifespan.startup.complete"})
+                except Exception:
+                    self.close()
+                    await send({"type": "lifespan.startup.failed", "message": "incident_scheduler_startup_failed"})
+                    return
             elif message["type"] == "lifespan.shutdown":
                 self.close()
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 
+    @property
+    def health(self) -> dict:
+        """Expose host scheduler liveness without leaking worker task data."""
+        scheduler = (
+            self.incident_scheduler_deployment.health()
+            if self.incident_scheduler_deployment is not None else {"status": "not_configured"}
+        )
+        return {
+            "status": "degraded" if self._incident_scheduler_shutdown_error else "ready",
+            "incident_scheduler": scheduler,
+            "shutdown_error": self._incident_scheduler_shutdown_error,
+        }
+
     def close(self) -> None:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
             return
-        self.application.close()
-        self._closed = True
+        try:
+            if self.incident_scheduler_deployment is not None:
+                self.incident_scheduler_deployment.stop()
+        except Exception:
+            self._incident_scheduler_shutdown_error = "incident_scheduler_shutdown_failed"
+        finally:
+            self.application.close()
+            self._closed = True
 
 
 def build_conversation_runtime(
@@ -87,6 +122,7 @@ def build_conversation_runtime(
     auth_service: BuiltInAuthService,
     agent_loop: AgentExecutionLoop,
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
+    memory_for_owner: Callable[[str], Any] | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
@@ -109,11 +145,19 @@ def build_conversation_runtime(
     provider_health_store: ProviderHealthStore | None = None,
     proactive_alert_store: ProactiveAlertStore | None = None,
     notification_preference_store: NotificationPreferenceStore | None = None,
+    specialist_incident_subscription_store: SpecialistIncidentSubscriptionStore | None = None,
     agent_manifest_store: AgentManifestStore | None = None,
     agent_activation_registry: AgentActivationRegistry | None = None,
     worker_fleet: SpecialistWorkerFleet | None = None,
     worker_fleet_audit_store: WorkerFleetAuditStore | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
+    incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None,
+    reconciliation_checkpoint_signing_key: bytes | None = None,
+    reconciliation_checkpoint_key_id: str | None = None,
+    checkpoint_archiver: NotificationReconciliationCheckpointArchiver | None = None,
+    recovery_rehearsal_verifier: RecoveryRehearsalEvidenceVerifier | None = None,
+    recovery_rehearsal_producer: RecoveryRehearsalEvidenceProducer | None = None,
+    recovery_archive_retention_monitor: RecoveryArchiveRetentionMonitor | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -124,6 +168,8 @@ def build_conversation_runtime(
         raise TypeError("auth_service must be a BuiltInAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
+    if memory_for_owner is not None and not callable(memory_for_owner):
+        raise TypeError("memory_for_owner must be callable.")
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
@@ -165,8 +211,20 @@ def build_conversation_runtime(
         raise TypeError("provider_health_store must be a ProviderHealthStore")
     if proactive_alert_store is not None and not isinstance(proactive_alert_store, ProactiveAlertStore):
         raise TypeError("proactive_alert_store must be a ProactiveAlertStore")
+    if reconciliation_checkpoint_signing_key is not None and (
+        not isinstance(reconciliation_checkpoint_signing_key, bytes)
+        or len(reconciliation_checkpoint_signing_key) < 32
+    ):
+        raise ValueError("reconciliation_checkpoint_signing_key must contain at least 32 bytes")
+    if (reconciliation_checkpoint_signing_key is None) != (reconciliation_checkpoint_key_id is None):
+        raise ValueError("reconciliation checkpoint signing key and key ID must be configured together")
     if notification_preference_store is not None and not isinstance(notification_preference_store, NotificationPreferenceStore):
         raise TypeError("notification_preference_store must be a NotificationPreferenceStore")
+    if (specialist_incident_subscription_store is not None
+            and not isinstance(specialist_incident_subscription_store, SpecialistIncidentSubscriptionStore)):
+        raise TypeError("specialist_incident_subscription_store must be a SpecialistIncidentSubscriptionStore")
+    if specialist_incident_subscription_store is not None and agent_manifest_store is None:
+        raise ValueError("incident subscriptions require agent_manifest_store")
     if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
         raise TypeError("agent_manifest_store must be an AgentManifestStore")
     if agent_activation_registry is not None and not isinstance(agent_activation_registry, AgentActivationRegistry):
@@ -179,6 +237,12 @@ def build_conversation_runtime(
         raise ValueError("worker_fleet and worker_fleet_audit_store must be configured together")
     if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
         raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
+    if incident_scheduler_deployment is not None and not isinstance(incident_scheduler_deployment, SpecialistIncidentSchedulerDeployment):
+        raise TypeError("incident_scheduler_deployment must be a SpecialistIncidentSchedulerDeployment")
+    if incident_scheduler_deployment is not None and specialist_tool_audit_store is None:
+        raise ValueError("incident scheduler deployment requires specialist_tool_audit_store")
+    if incident_scheduler_deployment is not None and incident_scheduler_deployment.worker.store is not specialist_tool_audit_store:
+        raise ValueError("incident scheduler must use the configured specialist audit store")
     if provider_health_store is not None and agent_coordinator is None:
         raise ValueError("provider health API requires an agent coordinator")
     if proactive_alert_store is not None and provider_health_store is None:
@@ -200,6 +264,7 @@ def build_conversation_runtime(
 
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
+        memory_for_owner=memory_for_owner,
     )
     try:
         app = YukiConversationAPI(
@@ -230,7 +295,7 @@ def build_conversation_runtime(
         if recurring_jobs is not None:
             app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_jobs)
         if workflow_runs is not None:
-            app = AuthenticatedWorkflowAPI(app, auth_service, workflow_runs)
+            app = AuthenticatedWorkflowAPI(app, auth_service, workflow_runs, specialist_tool_audit_store)
         if coding_execution_store is not None:
             app = AuthenticatedCodingExecutionAPI(app, auth_service, coding_execution_store)
             app = AuthenticatedCodingExecutionHistoryAPI(app, auth_service, coding_execution_store)
@@ -244,12 +309,35 @@ def build_conversation_runtime(
                 notification_preference_store=notification_preference_store,
                 agent_manifest_store=agent_manifest_store,
                 agent_activation_registry=agent_activation_registry,
+                specialist_incident_subscription_store=specialist_incident_subscription_store,
             )
         if worker_fleet is not None:
             app = AuthenticatedWorkerFleetAPI(app, auth_service, worker_fleet, worker_fleet_audit_store)
+        if recovery_rehearsal_producer is not None and not isinstance(
+            recovery_rehearsal_producer, RecoveryRehearsalEvidenceProducer,
+        ):
+            raise TypeError("recovery_rehearsal_producer must be a RecoveryRehearsalEvidenceProducer")
+        if recovery_rehearsal_verifier is not None and not isinstance(
+            recovery_rehearsal_verifier, RecoveryRehearsalEvidenceVerifier,
+        ):
+            raise TypeError("recovery_rehearsal_verifier must be a RecoveryRehearsalEvidenceVerifier")
+        if recovery_archive_retention_monitor is not None and not isinstance(
+            recovery_archive_retention_monitor, RecoveryArchiveRetentionMonitor,
+        ):
+            raise TypeError("recovery_archive_retention_monitor must be a RecoveryArchiveRetentionMonitor")
+        if memory_for_owner is not None and specialist_tool_audit_store is not None:
+            app = AuthenticatedMemoryManagementAPI(app, auth_service, memory_for_owner, specialist_tool_audit_store)
         if specialist_tool_audit_store is not None:
-            app = AuthenticatedSpecialistToolAuditAPI(app, auth_service, specialist_tool_audit_store)
-        return ConversationRuntime(app, application)
+            app = AuthenticatedSpecialistToolAuditAPI(
+                app, auth_service, specialist_tool_audit_store, proactive_alert_store,
+                reconciliation_checkpoint_signing_key=reconciliation_checkpoint_signing_key,
+                reconciliation_checkpoint_key_id=reconciliation_checkpoint_key_id,
+                checkpoint_archiver=checkpoint_archiver,
+                recovery_rehearsal_verifier=recovery_rehearsal_verifier,
+                recovery_rehearsal_producer=recovery_rehearsal_producer,
+                recovery_archive_retention_monitor=recovery_archive_retention_monitor,
+            )
+        return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
         application.close()
         raise

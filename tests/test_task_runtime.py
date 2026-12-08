@@ -13,13 +13,28 @@ class TaskRuntimeTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "tasks.sqlite3"))
         self.grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:list", "task:approve"}
+                       "task:complete", "task:fail", "task:cancel", "task:retry", "task:retry:any", "task:list", "task:approve"}
         self.runtime = TaskRuntime(
             self.store,
-            authorize=lambda actor, action, task: (actor == "alice" and action in self.grants) or (actor == "supervisor" and action == "task:recover"),
+            authorize=self.authorize_task_action,
         )
         self.steps = [{"name": "review", "action": "emit", "argument": "inspect",
                        "requires_approval": False}]
+
+    def authorize_task_action(self, actor, action, task_id):
+        if actor == "supervisor":
+            return action == "task:recover"
+        if actor not in {"alice", "bob"} or action not in self.grants:
+            return False
+        if action in {"task:create", "task:list"}:
+            return True
+        run = self.store.get(task_id)
+        if run is None:
+            return False
+        # Legacy unowned tasks require a separate, explicit migration privilege.
+        if run.owner_hash is None and actor == "alice" and action == "task:retry:any":
+            return True
+        return run.owner_hash == self.store.owner_digest(actor)
 
     def create(self, key="task-1"):
         return self.runtime.enqueue(actor_id="alice", idempotency_key=key,
@@ -48,6 +63,149 @@ class TaskRuntimeTests(unittest.TestCase):
             self.runtime.list_tasks(actor_id="alice", limit=101)
         with self.assertRaises(ValueError):
             self.runtime.list_tasks(actor_id="alice", state="unknown")
+
+    def test_owner_scopes_idempotency_and_dashboard_listing(self):
+        alice = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="shared-client-key",
+            name="alice-task", steps=self.steps,
+        )
+        bob = self.runtime.enqueue(
+            actor_id="bob", idempotency_key="shared-client-key",
+            name="bob-task", steps=self.steps,
+        )
+        self.assertNotEqual(alice.task_id, bob.task_id)
+        self.assertEqual(
+            [task.task_id for task in self.runtime.list_tasks(actor_id="alice")],
+            [alice.task_id],
+        )
+        self.assertEqual(
+            [task.task_id for task in self.runtime.list_tasks(actor_id="bob")],
+            [bob.task_id],
+        )
+        alice_summary = self.runtime.list_task_summaries(actor_id="alice")
+        self.assertEqual([item.task_id for item in alice_summary], [alice.task_id])
+
+    def test_owner_cannot_read_cancel_or_retry_another_owners_task(self):
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="alice-private-task",
+            name="alice-private", steps=self.steps,
+        )
+        with self.assertRaises(PermissionError):
+            self.runtime.get(actor_id="bob", task_id=task.task_id)
+        with self.assertRaises(PermissionError):
+            self.runtime.cancel(
+                actor_id="bob", task_id=task.task_id,
+                expected_version=task.version,
+            )
+        with self.assertRaises(PermissionError):
+            self.runtime.retry_failed(
+                actor_id="bob", task_id=task.task_id,
+                expected_version=task.version,
+            )
+
+    def test_runtime_enforces_owner_even_when_host_grants_generic_task_actions(self):
+        generic_grants = {
+            "task:create", "task:read", "task:cancel", "task:retry", "task:progress",
+        }
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task_id: action in generic_grants,
+        )
+        task = runtime.enqueue(
+            actor_id="alice", idempotency_key="generic-grant-private",
+            name="private-task", steps=self.steps,
+        )
+
+        with self.assertRaises(PermissionError):
+            runtime.get(actor_id="bob", task_id=task.task_id)
+        with self.assertRaises(PermissionError):
+            runtime.cancel(
+                actor_id="bob", task_id=task.task_id,
+                expected_version=task.version,
+            )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET state='failed', error_code='test_failure' WHERE run_id=?",
+                (task.task_id,),
+            )
+        failed = self.store.get(task.task_id)
+        with self.assertRaises(PermissionError):
+            runtime.retry_failed(
+                actor_id="bob", task_id=task.task_id,
+                expected_version=failed.version,
+            )
+
+        generic_grants.add("task:read:any")
+        self.assertEqual(runtime.get(actor_id="bob", task_id=task.task_id).task_id, task.task_id)
+
+    def test_worker_requires_explicit_any_permission_for_cross_owner_progress(self):
+        grants = {"task:create", "task:progress"}
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task_id: action in grants,
+        )
+        task = runtime.enqueue(
+            actor_id="alice", idempotency_key="worker-owner-bound",
+            name="worker-task", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a")
+        with self.assertRaises(PermissionError):
+            runtime.record_progress(
+                actor_id="worker-service", task_id=task.task_id,
+                expected_version=claimed.version, message="working", percent=25,
+            )
+
+        grants.add("task:progress:any")
+        updated = runtime.record_progress(
+            actor_id="worker-service", task_id=task.task_id,
+            expected_version=claimed.version, message="working", percent=25,
+        )
+        self.assertEqual(updated.task_id, task.task_id)
+
+    def test_generic_retry_cannot_claim_legacy_unowned_task(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned-denied",
+            workflow_name="legacy-task",
+            definition=self.steps,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET state='failed', error_code='legacy_failure' WHERE run_id=?",
+                (legacy.run_id,),
+            )
+        source = self.store.get(legacy.run_id)
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task_id: action == "task:retry",
+        )
+        with self.assertRaises(PermissionError):
+            runtime.retry_failed(
+                actor_id="alice", task_id=legacy.run_id,
+                expected_version=source.version,
+            )
+
+    def test_retry_assigns_owner_to_legacy_unowned_task(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned",
+            workflow_name="legacy-task",
+            definition=self.steps,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET state='failed', error_code='legacy_failure' WHERE run_id=?",
+                (legacy.run_id,),
+            )
+        source = self.store.get(legacy.run_id)
+        retried = self.runtime.retry_failed(
+            actor_id="alice", task_id=legacy.run_id,
+            expected_version=source.version,
+        )
+        stored = self.store.get(retried.task_id)
+        self.assertEqual(stored.owner_hash, self.store.owner_digest("alice"))
+        self.assertEqual(
+            [item.task_id for item in self.runtime.list_tasks(actor_id="alice")],
+            [retried.task_id],
+        )
 
     def test_redacted_dashboard_summaries_exclude_task_payloads(self):
         task = self.runtime.enqueue(

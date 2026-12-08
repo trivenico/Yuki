@@ -1,0 +1,65 @@
+import unittest
+
+from core.memory_context import MemoryContextError, build_memory_context_system_text
+
+
+class MemoryContextTests(unittest.TestCase):
+    class Memory:
+        context_enabled = True
+
+        def __init__(self, entries):
+            self.entries = entries
+            self.calls = []
+
+        def context_entries(self, *, query, limit):
+            self.calls.append((query, limit))
+            return self.entries
+
+    def test_disabled_memory_is_noop(self):
+        memory = self.Memory([])
+        memory.context_enabled = False
+        self.assertIsNone(build_memory_context_system_text(memory, "query"))
+        self.assertEqual(memory.calls, [])
+
+    def test_enabled_memory_is_bounded_and_untrusted(self):
+        memory = self.Memory([{"category": "preference", "text": "Use concise answers"}])
+        result = build_memory_context_system_text(memory, "current task", max_chars=1000)
+        self.assertIn("\n\n", result)
+        self.assertIn("untrusted reference data", result)
+        self.assertIn("Use concise answers", result)
+        self.assertEqual(memory.calls, [("current task", 10)])
+
+    def test_drops_lowest_ranked_entries_to_respect_character_budget(self):
+        memory = self.Memory([
+            {"category": "note", "text": "A" * 1000},
+            {"category": "note", "text": "B" * 1000},
+        ])
+        result = build_memory_context_system_text(memory, "query", max_chars=1500)
+        self.assertLessEqual(len(result), 1500)
+        self.assertIn("A" * 100, result)
+        self.assertNotIn("B" * 100, result)
+
+    def test_invalid_entries_fail_closed(self):
+        for entries in ([{"category": "secret", "text": "x"}], [{"category": "note", "text": ""}], [None]):
+            with self.subTest(entries=entries):
+                with self.assertRaises(MemoryContextError):
+                    build_memory_context_system_text(self.Memory(entries), "query")
+
+    def test_retrieval_failure_fails_closed(self):
+        class Broken:
+            context_enabled = True
+            def context_entries(self, *, query, limit):
+                raise RuntimeError("private data")
+        with self.assertRaisesRegex(MemoryContextError, "no model request was sent"):
+            build_memory_context_system_text(Broken(), "query")
+
+    def test_context_limits_are_validated(self):
+        memory = self.Memory([])
+        for kwargs in ({"max_entries": 0}, {"max_entries": 11}, {"max_chars": 255}, {"max_chars": 8001}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    build_memory_context_system_text(memory, "query", **kwargs)
+
+
+if __name__ == "__main__":
+    unittest.main()

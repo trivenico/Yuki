@@ -1,85 +1,50 @@
-# Phase 157 — PostgreSQL conversation persistence
+# PostgreSQL conversation storage and migrations
 
-## What changed
+The PostgreSQL adapter uses psycopg 3 and a bounded connection pool. SQLite remains the default local-first backend.
 
-Yuki now has a PostgreSQL implementation of the existing conversation-store contract. The existing SQLite store remains the default and continues to support portable, local-first installs.
+## Versioned schema
 
-The PostgreSQL adapter uses:
-- psycopg 3 with dictionary rows.
-- A bounded psycopg connection pool (defaults: 1–10 connections).
-- The same owner-scoped conversation, message, idempotency, generation lease and durable generation-run tables.
-- PostgreSQL transactions for multi-statement operations.
-- Parameterized queries and server-side constraints.
-- A configuration-driven store factory.
+The canonical PostgreSQL schema is represented by `core/migrations/postgres/0001_conversation_storage.sql`. It captures the four conversation tables and their indexes, foreign keys and constraints.
 
-## Configuration
+`core.postgres_migrations` validates an explicit ordered manifest, computes SHA-256 checksums, validates that recorded history is a contiguous prefix, serializes concurrent migration attempts with a PostgreSQL advisory lock, and applies each migration and its history record in one transaction. The runner requires an autocommit psycopg connection.
 
-SQLite remains the default:
+## Compatibility and verified baseline adoption
 
-```yaml
-storage_backend: sqlite
-workspace: ./yuki_workspace
-```
+The application adapter deliberately retains its idempotent inline schema bootstrap for backward compatibility. It does **not** automatically invoke the migration runner: existing deployments may already have the schema but no migration ledger.
 
-For production PostgreSQL, set secrets through the deployment environment rather than committing credentials:
+The migration runner rejects a database with existing public relations but no `yuki_schema_migrations` ledger. It does not assume that familiar table names prove schema equivalence.
 
-```bash
-YUKI_STORAGE_BACKEND=postgres
-YUKI_DATABASE_URL='postgresql://yuki:REDACTED@db.example.net/yuki?sslmode=verify-full'
-```
-
-Optional pool sizing is configured in YAML:
-
-```yaml
-database_pool_min: 1
-database_pool_max: 10
-```
-
-Remote PostgreSQL endpoints must use TLS with `sslmode=require`, `verify-ca`, or `verify-full`. Prefer `verify-full` with a trusted CA. Loopback PostgreSQL may use a local non-TLS connection for development only.
-
-Install the production dependencies from `requirements.txt`, which includes psycopg 3 and psycopg-pool.
-
-## Application wiring
-
-The embedding application creates the store once during startup:
+For an existing installation, first take and verify a restorable backup and stop application writers. Then connect with an autocommit psycopg connection and explicitly call:
 
 ```python
-from core.config import load_config
-from core.conversation_store_factory import create_conversation_store
+from core.postgres_migrations import adopt_existing_schema
 
-config = load_config()
-store = create_conversation_store(config)
-# Inject store into ConversationService using the existing constructor.
+adopt_existing_schema(connection, confirm_backup=True)
 ```
 
-Call `store.close()` during graceful application shutdown when using PostgreSQL. SQLite requires no explicit shutdown method.
+The adoption operation:
+1. Acquires the same PostgreSQL advisory lock as migration application.
+2. Creates the reviewed baseline in a uniquely named temporary schema inside a transaction.
+3. Compares the existing `public` schema's relations, columns, defaults, constraints and index definitions against that baseline.
+4. Rejects any structural difference and rolls back without writing a ledger.
+5. On an exact match, drops only the temporary verification schema and records the baseline version/checksum in the migration ledger.
 
-## Migration and deployment safety
+It does not rewrite conversation data or alter the existing conversation tables. The explicit `confirm_backup=True` argument is an operator acknowledgement, not an automated backup verification. Keep application writes stopped during adoption and retain the backup until post-adoption validation is complete.
 
-The PostgreSQL adapter creates its schema idempotently when initialized. It does not silently migrate an existing SQLite database. Existing installations must use a separately reviewed export/import migration before switching backends; never point the PostgreSQL adapter at a SQLite file or assume data was copied.
+The fingerprint is intentionally conservative: unrelated objects in `public` can cause adoption to fail. Do not delete objects to force adoption. Review the schema and design a separate migration if the database has legitimate additional objects.
 
-Before production rollout:
-1. Provision a dedicated database and least-privilege application role.
-2. Enable TLS certificate verification and restrict network ingress.
-3. Configure encrypted, off-host backups and retention.
-4. Test restore into a clean database and verify conversation counts and ownership boundaries.
-5. Set pool limits against the database connection budget across all application replicas.
-6. Run integration and concurrency tests against the actual PostgreSQL major version.
-7. Keep SQLite as the rollback path until the PostgreSQL restore and cutover are verified.
+For a new, empty, isolated PostgreSQL database, invoke `core.postgres_migrations.migrate(connection, apply=True)` using a psycopg connection configured with `autocommit=True`. Run it as a controlled deployment step, not as an implicit application-startup side effect.
 
-Example backup and restore commands (run in a protected operations environment; never expose credentials in shell history):
+## Operational requirements
 
-```bash
-pg_dump --format=custom --no-owner --file=yuki.dump "$YUKI_DATABASE_URL"
-pg_restore --no-owner --dbname="$YUKI_RESTORE_DATABASE_URL" yuki.dump
-```
+SQLite remains the default. PostgreSQL is selected explicitly with `YUKI_STORAGE_BACKEND=postgres` and `YUKI_DATABASE_URL`. Remote connections must verify TLS certificates; prefer `sslmode=verify-full`.
 
-## Known limitations
+Before production use:
+1. Provision a dedicated non-superuser migration identity.
+2. Back up and verify restore before upgrades and baseline adoption.
+3. Run migrations as a controlled deployment step before application rollout.
+4. Restrict application role privileges to required tables and operations.
+5. Validate adoption against representative legacy databases and review any additional public-schema objects.
+6. Test migration interruption, restore and concurrency against each supported PostgreSQL major version.
 
-- The current adapter is a pooled single-database implementation, not a distributed database topology.
-- Schema creation is idempotent but does not yet provide versioned migration tracking.
-- Automated SQLite-to-PostgreSQL data migration is not included.
-- Production acceptance still requires real PostgreSQL integration tests, failover/restore drills, load tests, and operational monitoring.
-- The conversation API is dependency-injected; deployments must construct the selected store and inject it into ConversationService at startup.
-
-This phase adds a real PostgreSQL storage implementation while being explicit about the operational work still required before claiming production readiness.
+CI includes a PostgreSQL 16 service job for fresh-database migration, concurrency, idempotency, checksum drift and baseline-adoption tests. Passing that job validates this migration path against PostgreSQL 16; it does not establish production database acceptance, role separation, restore readiness or backup verification.

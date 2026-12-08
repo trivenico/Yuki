@@ -24,6 +24,25 @@ class Chat:
         self.calls.append(("memory", enabled))
     def memory_context_enabled(self):
         return True
+    def memory_enabled(self):
+        return True
+    def set_memory_enabled(self, enabled):
+        self.calls.append(("write_consent", enabled))
+    def list_memories(self, *, limit=50):
+        self.calls.append(("list_memories", limit))
+        return [{"id": "m1", "text": "sample"}]
+    def correct_memory(self, memory_id, text, *, category="note"):
+        self.calls.append(("correct_memory", memory_id, text, category))
+        return {"id": memory_id, "text": text}
+    def forget_memory(self, memory_id):
+        self.calls.append(("forget_memory", memory_id))
+        return True
+    def export_memory(self):
+        self.calls.append(("export_memory",))
+        return b"{}"
+    def clear_memories(self, *, confirmed=False):
+        self.calls.append(("clear_memories", confirmed))
+        return 1
     def logout(self):
         self.close_count += 1
 
@@ -67,6 +86,20 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         self.assertEqual(chat.calls[1], ("memory", True))
         self.assertEqual(specialists.calls, [])
 
+    def test_memory_management_is_routed_to_authenticated_chat_surface(self):
+        bridge, chat, specialists = self.make()
+        self.assertTrue(bridge.memory_enabled())
+        bridge.set_memory_enabled(True)
+        self.assertEqual(bridge.list_memories(), [{"id": "m1", "text": "sample"}])
+        self.assertEqual(bridge.correct_memory("m1", "corrected")["text"], "corrected")
+        self.assertTrue(bridge.forget_memory("m1"))
+        self.assertEqual(bridge.export_memory(), b"{}")
+        self.assertEqual(bridge.clear_memories(confirmed=True), 1)
+        self.assertEqual([call[0] for call in chat.calls], [
+            "write_consent", "list_memories", "correct_memory",
+            "forget_memory", "export_memory", "clear_memories",
+        ])
+        self.assertEqual(specialists.calls, [])
     def test_specialist_approval_and_task_methods_remain_delegated(self):
         bridge, chat, specialists = self.make()
         self.assertEqual(bridge.list_specialists(), "list_specialists")

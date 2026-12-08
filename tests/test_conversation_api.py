@@ -281,6 +281,128 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+    def test_sse_backpressure_cancels_provider_and_emits_terminal_error(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        observed = {}
+        original_reply = self.app.conversations.reply
+
+        def flood_reply(*, owner_id, conversation_id, user_text, request_id,
+                        expected_version, tools, on_text_delta, cancellation_requested):
+            observed["cancel_check"] = cancellation_requested
+            for index in range(100):
+                on_text_delta("chunk-" + str(index))
+            return {"status": "completed", "version": 1}
+
+        self.app.conversations.reply = flood_reply
+
+        async def run():
+            body = json.dumps({
+                "content": "Flood please", "request_id": "slow-consumer-1",
+                "expected_version": 0,
+            }).encode()
+            incoming = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+
+            async def receive():
+                if incoming:
+                    return incoming.pop(0)
+                await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+                # Model a transport whose consumer is temporarily slower than
+                # the producer. Without this stall the in-memory test client
+                # drains the bounded queue immediately and never exercises
+                # the backpressure cancellation contract.
+                if message.get("type") == "http.response.body" and message.get("more_body"):
+                    await asyncio.sleep(0.05)
+
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        try:
+            sent = asyncio.run(run())
+        finally:
+            self.app.conversations.reply = original_reply
+
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn("stream_consumer_too_slow", stream)
+        self.assertTrue(observed["cancel_check"]())
+        self.assertNotIn((self.user.user_id, cid, "slow-consumer-1"),
+                         self.app._active_generations)
+
+    def test_client_disconnect_requests_cooperative_cancellation_and_cleans_active_generation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        observed = {"cancelled": False}
+        started = threading.Event()
+        disconnected = threading.Event()
+        original_reply = self.app.conversations.reply
+
+        def blocking_reply(*, owner_id, conversation_id, user_text, request_id,
+                           expected_version, tools, on_text_delta, cancellation_requested):
+            deadline = threading.Event()
+            while not cancellation_requested():
+                if deadline.wait(0.01):
+                    break
+            observed["cancelled"] = cancellation_requested()
+            return {"status": "cancelled", "version": 1}
+
+        self.app.conversations.reply = blocking_reply
+
+        async def run():
+            body = json.dumps({
+                "content": "Disconnect please", "request_id": "disconnect-request-1",
+                "expected_version": 0,
+            }).encode()
+            sent = []
+            received_request = False
+
+            async def receive():
+                nonlocal received_request
+                if not received_request:
+                    received_request = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.to_thread(started.wait)
+                disconnected.set()
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                sent.append(message)
+                if message.get("type") == "http.response.start":
+                    started.set()
+                elif message.get("type") == "http.response.body" and disconnected.is_set():
+                    raise RuntimeError("client disconnected")
+
+            try:
+                await self.app(
+                    {"type": "http", "method": "POST",
+                     "path": f"/v1/conversations/{cid}/messages/stream",
+                     "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                     "query_string": b""},
+                    receive, send,
+                )
+            except RuntimeError as exc:
+                self.assertEqual(str(exc), "client disconnected")
+            else:
+                self.fail("disconnected response transport should abort the stream")
+
+        try:
+            asyncio.run(run())
+        finally:
+            self.app.conversations.reply = original_reply
+
+        self.assertTrue(observed["cancelled"])
+        self.assertNotIn((self.user.user_id, cid, "disconnect-request-1"),
+                         self.app._active_generations)
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]

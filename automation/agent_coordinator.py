@@ -48,6 +48,8 @@ class SubtaskSpec:
     depends_on: tuple[str, ...] = ()
     requires_approval: bool = True
     required_permissions: tuple[str, ...] = ()
+    priority: int = 50
+    deadline_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,8 @@ class PlannedSubtask:
     requires_approval: bool
     task_id: str | None
     status: str
+    priority: int = 50
+    deadline_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,10 @@ class SpecialistAgentCoordinator:
                     created_at TEXT NOT NULL
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plans)")}
+            if "owner_hash" not in columns:
+                db.execute("ALTER TABLE agent_plans ADD COLUMN owner_hash TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plans_owner ON agent_plans(owner_hash, created_at)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_plan_subtasks (
                     plan_id TEXT NOT NULL,
@@ -124,6 +132,8 @@ class SpecialistAgentCoordinator:
                     permissions_json TEXT NOT NULL DEFAULT "[]",
                     dependencies_json TEXT NOT NULL,
                     requires_approval INTEGER NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 50,
+                    deadline_at TEXT,
                     task_id TEXT,
                     status TEXT NOT NULL,
                     PRIMARY KEY(plan_id, subtask_id),
@@ -133,6 +143,10 @@ class SpecialistAgentCoordinator:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_plan_subtasks)")}
             if "permissions_json" not in columns:
                 db.execute('ALTER TABLE agent_plan_subtasks ADD COLUMN permissions_json TEXT NOT NULL DEFAULT "[]"')
+            if "priority" not in columns:
+                db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
+            if "deadline_at" not in columns:
+                db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN deadline_at TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plan_subtasks_plan_status ON agent_plan_subtasks(plan_id, status)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
@@ -202,6 +216,27 @@ class SpecialistAgentCoordinator:
         except Exception:
             return False
 
+    def _plan_allowed(self, actor_id: str, action: str, plan_id: str) -> bool:
+        """Enforce persisted ownership after the host grants an operation."""
+        actor = actor_id.strip() if isinstance(actor_id, str) else ""
+        if not actor or not plan_id:
+            return False
+        if self._allowed(actor, action + ":any", plan_id):
+            return True
+        if not self._allowed(actor, action, plan_id):
+            return False
+        try:
+            with self._connect() as db:
+                row = db.execute(
+                    "SELECT owner_hash FROM agent_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+            return (
+                row is not None
+                and row["owner_hash"] is not None
+                and row["owner_hash"] == self.runtime.store.owner_digest(actor)
+            )
+        except (TypeError, ValueError, sqlite3.Error):
+            return False
     @staticmethod
     def _validate_subtasks(subtasks: Iterable[SubtaskSpec], max_subtasks: int) -> tuple[SubtaskSpec, ...]:
         if isinstance(subtasks, (str, bytes)):
@@ -235,6 +270,17 @@ class SpecialistAgentCoordinator:
                 raise AgentPlanError("self-dependencies and duplicate dependencies are not allowed.")
             if type(item.requires_approval) is not bool:
                 raise AgentPlanError("requires_approval must be a boolean.")
+            if type(item.priority) is not int or not 0 <= item.priority <= 100:
+                raise AgentPlanError("priority must be an integer from 0 to 100.")
+            if item.deadline_at is not None:
+                if not isinstance(item.deadline_at, str) or len(item.deadline_at) > 64:
+                    raise AgentPlanError("deadline_at must be an ISO-8601 timestamp with a timezone.")
+                try:
+                    deadline = datetime.fromisoformat(item.deadline_at.replace("Z", "+00:00"))
+                    if deadline.tzinfo is None or deadline.utcoffset() is None:
+                        raise ValueError("timezone required")
+                except ValueError as exc:
+                    raise AgentPlanError("deadline_at must be an ISO-8601 timestamp with a timezone.") from exc
             if not isinstance(item.required_permissions, tuple) or any(
                 not isinstance(p, str) or not _PERMISSION.fullmatch(p)
                 for p in item.required_permissions
@@ -264,7 +310,8 @@ class SpecialistAgentCoordinator:
             {"subtask_id": i.subtask_id, "description": i.description.strip(),
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
-             "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval}
+             "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
+             "priority": i.priority, "deadline_at": i.deadline_at}
             for i in sorted(items, key=lambda x: x.subtask_id)
         ]
         if len(json.dumps(canonical, ensure_ascii=False).encode("utf-8")) > _MAX_PLAN_BYTES:
@@ -424,40 +471,57 @@ class SpecialistAgentCoordinator:
              "required_capabilities": sorted(i.required_capabilities),
              "required_permissions": sorted(i.required_permissions),
              "depends_on": sorted(i.depends_on), "requires_approval": i.requires_approval,
+             "priority": i.priority, "deadline_at": i.deadline_at,
              "agent_id": assignments[i.subtask_id].agent_id,
              "action": assignments[i.subtask_id].action}
             for i in sorted(items, key=lambda x: x.subtask_id)
         ]
         payload = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        key = idempotency_key.strip()
+        # Plan idempotency is tenant-scoped: identical client keys from
+        # different owners must never resolve to or disclose the same plan.
+        owner_hash = self.runtime.store.owner_digest(actor_id.strip())
+        client_key_digest = hashlib.sha256(idempotency_key.strip().encode("utf-8")).hexdigest()
+        key = f"owner:{owner_hash}:{client_key_digest}"
         plan_id = hashlib.sha256(("yuki-agent-plan\0" + key).encode("utf-8")).hexdigest()[:32]
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT * FROM agent_plans WHERE idempotency_key=?", (key,)).fetchone()
+            existing = db.execute(
+                "SELECT * FROM agent_plans WHERE idempotency_key=?", (key,)
+            ).fetchone()
             if existing:
-                if existing["request_digest"] != digest:
-                    raise WorkflowConflict("idempotency key was already used for a different agent plan.")
+                if existing["request_digest"] != digest or existing["owner_hash"] != owner_hash:
+                    raise WorkflowConflict("idempotency key was already used for a different agent plan or owner.")
                 return self._read_plan(db, existing["plan_id"])
-            db.execute("INSERT INTO agent_plans(plan_id, idempotency_key, request_digest, created_at) VALUES (?, ?, ?, ?)",
-                       (plan_id, key, digest, now))
+            db.execute(
+                "INSERT INTO agent_plans(plan_id, idempotency_key, request_digest, created_at, owner_hash) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (plan_id, key, digest, now, owner_hash),
+            )
             for item in items:
                 agent = assignments[item.subtask_id]
                 db.execute("""
                     INSERT INTO agent_plan_subtasks(
                         plan_id, subtask_id, agent_id, description, capabilities_json, permissions_json,
-                        dependencies_json, requires_approval, task_id, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending')
+                        dependencies_json, requires_approval, priority, deadline_at, task_id, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending')
                 """, (plan_id, item.subtask_id, agent.agent_id, item.description.strip(),
                       json.dumps(sorted(item.required_capabilities)),
                       json.dumps(sorted(item.required_permissions)),
-                      json.dumps(list(item.depends_on)), int(item.requires_approval)))
+                      json.dumps(list(item.depends_on)), int(item.requires_approval), item.priority, item.deadline_at))
             return self._read_plan(db, plan_id)
 
-    def advance(self, *, actor_id: str, plan_id: str) -> AgentPlan:
-        """Create only dependency-ready tasks; workers still execute them separately."""
-        if not self._allowed(actor_id, "agent:dispatch", plan_id):
+    def advance(self, *, actor_id: str, plan_id: str, max_dispatch: int = _MAX_SUBTASKS) -> AgentPlan:
+        """Create dependency-ready tasks within a per-call dispatch budget.
+
+        The budget limits newly enqueued runtime tasks, not total plan size. A
+        later authorized advance may continue the remaining work. Existing tasks
+        are reconciled normally and are never replayed by this limit.
+        """
+        if type(max_dispatch) is not int or not 1 <= max_dispatch <= self.max_subtasks:
+            raise ValueError(f"max_dispatch must be an integer from 1 to {self.max_subtasks}.")
+        if not self._plan_allowed(actor_id, "agent:dispatch", plan_id):
             raise PermissionError("agent dispatch is not authorized.")
         # Refresh persisted operator changes before dispatch. A coordinator that
         # has been running for a long time must not keep using stale enablement.
@@ -474,6 +538,17 @@ class SpecialistAgentCoordinator:
                 "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id", (plan_id,)
             ).fetchall()]
         by_id = {row["subtask_id"]: row for row in rows}
+        dispatched_count = 0
+        # Explicit caller-supplied priority is a scheduling hint, never an
+        # authorization signal. Dependencies still gate readiness.
+        def scheduling_key(row):
+            deadline = row["deadline_at"]
+            deadline_rank = (
+                datetime.fromisoformat(deadline.replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
+                if deadline is not None else float("inf")
+            )
+            return (deadline is None, deadline_rank, -row["priority"], row["subtask_id"])
+        rows.sort(key=scheduling_key)
 
         for row in rows:
             if row["task_id"] is not None or row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
@@ -519,6 +594,7 @@ class SpecialistAgentCoordinator:
                     depends_on=tuple(json.loads(row["dependencies_json"])),
                     requires_approval=bool(row["requires_approval"]),
                     required_permissions=tuple(json.loads(row["permissions_json"])),
+                    priority=row["priority"], deadline_at=row["deadline_at"],
                 )
                 selected = self._route(spec)
                 if selected.agent_id != row["agent_id"]:
@@ -552,6 +628,8 @@ class SpecialistAgentCoordinator:
                     remaining -= len(line) + 1
                 if context_lines:
                     argument += header + "\n".join(context_lines)
+            if dispatched_count >= max_dispatch:
+                continue
             task = self.runtime.enqueue(
                 actor_id=actor_id,
                 idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
@@ -565,6 +643,7 @@ class SpecialistAgentCoordinator:
             self._set_subtask(plan_id, row["subtask_id"], task_id=task.task_id, status=task.state)
             row["task_id"] = task.task_id
             row["status"] = task.state
+            dispatched_count += 1
 
         # Refresh runtime states outside coordinator DB transactions.
         with self._connect() as db:
@@ -592,7 +671,7 @@ class SpecialistAgentCoordinator:
         Dispatched tasks are cancelled through TaskRuntime so authorization,
         state transitions, and audit events remain centralized.
         """
-        if not self._allowed(actor_id, "agent:cancel", plan_id):
+        if not self._plan_allowed(actor_id, "agent:cancel", plan_id):
             raise PermissionError("agent plan cancellation is not authorized.")
         with self._connect() as db:
             plan = db.execute(
@@ -665,7 +744,7 @@ class SpecialistAgentCoordinator:
                 )
 
     def get_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
-        if not self._allowed(actor_id, "agent:read", plan_id):
+        if not self._plan_allowed(actor_id, "agent:read", plan_id):
             raise PermissionError("agent plan read is not authorized.")
         with self._connect() as db:
             row = db.execute("SELECT plan_id FROM agent_plans WHERE plan_id=?", (plan_id,)).fetchone()
@@ -685,6 +764,7 @@ class SpecialistAgentCoordinator:
                 required_permissions=tuple(json.loads(s["permissions_json"])),
                 depends_on=tuple(json.loads(s["dependencies_json"])),
                 requires_approval=bool(s["requires_approval"]), task_id=s["task_id"], status=s["status"],
+                priority=s["priority"], deadline_at=s["deadline_at"],
             ) for s in subtasks),
         )
 

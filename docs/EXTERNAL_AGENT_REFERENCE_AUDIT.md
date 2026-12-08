@@ -36,3 +36,46 @@ Status reflects the repository audit context available for this document, not a 
 4. Do not bulk-import community skills or execute remote plugins without source review, permission declarations, integrity checks, and an isolated execution boundary.
 5. Prefer small, reviewable PRs with exact-head CI evidence. Do not merge a security-sensitive PR on the basis of a PR description or stale workflow results.
 6. Reconcile this register against the original URLs in earlier project conversations when they become available; where names are ambiguous (for example “Hermer” or “Myraa”), verify identity before making feature decisions.
+
+
+## Open-source implementation shortlist — 7 December 2026
+
+This shortlist was checked against the upstream GitHub repository metadata and top-level licensing information on 7 December 2026. A repository-level SPDX identifier is an initial filter, **not** permission to copy every directory, example, model, dataset, or dependency. Recheck the exact pinned revision and each copied path before integration.
+
+| Project | Upstream repository | Upstream license signal | What Yuki should learn or selectively reuse | Current decision |
+|---|---|---|---|---|
+| LangGraph | https://github.com/langchain-ai/langgraph | MIT | Explicit state graphs, checkpoint boundaries, interrupt/resume and human approval patterns for long-running workflows | **Study patterns; do not replace Yuki's durable workflow engine.** Compare recovery semantics and tests before considering a narrow adapter. |
+| Pydantic AI | https://github.com/pydantic/pydantic-ai | MIT | Typed agent dependencies, validated structured outputs, tool contracts, model/provider abstraction and evaluation ergonomics | **Highest-priority code-level review.** Reuse small typing/validation patterns where they fit existing contracts; avoid introducing a second agent loop. |
+| CrewAI | https://github.com/crewAIInc/crewAI | MIT | Role/task decomposition, sequential and hierarchical team composition, delegation boundaries and event-driven flows | **Product/coordination reference.** Map useful role/flow ideas onto Yuki's specialist catalog and existing coordinator; do not create duplicate task ownership. |
+| Agno | https://github.com/agno-agi/agno | Apache-2.0 | Agent service composition, session/state boundaries, tool registration and deployment packaging | **Architecture review only.** Consider only isolated adapters after checking dependency weight and runtime overlap. |
+| Letta | https://github.com/letta-ai/letta | Apache-2.0 | Stateful agent memory, explicit memory blocks, archival recall and memory lifecycle design | **Memory research priority.** Compare retention, owner control, deletion/export and privacy semantics before adopting any storage design. |
+| Haystack | https://github.com/deepset-ai/haystack | Apache-2.0 | Explicit retrieval pipelines, component contracts, document ingestion and retrieval evaluation | **Candidate for optional knowledge/RAG adapter** only if a measured Yuki retrieval benchmark shows a meaningful gap. |
+| smolagents | https://github.com/huggingface/smolagents | Apache-2.0 | Minimal agent/tool loop, model-agnostic interfaces and inspectable action steps | **Study, but do not enable arbitrary code execution.** Any execution remains behind Yuki's separate sandbox and approval policy. |
+| Langfuse | https://github.com/langfuse/langfuse | MIT for repository content outside explicitly excluded EE directories; third-party components retain their own licenses | Trace structure, spans, prompt/model version attribution, evaluation datasets and production feedback loops | **Observability integration candidate.** Evaluate self-hosting cost and data minimization; never copy `ee/` or other excluded paths under the MIT grant. |
+
+The broader 2026 framework landscape also includes Microsoft Agent Framework, Google ADK, Strands, Mastra and LlamaIndex Workflows; choose by Yuki's Python-first architecture, provider independence, deployment needs and license review rather than popularity alone. A comparative landscape is useful for discovery, but upstream repositories and pinned source files remain the authority for adoption decisions.
+
+### Yuki-specific reuse priorities
+
+1. **Evaluation and regression harness (first).** Study Pydantic AI and Langfuse evaluation patterns, then extend Yuki's existing `evaluation/` contracts with versioned task cases, structured assertions, failure taxonomies, latency/token/cost measurements and reproducible reports. Do not add a telemetry service until local redaction and retention requirements are explicit.
+2. **Typed specialist contracts (second).** Review Pydantic AI's schema/dependency patterns and apply only the small concepts that strengthen Yuki's existing manifest, tool and result contracts. Preserve Yuki's authoritative permission checks and owner approval.
+3. **Workflow conformance (third).** Compare Yuki's durable workflow, leases, cancellation and recovery against LangGraph checkpoint/interrupt behavior. Add differential conformance tests around crash/resume, cancellation, replay and human approval; do not maintain two competing task stores.
+4. **Memory evaluation (fourth).** Compare Letta's memory lifecycle and Haystack retrieval components against Yuki's current memory/retrieval implementation using a fixed, privacy-safe corpus. Measure recall quality, source attribution, deletion, backup/restore, latency and resource use before choosing an adapter.
+5. **Specialist team patterns (fifth).** Use CrewAI/Agno examples to improve role descriptions, delegation and visible progress, but keep the 100-role catalog as capability metadata. A specialist is operational only when its implementation, scoped tools, budgets, health, tests and end-to-end workflow are present.
+
+### Copying and dependency intake policy
+
+For every proposed upstream code reuse, create a small intake record containing: upstream URL, immutable commit/tag, exact source paths, per-path license, copyright notices, required NOTICE/attribution files, transitive dependency licenses, security advisories, local modifications, destination paths, and tests. Keep original license headers and required notices. Add the license text and attribution to Yuki's third-party notices when required. Never infer a license from a README badge, a Hugging Face tag, or a repository-level license field when the file is in an excluded directory.
+
+Do not copy code from a source with no clear license, or from GPL/AGPL/SSPL/BSL or other reciprocal/restricted terms, without a separate compatibility decision. Do not import model weights, datasets, prompts, generated assets or skills under the source-code license assumption; each artifact has its own terms. Pin dependencies, review install/build scripts, scan the exact revision, and test in isolation before allowing runtime access.
+
+**No upstream source code has been copied by this audit.** This is an evidence-backed selection and design review, not an assertion that any of these projects are already integrated. The next implementation should be the smallest high-value conformance/evaluation improvement, not a wholesale framework migration.
+
+
+## Retrieval benchmark implementation update
+
+The first retrieval evaluation slice is now implemented in `evaluation/retrieval_benchmark.py` with tests in `tests/test_retrieval_benchmark.py`, and the Phase 91 GitHub Actions matrix runs that test suite. It evaluates an injected search adapter against owner-supplied relevant-document judgments and reports macro Recall@k, Precision@k, MRR, nDCG@k and hit rate.
+
+The report stores query SHA-256 digests and aggregate/per-case metrics, not query text or document IDs. Inputs, result counts, IDs, case count and top-k are bounded; duplicate IDs and malformed adapter output fail closed. The benchmark is deterministic for a fixed timestamp and input ordering is normalized before digesting. Provenance remains explicitly unverified: this is a scoring harness, not proof that judgments are correct, not an embedding implementation, and not a model/retriever promotion mechanism.
+
+Next, run the same fixed, privacy-safe corpus against Yuki's current lexical `VectorMemory.search` adapter and one candidate embedding/retrieval adapter. Compare retrieval quality, latency, resource use, deletion behavior and data residency before adding any runtime dependency. No third-party retrieval implementation has been copied into Yuki in this slice.

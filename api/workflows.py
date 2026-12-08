@@ -4,24 +4,34 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import uuid
 from urllib.parse import parse_qs
+
+from api.auth_headers import single_authorization_header
 
 from automation.workflow_approval import AuthenticatedPrincipal
 from automation.workflow_management import WorkflowManagementService
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 
 _PREFIX = "/v1/workflows"
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _MAX_BODY = 8_000
+_SPECIALIST_MARKER = re.compile(r"^Specialist invocation: agent=([A-Za-z0-9][A-Za-z0-9_.-]{0,79}); correlation_id=([0-9a-f-]{36})$")
+_MAX_TRACE_TASK_EVENTS = 20
+_MAX_TRACE_AUDIT_EVENTS = 50
 
 
 class AuthenticatedWorkflowAPI:
     """ASGI adapter; all resource access is delegated to WorkflowManagementService."""
 
-    def __init__(self, app, auth_service, store: WorkflowRunStore):
+    def __init__(self, app, auth_service, store: WorkflowRunStore, specialist_tool_audit_store: SpecialistToolAuditStore | None = None):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore")
+        if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
+            raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
         self.app, self.auth, self.store = app, auth_service, store
+        self.specialist_tool_audit_store = specialist_tool_audit_store
         self.management = WorkflowManagementService(
             store, principal_resolver=self._principal,
             authorize=lambda principal, run, action: principal.role == "admin",
@@ -63,6 +73,72 @@ class AuthenticatedWorkflowAPI:
                     state=query.get("state"), limit=limit,
                 )
                 return await self._respond(send, 200, {"workflows": [self._run(run) for run in runs]})
+
+            trace_match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{16,64})/specialist-traces", path)
+            if trace_match:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if self.specialist_tool_audit_store is None:
+                    return await self._respond(send, 503, {"error": "specialist_audit_unavailable"})
+                run_id = trace_match.group(1)
+                await asyncio.to_thread(self.management.get, run_id, request_context=context)
+                query = self._query(scope)
+                if set(query) - {"after_sequence", "limit"}:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                after = self._nonnegative(query.get("after_sequence", "0"))
+                limit = self._limit(query.get("limit", "20"), maximum=_MAX_TRACE_TASK_EVENTS)
+                task_events = await asyncio.to_thread(
+                    self.store.list_task_events, run_id, after_sequence=after, limit=limit,
+                )
+                traces = []
+                for event in task_events:
+                    if event.kind != "task.progress" or not isinstance(event.payload, dict):
+                        continue
+                    message = event.payload.get("message")
+                    marker = _SPECIALIST_MARKER.fullmatch(message) if isinstance(message, str) else None
+                    if marker is None:
+                        continue
+                    agent_id, correlation_id = marker.groups()
+                    try:
+                        if str(uuid.UUID(correlation_id)) != correlation_id:
+                            continue
+                    except ValueError:
+                        continue
+                    audit_events = await asyncio.to_thread(
+                        self.specialist_tool_audit_store.list_events,
+                        correlation_id=correlation_id, after_sequence=0,
+                        limit=_MAX_TRACE_AUDIT_EVENTS,
+                    )
+                    # Bind the cross-store join to the trusted worker actor and
+                    # registered agent as well as the UUID; a copied/forged
+                    # checkpoint must not expose another actor's audit trace.
+                    audit_events = tuple(
+                        item for item in audit_events
+                        if isinstance(item.get("payload"), dict)
+                        and item["payload"].get("agent_id") == agent_id
+                        and item["payload"].get("actor_id") == event.actor_id
+                    )
+                    if not any(item["event_type"] == "invocation_started" for item in audit_events):
+                        continue
+                    traces.append({
+                        "task_event_sequence": event.sequence,
+                        "agent_id": agent_id,
+                        "correlation_id": correlation_id,
+                        "audit_events": [{
+                            "sequence": item["sequence"], "event_id": item["event_id"],
+                            "event_type": item["event_type"], "outcome": item["outcome"],
+                            "occurred_at": item["occurred_at"], "payload": item["payload"],
+                        } for item in audit_events],
+                        "audit_has_more": len(audit_events) == _MAX_TRACE_AUDIT_EVENTS,
+                        "audit_next_after_sequence": audit_events[-1]["sequence"] if audit_events else 0,
+                    })
+                return await self._respond(send, 200, {
+                    "task_id": run_id,
+                    "task_events_after_sequence": after,
+                    "task_events_next_after_sequence": task_events[-1].sequence if task_events else after,
+                    "task_events_has_more": len(task_events) == limit,
+                    "traces": traces,
+                })
 
             match = re.fullmatch(re.escape(_PREFIX) + r"/([A-Za-z0-9_-]{16,64})(?:/(approve|cancel|retry|events))?", path)
             if match is None or not _RUN_ID.fullmatch(match.group(1)):
@@ -108,9 +184,10 @@ class AuthenticatedWorkflowAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     async def _user(self, scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None, None
+        raw = raw_header.decode("latin-1")
         scheme, sep, token = raw.partition(" ")
         if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None, None

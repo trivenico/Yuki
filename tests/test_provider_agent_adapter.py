@@ -82,6 +82,25 @@ class ProviderAgentAdapterTests(unittest.TestCase):
         self.assertEqual(events[0], {"type": "text_delta", "text": "Hi"})
         self.assertEqual(provider.received[0][0]["content"], "Hello")
 
+    def test_stream_model_forwards_cooperative_cancellation_callback(self):
+        class StreamingProvider(FakeChatProvider):
+            def generate_chat_stream(self, *, messages, tools, tool_choice, cancellation_requested=None):
+                self.cancel_callback = cancellation_requested
+                if cancellation_requested is not None and cancellation_requested():
+                    return
+                yield {"type": "text_delta", "text": "Hi"}
+        provider = StreamingProvider()
+        adapter = ProviderAgentAdapter(provider)
+        cancelled = {"value": False}
+        events = list(adapter.stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[],
+            cancellation_requested=lambda: cancelled["value"],
+        ))
+        self.assertEqual(len(events), 1)
+        self.assertTrue(callable(provider.cancel_callback))
+        cancelled["value"] = True
+        self.assertTrue(provider.cancel_callback())
+
     def test_stream_model_fails_closed_when_provider_has_no_streaming(self):
         adapter = ProviderAgentAdapter(FakeChatProvider())
         with self.assertRaises(RuntimeError):

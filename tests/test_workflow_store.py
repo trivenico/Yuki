@@ -256,6 +256,10 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 definition=self.definition, owner_hash=self.store.owner_digest("bob"),
             )
 
+    def test_owner_digest_rejects_nul_bytes(self):
+        with self.assertRaisesRegex(ValueError, "owner_id must be non-empty bounded text"):
+            self.store.owner_digest("alice\x00admin")
+
     def test_owner_hash_validation(self):
         with self.assertRaises(ValueError):
             self.store.create(

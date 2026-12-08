@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
+import inspect
 
 
 class ProviderAgentAdapter:
@@ -20,6 +21,7 @@ class ProviderAgentAdapter:
     def stream_model(
         self, *, messages: Sequence[Mapping[str, str]],
         tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
+        cancellation_requested=None,
     ):
         """Expose provider streaming through the agent loop's normalized event contract."""
         stream = getattr(self.provider, "generate_chat_stream", None)
@@ -27,7 +29,19 @@ class ProviderAgentAdapter:
             raise RuntimeError("configured provider does not support native streaming.")
         # Reuse the same input contract as the non-streaming adapter.
         self._validate_inputs(messages, tools, tool_choice)
-        return stream(messages=list(messages), tools=list(tools), tool_choice=tool_choice)
+        kwargs = {"messages": list(messages), "tools": list(tools), "tool_choice": tool_choice}
+        if cancellation_requested is not None:
+            try:
+                parameters = inspect.signature(stream).parameters.values()
+                supports_cancellation = any(
+                    item.name == "cancellation_requested" or item.kind == inspect.Parameter.VAR_KEYWORD
+                    for item in parameters
+                )
+            except (TypeError, ValueError):
+                supports_cancellation = False
+            if supports_cancellation:
+                kwargs["cancellation_requested"] = cancellation_requested
+        return stream(**kwargs)
 
     @staticmethod
     def _validate_inputs(messages, tools, tool_choice):

@@ -60,6 +60,29 @@ class AgentTaskJournalTests(unittest.TestCase):
         self.assertNotIn("secret", serialized)
         self.assertIn("TimeoutError", serialized)
 
+    def test_specialist_invocation_trace_is_linked_to_task_progress(self):
+        import uuid
+        journal = self.journal()
+        correlation_id = str(uuid.uuid4())
+        version = journal.record_specialist_invocation(
+            agent_id="research", correlation_id=correlation_id,
+        )
+        events = self.runtime.events(actor_id="agent-worker", task_id=self.claimed.run_id)
+        linked = [event for event in events if correlation_id in event.payload.get("message", "")]
+        self.assertEqual(len(linked), 1)
+        self.assertIn("agent=research", linked[0].payload["message"])
+        self.assertEqual(journal.version, version)
+
+    def test_specialist_invocation_link_rejects_untrusted_or_malformed_ids(self):
+        journal = self.journal()
+        with self.assertRaises(ValueError):
+            journal.record_specialist_invocation(agent_id="research/../../x",
+                                                 correlation_id="not-a-uuid")
+        with self.assertRaises(ValueError):
+            journal.record_specialist_invocation(agent_id="research",
+                                                 correlation_id="not-a-uuid")
+        self.assertEqual(journal.version, self.claimed.version)
+
     def test_stale_version_fails_closed(self):
         journal = self.journal()
         self.runtime.record_progress(

@@ -13,6 +13,8 @@ import queue
 import threading
 from typing import Any, Callable
 
+from api.auth_headers import single_authorization_header
+
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
 from core.conversation_store import (
@@ -268,6 +270,7 @@ class YukiConversationAPI:
         loop = asyncio.get_running_loop()
         events = asyncio.Queue(maxsize=64)
         cancellation = threading.Event()
+        consumer_overloaded = threading.Event()
         active_key = (owner_id, conversation_id, payload["request_id"])
         with self._active_lock:
             if active_key in self._active_generations:
@@ -277,8 +280,13 @@ class YukiConversationAPI:
 
         def publish(event):
             def enqueue():
+                if consumer_overloaded.is_set():
+                    return
                 if events.full():
-                    # A slow client must not stall provider generation forever.
+                    # Backpressure is a cancellation condition: do not keep
+                    # spending provider tokens after the client cannot keep up.
+                    consumer_overloaded.set()
+                    cancellation.set()
                     while not events.empty():
                         try:
                             events.get_nowait()
@@ -311,7 +319,17 @@ class YukiConversationAPI:
             finally:
                 with self._active_lock:
                     self._active_generations.pop(active_key, None)
-                loop.call_soon_threadsafe(events.put_nowait, sentinel)
+                def finish_stream():
+                    # A terminal sentinel must always fit, even if a future
+                    # producer path bypasses the normal backpressure guard.
+                    if events.full():
+                        while not events.empty():
+                            try:
+                                events.get_nowait()
+                            except asyncio.QueueEmpty:
+                                break
+                    events.put_nowait(sentinel)
+                loop.call_soon_threadsafe(finish_stream)
 
         await send({
             "type": "http.response.start",
@@ -354,11 +372,10 @@ class YukiConversationAPI:
                 pass
 
     async def _principal(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None, None
+        authorization = raw_header.decode("latin-1")
         scheme, separator, token = authorization.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None, None

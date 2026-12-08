@@ -111,6 +111,104 @@ class ConversationServiceTests(unittest.TestCase):
             lease_token="replacement-lease-token",
         )
 
+    def test_owner_scoped_memory_is_added_only_to_the_matching_owner_prompt(self):
+        selected = []
+        observed = []
+
+        def model(*, messages, tools, tool_choice):
+            observed.append(messages)
+            return {"text": "Scoped answer", "tool_calls": {"tool_calls": []}}
+
+        owner_loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+
+        class Memory:
+            context_enabled = True
+
+            def __init__(self, note):
+                self.note = note
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "preference", "text": self.note}]
+
+        memories = {
+            "owner-a": Memory("Owner A prefers concise answers."),
+            "owner-b": Memory("Owner B prefers detailed answers."),
+        }
+
+        def memory_for_owner(owner_id):
+            selected.append(owner_id)
+            return memories[owner_id]
+
+        service = ConversationService(
+            self.store, owner_loop, memory_for_owner=memory_for_owner,
+        )
+        result = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="How should you answer?", request_id="memory-owner-a",
+            expected_version=0, tools=[],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(selected, ["owner-a"])
+        system_prompt = observed[0][0]["content"]
+        self.assertIn("Owner A prefers concise answers.", system_prompt)
+        self.assertNotIn("Owner B prefers detailed answers.", system_prompt)
+
+    def test_memory_retrieval_failure_stops_before_model_call_or_user_persistence(self):
+        from core.memory_context import MemoryContextError
+
+        def fail_memory(owner_id):
+            class BrokenMemory:
+                context_enabled = True
+
+                def context_entries(self, *, query, limit):
+                    raise OSError("private storage details")
+
+            return BrokenMemory()
+
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=fail_memory,
+        )
+        with self.assertRaises(MemoryContextError):
+            service.reply(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                user_text="Use my saved context", request_id="memory-failure",
+                expected_version=0, tools=[],
+            )
+        self.assertEqual(self.observed, [])
+        self.assertEqual(
+            service.history(owner_id="owner-a",
+                            conversation_id=self.conversation["conversation_id"]),
+            [],
+        )
+
+    def test_memory_provider_is_not_resolved_for_wrong_owner_or_idempotent_replay(self):
+        selected = []
+        service = ConversationService(
+            self.store, self.loop,
+            memory_for_owner=lambda owner_id: selected.append(owner_id),
+        )
+        with self.assertRaises(ConversationNotFound):
+            service.reply(
+                owner_id="owner-b", conversation_id=self.conversation["conversation_id"],
+                user_text="No access", request_id="memory-wrong-owner",
+                expected_version=0, tools=[],
+            )
+        self.assertEqual(selected, [])
+
+        first = self.service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="A first turn", request_id="memory-replay", expected_version=0, tools=[],
+        )
+        replay = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="A first turn", request_id="memory-replay", expected_version=0, tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["answer"], first["answer"])
+        self.assertEqual(selected, [])
+
     def test_reply_persists_user_and_assistant_and_returns_version(self):
         result = self.send()
         self.assertEqual(result["status"], "completed")
@@ -221,6 +319,58 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["answer"], "Generation was stopped at your request.")
         self.assertEqual(result["version"], 2)
 
+
+    def test_late_provider_response_is_persisted_as_cancelled_and_replayable(self):
+        import threading
+
+        cancellation = threading.Event()
+        model_calls = []
+
+        def late_model(**kwargs):
+            model_calls.append(True)
+            cancellation.set()
+            return {"text": "This late answer must not be stored",
+                    "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            late_model,
+            StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing())),
+        )
+        service = ConversationService(self.store, loop)
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Cancel during provider response",
+            request_id="late-provider-request",
+            expected_version=0,
+            tools=[],
+            cancellation_requested=cancellation.is_set,
+        )
+
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["answer"], "Generation was stopped at your request.")
+        self.assertEqual(result["version"], 2)
+        self.assertEqual(len(model_calls), 1)
+        self.assertEqual(
+            self.store.list_interrupted_generations(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+            ),
+            [],
+        )
+
+        replay = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Cancel during provider response",
+            request_id="late-provider-request",
+            expected_version=0,
+            tools=[],
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["status"], "replayed")
+        self.assertEqual(replay["answer"], result["answer"])
+        self.assertEqual(len(model_calls), 1)
 
     def test_keyboard_interrupt_releases_lease_and_recovers_without_replay(self):
         calls = []

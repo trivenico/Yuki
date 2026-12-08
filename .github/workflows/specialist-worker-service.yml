@@ -8,6 +8,8 @@ on:
       - 'automation/specialist_worker.py'
       - 'automation/task_runtime.py'
       - 'automation/workflow_store.py'
+      - 'automation/worker_service_principal.py'
+      - 'tests/test_worker_service_principal.py'
       - 'tests/test_worker_supervisor_service.py'
       - '.github/workflows/specialist-worker-service.yml'
   pull_request:
@@ -16,6 +18,8 @@ on:
       - 'automation/specialist_worker.py'
       - 'automation/task_runtime.py'
       - 'automation/workflow_store.py'
+      - 'automation/worker_service_principal.py'
+      - 'tests/test_worker_service_principal.py'
       - 'tests/test_worker_supervisor_service.py'
       - '.github/workflows/specialist-worker-service.yml'
   workflow_dispatch:
@@ -37,7 +41,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Compile worker service
-        run: python -m compileall -q automation/worker_supervisor.py automation/specialist_worker.py automation/task_runtime.py automation/workflow_store.py tests/test_worker_supervisor_service.py
+        run: python -m compileall -q automation/worker_supervisor.py automation/specialist_worker.py automation/task_runtime.py automation/workflow_store.py automation/worker_service_principal.py tests/test_worker_service_principal.py tests/test_worker_supervisor_service.py
+      - name: Worker service identity tests
+        run: python -m unittest discover -s tests -p 'test_worker_service_principal.py' -v
       - name: Worker lifecycle tests
         run: python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
       - name: Existing recovery regression tests

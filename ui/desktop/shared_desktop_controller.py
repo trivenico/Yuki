@@ -32,7 +32,7 @@ class SharedDesktopControllerBridge:
     )
 
     def __init__(self, chat: Any, specialist_controller: Any) -> None:
-        for name in ("respond", "list_conversations", "select_conversation", "history", "set_memory_context", "memory_context_enabled", "logout"):
+        for name in ("respond", "list_conversations", "select_conversation", "history", "set_memory_context", "memory_context_enabled", "memory_enabled", "set_memory_enabled", "list_memories", "correct_memory", "forget_memory", "export_memory", "clear_memories", "logout"):
             if not callable(getattr(chat, name, None)):
                 raise TypeError("chat controller does not implement the shared chat contract.")
         for name in self._SPECIALIST_METHODS:
@@ -94,6 +94,62 @@ class SharedDesktopControllerBridge:
         self._ensure_open()
         try:
             return self._chat.memory_context_enabled()
+        except PermissionError:
+            self._close_after_authorization_failure()
+            raise
+
+    def memory_enabled(self) -> bool:
+        self._ensure_open()
+        try:
+            return self._chat.memory_enabled()
+        except PermissionError:
+            self._close_after_authorization_failure()
+            raise
+
+    def set_memory_enabled(self, enabled: bool) -> None:
+        self._ensure_open()
+        try:
+            self._chat.set_memory_enabled(enabled)
+        except PermissionError:
+            self._close_after_authorization_failure()
+            raise
+
+    def list_memories(self, *, limit: int = 50) -> Any:
+        self._ensure_open()
+        try:
+            return self._chat.list_memories(limit=limit)
+        except PermissionError:
+            self._close_after_authorization_failure()
+            raise
+
+    def correct_memory(self, memory_id: str, text: str, *, category: str = "note") -> Any:
+        self._ensure_open()
+        try:
+            return self._chat.correct_memory(memory_id, text, category=category)
+        except PermissionError:
+            self._close_after_authorization_failure()
+            raise
+
+    def forget_memory(self, memory_id: str) -> bool:
+        self._ensure_open()
+        try:
+            return self._chat.forget_memory(memory_id)
+        except PermissionError:
+            self._close_after_authorization_failure()
+            raise
+
+    def export_memory(self) -> bytes:
+        self._ensure_open()
+        try:
+            return self._chat.export_memory()
+        except PermissionError:
+            self._close_after_authorization_failure()
+            raise
+
+    def clear_memories(self, *, confirmed: bool = False) -> int:
+        self._ensure_open()
+        try:
+            return self._chat.clear_memories(confirmed=confirmed)
         except PermissionError:
             self._close_after_authorization_failure()
             raise

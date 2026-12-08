@@ -210,11 +210,17 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         ])
         denied = SpecialistAgentCoordinator(
             self.runtime, str(Path(self.tmp.name) / "cancel-denied.sqlite3"),
-            self.agents, authorize=lambda actor, action, resource: action != "agent:cancel"
+            self.agents, authorize=lambda actor, action, resource: action not in {"agent:cancel", "agent:cancel:any"}
+        )
+        denied_plan = denied.submit(
+            actor_id="alice", idempotency_key="denied-cancel-plan",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
         )
         with self.assertRaises(PermissionError):
-            denied.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
-        with self.assertRaises(KeyError):
+            denied.cancel_plan(actor_id="alice", plan_id=denied_plan.plan_id)
+        # Missing and foreign-owned plans are intentionally indistinguishable to
+        # callers without an explicit cross-owner grant.
+        with self.assertRaises(PermissionError):
             self.coordinator.cancel_plan(actor_id="alice", plan_id="missing-plan")
 
     def test_required_permissions_are_part_of_routing(self):
@@ -240,6 +246,73 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                 SubtaskSpec("a", "A", ("unknown-capability",)),
             ])
 
+    def test_plan_idempotency_keys_are_isolated_between_owners(self):
+        items = [
+            SubtaskSpec("collect", "Collect sources", ("research",)),
+        ]
+        alice_plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="same-client-key", subtasks=items,
+        )
+        bob_coordinator = SpecialistAgentCoordinator(
+            self.runtime, self.db_path,
+            self.agents,
+            authorize=lambda actor, action, resource: (
+                actor == "bob" and action == "agent:plan"
+            ),
+        )
+        bob_plan = bob_coordinator.submit(
+            actor_id="bob", idempotency_key="same-client-key", subtasks=items,
+        )
+        self.assertNotEqual(alice_plan.plan_id, bob_plan.plan_id)
+        self.assertNotEqual(alice_plan.idempotency_key, bob_plan.idempotency_key)
+
+    def test_plan_operations_are_bound_to_persisted_owner(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="owner-bound-plan",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        bob = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents,
+            authorize=lambda actor, action, resource: (
+                actor == "bob" and action in {
+                    "agent:plan", "agent:dispatch", "agent:read", "agent:cancel",
+                }
+            ),
+        )
+        with self.assertRaises(PermissionError):
+            bob.get_plan(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            bob.advance(actor_id="bob", plan_id=plan.plan_id)
+        with self.assertRaises(PermissionError):
+            bob.cancel_plan(actor_id="bob", plan_id=plan.plan_id)
+        self.assertEqual(
+            self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id).plan_id,
+            plan.plan_id,
+        )
+
+    def test_legacy_unowned_plan_requires_explicit_any_permission(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="legacy-plan-owner",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plans SET owner_hash=NULL WHERE plan_id=?",
+                (plan.plan_id,),
+            )
+        with self.assertRaises(PermissionError):
+            self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        admin = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, self.agents,
+            authorize=lambda actor, action, resource: (
+                actor == "auditor" and action == "agent:read:any"
+            ),
+        )
+        self.assertEqual(
+            admin.get_plan(actor_id="auditor", plan_id=plan.plan_id).plan_id,
+            plan.plan_id,
+        )
+
     def test_idempotency_and_payload_conflict(self):
         items = [SubtaskSpec("a", "A", ("research",))]
         first = self.coordinator.submit(actor_id="alice", idempotency_key="idem", subtasks=items)
@@ -248,6 +321,13 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         with self.assertRaises(WorkflowConflict):
             self.coordinator.submit(actor_id="alice", idempotency_key="idem",
                                     subtasks=[SubtaskSpec("a", "different", ("research",))])
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.submit(actor_id="alice", idempotency_key="idem",
+                                    subtasks=[SubtaskSpec("a", "A", ("research",), priority=80)])
+        with self.assertRaises(WorkflowConflict):
+            self.coordinator.submit(actor_id="alice", idempotency_key="idem",
+                                    subtasks=[SubtaskSpec("a", "A", ("research",),
+                                                         deadline_at="2035-04-01T12:00:00Z")])
 
     def test_authorization_missing_or_raising_fails_closed(self):
         no_auth = SpecialistAgentCoordinator(self.runtime, str(Path(self.tmp.name) / "noauth.sqlite3"),
@@ -279,5 +359,109 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                     )
 
 
+    def test_advance_enforces_per_call_dispatch_budget_and_resumes(self):
+        plan = self.coordinator.submit(
+            actor_id="alice",
+            idempotency_key="dispatch-budget-1",
+            subtasks=[
+                SubtaskSpec("a-research", "Research public evidence", ("research",), requires_approval=False),
+                SubtaskSpec("b-write", "Write a short summary", ("write",), requires_approval=False),
+            ],
+        )
+        first = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id, max_dispatch=1,
+        )
+        first_by_id = {item.subtask_id: item for item in first.subtasks}
+        self.assertIsNotNone(first_by_id["a-research"].task_id)
+        self.assertIsNone(first_by_id["b-write"].task_id)
+        self.assertEqual(first_by_id["b-write"].status, "pending")
+
+        second = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id, max_dispatch=1)
+        second_by_id = {item.subtask_id: item for item in second.subtasks}
+        self.assertEqual(second_by_id["a-research"].task_id, first_by_id["a-research"].task_id)
+        self.assertIsNotNone(second_by_id["b-write"].task_id)
+
+    def test_advance_rejects_invalid_dispatch_budget_before_authorization(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-budget-invalid",
+            subtasks=[SubtaskSpec("collect", "Collect sources", ("research",))],
+        )
+        for value in (0, -1, self.coordinator.max_subtasks + 1, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.coordinator.advance(
+                    actor_id="alice", plan_id=plan.plan_id, max_dispatch=value,
+                )
+
+    def test_dispatch_budget_selects_highest_explicit_priority_first(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="priority-order-1",
+            subtasks=[
+                SubtaskSpec("a-background", "Handle background research", ("research",),
+                            requires_approval=False, priority=10),
+                SubtaskSpec("z-owner", "Handle owner-requested task", ("write",),
+                            requires_approval=False, priority=90),
+            ],
+        )
+        first = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id, max_dispatch=1,
+        )
+        by_id = {item.subtask_id: item for item in first.subtasks}
+        self.assertIsNotNone(by_id["z-owner"].task_id)
+        self.assertIsNone(by_id["a-background"].task_id)
+        self.assertEqual(by_id["z-owner"].priority, 90)
+        self.assertEqual(by_id["a-background"].priority, 10)
+
+        resumed = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id, max_dispatch=1,
+        )
+        resumed_by_id = {item.subtask_id: item for item in resumed.subtasks}
+        self.assertIsNotNone(resumed_by_id["a-background"].task_id)
+
+    def test_priority_must_be_integer_between_zero_and_one_hundred(self):
+        for value in (-1, 101, True, 50.0):
+            with self.subTest(value=value), self.assertRaises(AgentPlanError):
+                self.coordinator.submit(
+                    actor_id="alice", idempotency_key=f"bad-priority-{value}",
+                    subtasks=[
+                        SubtaskSpec("collect", "Collect sources", ("research",), priority=value),
+                    ],
+                )
+
+
+
+    def test_dispatch_budget_prioritizes_earliest_deadline_before_priority(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="deadline-order-1",
+            subtasks=[
+                SubtaskSpec("later-urgent", "Handle later deadline", ("research",),
+                            requires_approval=False, priority=100,
+                            deadline_at="2035-04-02T12:00:00Z"),
+                SubtaskSpec("sooner-normal", "Handle earlier deadline", ("write",),
+                            requires_approval=False, priority=10,
+                            deadline_at="2035-04-01T12:00:00+00:00"),
+                SubtaskSpec("no-deadline", "Background task", ("research",),
+                            requires_approval=False, priority=99),
+            ],
+        )
+        first = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id, max_dispatch=1,
+        )
+        by_id = {item.subtask_id: item for item in first.subtasks}
+        self.assertIsNotNone(by_id["sooner-normal"].task_id)
+        self.assertIsNone(by_id["later-urgent"].task_id)
+        self.assertIsNone(by_id["no-deadline"].task_id)
+        self.assertEqual(by_id["sooner-normal"].deadline_at, "2035-04-01T12:00:00+00:00")
+
+    def test_deadline_requires_timezone_aware_iso8601(self):
+        for value in ("2035-04-01T12:00:00", "not-a-date", "", 123):
+            with self.subTest(value=value), self.assertRaises(AgentPlanError):
+                self.coordinator.submit(
+                    actor_id="alice", idempotency_key=f"bad-deadline-{value}",
+                    subtasks=[
+                        SubtaskSpec("collect", "Collect sources", ("research",), deadline_at=value),
+                    ],
+                )
+
 if __name__ == "__main__":
     unittest.main()
+

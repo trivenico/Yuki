@@ -18,11 +18,15 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
         self.store = WorkflowRunStore(str(Path(self.tmp.name) / "service.sqlite3"))
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
                   "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
+        worker_grants = {
+            "task:recover", "task:fail:any", "task:lease:renew:any",
+            "task:complete:any", "task:progress:any",
+        }
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: (
                 actor == "alice" and action in grants
-            ) or (actor == "worker-service" and action in grants | {"task:recover"}),
+            ) or (actor == "worker-service" and action in worker_grants),
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, str(Path(self.tmp.name) / "coordinator.sqlite3"),
@@ -46,6 +50,32 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
         )
         plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         return plan.subtasks[0].task_id
+
+    def test_worker_service_has_narrow_cross_owner_execution_grants(self):
+        task_id = self.create_task("worker-grants")
+        self.assertTrue(
+            self.runtime._task_allowed("worker-service", "task:complete", task_id)
+        )
+        self.assertTrue(
+            self.runtime._task_allowed("worker-service", "task:lease:renew", task_id)
+        )
+        # SpecialistInvocationOutput writes a correlation checkpoint through
+        # AgentTaskJournal; this is a separate, narrowly scoped cross-owner grant.
+        self.assertTrue(
+            self.runtime._task_allowed("worker-service", "task:progress", task_id)
+        )
+        self.assertFalse(
+            self.runtime._task_allowed("worker-service", "task:artifact", task_id)
+        )
+        self.assertFalse(
+            self.runtime._task_allowed("worker-service", "task:read", task_id)
+        )
+        self.assertFalse(
+            self.runtime._task_allowed("worker-service", "task:cancel", task_id)
+        )
+        self.assertTrue(
+            self.runtime._task_allowed("alice", "task:read", task_id)
+        )
 
     def test_run_forever_stops_cooperatively_and_publishes_health(self):
         self.create_task("one")
