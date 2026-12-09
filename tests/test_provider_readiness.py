@@ -1,6 +1,6 @@
 import unittest
 
-from providers.readiness import describe_provider, probe_provider_availability
+from providers.readiness import (describe_provider, probe_provider_availability,\n                                  probe_and_record_provider_health)
 
 
 class ProviderReadinessTests(unittest.TestCase):
@@ -50,6 +50,30 @@ class ProviderReadinessTests(unittest.TestCase):
             probe_provider_availability(Provider())["availability"],
             "unavailable",
         )
+
+    def test_probe_records_only_boolean_health_and_sanitizes_failure(self):
+        class Provider:
+            def is_available(self):
+                raise RuntimeError("sensitive provider response")
+        class Store:
+            def __init__(self):
+                self.records = []
+            def record_probe(self, **kwargs):
+                self.records.append(kwargs)
+
+        store = Store()
+        report = probe_and_record_provider_health(
+            Provider(), provider_id="local-model", health_store=store
+        )
+        self.assertEqual(report["availability"], "probe_error")
+        self.assertEqual(store.records, [{"provider_id": "local-model", "available": False}])
+        self.assertNotIn("sensitive provider response", repr(store.records))
+
+    def test_probe_requires_health_store_contract(self):
+        with self.assertRaisesRegex(TypeError, "record_probe"):
+            probe_and_record_provider_health(
+                object(), provider_id="local-model", health_store=object()
+            )
 
     def test_missing_provider_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "provider is required"):
