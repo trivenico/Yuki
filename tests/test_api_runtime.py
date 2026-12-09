@@ -87,26 +87,30 @@ class ConversationRuntimeTests(unittest.TestCase):
             auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             ledger = SQLiteToolExecutionLedger(str(root / "tool-executions.sqlite"))
             primary = _loop()
+            audit = SQLiteApprovalAuditLog(str(root / "approval-audit.sqlite"))
+            scanner = ApprovalRecoveryScanner(audit)
             primary.approval_service = StructuredToolApprovalService(
                 pending_store=SQLitePendingApprovalStore(str(root / "primary-pending.sqlite")),
-                tool_protocol=primary.tool_protocol,
-                audit_log=SQLiteApprovalAuditLog(str(root / "primary-audit.sqlite")),
+                tool_protocol=primary.tool_protocol, audit_log=audit,
             )
             owner_loop = _loop()
             owner_loop.approval_service = StructuredToolApprovalService(
                 pending_store=SQLitePendingApprovalStore(str(root / "owner-pending.sqlite")),
-                tool_protocol=owner_loop.tool_protocol,
-                audit_log=SQLiteApprovalAuditLog(str(root / "owner-audit.sqlite")),
+                tool_protocol=owner_loop.tool_protocol, audit_log=audit,
             )
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=primary,
                 agent_loop_for_owner=lambda owner_id: owner_loop,
+                approval_recovery_scanner=scanner,
                 tool_execution_ledger=ledger,
             )
             self.assertIs(primary.approval_service.execution_ledger, ledger)
+            self.assertIs(primary.approval_service.audit_log, scanner.audit_log)
             resolved = runtime.application.conversations.agent_loop_for_owner("owner-1")
             self.assertIs(resolved.approval_service.execution_ledger, ledger)
+            self.assertIs(resolved.approval_service.audit_log, scanner.audit_log)
+            self.assertIs(scanner._execution_ledger, ledger)
             runtime.close()
 
     def test_runtime_creates_ledger_from_configured_private_path(self):
