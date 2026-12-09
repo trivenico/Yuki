@@ -183,3 +183,13 @@ def test_context_source_block_validation_enforces_provider_specific_limits():
         validate_context_source_block("working_memory", "  ", max_chars=256)
     with pytest.raises(ValueError, match="canonical lowercase"):
         validate_context_source_block("Working-Memory", "note", max_chars=256)
+
+
+def test_context_source_block_validation_accepts_only_bounded_untrusted_blocks():
+    from core.context_intelligence import validate_context_source_block
+
+    assert validate_context_source_block("owner_memory", "memory reference", max_chars=32) == "memory reference"
+    with pytest.raises(ValueError):
+        validate_context_source_block("selected_task_result", "x" * 33, max_chars=32)
+    with pytest.raises(ValueError):
+        validate_context_source_block("owner_memory", "   ", max_chars=32)
