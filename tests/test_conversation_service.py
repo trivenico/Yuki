@@ -1140,6 +1140,34 @@ class ConversationServiceTests(unittest.TestCase):
         ), [])
 
 
+    def test_context_selector_and_request_ids_reject_noncanonical_text(self):
+        conversation_id = self.conversation["conversation_id"]
+        invalid_calls = (
+            {"task_result_id": " task-123"},
+            {"task_result_id": "task-123\n"},
+            {"working_memory_task_id": " task-123"},
+            {"working_memory_task_id": "task-123\t"},
+            {"request_id": " request-123"},
+            {"request_id": "request-123\n"},
+        )
+        for index, overrides in enumerate(invalid_calls):
+            with self.subTest(overrides=overrides):
+                kwargs = {
+                    "owner_id": "owner-a",
+                    "conversation_id": conversation_id,
+                    "user_text": "Validate context selectors",
+                    "request_id": f"canonical-selector-{index}",
+                    "expected_version": 0,
+                    "tools": [],
+                }
+                kwargs.update(overrides)
+                with self.assertRaises(ValueError):
+                    self.service.reply(**kwargs)
+        self.assertEqual(self.observed, [])
+        self.assertEqual(self.service.history(
+            owner_id="owner-a", conversation_id=conversation_id,
+        ), [])
+
 
 if __name__ == "__main__":
     unittest.main()
