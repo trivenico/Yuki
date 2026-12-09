@@ -209,14 +209,25 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn("Office is in Manchester", result)
         self.assertNotIn("Office is in London", result)
 
-    def test_unresolved_supersession_does_not_suppress_the_only_retrieved_fact(self):
+    def test_unresolved_supersession_never_revives_the_old_fact(self):
         memory = self.Memory([{
             "id": "mem-old", "category": "note",
             "text": "Office is in London", "superseded_by": "mem-new",
         }])
         result = build_memory_context_system_text(memory, "office location", max_chars=1800)
-        self.assertIn("Office is in London", result)
-        self.assertIn('"superseded_by_context_status":"reference_not_in_retrieved_context"', result)
+        self.assertIsNone(result)
+
+    def test_superseded_fact_is_suppressed_when_successor_is_not_retrieved(self):
+        memory = self.Memory([
+            {"id": "mem-old", "category": "note", "text": "Office is in London",
+             "superseded_by": "mem-new"},
+            {"id": "mem-other", "category": "note", "text": "Project uses Python"},
+        ])
+        result = build_memory_context_system_text(
+            memory, "project uses python", max_chars=1800,
+        )
+        self.assertIn("Project uses Python", result)
+        self.assertNotIn("Office is in London", result)
 
 
     def test_temporal_and_provenance_priority_breaks_relevance_ties(self):
