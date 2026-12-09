@@ -23,6 +23,9 @@ class ConversationApplicationRuntime:
     memory_provider: Any = None
     owner_loop_lifecycle: Any = None
     _closed: bool = False
+    _memory_closed: bool = False
+    _owner_loop_closed: bool = False
+    _store_closed: bool = False
 
     @property
     def closed(self) -> bool:
@@ -30,32 +33,29 @@ class ConversationApplicationRuntime:
         return self._closed
 
     def close(self) -> None:
-        """Close persistence exactly once; safe for repeated shutdown paths."""
+        """Close each owned resource once, retrying only resources that failed."""
         if self._closed:
             return
         errors: list[Exception] = []
-        # Release the owner-memory session facade first so consent is cleared
-        # before persistence is closed. The provider object is optional.
-        memory_close = getattr(self.memory_provider, "close", None)
-        if callable(memory_close):
+        # A partial shutdown must not re-close resources that already succeeded.
+        resources = (
+            ("memory_provider", self.memory_provider, "_memory_closed"),
+            ("owner_loop_lifecycle", self.owner_loop_lifecycle, "_owner_loop_closed"),
+            ("store", self.store, "_store_closed"),
+        )
+        for _name, resource, flag in resources:
+            if getattr(self, flag):
+                continue
+            close = getattr(resource, "close", None)
+            if not callable(close):
+                setattr(self, flag, True)
+                continue
             try:
-                memory_close()
+                close()
             except Exception as exc:
                 errors.append(exc)
-        # Owner-loop providers may own per-owner approval stores, audit logs,
-        # model clients, and other cached resources. Their lifecycle is explicit.
-        owner_close = getattr(self.owner_loop_lifecycle, "close", None)
-        if callable(owner_close):
-            try:
-                owner_close()
-            except Exception as exc:
-                errors.append(exc)
-        store_close = getattr(self.store, "close", None)
-        if callable(store_close):
-            try:
-                store_close()
-            except Exception as exc:
-                errors.append(exc)
+            else:
+                setattr(self, flag, True)
         if errors:
             raise RuntimeError("Conversation application shutdown was incomplete.") from errors[0]
         self._closed = True
