@@ -148,3 +148,16 @@ def test_context_assembly_rejects_noncanonical_source_identifiers():
     for source in ("Owner_memory", "owner-memory", " owner_memory", "owner_memory "):
         with pytest.raises(ValueError, match="canonical lowercase identifier"):
             assemble_context_blocks("guidance", [(source, "reference")])
+
+
+def test_context_assembly_accounts_for_every_nonempty_block_separator():
+    blocks = [
+        ("owner_memory", "a"),
+        ("working_memory", "b"),
+        ("selected_task_result", "c"),
+        ("conversation_continuity", "d"),
+    ]
+    composed = assemble_context_blocks("guidance", blocks, max_chars=24)
+    assert len(composed) == 24
+    with pytest.raises(ContextAssemblyError, match="no model request"):
+        assemble_context_blocks("guidance", blocks, max_chars=23)
