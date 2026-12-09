@@ -125,6 +125,14 @@ class TaskStore:
                     event TEXT NOT NULL,
                     details_json TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS agent_task_checkpoints (
+                    task_id TEXT PRIMARY KEY REFERENCES agent_tasks(id),
+                    version INTEGER NOT NULL CHECK(version > 0),
+                    checkpoint_json TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
             """)
             approval_columns = {row[1] for row in db.execute("PRAGMA table_info(agent_task_tool_approvals)")}
             if "claimed_by" not in approval_columns:
@@ -762,6 +770,118 @@ class TaskStore:
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             self._event(db, task_id, event, details)
+
+    @staticmethod
+    def _validate_checkpoint(checkpoint: dict[str, Any]) -> tuple[str, str]:
+        """Validate a bounded, versioned progress snapshot (never an authorization token)."""
+        if not isinstance(checkpoint, dict):
+            raise TypeError("checkpoint must be a JSON object")
+        required = {"schema_version", "completed_step_ids", "pending_step_id", "working_state"}
+        if set(checkpoint) != required or checkpoint.get("schema_version") != 1:
+            raise ValueError("checkpoint schema is invalid")
+        completed = checkpoint["completed_step_ids"]
+        pending = checkpoint["pending_step_id"]
+        state = checkpoint["working_state"]
+        if (not isinstance(completed, list) or len(completed) > 200
+                or any(not isinstance(item, str) or not item.strip() or len(item) > 128 for item in completed)
+                or len(set(completed)) != len(completed)):
+            raise ValueError("checkpoint completed_step_ids are invalid")
+        if pending is not None and (
+            not isinstance(pending, str) or not pending.strip() or len(pending) > 128
+            or pending in completed
+        ):
+            raise ValueError("checkpoint pending_step_id is invalid")
+        if not isinstance(state, dict):
+            raise ValueError("checkpoint working_state must be an object")
+        try:
+            encoded = json.dumps(checkpoint, ensure_ascii=False, allow_nan=False,
+                                 sort_keys=True, separators=(",", ":"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("checkpoint must contain finite JSON-compatible values") from exc
+        if len(encoded.encode("utf-8")) > 65536:
+            raise ValueError("checkpoint exceeds the 65536-byte limit")
+        return encoded, hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    def save_checkpoint(
+        self, task_id: str, worker_id: str, checkpoint: dict[str, Any],
+        *, expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist progress with compare-and-swap; uncertain side effects cannot be checkpointed as done."""
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        if expected_version is not None and (
+            isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0
+        ):
+            raise ValueError("expected_version must be a non-negative integer")
+        encoded, digest = self._validate_checkpoint(checkpoint)
+        now = _stamp()
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT status,worker_id FROM agent_tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            if task is None:
+                raise KeyError("task not found")
+            if task["status"] != "running" or task["worker_id"] != worker_id.strip():
+                raise ValueError("task is not owned by this running worker")
+            approval = db.execute(
+                "SELECT claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if approval is not None and approval["claimed_at"] is not None and approval["completed_at"] is None:
+                raise ValueError("cannot checkpoint while an approved side effect has an uncertain outcome")
+            current = db.execute(
+                "SELECT version FROM agent_task_checkpoints WHERE task_id=?", (task_id,)
+            ).fetchone()
+            version = current["version"] if current else 0
+            if expected_version is not None and expected_version != version:
+                raise ValueError("checkpoint version conflict")
+            next_version = version + 1
+            db.execute("""
+                INSERT INTO agent_task_checkpoints(task_id,version,checkpoint_json,digest,created_at,updated_at)
+                VALUES(?,?,?,?,?,?)
+                ON CONFLICT(task_id) DO UPDATE SET version=excluded.version,
+                    checkpoint_json=excluded.checkpoint_json,digest=excluded.digest,
+                    updated_at=excluded.updated_at
+            """, (task_id, next_version, encoded, digest, now, now))
+            self._event(db, task_id, "checkpoint_saved", {
+                "version": next_version, "digest": digest,
+                "completed_steps": len(checkpoint["completed_step_ids"]),
+                "has_pending_step": checkpoint["pending_step_id"] is not None,
+            })
+            return {
+                "task_id": task_id, "version": next_version,
+                "checkpoint": json.loads(encoded), "digest": digest, "updated_at": now,
+            }
+
+    def get_checkpoint(self, task_id: str, worker_id: str) -> dict[str, Any] | None:
+        """Read the latest checkpoint only while holding the task's current worker lease."""
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        with self._session() as db:
+            task = db.execute(
+                "SELECT status,worker_id FROM agent_tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            if task is None:
+                raise KeyError("task not found")
+            if task["status"] != "running" or task["worker_id"] != worker_id.strip():
+                raise ValueError("task is not owned by this running worker")
+            row = db.execute(
+                "SELECT version,checkpoint_json,digest,updated_at FROM agent_task_checkpoints WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        encoded = row["checkpoint_json"]
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(digest, row["digest"]):
+            raise ValueError("checkpoint integrity check failed")
+        checkpoint = json.loads(encoded)
+        self._validate_checkpoint(checkpoint)
+        return {
+            "task_id": task_id, "version": row["version"],
+            "checkpoint": checkpoint, "digest": digest, "updated_at": row["updated_at"],
+        }
 
     def events(self, task_id: str) -> list[dict[str, Any]]:
         with self._session() as db:
