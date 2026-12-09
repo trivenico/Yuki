@@ -67,8 +67,6 @@ class AgentExecutionLoop:
             raise ValueError("max_duration_seconds must be between 0.1 and 3600.")
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
-        if type(allow_tool_calls) is not bool:
-            raise TypeError("allow_tool_calls must be a boolean.")
         if on_event is not None and not callable(on_event):
             raise TypeError("on_event must be callable.")
         if not callable(clock):
@@ -113,6 +111,8 @@ class AgentExecutionLoop:
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
+        if type(allow_tool_calls) is not bool:
+            raise TypeError("allow_tool_calls must be a boolean.")
         cancel_check = cancellation_requested or self.cancellation_requested
         if on_text_delta is not None and not callable(on_text_delta):
             raise TypeError("on_text_delta must be callable.")
