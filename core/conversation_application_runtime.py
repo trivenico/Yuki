@@ -87,6 +87,7 @@ def build_conversation_application_runtime(
     task_result_context_for_owner: Callable[[str], Any] | None = None,
     owner_loop_lifecycle: Any = None,
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
+    tool_execution_ledger: Any = None,
 ) -> ConversationApplicationRuntime:
     """Compose the common durable conversation core for API, CLI and companion.
 
@@ -118,6 +119,7 @@ def build_conversation_application_runtime(
             store, agent_loop, agent_loop_for_owner=agent_loop_for_owner,
             memory_for_owner=memory_for_owner,
             task_result_context_for_owner=task_result_context_for_owner,
+            tool_execution_ledger=tool_execution_ledger,
         )
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
