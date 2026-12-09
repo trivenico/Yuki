@@ -46,6 +46,15 @@ class SQLiteToolExecutionLedger:
             )""")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_tool_execution_state
                 ON tool_execution_ledger(state, updated_at)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS tool_execution_recovery_fences (
+                execution_id TEXT NOT NULL,
+                call_id TEXT NOT NULL,
+                decision TEXT NOT NULL CHECK(decision='not_executed'),
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (execution_id, call_id),
+                FOREIGN KEY (execution_id, call_id)
+                    REFERENCES tool_execution_ledger(execution_id, call_id)
+            )""")
 
     @contextmanager
     def _connect(self):
@@ -124,6 +133,11 @@ class SQLiteToolExecutionLedger:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                fenced = db.execute("""SELECT 1 FROM tool_execution_recovery_fences
+                    WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
+                if target in {"claimed", "started"} and fenced is not None:
+                    db.execute("COMMIT")
+                    return None
                 changed = db.execute("""UPDATE tool_execution_ledger SET state=?,updated_at=?
                     WHERE execution_id=? AND call_id=? AND state=?""",
                     (target, now, execution_id, call_id, expected)).rowcount
@@ -150,6 +164,31 @@ class SQLiteToolExecutionLedger:
 
     def mark_unknown(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
         return self._transition(execution_id, call_id, "started", "unknown")
+
+    def fence_not_executed(self, execution_id: str, call_id: str) -> dict[str, Any]:
+        """Durably prevent a prepared/claimed call from advancing to execution.
+
+        The fence and lifecycle transitions share this database transaction
+        boundary, so whichever operation commits first determines the outcome.
+        """
+        self._validate_identity(execution_id, call_id)
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
+                    idempotency_supported,created_at,updated_at FROM tool_execution_ledger
+                    WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
+                if row is None or row[4] not in {"prepared", "claimed"}:
+                    raise ExecutionLedgerConflict("ledger_cannot_prove_non_execution")
+                db.execute("""INSERT OR IGNORE INTO tool_execution_recovery_fences
+                    (execution_id,call_id,decision,created_at) VALUES (?,?,?,?)""",
+                    (execution_id, call_id, "not_executed", now))
+                db.execute("COMMIT")
+                return self._record(row)
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
 
     def get(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
         self._validate_identity(execution_id, call_id)
