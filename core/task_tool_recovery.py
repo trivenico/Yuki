@@ -48,7 +48,15 @@ class TaskToolRecoveryService:
                 if latest["event_type"] not in {
                     "task_tool_execution_started",
                     "task_tool_execution_unknown",
+                    "task_tool_execution_completed",
                 }:
+                    continue
+                task_events = self._tasks.events(task["id"])
+                if any(
+                    item["event"] == "tool_action_execution_confirmed"
+                    and item.get("details", {}).get("action_digest") == latest["action_digest"]
+                    for item in task_events
+                ):
                     continue
                 ledger_records = self._ledger.list_for_execution(execution_id)
                 matching = [
