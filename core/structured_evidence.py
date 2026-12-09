@@ -30,7 +30,10 @@ def normalize_source_claims(source: str, claims: Sequence[Mapping[str, Any]], *,
             raise ValueError("claim contains unsupported fields")
         item = {"claim_key": claim.get("claim_key"), "claim_value": claim.get("claim_value"), "text": claim.get("text"), "source": source}
         if "temporal_evidence" in claim:
-            item["temporal_evidence"] = validate_temporal_evidence(claim["temporal_evidence"])
+            temporal = validate_temporal_evidence(claim["temporal_evidence"])
+            if temporal["source"] != source:
+                raise ValueError("temporal_evidence source must match the trusted provider source")
+            item["temporal_evidence"] = temporal
         normalized.append(item)
     return reconcile_evidence(normalized, max_records=max_claims) if normalized else []
 
