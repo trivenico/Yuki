@@ -6,7 +6,6 @@ payload remains untrusted reference data.
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any
 
@@ -80,26 +79,17 @@ class TaskResultContextProvider:
                 raise TaskResultContextError(f"Task store returned invalid {field} lifecycle metadata.") from exc
             if parsed.tzinfo is None or parsed.utcoffset() is None:
                 raise TaskResultContextError(f"Task store returned timezone-naive {field} lifecycle metadata.")
-        lifecycle = json.dumps({
+        lifecycle = {
             "source": "task_store_lifecycle", "status": "succeeded",
             "created_at": created_at, "completed_at": completed_at,
             "freshness": "not_inferred",
-        }, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            "interpretation": "age_does_not_establish_current_truth",
+        }
         try:
-            result_context = build_task_result_context(
+            return build_task_result_context(
                 task_id, {"task_result": task["result"]}, max_chars=max_chars,
+                lifecycle_metadata=lifecycle,
             )
-            if result_context is None:
-                return None
-            header, _, records = result_context.partition("\n")
-            lifecycle_line = (
-                "Task lifecycle metadata (authoritative timestamps; age does not "
-                "establish that result claims remain current): " + lifecycle
-            )
-            combined = header + "\n" + lifecycle_line + "\n" + records
-            if len(combined) > max_chars:
-                raise ValueError("task lifecycle metadata exceeds the context budget")
-            return combined
         except (TypeError, ValueError) as exc:
             raise TaskResultContextError(
                 "Selected task result could not be safely prepared; no model request should be sent."
