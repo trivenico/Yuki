@@ -109,6 +109,8 @@ class SQLiteTaskToolAuditLog:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                if not self._verify_chain_db(db):
+                    raise ValueError("task_tool_audit_integrity_check_failed")
                 if event == "task_tool_recovery_resolved":
                     latest = db.execute(
                         "SELECT event_id FROM task_tool_audit_events WHERE task_id=? AND execution_id=? ORDER BY event_id DESC LIMIT 1",
@@ -171,15 +173,16 @@ class SQLiteTaskToolAuditLog:
             result.append(item)
         return result
 
-    def verify_chain(self) -> bool:
-        with self._connect() as db:
-            rows = db.execute("""SELECT task_id,worker_id_hash,execution_id,action_digest,
-                tool_name,event_type,metadata_json,created_at,previous_hash,event_hash
-                FROM task_tool_audit_events ORDER BY event_id ASC""").fetchall()
+    @classmethod
+    def _verify_chain_db(cls, db: sqlite3.Connection) -> bool:
+        """Verify the complete journal using the caller's transaction snapshot."""
+        rows = db.execute("""SELECT task_id,worker_id_hash,execution_id,action_digest,
+            tool_name,event_type,metadata_json,created_at,previous_hash,event_hash
+            FROM task_tool_audit_events ORDER BY event_id ASC""").fetchall()
         previous_hash = _ZERO_HASH
         for (task_id, worker_hash, execution_id, digest, tool_name, event, metadata_json,
              created_at, stored_previous, stored_hash) in rows:
-            if not hmac.compare_digest(stored_previous, previous_hash):
+            if not isinstance(stored_previous, str) or not hmac.compare_digest(stored_previous, previous_hash):
                 return False
             try:
                 metadata = json.loads(metadata_json)
@@ -192,8 +195,19 @@ class SQLiteTaskToolAuditLog:
                 "metadata": metadata, "created_at": created_at,
                 "previous_hash": stored_previous,
             }
-            expected = self._hash(fields)
-            if not hmac.compare_digest(expected, stored_hash):
+            expected = cls._hash(fields)
+            if not isinstance(stored_hash, str) or not hmac.compare_digest(expected, stored_hash):
                 return False
             previous_hash = stored_hash
         return True
+
+    def verify_chain(self) -> bool:
+        with self._connect() as db:
+            db.execute("BEGIN")
+            try:
+                valid = self._verify_chain_db(db)
+                db.execute("COMMIT")
+                return valid
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
