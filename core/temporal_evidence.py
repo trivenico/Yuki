@@ -20,9 +20,12 @@ def _utc(value: str | datetime | None, field: str) -> str | None:
             raise ValueError(f"{field} must be a valid ISO-8601 timestamp") from exc
     else:
         raise ValueError(f"{field} must be a datetime, ISO-8601 string, or None")
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError(f"{field} must include a timezone")
-    return parsed.astimezone(timezone.utc).isoformat()
+    try:
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError(f"{field} must include a timezone")
+        return parsed.astimezone(timezone.utc).isoformat()
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(f"{field} is outside the supported UTC timestamp range") from exc
 
 def build_temporal_evidence(source: str, *, as_of: str | datetime | None = None, event_at: str | datetime | None = None, created_at: str | datetime | None = None, updated_at: str | datetime | None = None, elapsed_age_seconds: int | None = None) -> dict[str, Any]:
     """Return uniform temporal provenance without asserting current truth."""
@@ -69,7 +72,10 @@ def validate_temporal_evidence(value: Any) -> dict[str, Any]:
             raise ValueError(f"temporal_evidence {field} is invalid") from exc
         if instant.tzinfo is None or instant.utcoffset() is None:
             raise ValueError(f"temporal_evidence {field} must include a timezone")
-        canonical = instant.astimezone(timezone.utc).isoformat()
+        try:
+            canonical = instant.astimezone(timezone.utc).isoformat()
+        except (OverflowError, ValueError) as exc:
+            raise ValueError(f"temporal_evidence {field} is outside the supported UTC timestamp range") from exc
         if stamp != canonical:
             raise ValueError(f"temporal_evidence {field} must use canonical UTC format")
         parsed[field] = instant
