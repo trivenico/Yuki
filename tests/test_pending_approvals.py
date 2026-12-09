@@ -59,6 +59,8 @@ class SQLitePendingApprovalStoreTests(unittest.TestCase):
             ("skill_id", "notes.delete"),
             ("arguments_json", '{"text":"tampered"}'),
             ("action_json", '{"arguments":{"text":"tampered"},"skill_id":"notes.write"}'),
+            ("actor_hash", "0" * 64),
+            ("session_hash", "1" * 64),
         )
         for column, value in mutations:
             with self.subTest(column=column), tempfile.TemporaryDirectory() as tmp:
