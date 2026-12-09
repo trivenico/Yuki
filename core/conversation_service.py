@@ -199,11 +199,13 @@ class ConversationService:
                 and hmac.compare_digest(pending.action_digest, action_digest)
             ),
         )
+        # Tool results may contain private data or provider-controlled content.
+        # The public conversation API exposes lifecycle state only; callers must
+        # retrieve any user-facing output through the normal conversation channel.
         return {
             "pending_id": pending_id,
             "status": outcome.status,
             "approved": outcome.ok,
-            "result": outcome.result if outcome.status in {"completed", "execution_failed", "recovery_required"} else None,
         }
 
     def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
