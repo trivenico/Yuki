@@ -105,6 +105,7 @@ class AgentTaskHandler:
 
         context_budget = allocate_context_budget(
             system_text=self._system_text, user_text=user_text,
+            total_chars=self._loop.max_transcript_chars,
             owner_memory_chars=0,
         )
         history = assemble_recent_history(
