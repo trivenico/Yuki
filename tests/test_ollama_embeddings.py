@@ -29,6 +29,20 @@ class OllamaEmbeddingTests(unittest.TestCase):
         self.assertTrue(request.full_url.endswith("/api/embed"))
         self.assertEqual(json.loads(request.data)["input"], ["first note", "second note"])
 
+    @patch("providers.ollama.urllib.request.build_opener")
+    def test_uses_dedicated_embedding_model(self, build_opener):
+        provider = OllamaProvider(model="qwen3:8b", embedding_model="nomic-embed-text")
+        build_opener.return_value.open.return_value = self._response({"embeddings": [[0.1, 0.2]]})
+        provider.generate_embeddings(inputs=["memory note"])
+        request = build_opener.return_value.open.call_args.args[0]
+        self.assertEqual(json.loads(request.data)["model"], "nomic-embed-text")
+
+    def test_rejects_invalid_embedding_model(self):
+        for value in ("", " " , "x" * 121, 42):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    OllamaProvider(model="qwen3:8b", embedding_model=value)
+
     def test_rejects_invalid_input_bounds(self):
         for inputs in ([], [" "], ["x" * 8001], ["a"] * 65, ["a" * 8000] * 13):
             with self.subTest(size=len(inputs)):
