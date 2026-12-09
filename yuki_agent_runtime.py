@@ -156,6 +156,8 @@ class TaskStore:
         item["approved"] = bool(item["approved"])
         item["cancel_requested"] = bool(item.get("cancel_requested", 0))
         item["awaiting_tool_approval"] = bool(item.get("awaiting_tool_approval", 0))
+        item.pop("owner_hash", None)
+        item.pop("session_hash", None)
         return item
 
     def submit(
@@ -210,6 +212,8 @@ class TaskStore:
                     "SELECT * FROM agent_tasks WHERE idempotency_key=?", (idempotency_key,)
                 ).fetchone()
                 if existing:
+                    if existing["owner_hash"] != owner_hash or existing["session_hash"] != session_hash:
+                        raise ValueError("idempotency_key is already bound to another task identity")
                     return self._decode(existing)
             db.execute("""
                 INSERT INTO agent_tasks(
