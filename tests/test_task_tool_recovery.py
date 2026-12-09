@@ -78,7 +78,7 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
     def test_unknown_outcome_cannot_be_resolved_as_not_executed(self):
         self._record("unknown")
         candidate = self.service.scan()[0]
-        with self.assertRaisesRegex(TaskToolRecoveryError, "cannot prove non-execution"):
+        with self.assertRaisesRegex(TaskToolRecoveryError, "ledger_cannot_prove_non_execution"):
             self.service.resolve(
                 candidate, operator_id="admin-1", decision="not_executed",
                 reason="Attempted resolution without sufficient evidence.",
