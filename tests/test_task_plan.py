@@ -1,6 +1,8 @@
 import unittest
 
-from core.task_plan import (\n    advance_task_plan_checkpoint, complete_task_step, ready_task_steps, validate_task_plan,\n)
+from core.task_plan import (
+    advance_task_plan_checkpoint, complete_task_step, ready_task_steps, validate_task_plan,
+)
 
 
 class TaskPlanTests(unittest.TestCase):
