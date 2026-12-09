@@ -6,6 +6,7 @@ requests tools, or executes actions; callers enforce consent and policy.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Literal
 
 
@@ -29,7 +30,26 @@ class IntentRouter:
     _REMEMBER = ("remember that", "save this", "remember this", "store this")
     _RETRIEVE = ("what do you remember", "what did i tell you", "recall ", "find in my memories")
     _PLAN = ("plan ", "help me plan", "break down", "make a plan", "research and build")
-    _EXECUTE = ("send ", "delete ", "publish ", "purchase ", "transfer ", "deploy ")
+    # Match explicit action requests in natural phrasing, not just a verb at
+    # character zero. Questions about *how* to do something remain advice.
+    _ACTION_VERBS = (
+        "send", "delete", "publish", "purchase", "buy", "transfer", "deploy",
+        "post", "share", "invite", "schedule", "cancel", "book", "submit",
+        "update", "modify", "move", "rename", "upload", "install",
+        "uninstall", "run", "execute",
+    )
+    _DIRECT_ACTION = re.compile(
+        r"^(?:please\s+)?" + r"(?:" + "|".join(_ACTION_VERBS) + r")\b", re.IGNORECASE
+    )
+    _REQUESTED_ACTION = re.compile(
+        r"\b(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:"
+        + "|".join(_ACTION_VERBS) + r")\b", re.IGNORECASE
+    )
+    _DELEGATED_ACTION = re.compile(
+        r"\b(?:i want you to|go ahead and|please go ahead and)\s+(?:"
+        + "|".join(_ACTION_VERBS) + r")\b", re.IGNORECASE
+    )
+    _HOW_TO = re.compile(r"^(?:how|what|when|where|why)\s+(?:do|can|should|would)\s+i\b", re.IGNORECASE)
 
     def route(self, text: str) -> Intent:
         if not isinstance(text, str):
@@ -45,8 +65,15 @@ class IntentRouter:
             return Intent("remember", 0.98, requires_consent=True, reason="explicit_memory_request")
         if any(phrase in lowered for phrase in self._RETRIEVE):
             return Intent("retrieve", 0.96, requires_consent=True, reason="memory_recall_request")
-        if any(lowered.startswith(prefix) for prefix in self._EXECUTE):
-            return Intent("execute", 0.90, requires_approval=True, reason="external_side_effect_request")
+        # Advice/instruction questions are not execution requests. Direct and
+        # explicitly delegated action language is conservatively approval-gated.
+        if not self._HOW_TO.search(normalized) and (
+            self._DIRECT_ACTION.search(normalized)
+            or self._REQUESTED_ACTION.search(normalized)
+            or self._DELEGATED_ACTION.search(normalized)
+        ):
+            return Intent("execute", 0.92, requires_approval=True,
+                          reason="explicit_external_action_request")
         if any(phrase in lowered for phrase in self._PLAN):
             return Intent("plan", 0.88, requires_approval=True, reason="planning_language")
         return Intent("chat", 0.70, reason="default_conversational_route")
