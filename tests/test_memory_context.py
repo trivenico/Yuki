@@ -509,7 +509,8 @@ if __name__ == "__main__":
         ])
         result = build_memory_context_system_text(memory, "office location", max_chars=2400)
         self.assertNotIn('"text":"Office is in London"', result)
-        self.assertIn('"supersession_successor_count":2', result)
+        self.assertNotIn('"text":"Office is in Manchester"', result)
+        self.assertNotIn('"text":"Office is in Bristol"', result)
 
     def test_supersession_cycle_excludes_all_cyclic_records(self):
         memory = self.Memory([
