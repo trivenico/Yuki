@@ -6,7 +6,6 @@ scoped by the provider's own availability_scope and is not an inference test.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 
@@ -53,4 +52,23 @@ def probe_provider_availability(provider: Any) -> dict[str, Any]:
         report["availability"] = "probe_error"
         return report
     report["availability"] = "available" if available is True else "unavailable"
+    return report
+
+
+def probe_and_record_provider_health(
+    provider: Any, *, provider_id: str, health_store: Any
+) -> dict[str, Any]:
+    """Explicitly probe a provider and persist only its boolean availability.
+
+    The caller chooses when to probe; this function never runs in a request
+    constructor or background thread. Probe exceptions are represented as
+    unavailable and never persisted as raw diagnostics. Persistence failures
+    propagate so callers cannot mistake an unrecorded probe for durable health.
+    """
+    record_probe = getattr(health_store, "record_probe", None)
+    if not callable(record_probe):
+        raise TypeError("health_store must provide record_probe().")
+    report = probe_provider_availability(provider)
+    available = report["availability"] == "available"
+    record_probe(provider_id=provider_id, available=available)
     return report
