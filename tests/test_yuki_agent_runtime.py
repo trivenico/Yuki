@@ -50,6 +50,37 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual([e["event"] for e in self.store.events(task["id"])],
                          ["submitted", "claimed", "succeeded"])
 
+    def test_task_result_lookup_requires_exact_owner_and_session(self):
+        task = self.store.submit(
+            "research", {"goal": "private"},
+            approval_required=False, owner_id="owner-a", session_id="conversation-a",
+        )
+        self.store.claim_next("worker")
+        self.store.complete(task["id"], "worker", {"summary": "private result"})
+
+        authorized = self.store.get_for_owner(
+            task["id"], owner_id="owner-a", session_id="conversation-a",
+        )
+        self.assertEqual(authorized["result"], {"summary": "private result"})
+        self.assertIsNone(self.store.get_for_owner(
+            task["id"], owner_id="owner-b", session_id="conversation-a",
+        ))
+        self.assertIsNone(self.store.get_for_owner(
+            task["id"], owner_id="owner-a", session_id="conversation-b",
+        ))
+        self.assertIsNone(self.store.get_for_owner(
+            task["id"], owner_id="owner-a", session_id="",
+        ))
+        self.assertIsNone(self.store.get_for_owner(
+            "missing-task", owner_id="owner-a", session_id="conversation-a",
+        ))
+
+    def test_unbound_legacy_task_is_not_visible_through_owner_scoped_lookup(self):
+        task = self.store.submit("legacy", {}, approval_required=False)
+        self.assertIsNone(self.store.get_for_owner(
+            task["id"], owner_id="owner-a", session_id="conversation-a",
+        ))
+
     def test_wrong_worker_cannot_complete_claimed_task(self):
         task = self.store.submit("test", {}, approval_required=False)
         self.store.claim_next("worker-a")
