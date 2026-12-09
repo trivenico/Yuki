@@ -1,0 +1,96 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.structured_tool_protocol import StructuredToolProtocol
+from core.task_tool_approval_dispatcher import (
+    TaskToolApprovalDispatcher,
+    TaskToolApprovalDispatchError,
+)
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from yuki_agent_runtime import TaskStore
+
+
+class _AllowPolicy:
+    def authorize_tool(self, name):
+        return True
+
+
+class TaskToolApprovalDispatcherTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.tasks = TaskStore(root / "tasks.sqlite3")
+        self.ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite3"))
+        self.calls = []
+        self.audit_events = []
+        runtime = GuardedToolRuntime(
+            {"echo": lambda argument: self.calls.append(argument) or "ok"},
+            _AllowPolicy(),
+        )
+        self.protocol = StructuredToolProtocol(runtime)
+        self.dispatcher = TaskToolApprovalDispatcher(
+            task_store=self.tasks,
+            tool_protocol=self.protocol,
+            execution_ledger=self.ledger,
+            audit=lambda **event: self.audit_events.append(event),
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _approved_task(self, tool_name="echo"):
+        owner, session, worker = "owner-1", "session-1", "worker-1"
+        task = self.tasks.submit(
+            "registered-handler-task", {"operation": "run"},
+            approval_required=False, owner_id=owner, session_id=session,
+        )
+        self.assertIsNotNone(self.tasks.claim_next(worker))
+        action = {
+            "kind": "structured_tool_call",
+            "tool_name": tool_name,
+            "call_id": "call-1",
+            "arguments": {"value": "safe"},
+        }
+        pending = self.tasks.request_tool_approval(
+            task["id"], worker, action, owner_id=owner, session_id=session,
+        )
+        self.tasks.approve_tool_action(
+            task["id"], owner_id=owner, session_id=session,
+            action_digest=pending["action_digest"], approved_by=owner,
+        )
+        self.assertIsNotNone(self.tasks.claim_next(worker))
+        return task["id"], worker
+
+    def test_dispatches_through_guarded_protocol_and_confirms_ledger(self):
+        task_id, worker = self._approved_task()
+        result = self.dispatcher.dispatch_claimed_action(task_id, worker)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(self.calls, ['{"value":"safe"}'])
+        record = self.ledger.get(result["execution_id"], "call-1")
+        self.assertEqual(record["state"], "completed")
+        self.assertFalse(record["idempotency_supported"])
+        self.assertEqual(self.audit_events[0]["event"], "task_tool_execution_started")
+        self.assertEqual(self.audit_events[-1]["event"], "task_tool_execution_completed")
+        self.assertNotIn("arguments", self.audit_events[0])
+        self.assertNotIn("result", self.audit_events[0])
+
+    def test_unknown_tool_is_rejected_before_ledger_or_handler(self):
+        task_id, worker = self._approved_task("not_registered")
+        with self.assertRaisesRegex(TaskToolApprovalDispatchError, "not registered"):
+            self.dispatcher.dispatch_claimed_action(task_id, worker)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.audit_events, [])
+
+    def test_second_dispatch_cannot_replay_claimed_action(self):
+        task_id, worker = self._approved_task()
+        first = self.dispatcher.dispatch_claimed_action(task_id, worker)
+        self.assertEqual(first["status"], "completed")
+        second = self.dispatcher.dispatch_claimed_action(task_id, worker)
+        self.assertEqual(second["status"], "no_claimable_action")
+        self.assertEqual(len(self.calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
