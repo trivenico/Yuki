@@ -110,6 +110,7 @@ class WorkingMemory:
         conversation_id: str,
         content: str,
         task_id: str | None = None,
+        query: str = "",
     ) -> dict[str, Any]:
         key = self._scope(owner_id, conversation_id, task_id)
         if not isinstance(content, str) or not content.strip() or len(content) > self.max_entry_chars:
@@ -155,6 +156,8 @@ class WorkingMemory:
         task_id: str | None = None,
         max_chars: int = 6000,
     ) -> str | None:
+        if not isinstance(query, str) or len(query) > 20_000:
+            raise ValueError("query must be bounded text.")
         if type(max_chars) is not int or not 256 <= max_chars <= self.max_scope_chars:
             raise ValueError("max_chars must be within the working-memory scope limit.")
         entries = self.read(owner_id=owner_id, conversation_id=conversation_id, task_id=task_id)
@@ -172,7 +175,7 @@ class WorkingMemory:
             return None
         selected = select_context_entries(
             list(reversed(entries)),
-            "",
+            query,
             text_key="content",
             max_entries=self.max_entries,
             max_chars=min(32_000, available_chars),
