@@ -1,0 +1,99 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.agent_execution_loop import AgentExecutionLoop
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.structured_tool_protocol import StructuredToolProtocol
+from core.task_execution_runtime import TaskExecutionRuntime
+from core.task_tool_audit import SQLiteTaskToolAuditLog
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from yuki_agent_runtime import TaskStore
+
+
+class _NoApprovals:
+    def authorize_tool(self, name):
+        return False
+
+
+def _loop():
+    protocol = StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
+
+    def model(**kwargs):
+        return {"text": "Task completed", "tool_calls": {"tool_calls": []}}
+
+    return AgentExecutionLoop(model, protocol), protocol
+
+
+class TaskExecutionRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.store = TaskStore(root / "tasks.sqlite")
+        self.ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite"))
+        self.audit = SQLiteTaskToolAuditLog(str(root / "audit.sqlite"))
+        self.loop, self.protocol = _loop()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _runtime(self):
+        return TaskExecutionRuntime(
+            task_store=self.store,
+            execution_ledger=self.ledger,
+            audit_log=self.audit,
+            tool_protocol=self.protocol,
+            agent_loop=self.loop,
+            tool_definitions=[],
+            worker_id="task-worker-test",
+        )
+
+    def test_composes_every_component_around_the_same_authorities(self):
+        runtime = self._runtime()
+        self.assertIs(runtime.worker._store, self.store)
+        self.assertIs(runtime.dispatcher._tasks, self.store)
+        self.assertIs(runtime.dispatcher._ledger, self.ledger)
+        self.assertIs(runtime.dispatcher._audit, self.audit)
+        self.assertIs(runtime.recovery._tasks, self.store)
+        self.assertIs(runtime.recovery._ledger, self.ledger)
+        self.assertIs(runtime.recovery._audit, self.audit)
+        self.assertIs(runtime.agent_handler._dispatcher, runtime.dispatcher)
+
+    def test_construction_is_inert_and_host_runs_one_task_explicitly(self):
+        task = self.store.submit(
+            "agent", {"user_text": "hello"}, approval_required=False
+        )
+        runtime = self._runtime()
+        self.assertEqual(self.store.get(task["id"])["status"], "queued")
+        self.assertEqual(runtime.health["worker_mode"], "host_supervised_run_once")
+        result = runtime.run_once()
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(self.store.get(task["id"])["result"]["text"], "Task completed")
+
+    def test_runtime_rejects_agent_loop_with_a_different_tool_protocol(self):
+        other_loop, _ = _loop()
+        with self.assertRaisesRegex(ValueError, "configured tool_protocol"):
+            TaskExecutionRuntime(
+                task_store=self.store,
+                execution_ledger=self.ledger,
+                audit_log=self.audit,
+                tool_protocol=self.protocol,
+                agent_loop=other_loop,
+                tool_definitions=[],
+                worker_id="task-worker-test",
+            )
+
+    def test_close_prevents_further_task_claims(self):
+        task = self.store.submit(
+            "agent", {"user_text": "hello"}, approval_required=False
+        )
+        runtime = self._runtime()
+        runtime.close()
+        self.assertEqual(runtime.health["status"], "closed")
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            runtime.run_once()
+        self.assertEqual(self.store.get(task["id"])["status"], "queued")
+
+
+if __name__ == "__main__":
+    unittest.main()
