@@ -27,6 +27,10 @@ from core.approval_recovery import ApprovalRecoveryScanner
 from core.pending_approvals import SQLitePendingApprovalStore
 from core.structured_tool_approvals import StructuredToolApprovalService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from core.task_tool_audit import SQLiteTaskToolAuditLog
+from core.task_tool_recovery import TaskToolRecoveryService
+from api.task_tool_recovery import AuthenticatedTaskToolRecoveryAPI
+from yuki_agent_runtime import TaskStore
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAuthProviderRegistry
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
@@ -209,6 +213,25 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=_loop(), tool_execution_ledger=object(),
                 )
+
+    def test_runtime_mounts_authenticated_task_tool_recovery_api_when_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = TaskStore(root / "tasks.sqlite")
+            ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite"))
+            audit = SQLiteTaskToolAuditLog(str(root / "task-audit.sqlite"))
+            recovery = TaskToolRecoveryService(
+                task_store=tasks, execution_ledger=ledger, audit_log=audit,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                task_tool_recovery_service=recovery,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedTaskToolRecoveryAPI)
+            self.assertIs(runtime.app.recovery, recovery)
+            runtime.close()
 
     def test_runtime_mounts_authenticated_workflow_api_when_store_is_configured(self):
         with tempfile.TemporaryDirectory() as directory:
