@@ -51,6 +51,17 @@ class IntentRouter:
     )
     _HOW_TO = re.compile(r"^(?:how|what|when|where|why)\s+(?:do|can|should|would)\s+i\b", re.IGNORECASE)
 
+    def extract_memory_candidate(self, text: str) -> str | None:
+        """Extract only the content following an explicit remember/save prefix."""
+        if not isinstance(text, str) or len(text) > self.MAX_INPUT_CHARS:
+            raise ValueError("memory request must be bounded text.")
+        normalized = text.strip()
+        lowered = normalized.casefold()
+        for prefix in self._REMEMBER:
+            if lowered.startswith(prefix):
+                return normalized[len(prefix):].lstrip(" :,-")
+        return None
+
     def route(self, text: str) -> Intent:
         if not isinstance(text, str):
             raise TypeError("intent input must be text.")
