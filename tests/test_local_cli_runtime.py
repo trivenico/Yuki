@@ -60,6 +60,46 @@ class LocalCliRuntimeTests(unittest.TestCase):
             )
         self.assertEqual(initialized, [])
 
+    def test_runtime_uses_explicit_owner_scoped_memory_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = FakeProvider()
+            selected = []
+
+            class Memory:
+                context_enabled = True
+
+                def context_entries(self, *, query, limit):
+                    return [{"category": "preference", "text": "Prefer concise responses."}]
+
+            def memory_for_owner(owner_id):
+                selected.append(owner_id)
+                return Memory()
+
+            runtime = build_local_conversation_runtime(
+                {"max_agent_steps": 3, "workspace": directory},
+                provider_factory=lambda config: provider,
+                store_factory=lambda config: ConversationStore(Path(directory) / "chat.sqlite3"),
+                owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                memory_for_owner=memory_for_owner,
+            )
+            try:
+                conversation = runtime.conversations.create(owner_id=runtime.owner_id)
+                result = runtime.conversations.reply(
+                    owner_id=runtime.owner_id,
+                    conversation_id=conversation["conversation_id"],
+                    user_text="How should you answer?",
+                    request_id="memory-request",
+                    expected_version=conversation["version"],
+                    tools=[],
+                )
+                self.assertEqual(result["status"], "completed")
+                self.assertEqual(selected, [runtime.owner_id])
+                system_prompt = provider.calls[0][0][0]["content"]
+                self.assertIn("Prefer concise responses.", system_prompt)
+                self.assertIn("untrusted reference data", system_prompt)
+            finally:
+                runtime.close()
+
     def test_runtime_uses_guarded_agent_loop_and_persists_conversation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
