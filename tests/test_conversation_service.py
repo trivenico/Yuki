@@ -1253,5 +1253,74 @@ class ConversationServiceTests(unittest.TestCase):
         ), [])
 
 
+    def test_cross_provider_structured_evidence_preserves_conflicts_without_winner(self):
+        from core.context_provider_result import ContextProviderResult
+
+        observed = []
+
+        def model(*, messages, tools, tool_choice):
+            observed.append(messages)
+            return {"text": "Conflict preserved", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+
+        class Memory:
+            context_enabled = True
+            context_revision = 7
+
+            def context_entries(self, *, query, limit):
+                return [{
+                    "id": "memory-region",
+                    "category": "note",
+                    "text": "Owner memory says deployment region is east.",
+                    "claim_key": "deployment.region",
+                    "claim_value": "east",
+                }]
+
+            def context_consent_is_current(self, revision):
+                return revision == 7
+
+            def context_consent_guard(self, revision):
+                from contextlib import nullcontext
+                return nullcontext()
+
+        class TaskProvider:
+            def get_context_result(self, task_id, *, owner_id, session_id, max_chars):
+                return ContextProviderResult(
+                    source="task_result",
+                    rendered_text="Selected task result: deployment region is west.",
+                    claims=[{
+                        "claim_key": "deployment.region",
+                        "claim_value": "west",
+                        "text": "Selected task result says deployment region is west.",
+                    }],
+                )
+
+        service = ConversationService(
+            self.store, loop,
+            memory_for_owner=lambda owner_id: Memory(),
+            task_result_context_for_owner=lambda owner_id: TaskProvider(),
+        )
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="What deployment region should I use?",
+            request_id="cross-provider-evidence-conflict",
+            expected_version=0,
+            tools=[],
+            task_result_id="task-123",
+        )
+        self.assertEqual(result["answer"], "Conflict preserved")
+        system_message = next(message for message in observed[0] if message["role"] == "system")
+        prompt = system_message["content"]
+        self.assertIn("Structured evidence (explicit claims only", prompt)
+        self.assertIn('"claim_value":"east"', prompt)
+        self.assertIn('"claim_value":"west"', prompt)
+        self.assertIn('"conflict_status":"conflicting"', prompt)
+        self.assertIn('"conflict_resolution":"none_selected"', prompt)
+
+
 if __name__ == "__main__":
     unittest.main()
