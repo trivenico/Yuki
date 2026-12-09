@@ -48,6 +48,36 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(len(model_calls), 2)
         self.assertEqual(guard_calls, [0, 1])
 
+    def test_lazy_stream_request_starts_inside_consent_guard(self):
+        from contextlib import contextmanager
+
+        guard_state = {"held": False}
+        observed = []
+
+        @contextmanager
+        def guard():
+            guard_state["held"] = True
+            try:
+                yield
+            finally:
+                guard_state["held"] = False
+
+        def stream_model(**kwargs):
+            def events():
+                observed.append(guard_state["held"])
+                yield {"type": "text_delta", "text": "streamed"}
+            return events()
+
+        result = AgentExecutionLoop(
+            lambda **kwargs: {}, self.protocol, stream_model=stream_model,
+        ).run(
+            "Stream safely", tools=[], on_text_delta=lambda delta: None,
+            before_model_request=guard,
+        )
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(observed, [True])
+        self.assertFalse(guard_state["held"])
+
     def test_before_model_request_guard_can_block_provider_dispatch(self):
         model_calls = []
 
