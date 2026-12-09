@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,9 @@ class OwnerMemoryFactory:
         self._embedding_provider = embedding_provider
         self._instances: dict[str, CompanionMemory] = {}
         self._closed = False
+        # API requests can arrive concurrently. Serialize lazy construction and
+        # shutdown so an owner can never receive competing facades for one store.
+        self._lock = threading.RLock()
 
     @staticmethod
     def _owner_key(owner_id: str) -> str:
@@ -52,37 +56,38 @@ class OwnerMemoryFactory:
         return hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
 
     def __call__(self, owner_id: str) -> CompanionMemory | None:
-        if self._closed:
-            raise RuntimeError("owner memory factory is closed.")
         if not self._enabled:
             return None
         key = self._owner_key(owner_id)
-        existing = self._instances.get(key)
-        if existing is not None:
-            return existing
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("owner memory factory is closed.")
+            existing = self._instances.get(key)
+            if existing is not None:
+                return existing
 
-        path = self._root / (key + (".enc.json" if self._encrypted else ".json"))
-        store = None
-        if self._encrypted:
-            from companion.secure_memory import EncryptedMemoryStore
-            store = EncryptedMemoryStore(path, keyring_account="owner-" + key)
-        else:
-            store = MemoryStore(path)
-        retriever = (
-            HybridMemoryRetriever(self._embedding_provider)
-            if self._semantic else None
-        )
-        memory = CompanionMemory(store, retriever=retriever)
-        self._instances[key] = memory
-        return memory
+            path = self._root / (key + (".enc.json" if self._encrypted else ".json"))
+            if self._encrypted:
+                from companion.secure_memory import EncryptedMemoryStore
+                store = EncryptedMemoryStore(path, keyring_account="owner-" + key)
+            else:
+                store = MemoryStore(path)
+            retriever = (
+                HybridMemoryRetriever(self._embedding_provider)
+                if self._semantic else None
+            )
+            memory = CompanionMemory(store, retriever=retriever)
+            self._instances[key] = memory
+            return memory
 
     def close(self) -> None:
-        if self._closed:
-            return
-        for memory in self._instances.values():
-            memory.disable()
-        self._instances.clear()
-        self._closed = True
+        with self._lock:
+            if self._closed:
+                return
+            for memory in self._instances.values():
+                memory.disable()
+            self._instances.clear()
+            self._closed = True
 
 
 __all__ = ["OwnerMemoryFactory"]
