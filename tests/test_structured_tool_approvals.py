@@ -92,7 +92,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertEqual(outcome.status, "completed")
         pending_hash = __import__("hashlib").sha256(pending.pending_id.encode()).hexdigest()
         expected = __import__("hashlib").sha256(
-            ("yuki-approved-execution:v1:" + pending_hash + ":call_1").encode()
+            ("yuki-approved-execution:v1:" + pending_hash).encode()
         ).hexdigest()
         self.assertEqual(protocol.execution_ids, [expected])
 
