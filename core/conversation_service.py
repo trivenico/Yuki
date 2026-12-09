@@ -414,7 +414,13 @@ class ConversationService:
                     # not a reason to block ordinary conversation.
                     if memory is not None:
                         revision_reader = getattr(memory, "context_revision", None)
-                        memory_context_revision = revision_reader if isinstance(revision_reader, int) and not isinstance(revision_reader, bool) else None
+                        memory_context_revision = (
+                            revision_reader
+                            if getattr(memory, "context_enabled", False)
+                            and isinstance(revision_reader, int)
+                            and not isinstance(revision_reader, bool)
+                            else None
+                        )
                         memory_text = (
                             build_memory_context_system_text(
                                 memory, user_text,
