@@ -16,11 +16,12 @@ class ContextBudget:
     continuity_chars: int
     owner_memory_chars: int
     working_memory_chars: int
+    task_result_chars: int
     reserved_chars: int
 
     @property
     def optional_context_chars(self) -> int:
-        return self.history_chars + self.continuity_chars + self.owner_memory_chars + self.working_memory_chars
+        return self.history_chars + self.continuity_chars + self.owner_memory_chars + self.working_memory_chars + self.task_result_chars
 
 
 def estimate_token_count(text: str) -> int:
@@ -43,13 +44,14 @@ def allocate_context_budget(
     continuity_chars: int = 3_000,
     owner_memory_chars: int = 3_000,
     working_memory_chars: int = 2_000,
+    task_result_chars: int = 6_000,
     reserve_chars: int = 8_000,
     max_system_chars: int = 10_000,
 ) -> ContextBudget:
     """Allocate optional context only after reserving system, user and overhead.
 
     Priority is recent history, then consented owner memory, ephemeral working
-    notes, and finally older-history continuity excerpts. Mandatory system guidance and the current user request are
+    notes, explicitly selected task results, and finally older-history continuity excerpts. Mandatory system guidance and the current user request are
     never truncated by this allocator.
     """
     for value, name in (
@@ -64,6 +66,7 @@ def allocate_context_budget(
         (continuity_chars, "continuity_chars", 0, 12_000),
         (owner_memory_chars, "owner_memory_chars", 0, 32_000),
         (working_memory_chars, "working_memory_chars", 0, 32_000),
+        (task_result_chars, "task_result_chars", 0, 16_384),
         (reserve_chars, "reserve_chars", 0, 100_000),
         (max_system_chars, "max_system_chars", 1, 100_000),
     )
@@ -84,6 +87,9 @@ def allocate_context_budget(
     working = min(working_memory_chars, available, system_optional)
     available -= working
     system_optional -= working
+    task_result = min(task_result_chars, available, system_optional)
+    available -= task_result
+    system_optional -= task_result
     continuity = min(continuity_chars, available, system_optional)
     return ContextBudget(
         total_chars=total_chars,
@@ -92,5 +98,6 @@ def allocate_context_budget(
         continuity_chars=continuity,
         owner_memory_chars=owner_memory,
         working_memory_chars=working,
-        reserved_chars=total_chars - mandatory - history - continuity - owner_memory - working,
+        task_result_chars=task_result,
+        reserved_chars=total_chars - mandatory - history - continuity - owner_memory - working - task_result,
     )
