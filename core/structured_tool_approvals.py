@@ -123,6 +123,10 @@ class StructuredToolApprovalService:
         # Audit must succeed before any side effect. The one-time claim has already
         # been consumed, so audit or dispatch failures cannot be replayed.
         self._audit("approved", pending_id, actor, claimed.skill_id)
+        # This durable marker is written immediately before crossing the external
+        # side-effect boundary. If the process dies after this point, recovery
+        # must treat execution as ambiguous and must never auto-replay it.
+        self._audit("dispatch_started", pending_id, actor, claimed.skill_id)
         envelope = json.dumps({"tool_calls": [{
             "id": action["call_id"], "name": action["tool_name"],
             "arguments": action["arguments"],
@@ -131,14 +135,13 @@ class StructuredToolApprovalService:
             result = self.tool_protocol.dispatch(envelope)
         except Exception as exc:
             try:
-                self._audit("execution_failed", pending_id, actor, claimed.skill_id)
+                self._audit("execution_outcome_unknown", pending_id, actor, claimed.skill_id)
             except Exception:
-                return StructuredApprovalOutcome(
-                    False, "recovery_required", pending_id=pending_id,
-                    result={"error_type": type(exc).__name__, "audit": "unavailable"},
-                )
+                pass
+            # A raised dispatch may follow a partial external side effect. Do not
+            # label it safely retryable; reconciliation or operator review is required.
             return StructuredApprovalOutcome(
-                False, "execution_failed", pending_id=pending_id,
+                False, "recovery_required", pending_id=pending_id,
                 result={"error_type": type(exc).__name__},
             )
         try:
