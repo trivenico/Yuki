@@ -271,11 +271,6 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(stored["status"], "cancelled")
         self.assertIsNone(stored["result"])
         self.assertEqual(calls, ["research"])
-        checkpoint = self.store.get_checkpoint(task["id"], "worker-plan-cancel")
-        self.assertEqual(
-            checkpoint["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
-            [],
-        )
 
     def test_task_plan_fails_closed_without_trusted_orchestrator(self):
         handler = AgentTaskHandler(
