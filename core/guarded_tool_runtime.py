@@ -45,29 +45,35 @@ class GuardedToolRuntime:
                 # Telemetry failure must not bypass or broaden authorization.
                 pass
 
-    def invoke(self, name: str, argument: str = "") -> str:
+    def invoke_with_status(self, name: str, argument: str = "") -> tuple[str, str]:
+        """Invoke once and preserve whether dispatch completed or failed."""
         if not isinstance(name, str) or not name or len(name) > 128:
             self._record("invalid", "invalid_name")
-            return "Invalid tool name."
+            return "Invalid tool name.", "invalid"
         if not isinstance(argument, str) or len(argument) > self._max_argument_chars:
             self._record(name, "invalid_argument")
-            return "Tool argument is invalid or too long."
+            return "Tool argument is invalid or too long.", "invalid"
         if name not in self._tools:
             self._record(name, "not_found")
-            return "Unknown tool."
+            return "Unknown tool.", "not_found"
         try:
             authorized = self._policy.authorize_tool(name)
         except Exception:
             authorized = False
         if not authorized:
             self._record(name, "denied")
-            return "Tool blocked by Yuki's local security policy."
+            return "Tool blocked by Yuki's local security policy.", "denied"
         try:
             result = str(self._tools[name](argument))
         except Exception:
             self._record(name, "failed")
-            return "The tool failed. Check the input and try again."
+            return "The tool failed. Check the input and try again.", "failed"
         if len(result) > self._max_result_chars:
             result = result[: self._max_result_chars] + "… [truncated]"
         self._record(name, "completed")
-        return result
+        return result, "completed"
+
+    def invoke(self, name: str, argument: str = "") -> str:
+        """Compatibility API returning only the bounded user-facing output."""
+        output, _status = self.invoke_with_status(name, argument)
+        return output
