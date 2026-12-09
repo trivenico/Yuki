@@ -13,6 +13,7 @@ from threading import RLock
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
+from core.structured_evidence import normalize_source_claims
 
 
 def _remove_entries_preserving_lineage(entries: list[dict], removed_ids: set[str]) -> list[dict]:
@@ -244,6 +245,7 @@ class MemoryStore:
         self, text: str, *, category: str = "note",
         importance: float = 0.5, expires_at: str | None = None,
         provenance: str = "owner_explicit", confidence: float | None = None,
+        claim_key: str | None = None, claim_value: str | None = None,
     ) -> dict:
         if not isinstance(text, str) or not text.strip() or len(text) > self.MAX_TEXT:
             raise ValueError(f"Memory text must be 1-{self.MAX_TEXT} characters.")
@@ -253,6 +255,12 @@ class MemoryStore:
         expiry = self._parse_expiry(expires_at)
         provenance = self._validate_provenance(provenance)
         confidence = self._validate_confidence(confidence)
+        if claim_key is not None or claim_value is not None:
+            claim = normalize_source_claims("owner_memory", [{
+                "claim_key": claim_key, "claim_value": claim_value, "text": text.strip(),
+            }])[0]
+        else:
+            claim = None
         with self._lock, file_lock(self.path):
             entries = self._load()
             item = {"id": uuid4().hex, "created_at": datetime.now(timezone.utc).isoformat(),
@@ -260,6 +268,9 @@ class MemoryStore:
                     "expires_at": expiry.isoformat() if expiry else None,
                     "retention_pinned": False,
                     "provenance": provenance, "confidence": confidence}
+            if claim is not None:
+                item["claim_key"] = claim["claim_key"]
+                item["claim_value"] = claim["claim_value"]
             entries.append(item)
             self._save(entries)
             return dict(item)
@@ -450,6 +461,8 @@ class MemoryStore:
                     })
                     del history[:-20]
                     item["text"] = text.strip()
+                    item.pop("claim_key", None)
+                    item.pop("claim_value", None)
                     item["category"] = category
                     item["updated_at"] = recorded_at
                     item["provenance"] = "owner_confirmed"
