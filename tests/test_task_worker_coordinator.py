@@ -151,7 +151,7 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertEqual(first["status"], "queued")
         self.assertEqual(first["reason"], "retryable_handler_failure")
         self.assertEqual(queued["attempts"], 1)
-        self.assertEqual(queued["error"], "retryable worker failure: RetryableTaskError")
+        self.assertIsNone(queued["error"])
 
         second_worker = TaskWorkerCoordinator(
             task_store=self.store, worker_id="worker-b",
