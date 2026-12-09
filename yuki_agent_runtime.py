@@ -348,6 +348,52 @@ class TaskStore:
                 ).fetchall()
             return [self._decode(row) for row in rows]
 
+
+    def record_execution_event(
+        self, task_id: str, worker_id: str, event: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Append a sanitized AgentExecutionLoop event to its owning task.
+
+        Only an allow-listed event vocabulary and scalar metadata are accepted.
+        Prompts, model text, tool arguments, tool results, and exception messages
+        must never be copied into the task event ledger.
+        """
+        allowed = {
+            "agent.started": {"user_chars", "tool_count"},
+            "agent.stopped": {"reason", "model_turns", "tool_calls", "limit"},
+            "agent.model_failed": {"error_type"},
+            "agent.completed": {"model_turns", "tool_calls"},
+            "agent.approvals_requested": {"count", "model_turns"},
+            "agent.tools_blocked": {"reason", "proposed_calls", "model_turns"},
+            "agent.tools_dispatched": {"count", "total"},
+            "agent.tool_dispatch_failed": {"error_type"},
+        }
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        if event not in allowed:
+            raise ValueError("execution_event_not_allowed")
+        if details is None:
+            details = {}
+        if not isinstance(details, dict) or set(details) - allowed[event]:
+            raise ValueError("execution_event_details_not_allowed")
+        for key, value in details.items():
+            if key in {"reason", "limit", "error_type"}:
+                if not isinstance(value, str) or len(value) > 80 or not value.replace("_", "").replace(".", "").isalnum():
+                    raise ValueError("execution_event_value_invalid")
+            elif type(value) is not int or not 0 <= value <= 1_000_000:
+                raise ValueError("execution_event_value_invalid")
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT status, worker_id FROM agent_tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError("task not found")
+            if row["status"] != "running" or row["worker_id"] != worker_id.strip():
+                raise ValueError("task is not owned by this running worker")
+            self._event(db, task_id, event, details)
+
     def events(self, task_id: str) -> list[dict[str, Any]]:
         with self._session() as db:
             rows = db.execute(
