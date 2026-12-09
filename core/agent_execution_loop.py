@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.memory_context import MemoryContextError
 
 
 class AgentExecutionError(RuntimeError):
@@ -268,7 +269,7 @@ class AgentExecutionLoop:
                         response = self.model(
                             messages=list(messages), tools=list(tools), tool_choice="auto",
                         )
-            except AgentExecutionError:
+            except (AgentExecutionError, MemoryContextError):
                 raise
             except Exception as exc:
                 self._event("agent.model_failed", error_type=type(exc).__name__)
