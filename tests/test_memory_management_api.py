@@ -307,5 +307,27 @@ class MemoryManagementAPITests(unittest.TestCase):
                     self.memory._store.delete_expired([invalid])
 
 
+    def test_correction_history_rejects_malformed_persisted_metadata(self):
+        saved = self.memory._store.add("canonical memory text")
+        original = self.memory._store.export_all()[0]
+        invalid_revisions = (
+            {"text": "old text", "category": "note", "recorded_at": "2026-01-01T00:00:00+00:00", "confidence": True},
+            {"text": "old text", "category": "note", "recorded_at": "2026-01-01T00:00:00", "confidence": 0.5},
+            {"text": "old text", "category": ["note"], "recorded_at": "2026-01-01T00:00:00+00:00"},
+            {"text": "old text", "category": "note", "recorded_at": "2026-01-01T00:00:00+00:00", "provenance": ["owner_confirmed"]},
+            {"text": " old text ", "category": "note", "recorded_at": "2026-01-01T00:00:00+00:00"},
+        )
+        for revision in invalid_revisions:
+            with self.subTest(revision=revision):
+                corrupted = dict(original, correction_history=[revision])
+                self.memory._store._save([corrupted])
+                with self.assertRaises(RuntimeError):
+                    self.memory._store.list()
+        self.memory._store._save([original])
+        corrected = self.memory._store.update(saved["id"], "new canonical text")
+        self.assertEqual(corrected["correction_history"][0]["text"], "canonical memory text")
+        self.assertEqual(self.memory._store.get(saved["id"])["text"], "new canonical text")
+
+
 if __name__ == "__main__":
     unittest.main()
