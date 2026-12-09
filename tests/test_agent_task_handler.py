@@ -8,6 +8,7 @@ from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.task_tool_approval_dispatcher import TaskToolApprovalDispatcher
 from core.task_worker_coordinator import TaskWorkerCoordinator
+from core.task_tool_audit import SQLiteTaskToolAuditLog
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from yuki_agent_runtime import TaskStore
 
@@ -43,12 +44,12 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             }
 
         self.loop = AgentExecutionLoop(model, self.protocol)
-        self.audit = []
+        self.audit = SQLiteTaskToolAuditLog(str(root / "task-audit.sqlite3"))
         self.dispatcher = TaskToolApprovalDispatcher(
             task_store=self.store,
             tool_protocol=self.protocol,
             execution_ledger=self.ledger,
-            audit=lambda **event: self.audit.append(event),
+            audit=self.audit,
         )
         self.handler = AgentTaskHandler(
             task_store=self.store,
@@ -97,14 +98,13 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(len(self.tool_calls), 1)
         self.assertEqual(self.store.get(task["id"])["status"], "succeeded")
         self.assertEqual(self.model_calls, 1)
-        self.assertEqual(self.ledger.get(
-            self.store.events(task["id"])[-2]["details"].get("execution_id", "")
-            if "execution_id" in self.store.events(task["id"])[-2]["details"] else
-            next(e["execution_id"] for e in self.audit if e["event"] == "task_tool_execution_completed"),
-            "call-1",
-        )["state"], "completed")
-        self.assertNotIn("arguments", self.audit[0])
-        self.assertNotIn("result", self.audit[-1])
+        audit_events = self.audit.list_events(task_id=task["id"])
+        self.assertEqual(
+            [item["event_type"] for item in reversed(audit_events)],
+            ["task_tool_execution_started", "task_tool_execution_completed"],
+        )
+        self.assertTrue(self.audit.verify_chain())
+        self.assertTrue(all("arguments" not in item and "result" not in item for item in audit_events))
 
     def test_worker_rejects_task_without_authenticated_owner_binding(self):
         task = self.store.submit(
