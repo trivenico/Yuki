@@ -186,13 +186,10 @@ class StructuredToolApprovalTests(unittest.TestCase):
         ).status, "pending_not_found")
 
     def test_dispatch_start_audit_failure_prevents_tool_execution(self):
-        pending = self.request_one()
         audit = AuditLog(fail_on="dispatch_started")
         service = StructuredToolApprovalService(
             pending_store=self.store, tool_protocol=self.protocol, audit_log=audit
         )
-        # Request the pending action through the service with the same durable store.
-        # A fresh request is needed because the prior pending item was already issued.
         pending = service.request(
             (self.call,), actor="owner-1", session_id="conversation-1"
         )[0]
