@@ -1,16 +1,23 @@
 import unittest
 
-from providers.readiness import (describe_provider, probe_provider_availability,\n                                  probe_and_record_provider_health)
+from providers.readiness import (
+    describe_provider,
+    probe_provider_availability,
+    probe_and_record_provider_health,
+)
 
 
 class ProviderReadinessTests(unittest.TestCase):
     def test_description_is_metadata_only_and_reports_capabilities(self):
         class Provider:
             availability_scope = "api_key_present_only"
+
             def is_available(self):
                 raise AssertionError("description must not probe")
+
             def generate(self, prompt):
                 return "ok"
+
             def generate_chat(self, **kwargs):
                 return {"text": "ok", "tool_calls": {"tool_calls": []}}
 
@@ -27,6 +34,7 @@ class ProviderReadinessTests(unittest.TestCase):
     def test_probe_reports_only_boolean_availability_with_scope(self):
         class Provider:
             availability_scope = "executable_installed_only"
+
             def is_available(self):
                 return True
 
@@ -38,6 +46,7 @@ class ProviderReadinessTests(unittest.TestCase):
         class Provider:
             def is_available(self):
                 raise RuntimeError("secret-bearing diagnostic")
+
         report = probe_provider_availability(Provider())
         self.assertEqual(report["availability"], "probe_error")
         self.assertNotIn("secret-bearing", repr(report))
@@ -46,6 +55,7 @@ class ProviderReadinessTests(unittest.TestCase):
         class Provider:
             def is_available(self):
                 return 1
+
         self.assertEqual(
             probe_provider_availability(Provider())["availability"],
             "unavailable",
@@ -55,9 +65,11 @@ class ProviderReadinessTests(unittest.TestCase):
         class Provider:
             def is_available(self):
                 raise RuntimeError("sensitive provider response")
+
         class Store:
             def __init__(self):
                 self.records = []
+
             def record_probe(self, **kwargs):
                 self.records.append(kwargs)
 
@@ -66,7 +78,10 @@ class ProviderReadinessTests(unittest.TestCase):
             Provider(), provider_id="local-model", health_store=store
         )
         self.assertEqual(report["availability"], "probe_error")
-        self.assertEqual(store.records, [{"provider_id": "local-model", "available": False}])
+        self.assertEqual(
+            store.records,
+            [{"provider_id": "local-model", "available": False}],
+        )
         self.assertNotIn("sensitive provider response", repr(store.records))
 
     def test_probe_requires_health_store_contract(self):
