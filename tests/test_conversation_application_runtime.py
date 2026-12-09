@@ -38,6 +38,34 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             reopened = ConversationStore(Path(directory) / "conversations.sqlite3")
             self.assertEqual(reopened.list_conversations(owner_id="local-owner-123"), [])
 
+    def test_owner_loop_lifecycle_is_closed_once_with_application(self):
+        class OwnerResources:
+            def __init__(self):
+                self.close_calls = 0
+            def close(self):
+                self.close_calls += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            resources = OwnerResources()
+            store = ConversationStore(Path(directory) / "owner-runtime.sqlite3")
+            runtime = build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), store_factory=lambda config: store,
+                agent_loop_for_owner=lambda owner: _agent_loop(),
+                owner_loop_lifecycle=resources,
+            )
+            runtime.close()
+            runtime.close()
+            self.assertEqual(resources.close_calls, 1)
+
+    def test_rejects_owner_loop_lifecycle_without_close_before_opening_store(self):
+        opened = []
+        with self.assertRaisesRegex(TypeError, "owner_loop_lifecycle"):
+            build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), owner_loop_lifecycle=object(),
+                store_factory=lambda config: opened.append(True),
+            )
+        self.assertEqual(opened, [])
+
     def test_api_runtime_can_leave_owner_resolution_to_authenticated_surface(self):
         with tempfile.TemporaryDirectory() as directory:
             store = ConversationStore(Path(directory) / "api.sqlite3")
