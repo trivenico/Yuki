@@ -64,8 +64,8 @@ def build_memory_context_system_text(
         content = entry.get("text")
         if not isinstance(category, str) or category not in {"note", "preference", "lesson"}:
             raise MemoryContextError("Consented memory contains an unsupported category.")
-        if not isinstance(content, str) or not content.strip():
-            raise MemoryContextError("Consented memory contains invalid text.")
+        if not isinstance(content, str) or not content.strip() or len(content) > 32_000:
+            raise MemoryContextError("Consented memory contains invalid or oversized text.")
         text = content.strip()
         identity = " ".join(text.casefold().split())
         if identity in seen_text:
