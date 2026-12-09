@@ -128,7 +128,13 @@ class StructuredToolApprovalService:
                 False, "execution_failed", pending_id=pending_id,
                 result={"error_type": type(exc).__name__},
             )
-        self._audit("executed", pending_id, actor, claimed.skill_id)
+        try:
+            self._audit("executed", pending_id, actor, claimed.skill_id)
+        except Exception:
+            return StructuredApprovalOutcome(
+                False, "recovery_required", pending_id=pending_id,
+                result={"execution_result": result, "audit": "unavailable"},
+            )
         return StructuredApprovalOutcome(True, "completed", pending_id=pending_id, result=result)
 
     def _audit(self, event_type: str, pending_id: str, actor: str, tool_name: str) -> None:
