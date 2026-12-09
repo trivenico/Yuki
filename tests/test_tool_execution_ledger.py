@@ -1,0 +1,84 @@
+"""Tests for the durable structured tool execution ledger."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.tool_execution_ledger import ExecutionLedgerConflict, SQLiteToolExecutionLedger
+
+
+class SQLiteToolExecutionLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = str(Path(self.tmp.name) / "execution.sqlite3")
+        self.ledger = SQLiteToolExecutionLedger(self.path)
+        self.execution_id = "a" * 64
+
+    def prepare(self, *, supported=False):
+        return self.ledger.prepare(
+            self.execution_id, "call_1", "mail.send",
+            {"to": "person@example.test", "subject": "hello"},
+            idempotency_supported=supported,
+        )
+
+    def test_prepare_is_idempotent_and_does_not_store_raw_arguments(self):
+        first = self.prepare()
+        second = self.prepare()
+        self.assertEqual(first, second)
+        self.assertEqual(first["state"], "prepared")
+        self.assertNotIn("person@example.test", repr(first))
+        self.assertEqual(len(first["payload_hash"]), 64)
+
+    def test_reusing_identity_with_different_payload_or_capability_conflicts(self):
+        self.prepare()
+        with self.assertRaises(ExecutionLedgerConflict):
+            self.ledger.prepare(
+                self.execution_id, "call_1", "mail.send", {"to": "other@example.test"}
+            )
+        with self.assertRaises(ExecutionLedgerConflict):
+            self.prepare(supported=True)
+
+    def test_claim_is_atomic_and_only_one_claim_succeeds(self):
+        self.prepare()
+        first = self.ledger.claim(self.execution_id, "call_1")
+        second = self.ledger.claim(self.execution_id, "call_1")
+        self.assertEqual(first["state"], "claimed")
+        self.assertIsNone(second)
+
+    def test_lifecycle_transitions_are_ordered_and_terminal(self):
+        self.prepare()
+        self.assertIsNone(self.ledger.mark_started(self.execution_id, "call_1"))
+        self.assertEqual(self.ledger.claim(self.execution_id, "call_1")["state"], "claimed")
+        self.assertEqual(self.ledger.mark_started(self.execution_id, "call_1")["state"], "started")
+        self.assertEqual(self.ledger.complete(self.execution_id, "call_1")["state"], "completed")
+        self.assertIsNone(self.ledger.mark_unknown(self.execution_id, "call_1"))
+        self.assertEqual(self.ledger.list_recoverable(), [])
+
+    def test_unknown_execution_is_visible_but_never_reclaimable(self):
+        self.prepare(supported=True)
+        self.ledger.claim(self.execution_id, "call_1")
+        self.ledger.mark_started(self.execution_id, "call_1")
+        unknown = self.ledger.mark_unknown(self.execution_id, "call_1")
+        self.assertEqual(unknown["state"], "unknown")
+        self.assertEqual(self.ledger.claim(self.execution_id, "call_1"), None)
+        self.assertEqual(self.ledger.list_recoverable()[0]["state"], "unknown")
+
+    def test_started_execution_survives_reopening_database(self):
+        self.prepare()
+        self.ledger.claim(self.execution_id, "call_1")
+        self.ledger.mark_started(self.execution_id, "call_1")
+        reopened = SQLiteToolExecutionLedger(self.path)
+        self.assertEqual(reopened.get(self.execution_id, "call_1")["state"], "started")
+        self.assertEqual(reopened.list_recoverable()[0]["execution_id"], self.execution_id)
+
+    def test_validation_and_recovery_limit_fail_closed(self):
+        with self.assertRaises(ValueError):
+            self.ledger.prepare("bad", "call_1", "mail.send", {})
+        with self.assertRaises(ValueError):
+            self.ledger.prepare(self.execution_id, "call_1", "mail.send", {"x": float("nan")})
+        with self.assertRaises(ValueError):
+            self.ledger.list_recoverable(limit=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
