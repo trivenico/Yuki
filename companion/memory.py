@@ -42,8 +42,10 @@ class MemoryStore:
             for relation in ("supersedes", "superseded_by"):
                 related_id = item.get(relation)
                 if related_id is not None and (
-                    not isinstance(related_id, str) or not related_id.strip()
-                    or len(related_id) > 128 or related_id == item["id"]
+                    not isinstance(related_id, str) or not related_id
+                    or related_id != related_id.strip() or len(related_id) > 128
+                    or any(ord(char) < 32 or ord(char) == 127 for char in related_id)
+                    or related_id == item["id"]
                 ):
                     raise RuntimeError("Memory file contains invalid supersession metadata.")
             if type(item.get("retention_pinned", False)) is not bool:
@@ -65,8 +67,13 @@ class MemoryStore:
                 ):
                     raise RuntimeError("Memory file contains malformed correction history.")
         ids = [item["id"] for item in raw]
-        if any(not isinstance(value, str) or not value.strip() or len(value) > 128 for value in ids):
-            raise RuntimeError("Memory file contains an invalid memory identifier.")
+        if any(
+            not isinstance(value, str) or not value
+            or value != value.strip() or len(value) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            for value in ids
+        ):
+            raise RuntimeError("Memory file contains a noncanonical memory identifier.")
         if len(set(ids)) != len(ids):
             raise RuntimeError("Memory file contains duplicate memory identifiers.")
         by_id = {item["id"]: item for item in raw}
@@ -358,8 +365,12 @@ class MemoryStore:
     def supersede(self, old_memory_id: str, new_memory_id: str) -> dict | None:
         """Explicitly link a newer memory to the fact it supersedes; retain both records."""
         for value in (old_memory_id, new_memory_id):
-            if not isinstance(value, str) or not value.strip() or len(value) > 128:
-                raise ValueError("memory IDs must be non-empty bounded text.")
+            if (
+                not isinstance(value, str) or not value
+                or value != value.strip() or len(value) > 128
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            ):
+                raise ValueError("memory IDs must be canonical non-empty bounded text.")
         if old_memory_id == new_memory_id:
             raise ValueError("A memory cannot supersede itself.")
         with self._lock, file_lock(self.path):
