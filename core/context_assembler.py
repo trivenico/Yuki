@@ -32,7 +32,7 @@ def assemble_recent_history(
         if not isinstance(item, Mapping):
             raise ValueError("history entries must be mappings.")
         role, content = item.get("role"), item.get("content")
-        if role not in {"user", "assistant"} or not isinstance(content, str):
+        if not isinstance(role, str) or role not in {"user", "assistant"} or not isinstance(content, str):
             raise ValueError("history entries require user/assistant roles and text content.")
         normalized.append({"role": role, "content": content})
 
