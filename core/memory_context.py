@@ -262,18 +262,14 @@ def build_memory_context_system_text(
     available_chars = max_chars - len(block_prefix) - 2
     if available_chars < 256:
         return None
-    # Expired facts are never injected. An older fact is suppressed only
-    # when its explicitly linked successor is present in this same retrieval;
-    # an unresolved/dangling reference remains visible rather than guessed.
-    superseded_in_context = {
-        item["id"] for item in normalized
-        if item["id"] is not None
-        and item["superseded_by"] in retrieved_ids
-    }
+    # Expired and explicitly superseded facts are never injected. A missing
+    # successor may be outside this relevance-limited retrieval or unavailable;
+    # neither case makes the old fact current again. Keep its lineage status
+    # in metadata when another eligible record is selected.
     eligible = [
         item for item in normalized
         if item["temporal_status"] != "expired"
-        and item["id"] not in superseded_in_context
+        and item["superseded_by"] is None
     ]
     selected = select_context_entries(
         eligible,
