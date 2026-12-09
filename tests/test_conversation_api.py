@@ -428,7 +428,8 @@ class ConversationAPITests(unittest.TestCase):
         original_reply = self.app.conversations.reply
 
         def blocking_reply(*, owner_id, conversation_id, user_text, request_id,
-                           expected_version, tools, on_text_delta, cancellation_requested):
+                           expected_version, tools, task_result_id=None,
+                           on_text_delta, cancellation_requested):
             deadline = threading.Event()
             while not cancellation_requested():
                 if deadline.wait(0.01):
