@@ -99,3 +99,39 @@ def complete_task_step(
     if not any(item["id"] == step_id for item in ready):
         raise ValueError("task step is not currently ready to complete")
     return [*completed_step_ids, step_id]
+
+def advance_task_plan_checkpoint(
+    plan: Mapping[str, Any],
+    checkpoint: Mapping[str, Any],
+    step_id: str,
+) -> dict[str, Any]:
+    """Return a checkpoint with one dependency-ready plan step durably represented.
+
+    This is a pure transition helper: callers must invoke it only after an
+    authoritative executor confirms the step's outcome. It does not execute
+    work, authorize tools, or infer completion from model prose.
+    """
+    required = {"schema_version", "completed_step_ids", "pending_step_id", "working_state"}
+    if not isinstance(checkpoint, Mapping) or set(checkpoint) != required:
+        raise ValueError("checkpoint schema is invalid")
+    if type(checkpoint["schema_version"]) is not int or checkpoint["schema_version"] != 1:
+        raise ValueError("unsupported checkpoint schema_version")
+    state = checkpoint["working_state"]
+    if not isinstance(state, Mapping):
+        raise ValueError("checkpoint working_state must be an object")
+    completed = state.get("task_plan_completed_step_ids", [])
+    if not isinstance(completed, list):
+        raise ValueError("task-plan progress must be a list")
+    next_completed = complete_task_step(plan, completed, step_id)
+    next_state = dict(state)
+    next_state["task_plan_completed_step_ids"] = next_completed
+    next_state["task_plan_schema_version"] = 1
+    next_pending = checkpoint["pending_step_id"]
+    if next_pending == step_id:
+        next_pending = None
+    return {
+        "schema_version": 1,
+        "completed_step_ids": list(checkpoint["completed_step_ids"]),
+        "pending_step_id": next_pending,
+        "working_state": next_state,
+    }
