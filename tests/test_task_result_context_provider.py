@@ -349,6 +349,11 @@ class TaskResultContextProviderTests(unittest.TestCase):
         self.assertEqual(len(result.claims), 1)
         self.assertEqual(result.claims[0]["source"], "task_result")
         self.assertEqual(result.claims[0]["claim_key"], "deployment.region")
+        self.assertEqual(result.claims[0]["temporal_evidence"]["source"], "task_result")
+        self.assertEqual(
+            result.claims[0]["temporal_evidence"]["source_event_at"],
+            "2026-12-08T11:30:00+00:00",
+        )
         self.assertEqual(result.metadata["task_id"], "task-123")
 
     def test_legacy_get_context_remains_rendered_text_only(self):
