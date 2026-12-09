@@ -77,6 +77,49 @@ class SQLiteApprovalAuditLogTests(unittest.TestCase):
             self.assertEqual(audit.list_events()[0]["event_type"], "invalid_snapshot")
             self.assertTrue(audit.verify_chain())
 
+    def test_pending_hash_migration_preserves_recovery_resolution_hash_metadata(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "legacy-audit.sqlite3")
+            pending_hash = SQLiteApprovalAuditLog._digest("legacy-pending")
+            actor_hash = SQLiteApprovalAuditLog._digest("operator")
+            subject_hash = SQLiteApprovalAuditLog._digest("subject-owner")
+            reason_hash = SQLiteApprovalAuditLog._digest("reviewed evidence")
+            created_at = "2026-12-01T00:00:00+00:00"
+            event_hash = SQLiteApprovalAuditLog._event_hash(
+                "recovery_resolved_not_executed", pending_hash, actor_hash,
+                "notes.write", created_at, "0" * 64, reason_hash, subject_hash, 7,
+            )
+            db = sqlite3.connect(path)
+            try:
+                db.execute("""CREATE TABLE approval_audit_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL,
+                    pending_id TEXT NOT NULL DEFAULT '[redacted]', actor_hash TEXT NOT NULL,
+                    skill_id TEXT NOT NULL, created_at TEXT NOT NULL, previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL, resolution_reason_hash TEXT,
+                    subject_actor_hash TEXT, resolution_started_event_id INTEGER
+                )""")
+                db.execute("""INSERT INTO approval_audit_events
+                    (event_id,event_type,pending_id,actor_hash,skill_id,created_at,previous_hash,event_hash,
+                     resolution_reason_hash,subject_actor_hash,resolution_started_event_id)
+                    VALUES (8,'recovery_resolved_not_executed','[redacted]',?,?,?,?,?,?,?,?)""",
+                    (actor_hash, "notes.write", created_at, "0" * 64, event_hash,
+                     reason_hash, subject_hash, 7))
+                db.commit()
+            finally:
+                db.close()
+
+            audit = SQLiteApprovalAuditLog(path)
+            self.assertTrue(audit.verify_chain())
+            db = sqlite3.connect(path)
+            try:
+                row = db.execute("""SELECT resolution_reason_hash,subject_actor_hash,
+                    resolution_started_event_id FROM approval_audit_events WHERE event_id=8""").fetchone()
+            finally:
+                db.close()
+            self.assertEqual(row, (reason_hash, subject_hash, 7))
+
     def test_list_limit_is_bounded(self):
         with tempfile.TemporaryDirectory() as tmp:
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
