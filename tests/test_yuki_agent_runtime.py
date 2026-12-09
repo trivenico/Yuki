@@ -222,6 +222,19 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIn('requires recovery', finished['error'])
         self.assertEqual(self.store.events(task['id'])[-1]['event'], 'tool_action_claimed_worker_lease_expired')
 
+    def test_worker_cannot_ack_cancel_as_safe_after_claiming_tool_action(self):
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'calendar.create', 'call_id': 'cancel-race', 'arguments': {'title': 'May have executed'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
+        self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
+        self.store.claim_next('worker-b')
+        self.store.get_approved_tool_action(task['id'], 'worker-b')
+        self.store.cancel(task['id'], requested_by='owner')
+        finished = self.store.finish_cancelled(task['id'], 'worker-b')
+        self.assertEqual(finished['status'], 'failed')
+        self.assertIn('requires recovery', finished['error'])
+
     def test_task_tool_approval_requires_running_worker_and_valid_snapshot(self):
         task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         with self.assertRaisesRegex(ValueError, 'not owned'):
