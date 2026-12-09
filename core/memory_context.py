@@ -230,6 +230,68 @@ def build_memory_context_system_text(
     # Retrieval is relevance-limited, so an absent related ID is not proof
     # that the record was deleted. Label it as outside this retrieved context.
     retrieved_ids = {item["id"] for item in normalized if item["id"] is not None}
+    # Reconcile both directions of the supersession graph. A successor's
+    # forward pointer is sufficient to retire its predecessor even when a
+    # legacy record lacks the reciprocal superseded_by field.
+    by_id = {item["id"]: item for item in normalized if item["id"] is not None}
+    successors: dict[str, set[str]] = defaultdict(set)
+    for item in normalized:
+        record_id = item["id"]
+        if record_id is None:
+            continue
+        if item["supersedes"] is not None:
+            successors[item["supersedes"]].add(record_id)
+        if item["superseded_by"] is not None:
+            successors[record_id].add(item["superseded_by"])
+
+    # Detect cycles in the retrieved lineage graph. Cyclic records are never
+    # eligible for current context, even if one edge is outside this retrieval.
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    cyclic_ids: set[str] = set()
+    def visit_lineage(node: str, trail: list[str]) -> None:
+        if node in visiting:
+            if node in trail:
+                cyclic_ids.update(trail[trail.index(node):])
+            return
+        if node in visited:
+            return
+        visiting.add(node)
+        trail.append(node)
+        for child in successors.get(node, set()):
+            if child in by_id:
+                visit_lineage(child, trail)
+        trail.pop()
+        visiting.remove(node)
+        visited.add(node)
+    for record_id in by_id:
+        visit_lineage(record_id, [])
+
+    for item in normalized:
+        record_id = item["id"]
+        claimed_successors = successors.get(record_id, set())
+        in_retrieved_successors = claimed_successors & retrieved_ids
+        if record_id in cyclic_ids:
+            lineage_status = "supersession_cycle"
+        elif item["superseded_by"] is not None:
+            target = by_id.get(item["superseded_by"])
+            lineage_status = (
+                "superseded_reciprocal"
+                if target is not None and target["supersedes"] == record_id
+                else "superseded_unresolved"
+            )
+        elif claimed_successors:
+            lineage_status = (
+                "superseded_reverse_reference"
+                if len(claimed_successors) == 1
+                else "supersession_conflict"
+            )
+        else:
+            lineage_status = "no_supersession_recorded"
+        item["supersession_status"] = lineage_status
+        item["supersession_successor_count"] = len(claimed_successors)
+        item["supersession_successor_in_context"] = bool(in_retrieved_successors)
+
     duplicate_groups: dict[str, list[dict[str, Any]]] = {}
     for item in normalized:
         duplicate_groups.setdefault(item["content_sha256"], []).append(item)
@@ -313,7 +375,7 @@ def build_memory_context_system_text(
     eligible = [
         item for item in normalized
         if item["temporal_status"] != "expired"
-        and item["superseded_by"] is None
+        and item["supersession_status"] == "no_supersession_recorded"
     ]
     selected = select_context_entries(
         eligible,
@@ -334,7 +396,7 @@ def build_memory_context_system_text(
         selected_records.append({
             **{
                 key: record[key]
-                for key in ("id", "category", "provenance", "confidence",  "created_at", "updated_at", "freshness_as_of", "age_basis", "age_seconds", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text")
+                for key in ("id", "category", "provenance", "confidence",  "created_at", "updated_at", "freshness_as_of", "age_basis", "age_seconds", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "supersession_status", "supersession_successor_count", "supersession_successor_in_context", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text")
             },
             "conflict_status": (
                 "possible_conflict" if record["id"] in conflict_lookup
