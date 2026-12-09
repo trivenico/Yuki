@@ -20,4 +20,72 @@ def build_temporal_evidence(source: str, *, as_of: str | datetime | None = None,
     basis, age = ("source_event_time", None) if e else ("record_updated_at", None) if u else ("record_created_at", None) if c else ("process_monotonic_elapsed", elapsed_age_seconds) if elapsed_age_seconds is not None else ("unknown", None)
     return {"contract":"yuki.temporal-evidence.v1","source":source,"source_event_at":e,"record_created_at":c,"record_updated_at":u,"as_of":a,"age_basis":basis,"age_seconds":age,"freshness":"not_inferred","interpretation":"timestamps_and_elapsed_age_describe_provenance_or_retention_not_truth"}
 
-__all__ = ["build_temporal_evidence"]
+
+_FIELDS = {
+    "contract", "source", "source_event_at", "record_created_at",
+    "record_updated_at", "as_of", "age_basis", "age_seconds",
+    "freshness", "interpretation",
+}
+_SOURCE = __import__("re").compile(r"[a-z][a-z0-9_]{0,63}")
+_INTERPRETATION = "timestamps_and_elapsed_age_describe_provenance_or_retention_not_truth"
+
+
+def validate_temporal_evidence(value: Any) -> dict[str, Any]:
+    """Validate and copy the complete canonical v1 provenance record."""
+    from collections.abc import Mapping
+    import json
+
+    if not isinstance(value, Mapping) or set(value) != _FIELDS:
+        raise ValueError("temporal_evidence must match the complete v1 contract")
+    if value["contract"] != "yuki.temporal-evidence.v1":
+        raise ValueError("temporal_evidence contract version is unsupported")
+    source = value["source"]
+    if not isinstance(source, str) or _SOURCE.fullmatch(source) is None:
+        raise ValueError("temporal_evidence source is not canonical")
+    parsed = {}
+    for field in ("source_event_at", "record_created_at", "record_updated_at", "as_of"):
+        stamp = value[field]
+        if stamp is None:
+            parsed[field] = None
+            continue
+        if not isinstance(stamp, str) or not stamp.strip() or len(stamp) > 64:
+            raise ValueError(f"temporal_evidence {field} is invalid")
+        try:
+            instant = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"temporal_evidence {field} is invalid") from exc
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            raise ValueError(f"temporal_evidence {field} must include a timezone")
+        canonical = instant.astimezone(timezone.utc).isoformat()
+        if stamp != canonical:
+            raise ValueError(f"temporal_evidence {field} must use canonical UTC format")
+        parsed[field] = instant
+    created, updated = parsed["record_created_at"], parsed["record_updated_at"]
+    if created and updated and updated < created:
+        raise ValueError("temporal_evidence update time predates creation")
+    basis = value["age_basis"]
+    expected_basis = (
+        "source_event_time" if parsed["source_event_at"] is not None
+        else "record_updated_at" if updated is not None
+        else "record_created_at" if created is not None
+        else "process_monotonic_elapsed" if value["age_seconds"] is not None
+        else "unknown"
+    )
+    if basis != expected_basis:
+        raise ValueError("temporal_evidence age_basis conflicts with supplied timestamps")
+    age = value["age_seconds"]
+    if age is not None and (type(age) is not int or age < 0):
+        raise ValueError("temporal_evidence age_seconds must be a non-negative integer or null")
+    if value["freshness"] != "not_inferred" or value["interpretation"] != _INTERPRETATION:
+        raise ValueError("temporal_evidence cannot assert factual freshness or unsupported interpretation")
+    canonical = {field: value[field] for field in (
+        "contract", "source", "source_event_at", "record_created_at",
+        "record_updated_at", "as_of", "age_basis", "age_seconds",
+        "freshness", "interpretation",
+    )}
+    if len(json.dumps(canonical, ensure_ascii=False, separators=(",", ":"), allow_nan=False)) > 2_048:
+        raise ValueError("temporal_evidence exceeds its size limit")
+    return canonical
+
+
+__all__ = ["build_temporal_evidence", "validate_temporal_evidence"]
