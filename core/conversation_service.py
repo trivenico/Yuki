@@ -476,7 +476,7 @@ class ConversationService:
                                 category = entry.get("category", "note")
                                 if category not in {"note", "preference", "lesson"}:
                                     continue
-                                lines.append(f"- [{category}] {entry['text'].strip()[:1000]}")
+                                lines.append(f"- [{category}] (ID: {entry.get('id', 'unknown')}) {entry['text'].strip()[:1000]}")
                             answer = "\\n".join(lines) if lines else "I couldn't find any saved memories matching that request."
                         else:
                             answer = "I couldn't find any saved memories matching that request."
