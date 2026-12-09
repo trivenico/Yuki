@@ -300,13 +300,14 @@ class SpecialistToolAuditStore:
         }
 
     def get_reliability_trends(self, *, days: int = 7,
-                               minimum_terminal_events: int = 5) -> dict:
+                               minimum_terminal_events: int = 5,
+                               now: datetime | None = None) -> dict:
         """Return exact daily invocation counts and conservative degradation signals."""
         if type(days) is not int or not 2 <= days <= 30:
             raise ValueError("trend_days_out_of_range")
         if type(minimum_terminal_events) is not int or not 3 <= minimum_terminal_events <= 100:
             raise ValueError("minimum_terminal_events_out_of_range")
-        now = datetime.now(timezone.utc)
+        now = self._schedule_now(now)
         start = (now - timedelta(days=days - 1)).date().isoformat()
         end = now.date().isoformat()
         with closing(self._connect()) as db, db:
@@ -502,13 +503,18 @@ class SpecialistToolAuditStore:
             """, (next_run, failures, lease_token))
         return self.get_incident_scan_schedule()
 
-    def evaluate_reliability_incidents(self, *, minimum_terminal_events: int = 5) -> dict:
+    def evaluate_reliability_incidents(
+        self, *, minimum_terminal_events: int = 5, now: datetime | None = None,
+    ) -> dict:
         """Idempotently manage incidents using repeated daily degradation or a severe spike."""
         if type(minimum_terminal_events) is not int or not 3 <= minimum_terminal_events <= 100:
             raise ValueError("minimum_terminal_events_out_of_range")
-        trends = self.get_reliability_trends(days=3, minimum_terminal_events=minimum_terminal_events)
-        today = datetime.now(timezone.utc).date().isoformat()
-        now = datetime.now(timezone.utc).isoformat()
+        current = self._schedule_now(now)
+        trends = self.get_reliability_trends(
+            days=3, minimum_terminal_events=minimum_terminal_events, now=current,
+        )
+        today = current.date().isoformat()
+        now = current.isoformat()
         observed = {}
         for agent in trends["agents"]:
             days = agent["days"]
