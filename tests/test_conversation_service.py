@@ -623,6 +623,56 @@ class ConversationServiceTests(unittest.TestCase):
         )
         self.assertEqual([item["role"] for item in history], ["user", "assistant"])
 
+    def test_interrupted_generation_classifies_started_tool_as_operator_review(self):
+        import hashlib
+        import json
+        from unittest.mock import patch
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        request_id = "crash-with-started-tool"
+        execution_identity = json.dumps(
+            ["yuki-conversation-tool-execution:v1", "owner-a",
+             self.conversation["conversation_id"], request_id],
+            ensure_ascii=False, separators=(",", ":"),
+        )
+        execution_id = hashlib.sha256(execution_identity.encode("utf-8")).hexdigest()
+        ledger = SQLiteToolExecutionLedger(
+            str(Path(self.tempdir.name) / "recovery-ledger.sqlite3")
+        )
+        ledger.prepare(execution_id, "call-1", "payments.charge", {"amount": 10})
+        ledger.claim(execution_id, "call-1")
+        ledger.mark_started(execution_id, "call-1")
+        service = ConversationService(self.store, self.loop, tool_execution_ledger=ledger)
+        self.store.append_message(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            role="user", content="Charge the account", idempotency_key=request_id,
+            expected_version=0, generation_request_id=request_id,
+        )
+        self.store.update_generation_checkpoint(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            request_id=request_id,
+            checkpoint={"phase": "model_running", "tool_execution_id": execution_id},
+        )
+        observed = []
+        original = self.store.update_generation_checkpoint
+
+        def capture_checkpoint(**kwargs):
+            observed.append(kwargs["checkpoint"])
+            return original(**kwargs)
+
+        with patch.object(self.store, "update_generation_checkpoint", side_effect=capture_checkpoint):
+            replay = service.reply(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                user_text="Charge the account", request_id=request_id,
+                expected_version=0, tools=[],
+            )
+        self.assertTrue(replay["replayed"])
+        recovery = next(item["tool_recovery"] for item in observed if "tool_recovery" in item)
+        self.assertEqual(recovery["state"], "operator_review_required")
+        self.assertEqual(recovery["started_count"], 1)
+        self.assertFalse(recovery["automatic_replay"])
+        self.assertEqual(self.observed, [])
+
     def test_new_turn_recovers_previous_crash_before_calling_model(self):
         self.store.append_message(
             owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
