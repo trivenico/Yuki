@@ -1,6 +1,6 @@
 import unittest
 
-from core.task_plan import complete_task_step, ready_task_steps, validate_task_plan
+from core.task_plan import (\n    advance_task_plan_checkpoint, complete_task_step, ready_task_steps, validate_task_plan,\n)
 
 
 class TaskPlanTests(unittest.TestCase):
@@ -70,6 +70,38 @@ class TaskPlanTests(unittest.TestCase):
         for completed in (["unknown"], ["research", "research"], [["research"]]):
             with self.subTest(completed=completed), self.assertRaises(ValueError):
                 ready_task_steps(self.plan, completed)
+
+    def test_checkpoint_transition_records_only_authoritatively_confirmed_ready_step(self):
+        checkpoint = {
+            "schema_version": 1,
+            "completed_step_ids": [],
+            "pending_step_id": "research",
+            "working_state": {"opaque": "preserved"},
+        }
+        updated = advance_task_plan_checkpoint(self.plan, checkpoint, "research")
+        self.assertEqual(
+            updated["working_state"]["task_plan_completed_step_ids"], ["research"],
+        )
+        self.assertEqual(updated["pending_step_id"], None)
+        self.assertEqual(updated["working_state"]["opaque"], "preserved")
+        self.assertEqual(checkpoint["working_state"], {"opaque": "preserved"})
+        self.assertEqual(
+            [step["id"] for step in ready_task_steps(
+                self.plan, updated["working_state"]["task_plan_completed_step_ids"],
+            )],
+            ["draft"],
+        )
+
+    def test_checkpoint_transition_rejects_out_of_order_step_without_mutation(self):
+        checkpoint = {
+            "schema_version": 1,
+            "completed_step_ids": [],
+            "pending_step_id": "draft",
+            "working_state": {"task_plan_completed_step_ids": []},
+        }
+        with self.assertRaisesRegex(ValueError, "not currently ready"):
+            advance_task_plan_checkpoint(self.plan, checkpoint, "draft")
+        self.assertEqual(checkpoint["working_state"]["task_plan_completed_step_ids"], [])
 
     def test_plan_is_canonicalized_and_input_is_not_mutated(self):
         original = {
