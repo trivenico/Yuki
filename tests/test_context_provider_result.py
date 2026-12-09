@@ -212,3 +212,12 @@ def test_provider_metadata_rejects_excessive_nesting_and_node_count():
     broad = {"items": list(range(2_100))}
     with pytest.raises(ValueError, match="provider metadata"):
         ContextProviderResult("owner_memory", "reference", metadata=broad)
+
+
+@pytest.mark.parametrize("metadata", [
+    {"payload": "x" * 8_193},
+    {"payload": 1 << 40_000},
+])
+def test_provider_metadata_rejects_oversized_primitives_before_encoding(metadata):
+    with pytest.raises(ValueError, match="provider metadata"):
+        ContextProviderResult("owner_memory", "reference", metadata=metadata)
