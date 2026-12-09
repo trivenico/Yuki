@@ -634,6 +634,12 @@ class ConversationService:
             try:
                 system_text = assemble_context_blocks(
                     system_text or "", context_blocks, max_chars=10_000,
+                    source_limits={
+                        "owner_memory": context_budget.owner_memory_chars,
+                        "working_memory": context_budget.working_memory_chars,
+                        "selected_task_result": context_budget.task_result_chars,
+                        "conversation_continuity": context_budget.continuity_chars,
+                    },
                 )
             except (TypeError, ValueError) as exc:
                 if task_result_id is not None:
