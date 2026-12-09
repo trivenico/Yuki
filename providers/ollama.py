@@ -13,7 +13,7 @@ class OllamaProvider:
 
     availability_scope = "server_and_model_verified"
 
-    def __init__(self, base_url="http://127.0.0.1:11434", model="", timeout=45):
+    def __init__(self, base_url="http://127.0.0.1:11434", model="", timeout=45, *, embedding_model=None):
         if not isinstance(base_url, str) or not base_url.strip():
             raise ValueError("Ollama base URL is required.")
         parsed = urlsplit(base_url.strip().rstrip("/"))
@@ -36,8 +36,15 @@ class OllamaProvider:
             raise ValueError("Configure a valid Ollama model name.")
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= 120:
             raise ValueError("Timeout must be between 1 and 120 seconds.")
+        if embedding_model is not None and (
+            not isinstance(embedding_model, str) or not embedding_model.strip()
+            or len(embedding_model) > 120
+        ):
+            raise ValueError("Embedding model must be non-empty text up to 120 characters.")
         self.base_url = base_url.strip().rstrip("/")
         self.model = model.strip()
+        # Chat and embedding models are often different (e.g. Qwen + nomic-embed-text).
+        self.embedding_model = embedding_model.strip() if embedding_model is not None else self.model
         self.timeout = timeout
 
     def is_available(self):
@@ -359,7 +366,7 @@ class OllamaProvider:
                 raise ValueError("Embedding inputs exceed the total size limit.")
             normalized.append(value)
         payload = json.dumps({
-            "model": self.model, "input": normalized,
+            "model": self.embedding_model, "input": normalized,
         }).encode("utf-8")
         request = urllib.request.Request(
             self.base_url + "/api/embed", data=payload,
