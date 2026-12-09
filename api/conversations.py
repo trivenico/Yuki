@@ -238,7 +238,12 @@ class YukiConversationAPI:
                     return await self._respond(send, 404, {"error": "not_found"})
                 payload = await self._body(receive)
                 required = {"content", "request_id", "expected_version"}
-                if set(payload) != required or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int:
+                if (set(payload) - (required | {"task_result_id"}) or not required.issubset(payload)
+                        or ("task_result_id" in payload and payload["task_result_id"] is not None
+                            and (not isinstance(payload["task_result_id"], str)
+                                 or not payload["task_result_id"].strip()
+                                 or len(payload["task_result_id"]) > 128))
+                        or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
@@ -267,7 +272,11 @@ class YukiConversationAPI:
             if match and method == "POST":
                 payload = await self._body(receive)
                 required = {"content", "request_id", "expected_version"}
-                if set(payload) != required:
+                if (set(payload) - (required | {"task_result_id"}) or not required.issubset(payload)
+                        or ("task_result_id" in payload and payload["task_result_id"] is not None
+                            and (not isinstance(payload["task_result_id"], str)
+                                 or not payload["task_result_id"].strip()
+                                 or len(payload["task_result_id"]) > 128))):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 if not isinstance(payload["content"], str) or not isinstance(payload["request_id"], str):
                     return await self._respond(send, 400, {"error": "invalid_request"})
@@ -284,6 +293,7 @@ class YukiConversationAPI:
                     request_id=payload["request_id"],
                     expected_version=payload["expected_version"],
                     tools=tools,
+                    task_result_id=payload.get("task_result_id"),
                 )
                 return await self._respond(send, 200, result)
 
