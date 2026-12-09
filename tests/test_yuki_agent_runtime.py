@@ -220,6 +220,39 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no pending'):
             self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
 
+    def test_cancel_and_deadline_expiry_invalidate_pending_tool_approval(self):
+        task = self.store.submit('agent', {}, approval_required=False)
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'call-3', 'arguments': {'path': 'README.md'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
+        self.store.cancel(task['id'], requested_by='owner')
+        with self.store._session() as db:
+            row = db.execute('SELECT status FROM agent_task_tool_approvals WHERE task_id=?', (task['id'],)).fetchone()
+        self.assertEqual(row['status'], 'expired')
+        self.assertFalse(self.store.get(task['id'])['awaiting_tool_approval'])
+
+    def test_expired_tool_approval_is_committed_as_terminal(self):
+        task = self.store.submit('agent', {}, approval_required=False)
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'call-4', 'arguments': {'path': 'README.md'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session', expires_in_seconds=1)
+        with self.store._session() as db:
+            db.execute("UPDATE agent_task_tool_approvals SET expires_at='2000-01-01T00:00:00+00:00' WHERE task_id=?", (task['id'],))
+        outcome = self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
+        self.assertEqual(outcome['status'], 'expired')
+        self.assertEqual(self.store.get(task['id'])['status'], 'failed')
+        with self.store._session() as db:
+            row = db.execute('SELECT status FROM agent_task_tool_approvals WHERE task_id=?', (task['id'],)).fetchone()
+        self.assertEqual(row['status'], 'expired')
+
+    def test_task_tool_approval_rejects_mismatched_approver_label(self):
+        task = self.store.submit('agent', {}, approval_required=False)
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'call-5', 'arguments': {'path': 'README.md'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
+        with self.assertRaisesRegex(ValueError, 'authenticated owner'):
+            self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='other')
+
     def test_invalid_payload_and_budgets_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "JSON-compatible"):
             self.store.submit("test", {"not_json": object()})
