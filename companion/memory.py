@@ -83,22 +83,17 @@ class MemoryStore:
                     raise RuntimeError("Memory file contains non-reciprocal supersession metadata.")
                 edges[item["id"]] = new_id
         visited: set[str] = set()
-        active: set[str] = set()
-
-        def visit(memory_id: str) -> None:
-            if memory_id in active:
-                raise RuntimeError("Memory file contains a circular supersession chain.")
-            if memory_id in visited:
-                return
-            active.add(memory_id)
-            next_id = edges.get(memory_id)
-            if next_id is not None:
-                visit(next_id)
-            active.remove(memory_id)
-            visited.add(memory_id)
-
         for memory_id in ids:
-            visit(memory_id)
+            current = memory_id
+            path: set[str] = set()
+            while current in edges and current not in visited:
+                if current in path:
+                    raise RuntimeError("Memory file contains a circular supersession chain.")
+                path.add(current)
+                current = edges[current]
+            if current in path:
+                raise RuntimeError("Memory file contains a circular supersession chain.")
+            visited.update(path)
         return raw
 
     def _save(self, entries: list[dict]) -> None:
@@ -379,6 +374,17 @@ class MemoryStore:
             prior = new.get("supersedes")
             if prior not in (None, old_memory_id):
                 raise ValueError("New memory already supersedes a different record.")
+            current = new_memory_id
+            seen: set[str] = set()
+            while current in by_id and current not in seen:
+                if current == old_memory_id:
+                    raise ValueError("Supersession would create a circular memory chain.")
+                seen.add(current)
+                current = by_id[current].get("superseded_by")
+                if current is None:
+                    break
+            if current in seen:
+                raise RuntimeError("Existing memory supersession chain is circular.")
             old["superseded_by"] = new_memory_id
             new["supersedes"] = old_memory_id
             linked_at = datetime.now(timezone.utc).isoformat()

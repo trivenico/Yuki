@@ -199,6 +199,14 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn('"text":"Office is in London"', result)
         self.assertIn('"text":"Office is in Manchester"', result)
 
+    def test_unretrieved_supersession_target_is_labelled_uncertain_not_deleted(self):
+        memory = self.Memory([{
+            "id": "mem-current", "category": "note", "text": "Current office location",
+            "supersedes": "mem-older",
+        }])
+        result = build_memory_context_system_text(memory, "office location", max_chars=1600)
+        self.assertIn('"supersedes_context_status":"reference_not_in_retrieved_context"', result)
+
     def test_self_referential_supersession_fails_closed(self):
         memory = self.Memory([{
             "id": "mem-self", "category": "note", "text": "A fact",

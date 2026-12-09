@@ -146,6 +146,21 @@ def build_memory_context_system_text(
             "text": text,
         })
 
+    # Retrieval is relevance-limited, so an absent related ID is not proof
+    # that the record was deleted. Label it as outside this retrieved context.
+    retrieved_ids = {item["id"] for item in normalized if item["id"] is not None}
+    for item in normalized:
+        for relation, status_key in (
+            ("supersedes", "supersedes_context_status"),
+            ("superseded_by", "superseded_by_context_status"),
+        ):
+            target = item[relation]
+            item[status_key] = (
+                "no_relationship" if target is None
+                else "linked_record_in_context" if target in retrieved_ids
+                else "reference_not_in_retrieved_context"
+            )
+
     if not normalized:
         return None
 
@@ -208,7 +223,7 @@ def build_memory_context_system_text(
         {
             **{
                 key: records_by_text[item["text"]][key]
-                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "supersedes", "superseded_by", "temporal_status", "temporal_reason", "text")
+                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "temporal_status", "temporal_reason", "text")
             },
             "conflict_status": (
                 "possible_conflict" if records_by_text[item["text"]]["id"] in conflict_lookup

@@ -44,6 +44,19 @@ class MemorySupersessionIntegrityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "circular"):
                 store.list()
 
+    def test_supersede_rejects_cycle_and_keeps_existing_chain_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            first = store.add("First")
+            second = store.add("Second")
+            third = store.add("Third")
+            store.supersede(first["id"], second["id"])
+            store.supersede(second["id"], third["id"])
+            with self.assertRaisesRegex(ValueError, "circular"):
+                store.supersede(third["id"], first["id"])
+            self.assertEqual(store.get(first["id"])["superseded_by"], second["id"])
+            self.assertEqual(store.get(third["id"])["supersedes"], second["id"])
+
     def test_duplicate_memory_ids_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.json"
