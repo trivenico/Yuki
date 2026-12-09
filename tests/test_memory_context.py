@@ -56,7 +56,7 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn('"category":"note"', result)
 
     def test_invalid_entries_fail_closed(self):
-        for entries in ([{"category": "secret", "text": "x"}], [{"category": "note", "text": ""}], [None]):
+        for entries in ([{"category": "secret", "text": "x"}], [{"category": "note", "text": ""}], [None], [{"category": "note", "text": "x" * 32_001}]):
             with self.subTest(entries=entries):
                 with self.assertRaises(MemoryContextError):
                     build_memory_context_system_text(self.Memory(entries), "query")
