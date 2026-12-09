@@ -10,6 +10,7 @@ on:
       - "core/task_tool_recovery.py"
       - "api/task_tool_recovery.py"
       - "core/task_worker_coordinator.py"
+      - "core/task_execution_runtime.py"
       - "core/structured_tool_protocol.py"
       - "yuki_agent_runtime.py"
       - "tests/test_agent_execution_loop.py"
@@ -19,6 +20,7 @@ on:
       - "tests/test_task_tool_recovery.py"
       - "tests/test_task_tool_recovery_api.py"
       - "tests/test_task_worker_coordinator.py"
+      - "tests/test_task_execution_runtime.py"
       - ".github/workflows/agent-task-approval-audit.yml"
   push:
     branches:
@@ -30,6 +32,7 @@ on:
       - "core/task_tool_audit.py"
       - "core/task_tool_recovery.py"
       - "core/task_worker_coordinator.py"
+      - "core/task_execution_runtime.py"
       - "core/structured_tool_protocol.py"
       - "yuki_agent_runtime.py"
       - "tests/test_agent_execution_loop.py"
@@ -38,6 +41,7 @@ on:
       - "tests/test_task_tool_audit.py"
       - "tests/test_task_tool_recovery.py"
       - "tests/test_task_worker_coordinator.py"
+      - "tests/test_task_execution_runtime.py"
       - ".github/workflows/agent-task-approval-audit.yml"
       - "api/runtime.py"
       - "tests/test_task_tool_recovery_api.py"
@@ -65,11 +69,13 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
       - name: Compile agent task execution boundary
-        run: python -m compileall -q core/agent_execution_loop.py core/agent_task_handler.py core/task_tool_approval_dispatcher.py core/task_tool_audit.py core/task_tool_recovery.py api/task_tool_recovery.py api/runtime.py core/task_worker_coordinator.py core/structured_tool_protocol.py yuki_agent_runtime.py
+        run: python -m compileall -q core/agent_execution_loop.py core/agent_task_handler.py core/task_tool_approval_dispatcher.py core/task_tool_audit.py core/task_tool_recovery.py api/task_tool_recovery.py core/task_execution_runtime.py api/runtime.py core/task_worker_coordinator.py core/structured_tool_protocol.py yuki_agent_runtime.py
       - name: Test agent execution loop
         run: python -m unittest discover -s tests -p 'test_agent_execution_loop.py' -v
       - name: Test task worker coordinator
         run: python -m unittest discover -s tests -p 'test_task_worker_coordinator.py' -v
+      - name: Test shared task execution runtime
+        run: python -m unittest discover -s tests -p 'test_task_execution_runtime.py' -v
       - name: Test task approval dispatcher
         run: python -m unittest discover -s tests -p 'test_task_tool_approval_dispatcher.py' -v
       - name: Test task audit integrity
