@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from yuki_agent_runtime import TaskStore
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 
 class TaskStoreTests(unittest.TestCase):
@@ -234,6 +235,27 @@ class TaskStoreTests(unittest.TestCase):
         finished = self.store.finish_cancelled(task['id'], 'worker-b')
         self.assertEqual(finished['status'], 'failed')
         self.assertIn('requires recovery', finished['error'])
+
+    def test_tool_action_completion_requires_exact_completed_execution_ledger(self):
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'calendar.create', 'call_id': 'ledger-call', 'arguments': {'title': 'Reviewed'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
+        self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
+        self.store.claim_next('worker-b')
+        claimed = self.store.get_approved_tool_action(task['id'], 'worker-b')
+        ledger = SQLiteToolExecutionLedger(str(Path(self.temp.name) / 'tool-ledger.sqlite3'))
+        with self.assertRaisesRegex(ValueError, 'does not confirm'):
+            self.store.mark_approved_tool_action_completed(task['id'], 'worker-b', ledger)
+        ledger.prepare(claimed['execution_id'], action['call_id'], action['tool_name'], action['arguments'])
+        ledger.claim(claimed['execution_id'], action['call_id'])
+        ledger.mark_started(claimed['execution_id'], action['call_id'])
+        ledger.complete(claimed['execution_id'], action['call_id'])
+        confirmed = self.store.mark_approved_tool_action_completed(task['id'], 'worker-b', ledger)
+        self.assertEqual(confirmed['status'], 'completed')
+        finished = self.store.complete(task['id'], 'worker-b', {'tool_completed': True})
+        self.assertEqual(finished['status'], 'succeeded')
+        self.assertEqual(self.store.events(task['id'])[-2]['event'], 'tool_action_execution_confirmed')
 
     def test_task_tool_approval_requires_running_worker_and_valid_snapshot(self):
         task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
