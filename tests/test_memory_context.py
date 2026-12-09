@@ -264,5 +264,26 @@ class MemoryContextTests(unittest.TestCase):
         with self.assertRaisesRegex(MemoryContextError, "supersession metadata"):
             build_memory_context_system_text(memory, "fact")
 
+
+    def test_duplicate_memory_source_ids_fail_closed(self):
+        memory = self.Memory([
+            {"id": "mem-duplicate", "category": "note", "text": "First fact"},
+            {"id": "mem-duplicate", "category": "note", "text": "Second fact"},
+        ])
+        with self.assertRaisesRegex(MemoryContextError, "duplicate source identifiers"):
+            build_memory_context_system_text(memory, "fact")
+
+    def test_noncanonical_memory_lineage_ids_fail_closed(self):
+        for metadata in (
+            {"id": " mem-padded"},
+            {"id": "mem-control\\n"},
+            {"id": "mem-valid", "supersedes": " mem-old"},
+            {"id": "mem-valid", "superseded_by": "mem-old\\t"},
+        ):
+            with self.subTest(metadata=metadata):
+                entry = {"category": "note", "text": "A valid memory fact", **metadata}
+                with self.assertRaises(MemoryContextError):
+                    build_memory_context_system_text(self.Memory([entry]), "memory fact")
+
 if __name__ == "__main__":
     unittest.main()
