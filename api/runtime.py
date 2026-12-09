@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
+from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -353,6 +354,8 @@ def build_conversation_runtime(
                 recovery_rehearsal_producer=recovery_rehearsal_producer,
                 recovery_archive_retention_monitor=recovery_archive_retention_monitor,
             )
+        if approval_recovery_scanner is not None:
+            app = AuthenticatedApprovalRecoveryAPI(app, auth_service, approval_recovery_scanner)
         return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
         application.close()
