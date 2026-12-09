@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
 from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
+from api.task_tool_recovery import AuthenticatedTaskToolRecoveryAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -57,6 +58,7 @@ from companion.owner_memory_factory import OwnerMemoryFactory
 from core.approval_recovery import ApprovalRecoveryScanner
 from core.structured_tool_approvals import StructuredToolApprovalService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from core.task_tool_recovery import TaskToolRecoveryService
 from automation.recurring_job_store import RecurringJobStore
 
 
@@ -172,6 +174,7 @@ def build_conversation_runtime(
     recovery_archive_retention_monitor: RecoveryArchiveRetentionMonitor | None = None,
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
     tool_execution_ledger: SQLiteToolExecutionLedger | None = None,
+    task_tool_recovery_service: TaskToolRecoveryService | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -195,6 +198,10 @@ def build_conversation_runtime(
         approval_recovery_scanner, ApprovalRecoveryScanner
     ):
         raise TypeError("approval_recovery_scanner must be an ApprovalRecoveryScanner.")
+    if task_tool_recovery_service is not None and not isinstance(
+        task_tool_recovery_service, TaskToolRecoveryService
+    ):
+        raise TypeError("task_tool_recovery_service must be a TaskToolRecoveryService.")
     if approval_recovery_scanner is not None and tool_execution_ledger is not None:
         approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
 
@@ -424,6 +431,8 @@ def build_conversation_runtime(
             )
         if approval_recovery_scanner is not None:
             app = AuthenticatedApprovalRecoveryAPI(app, auth_service, approval_recovery_scanner)
+        if task_tool_recovery_service is not None:
+            app = AuthenticatedTaskToolRecoveryAPI(app, auth_service, task_tool_recovery_service)
         return ConversationRuntime(app, application, incident_scheduler_deployment)
     except Exception:
         application.close()
