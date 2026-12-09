@@ -101,7 +101,7 @@ class TaskStore:
                     ON agent_tasks(status, approved, created_at);
                 CREATE TABLE IF NOT EXISTS agent_task_tool_approvals (
                     task_id TEXT PRIMARY KEY REFERENCES agent_tasks(id),
-                    status TEXT NOT NULL CHECK(status IN ('pending','approved','claimed','denied','expired')),
+                    status TEXT NOT NULL CHECK(status IN ('pending','approved','denied','expired')),
                     action_json TEXT NOT NULL,
                     action_digest TEXT NOT NULL,
                     owner_hash TEXT NOT NULL,
@@ -242,8 +242,9 @@ class TaskStore:
                 (now_text,),
             ).fetchall()
             for row in expired:
-                approval = db.execute("SELECT status FROM agent_task_tool_approvals WHERE task_id=?", (row["id"],)).fetchone()
-                ambiguous_approved_action = approval is not None and approval["status"] == "claimed"
+                approval = db.execute("SELECT status,claimed_at FROM agent_task_tool_approvals WHERE task_id=?", (row["id"],)).fetchone()
+                ambiguous_approved_action = (approval is not None and approval["status"] == "approved"
+                                             and approval["claimed_at"] is not None)
                 status = "cancelled" if row["cancel_requested"] else (
                     "failed" if ambiguous_approved_action else (
                         "queued" if row["attempts"] < row["max_attempts"] else "failed"
@@ -254,7 +255,9 @@ class TaskStore:
                 db.execute("""
                     UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
                         updated_at=?,error=? WHERE id=?
-                """, (status, now_text, "worker lease expired", row["id"]))
+                """, (status, now_text,
+                      "approved tool action outcome requires recovery" if ambiguous_approved_action else "worker lease expired",
+                      row["id"]))
                 event_name = ("cancellation_finalized_after_lease_expiry" if status == "cancelled" else
                               "tool_action_claimed_worker_lease_expired" if ambiguous_approved_action else
                               "lease_expired")
@@ -534,8 +537,8 @@ class TaskStore:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip() or task['cancel_requested']:
                 raise ValueError('task is not owned by this active worker')
-            pending = db.execute('SELECT status,action_json,action_digest,expires_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
-            if pending is None or pending['status'] != 'approved':
+            pending = db.execute('SELECT status,action_json,action_digest,expires_at,claimed_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
+            if pending is None or pending['status'] != 'approved' or pending['claimed_at'] is not None:
                 return None
             if pending['expires_at'] <= now:
                 db.execute("UPDATE agent_task_tool_approvals SET status='expired',updated_at=? WHERE task_id=?", (now, task_id))
@@ -547,7 +550,7 @@ class TaskStore:
             digest = hashlib.sha256(encoded.encode('utf-8')).hexdigest()
             if not hmac.compare_digest(digest, pending['action_digest']):
                 raise ValueError('approved action snapshot integrity check failed')
-            updated = db.execute("UPDATE agent_task_tool_approvals SET status='claimed',claimed_by=?,claimed_at=?,updated_at=? WHERE task_id=? AND status='approved'", (worker_id.strip(), now, now, task_id))
+            updated = db.execute("UPDATE agent_task_tool_approvals SET claimed_by=?,claimed_at=?,updated_at=? WHERE task_id=? AND status='approved' AND claimed_at IS NULL", (worker_id.strip(), now, now, task_id))
             if updated.rowcount != 1:
                 return None
             self._event(db, task_id, 'tool_action_claimed', {'action_digest': digest})
