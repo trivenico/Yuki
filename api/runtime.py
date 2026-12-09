@@ -59,19 +59,21 @@ from core.approval_recovery import ApprovalRecoveryScanner
 from core.structured_tool_approvals import StructuredToolApprovalService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.task_tool_recovery import TaskToolRecoveryService
+from core.task_execution_runtime import TaskExecutionRuntime
 from automation.recurring_job_store import RecurringJobStore
 
 
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None):
+    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None, *, task_execution_runtime: TaskExecutionRuntime | None = None):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
         self.store = application.store
         self._closed = False
         self.incident_scheduler_deployment = incident_scheduler_deployment
+        self.task_execution_runtime = task_execution_runtime
         self._incident_scheduler_shutdown_error = None
 
     async def __call__(self, scope, receive, send):
@@ -107,6 +109,10 @@ class ConversationRuntime:
         return {
             "status": "degraded" if (self._incident_scheduler_shutdown_error or self.application.recovery_candidates) else "ready",
             "incident_scheduler": scheduler,
+            "task_execution": (
+                self.task_execution_runtime.health
+                if self.task_execution_runtime is not None else {"status": "not_configured"}
+            ),
             "approval_recovery": {
                 "status": "review_required" if self.application.recovery_candidates else "clear",
                 "candidate_count": len(self.application.recovery_candidates),
@@ -121,6 +127,8 @@ class ConversationRuntime:
         try:
             if self.incident_scheduler_deployment is not None:
                 self.incident_scheduler_deployment.stop()
+            if self.task_execution_runtime is not None:
+                self.task_execution_runtime.close()
         except Exception:
             self._incident_scheduler_shutdown_error = "incident_scheduler_shutdown_failed"
         finally:
@@ -175,6 +183,7 @@ def build_conversation_runtime(
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
     tool_execution_ledger: SQLiteToolExecutionLedger | None = None,
     task_tool_recovery_service: TaskToolRecoveryService | None = None,
+    task_execution_runtime: TaskExecutionRuntime | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -202,6 +211,14 @@ def build_conversation_runtime(
         task_tool_recovery_service, TaskToolRecoveryService
     ):
         raise TypeError("task_tool_recovery_service must be a TaskToolRecoveryService.")
+    if task_execution_runtime is not None and not isinstance(
+        task_execution_runtime, TaskExecutionRuntime
+    ):
+        raise TypeError("task_execution_runtime must be a TaskExecutionRuntime.")
+    if task_execution_runtime is not None and task_tool_recovery_service is not None:
+        raise ValueError("provide task_execution_runtime or task_tool_recovery_service, not both.")
+    if task_execution_runtime is not None:
+        task_tool_recovery_service = task_execution_runtime.recovery
     if approval_recovery_scanner is not None and tool_execution_ledger is not None:
         approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
 
@@ -433,7 +450,10 @@ def build_conversation_runtime(
             app = AuthenticatedApprovalRecoveryAPI(app, auth_service, approval_recovery_scanner)
         if task_tool_recovery_service is not None:
             app = AuthenticatedTaskToolRecoveryAPI(app, auth_service, task_tool_recovery_service)
-        return ConversationRuntime(app, application, incident_scheduler_deployment)
+        return ConversationRuntime(
+            app, application, incident_scheduler_deployment,
+            task_execution_runtime=task_execution_runtime,
+        )
     except Exception:
         application.close()
         raise
