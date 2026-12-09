@@ -230,6 +230,27 @@ class StructuredToolApprovalTests(unittest.TestCase):
         )
         self.assertEqual(replay.status, "pending_not_found")
 
+    def test_guarded_handler_failure_is_not_a_successful_execution(self):
+        class FailingProtocol:
+            def dispatch(self, envelope):
+                from core.structured_tool_protocol import StructuredToolResult
+                return (StructuredToolResult("call_1", "echo", "The tool failed.", "failed"),)
+
+        pending = self.request_one()
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=FailingProtocol(),
+            audit_log=self.audit,
+        )
+        outcome = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        self.assertEqual(outcome.status, "recovery_required")
+        self.assertEqual(
+            [event["event_type"] for event in self.audit.events],
+            ["requested", "approved", "execution_started", "outcome_unknown"],
+        )
+
     def test_sqlite_audit_accepts_complete_approval_lifecycle(self):
         audit_path = str(Path(self.tmp.name) / "lifecycle-audit.sqlite3")
         durable_audit = SQLiteApprovalAuditLog(audit_path)
