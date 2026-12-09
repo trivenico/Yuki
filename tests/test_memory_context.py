@@ -39,6 +39,32 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn("A" * 100, result)
         self.assertNotIn("B" * 100, result)
 
+    def test_memory_context_preserves_source_identity_and_owner_provenance(self):
+        memory = self.Memory([{
+            "id": "mem-123",
+            "category": "preference",
+            "provenance": "owner_confirmed",
+            "confidence": 1.0,
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "text": "Use concise technical answers",
+        }])
+        result = build_memory_context_system_text(memory, "concise technical answers", max_chars=1200)
+        self.assertIn('"id":"mem-123"', result)
+        self.assertIn('"provenance":"owner_confirmed"', result)
+        self.assertIn('"confidence":1.0', result)
+        self.assertIn('"created_at":"2026-12-01T10:00:00+00:00"', result)
+
+    def test_invalid_memory_provenance_metadata_fails_closed(self):
+        for metadata in (
+            {"provenance": "model_inferred"},
+            {"confidence": float("nan")},
+            {"id": "x" * 129},
+        ):
+            with self.subTest(metadata=metadata):
+                entry = {"category": "note", "text": "A valid saved note", **metadata}
+                with self.assertRaises(MemoryContextError):
+                    build_memory_context_system_text(self.Memory([entry]), "saved note")
+
     def test_duplicate_text_keeps_first_retrieved_provenance_category(self):
         memory = self.Memory([
             {"category": "preference", "text": "Use concise answers"},
