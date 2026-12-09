@@ -39,6 +39,7 @@ def build_continuity_context(
     if type(max_chars) is not int or not 256 <= max_chars <= 12_000:
         raise ValueError("max_chars must be between 256 and 12000")
     candidates: list[tuple[int, int, int, str, str]] = []
+    seen_sequences: set[int] = set()
     for index, message in enumerate(messages):
         if not isinstance(message, Mapping):
             raise ValueError("messages must contain mappings")
@@ -50,7 +51,11 @@ def build_continuity_context(
         sequence = message.get("sequence", index + 1)
         if type(sequence) is not int or sequence < 1:
             raise ValueError("message sequence must be a positive integer")
-        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
+        if sequence in seen_sequences:
+            raise ValueError("message sequences must be unique within continuity context")
+        seen_sequences.add(sequence)
+        # Full digests correlate excerpts to their exact source without short-hash collisions.
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         for sentence in _SENTENCE.findall(content):
             excerpt = " ".join(sentence.split()).strip()
             if len(excerpt) < 12:
