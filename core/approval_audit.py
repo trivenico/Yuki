@@ -115,6 +115,51 @@ class SQLiteApprovalAuditLog:
         keys = ("event_id","event_type","pending_id_hash","actor_hash","skill_id","created_at","previous_hash","event_hash")
         return [dict(zip(keys, row)) for row in rows]
 
+    def list_recovery_candidates(self, *, limit: int = 1000) -> list[dict[str, Any]]:
+        """Return started executions without a later definitive terminal event.
+
+        Only opaque identifiers and metadata are returned. An outcome_unknown
+        event remains a candidate because it requires reconciliation, not retry.
+        """
+        if type(limit) is not int or not 1 <= limit <= 10000:
+            raise ValueError("limit must be between 1 and 10000.")
+        with self._connect() as db:
+            rows = db.execute("""
+                WITH lifecycle AS (
+                    SELECT pending_id_hash, actor_hash, skill_id,
+                        MAX(CASE WHEN event_type = 'execution_started' THEN event_id END) AS started_id,
+                        MAX(CASE WHEN event_type IN ('executed', 'execution_failed')
+                                 THEN event_id END) AS terminal_id,
+                        MAX(CASE WHEN event_type = 'outcome_unknown' THEN event_id END) AS unknown_id
+                    FROM approval_audit_events
+                    GROUP BY pending_id_hash, actor_hash, skill_id
+                )
+                SELECT pending_id_hash, actor_hash, skill_id, started_id,
+                       unknown_id,
+                       (SELECT created_at FROM approval_audit_events
+                        WHERE event_id = started_id) AS started_at
+                FROM lifecycle
+                WHERE started_id IS NOT NULL
+                  AND started_id > COALESCE(terminal_id, 0)
+                ORDER BY started_id ASC
+                LIMIT ?
+            """, (limit,)).fetchall()
+        candidates = []
+        for pending_hash, actor_hash, skill_id, started_id, unknown_id, started_at in rows:
+            candidates.append({
+                "pending_id_hash": pending_hash,
+                "actor_hash": actor_hash,
+                "skill_id": skill_id,
+                "started_event_id": started_id,
+                "started_at": started_at,
+                "status": (
+                    "outcome_unknown"
+                    if unknown_id is not None and unknown_id > started_id
+                    else "interrupted"
+                ),
+            })
+        return candidates
+
     def verify_chain(self) -> bool:
         with self._connect() as db:
             rows = db.execute("""SELECT event_type,pending_id_hash,actor_hash,skill_id,created_at,
