@@ -357,7 +357,17 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if row["cancel_requested"]:
+            approval = db.execute(
+                "SELECT status,claimed_at FROM agent_task_tool_approvals WHERE task_id=?", (task_id,)
+            ).fetchone()
+            ambiguous_approved_action = (
+                approval is not None and approval["status"] == "approved"
+                and approval["claimed_at"] is not None
+            )
+            if ambiguous_approved_action:
+                status, error, result_json = "failed", "approved tool action outcome requires recovery", None
+                retryable = False
+            elif row["cancel_requested"]:
                 status, error, result_json = "cancelled", "cancelled by request", None
                 retryable = False
             elif row["deadline_at"] and row["deadline_at"] <= now:
