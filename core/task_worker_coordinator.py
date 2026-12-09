@@ -107,6 +107,10 @@ class TaskWorkerCoordinator:
             # The handler is selected solely by task_type from this constructor's
             # trusted registry. Payload is data, never imported or executed.
             result = handler(task, cancel_check=cancel_check, on_event=on_event)
+            if isinstance(result, Mapping) and result.get("status") == "approval_pending":
+                # TaskStore has atomically moved the task to queued/awaiting approval
+                # and released this worker lease. Do not complete or fail it.
+                return {"status": "approval_pending", "task_id": task_id}
             if lease_lost.is_set():
                 return {"status": "recovery_required", "task_id": task_id,
                         "reason": "worker_lost_lease"}
