@@ -100,6 +100,47 @@ class LocalCliRuntimeTests(unittest.TestCase):
             finally:
                 runtime.close()
 
+    def test_runtime_composes_opt_in_owner_memory_and_ollama_embeddings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class LocalProvider(FakeProvider):
+                def generate_embeddings(self, *, inputs):
+                    return [[1.0, 0.0] for _ in inputs]
+
+            provider = LocalProvider()
+            runtime = build_local_conversation_runtime(
+                {
+                    "max_agent_steps": 3,
+                    "memory_enabled": True,
+                    "memory_semantic_retrieval": True,
+                    "memory_directory": str(Path(directory) / "memory"),
+                },
+                provider_factory=lambda config: provider,
+                store_factory=lambda config: ConversationStore(Path(directory) / "chat.sqlite3"),
+                owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+            )
+            try:
+                memory = runtime.memory_provider(runtime.owner_id)
+                self.assertIsNotNone(memory)
+                self.assertFalse(memory.enabled)
+                self.assertFalse(memory.context_enabled)
+                memory.enable()
+                memory.remember("Yuki project uses a shared Brain.")
+                memory.enable_context()
+                conversation = runtime.conversations.create(owner_id=runtime.owner_id)
+                result = runtime.conversations.reply(
+                    owner_id=runtime.owner_id,
+                    conversation_id=conversation["conversation_id"],
+                    user_text="What architecture does Yuki use?",
+                    request_id="auto-memory-request",
+                    expected_version=conversation["version"],
+                    tools=[],
+                )
+                self.assertEqual(result["status"], "completed")
+                self.assertTrue(provider.calls)
+            finally:
+                runtime.close()
+            self.assertFalse(memory.context_enabled)
+
     def test_runtime_uses_guarded_agent_loop_and_persists_conversation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
