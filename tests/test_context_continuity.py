@@ -107,6 +107,28 @@ def test_continuity_signal_matching_counts_distinct_terms_not_repetitions():
     assert _continuity_signal_count("Must must MUST preserve this.") == 1
     assert _continuity_signal_count("Must preserve this important constraint.") == 3
 
+def test_continuity_bounds_candidate_count_before_processing():
+    with pytest.raises(ValueError, match="2000 candidates"):
+        build_continuity_context([{
+            "role": "user", "content": "The deployment must wait for approval.",
+        }] * 2001)
+
+
+def test_continuity_rejects_oversized_single_message_before_digesting():
+    with pytest.raises(ValueError, match="32000-character continuity limit"):
+        build_continuity_context([{
+            "role": "user", "content": "x" * 32_001,
+        }])
+
+
+def test_continuity_bounds_aggregate_source_text_before_sentence_scoring():
+    messages = [{
+        "role": "user", "content": "The deployment must " + ("x" * 31_980),
+    } for _ in range(9)]
+    with pytest.raises(ValueError, match="aggregate continuity input"):
+        build_continuity_context(messages)
+
+
 def test_continuity_rejects_ambiguous_duplicate_source_sequences():
     with pytest.raises(ValueError, match="sequences must be unique"):
         build_continuity_context([
