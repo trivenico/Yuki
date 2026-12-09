@@ -191,12 +191,21 @@ class AgentExecutionLoop:
                     response = None
                     streamed_text = []
                     streamed_size = 0
+                    first_stream_event = None
+                    stream_finished = False
                     with dispatch_guard:
                         stream_source = self.stream_model(
                             messages=list(messages), tools=list(tools), tool_choice="auto",
                             cancellation_requested=cancel_check,
                         )
-                    stream_events = iter(stream_source)
+                        stream_events = iter(stream_source)
+                        # Generator-backed adapters may defer the actual HTTP
+                        # request until first iteration. Pull one event while the
+                        # consent lock is still held to establish dispatch.
+                        try:
+                            first_stream_event = next(stream_events)
+                        except StopIteration:
+                            stream_finished = True
                     while True:
                         stop_reason = self._stop_reason(started, cancel_check)
                         if stop_reason:
@@ -207,10 +216,16 @@ class AgentExecutionLoop:
                                         model_turns=turns, tool_calls=calls_total)
                             return AgentExecutionResult(stop_reason, "", turns, calls_total,
                                                         max(0.0, self.clock() - started))
-                        try:
-                            event = next(stream_events)
-                        except StopIteration:
+                        if stream_finished:
                             break
+                        if first_stream_event is not None:
+                            event = first_stream_event
+                            first_stream_event = None
+                        else:
+                            try:
+                                event = next(stream_events)
+                            except StopIteration:
+                                break
                         if not isinstance(event, Mapping):
                             raise AgentExecutionError("stream event must be an object.")
                         event_type = event.get("type")
