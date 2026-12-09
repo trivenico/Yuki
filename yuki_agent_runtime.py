@@ -270,7 +270,7 @@ class TaskStore:
                 unresolved_action = claimed_action and approval["completed_at"] is None
                 completed_action = claimed_action and approval["completed_at"] is not None
                 ambiguous_approved_action = unresolved_action
-                status = "failed" if claimed_action and not row["cancel_requested"] else (
+                status = "failed" if unresolved_action or (claimed_action and not row["cancel_requested"]) else (
                     "cancelled" if row["cancel_requested"] else (
                         "queued" if row["attempts"] < row["max_attempts"] else "failed"
                     )
@@ -286,8 +286,8 @@ class TaskStore:
                       "worker lease expired",
                       row["id"]))
                 event_name = ("tool_action_claimed_worker_lease_expired" if unresolved_action else
-                              "tool_action_completed_worker_lease_expired" if completed_action else
                               "cancellation_finalized_after_lease_expiry" if status == "cancelled" else
+                              "tool_action_completed_worker_lease_expired" if completed_action else
                               "lease_expired")
                 self._event(db, row["id"], event_name, {"next_status": status})
             # Expired queued jobs are failed before claiming.
