@@ -70,3 +70,23 @@ def test_readding_identical_note_refreshes_ttl_without_duplicate_context():
     assert rendered.count('"content":"same note"') == 1
     assert '"expires_in_seconds":300' in rendered
 
+def test_readding_case_and_whitespace_variant_refreshes_same_note():
+    class Clock:
+        value = 100.0
+        def __call__(self):
+            return self.value
+
+    clock = Clock()
+    memory = WorkingMemory(ttl_seconds=300, clock=clock)
+    memory.add(owner_id="owner", conversation_id="conversation", content="Same   note")
+    clock.value += 100
+    memory.add(owner_id="owner", conversation_id="conversation", content=" same note ")
+    assert memory.read(owner_id="owner", conversation_id="conversation") == [
+        {"content": "same note"}
+    ]
+    rendered = memory.render_context(
+        owner_id="owner", conversation_id="conversation", max_chars=2000,
+    )
+    assert rendered is not None
+    assert rendered.count('"content":"same note"') == 1
+    assert '"expires_in_seconds":300' in rendered
