@@ -8,6 +8,10 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from core.evidence_reconciliation import reconcile_evidence
 
 _SOURCE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _TEMPORAL_FIELDS = {
@@ -60,9 +64,6 @@ def _validate_temporal_evidence(value: Any) -> dict[str, Any]:
         raise ValueError("temporal_evidence exceeds its size limit")
     return canonical
 
-from collections.abc import Mapping, Sequence
-from typing import Any
-from core.evidence_reconciliation import reconcile_evidence
 
 
 def normalize_source_claims(source: str, claims: Sequence[Mapping[str, Any]], *, max_claims: int = 32) -> list[dict[str, Any]]:
