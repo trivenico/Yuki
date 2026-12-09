@@ -193,6 +193,7 @@ class AgentExecutionLoop:
                     streamed_size = 0
                     first_stream_event = None
                     stream_finished = False
+                    first_stream_event_pending = False
                     with dispatch_guard:
                         stream_source = self.stream_model(
                             messages=list(messages), tools=list(tools), tool_choice="auto",
@@ -204,6 +205,7 @@ class AgentExecutionLoop:
                         # consent lock is still held to establish dispatch.
                         try:
                             first_stream_event = next(stream_events)
+                            first_stream_event_pending = True
                         except StopIteration:
                             stream_finished = True
                     while True:
@@ -218,9 +220,10 @@ class AgentExecutionLoop:
                                                         max(0.0, self.clock() - started))
                         if stream_finished:
                             break
-                        if first_stream_event is not None:
+                        if first_stream_event_pending:
                             event = first_stream_event
                             first_stream_event = None
+                            first_stream_event_pending = False
                         else:
                             try:
                                 event = next(stream_events)
