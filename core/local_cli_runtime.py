@@ -15,6 +15,7 @@ from core.conversation_application_runtime import (
 )
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.local_owner_identity import load_or_create_local_owner_id
+from companion.owner_memory_factory import OwnerMemoryFactory
 from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
@@ -57,6 +58,11 @@ def build_local_conversation_runtime(
         raise ValueError("local owner identity is invalid.")
 
     provider = provider_factory(config)
+    if memory_for_owner is None and config.get("memory_enabled", False):
+        memory_for_owner = OwnerMemoryFactory(
+            config,
+            embedding_provider=provider,
+        )
     model = ProviderAgentAdapter(provider)
     tool_runtime = GuardedToolRuntime({}, _DenyAllLocalTools())
     protocol = StructuredToolProtocol(tool_runtime)
