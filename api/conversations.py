@@ -196,7 +196,15 @@ class YukiConversationAPI:
                     pending_id=pending_id, action_digest=payload["action_digest"],
                     decision=payload["decision"],
                 )
-                return await self._respond(send, 200, outcome)
+                if not isinstance(outcome, dict):
+                    return await self._respond(send, 500, {"error": "approval_response_invalid"})
+                # Defense in depth: never serialize raw tool/provider output here.
+                safe_outcome = {
+                    key: outcome[key]
+                    for key in ("pending_id", "status", "approved")
+                    if key in outcome
+                }
+                return await self._respond(send, 200, safe_outcome)
 
             cancel_match = re.fullmatch(r"/v1/conversations/([^/]+)/messages/cancel", path)
             if cancel_match and method == "POST":
