@@ -295,7 +295,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
             ["requested", "approved", "execution_started", "outcome_unknown"],
         )
 
-    def test_audit_failure_before_ledger_claim_leaves_prepared_non_dispatchable_record(self):
+    def test_audit_anchor_failure_prevents_ledger_preparation_and_dispatch(self):
         audit = AuditLog(fail_on="execution_started")
         service = StructuredToolApprovalService(
             pending_store=self.store, tool_protocol=self.protocol, audit_log=audit,
@@ -311,7 +311,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
                 pending.pending_id, actor="owner-1", session_id="conversation-1",
                 confirm=lambda action: True,
             )
-        self.assertEqual(self.ledger.get(execution_id, "call_1")["state"], "prepared")
+        self.assertIsNone(self.ledger.get(execution_id, "call_1"))
         self.assertEqual(self.invocations, [])
 
     def test_approval_dispatch_records_completed_execution_in_ledger(self):
