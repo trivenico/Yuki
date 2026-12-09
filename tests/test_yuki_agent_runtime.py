@@ -181,19 +181,19 @@ class TaskStoreTests(unittest.TestCase):
             )
 
     def test_task_tool_approval_pauses_and_resumes_exact_action(self):
-        task = self.store.submit('agent', {}, approval_required=False)
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a')
         action = {'kind': 'structured_tool_call', 'tool_name': 'calendar.create', 'call_id': 'call-1', 'arguments': {'title': 'Planning', 'day': 'Friday'}}
-        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner-1', session_id='session-1')
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
         self.assertEqual(pending['status'], 'pending')
         self.assertEqual(self.store.get(task['id'])['status'], 'queued')
         self.assertTrue(self.store.get(task['id'])['awaiting_tool_approval'])
         self.assertIsNone(self.store.claim_next('worker-b'))
         with self.assertRaisesRegex(ValueError, 'identity mismatch'):
-            self.store.approve_tool_action(task['id'], owner_id='owner-2', session_id='session-1', action_digest=pending['action_digest'], approved_by='owner-2')
+            self.store.approve_tool_action(task['id'], owner_id='other-owner', session_id='session', action_digest=pending['action_digest'], approved_by='other-owner')
         with self.assertRaisesRegex(ValueError, 'digest'):
-            self.store.approve_tool_action(task['id'], owner_id='owner-1', session_id='session-1', action_digest='0' * 64, approved_by='owner-1')
-        approved = self.store.approve_tool_action(task['id'], owner_id='owner-1', session_id='session-1', action_digest=pending['action_digest'], approved_by='owner-1')
+            self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest='0' * 64, approved_by='owner')
+        approved = self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
         self.assertEqual(approved['status'], 'approved')
         claimed = self.store.claim_next('worker-b')
         self.assertEqual(claimed['id'], task['id'])
@@ -205,7 +205,7 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.get_approved_tool_action(task['id'], 'worker-b'))
 
     def test_claimed_approved_action_is_not_replayed_after_worker_lease_expiry(self):
-        task = self.store.submit('agent', {}, approval_required=False, max_attempts=3)
+        task = self.store.submit('agent', {}, approval_required=False, max_attempts=3, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a', lease_seconds=30)
         action = {'kind': 'structured_tool_call', 'tool_name': 'calendar.create', 'call_id': 'call-lease', 'arguments': {'title': 'One time'}}
         pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
@@ -222,7 +222,7 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(self.store.events(task['id'])[-1]['event'], 'tool_action_claimed_worker_lease_expired')
 
     def test_task_tool_approval_requires_running_worker_and_valid_snapshot(self):
-        task = self.store.submit('agent', {}, approval_required=False)
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         with self.assertRaisesRegex(ValueError, 'not owned'):
             self.store.request_tool_approval(task['id'], 'worker-a', {}, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a')
@@ -230,7 +230,7 @@ class TaskStoreTests(unittest.TestCase):
             self.store.request_tool_approval(task['id'], 'worker-a', {'kind': 'shell'}, owner_id='owner', session_id='session')
 
     def test_task_tool_approval_cannot_be_reapproved(self):
-        task = self.store.submit('agent', {}, approval_required=False)
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a')
         action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'call-2', 'arguments': {'path': 'README.md'}}
         pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
@@ -239,7 +239,7 @@ class TaskStoreTests(unittest.TestCase):
             self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
 
     def test_cancel_and_deadline_expiry_invalidate_pending_tool_approval(self):
-        task = self.store.submit('agent', {}, approval_required=False)
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a')
         action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'call-3', 'arguments': {'path': 'README.md'}}
         pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
@@ -250,7 +250,7 @@ class TaskStoreTests(unittest.TestCase):
         self.assertFalse(self.store.get(task['id'])['awaiting_tool_approval'])
 
     def test_expired_tool_approval_is_committed_as_terminal(self):
-        task = self.store.submit('agent', {}, approval_required=False)
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a')
         action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'call-4', 'arguments': {'path': 'README.md'}}
         pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session', expires_in_seconds=1)
@@ -264,7 +264,7 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(row['status'], 'expired')
 
     def test_task_tool_approval_rejects_mismatched_approver_label(self):
-        task = self.store.submit('agent', {}, approval_required=False)
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a')
         action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'call-5', 'arguments': {'path': 'README.md'}}
         pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
