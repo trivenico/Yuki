@@ -73,6 +73,28 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn('"text":"I prefer coffee"', result)
         self.assertNotIn("I prefer tea", result)
 
+    def test_memory_recorded_timestamps_must_be_timezone_aware_iso8601(self):
+        for field, value in (
+            ("created_at", "not-a-timestamp"),
+            ("updated_at", "2026-12-08T10:00:00"),
+        ):
+            memory = self.Memory([{
+                "id": "mem-invalid-time", "category": "note",
+                "text": "A saved fact", field: value,
+            }])
+            with self.subTest(field=field), self.assertRaises(MemoryContextError):
+                build_memory_context_system_text(memory, "saved fact")
+
+    def test_memory_update_timestamp_cannot_predate_creation(self):
+        memory = self.Memory([{
+            "id": "mem-reversed-time", "category": "note",
+            "created_at": "2026-12-08T10:00:00+00:00",
+            "updated_at": "2026-12-07T10:00:00+00:00",
+            "text": "A saved fact",
+        }])
+        with self.assertRaisesRegex(MemoryContextError, "predates creation"):
+            build_memory_context_system_text(memory, "saved fact")
+
     def test_invalid_correction_lineage_metadata_fails_closed(self):
         entry = {
             "id": "mem-invalid-lineage", "category": "note",
