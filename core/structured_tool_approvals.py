@@ -131,7 +131,8 @@ class StructuredToolApprovalService:
         execution_id = hashlib.sha256(
             ("yuki-approved-execution:v1:" + pending_hash).encode("utf-8")
         ).hexdigest()
-        # Record and atomically claim the exact call before the audit start marker.
+        # Persist the exact call before the audit start marker; claim only after
+        # that marker so every non-prepared state has a visible recovery anchor.
         # Capability is read from the trusted handler registry, never caller input.
         if self.execution_ledger is not None:
             supports_idempotency = self.tool_protocol.tool_supports_idempotency(

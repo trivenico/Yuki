@@ -44,10 +44,12 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
                 ("yuki-approved-execution:v1:" + pending_hash).encode()
             ).hexdigest()
             ledger.prepare(execution_id, "call_1", "mail.send", {"to": "private@example.test"})
-            ledger.claim(execution_id, "call_1")
             audit.append(event_type="execution_started", pending_id=pending_id,
                          actor="owner", skill_id="mail.send")
             scanner = ApprovalRecoveryScanner(audit, ledger)
+            candidate = scanner.scan()[0]
+            self.assertEqual(candidate.ledger_status, "prepared")
+            ledger.claim(execution_id, "call_1")
             candidate = scanner.scan()[0]
             self.assertEqual(candidate.ledger_status, "claimed")
             self.assertEqual(candidate.ledger_records[0]["state"], "claimed")
