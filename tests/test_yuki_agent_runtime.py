@@ -86,6 +86,37 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.claim_next("worker-c"))
         self.assertEqual(self.store.get(task["id"])["status"], "failed")
 
+    def test_execution_events_are_correlated_and_sanitized(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        self.store.record_execution_event(
+            task["id"], "worker-a", "agent.started",
+            {"user_chars": 42, "tool_count": 2},
+        )
+        self.store.record_execution_event(
+            task["id"], "worker-a", "agent.tools_blocked",
+            {"reason": "approval_required", "proposed_calls": 1, "model_turns": 1},
+        )
+        events = self.store.events(task["id"])
+        self.assertEqual(events[-2]["event"], "agent.started")
+        self.assertEqual(events[-1]["details"]["reason"], "approval_required")
+
+    def test_execution_events_reject_untrusted_payloads_and_wrong_workers(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        with self.assertRaisesRegex(ValueError, "not owned"):
+            self.store.record_execution_event(
+                task["id"], "worker-b", "agent.started", {"user_chars": 1}
+            )
+        with self.assertRaisesRegex(ValueError, "not allowed"):
+            self.store.record_execution_event(
+                task["id"], "worker-a", "agent.completed", {"text": "private output"}
+            )
+        with self.assertRaisesRegex(ValueError, "not allowed"):
+            self.store.record_execution_event(
+                task["id"], "worker-a", "custom.event", {}
+            )
+
     def test_invalid_payload_and_budgets_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "JSON-compatible"):
             self.store.submit("test", {"not_json": object()})
