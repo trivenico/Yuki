@@ -131,8 +131,15 @@ class StructuredToolApprovalService:
             "id": action["call_id"], "name": action["tool_name"],
             "arguments": action["arguments"],
         }]}, ensure_ascii=False, separators=(",", ":"))
+        # Derive a stable opaque execution identity from the pending-token hash.
+        # Recovery can recompute it from the audit candidate without exposing
+        # or storing the original bearer token.
+        pending_hash = hashlib.sha256(pending_id.encode("utf-8")).hexdigest()
+        execution_id = hashlib.sha256(
+            ("yuki-approved-execution:v1:" + pending_hash + ":" + action["call_id"]).encode("utf-8")
+        ).hexdigest()
         try:
-            result = self.tool_protocol.dispatch(envelope)
+            result = self.tool_protocol.dispatch(envelope, execution_id=execution_id)
         except Exception as exc:
             try:
                 self._audit("outcome_unknown", pending_id, actor, claimed.skill_id)
