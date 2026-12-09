@@ -35,6 +35,11 @@ class ApprovalRecoveryScanner:
         self._execution_ledger = execution_ledger
 
     @property
+    def audit_log(self):
+        """Expose the exact audit authority used to derive recovery candidates."""
+        return self._audit_log
+
+    @property
     def execution_ledger(self) -> SQLiteToolExecutionLedger | None:
         return self._execution_ledger
 
