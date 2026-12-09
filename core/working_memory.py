@@ -110,8 +110,6 @@ class WorkingMemory:
         conversation_id: str,
         content: str,
         task_id: str | None = None,
-        query: str = "",
-        query: str = "",
     ) -> dict[str, Any]:
         key = self._scope(owner_id, conversation_id, task_id)
         if not isinstance(content, str) or not content.strip() or len(content) > self.max_entry_chars:
@@ -155,6 +153,7 @@ class WorkingMemory:
         owner_id: str,
         conversation_id: str,
         task_id: str | None = None,
+        query: str = "",
         max_chars: int = 6000,
     ) -> str | None:
         if not isinstance(query, str) or len(query) > 20_000:
