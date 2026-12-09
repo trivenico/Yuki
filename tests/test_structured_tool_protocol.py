@@ -42,6 +42,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].call_id, "call_1")
         self.assertEqual(results[0].name, "echo")
+        self.assertEqual(results[0].status, "completed")
         self.assertEqual(json.loads(results[0].output), {"text": "hello"})
         self.assertEqual(self.policy.requests, ["echo"])
         self.assertEqual(self.audit[-1], ("tool:echo", "completed"))
@@ -101,6 +102,17 @@ class StructuredToolProtocolTests(unittest.TestCase):
         results = self.protocol.dispatch(self.envelope([self.call()]))
         evidence = json.loads(self.protocol.format_results(results))
         self.assertEqual(evidence["tool_results"][0]["trust"], "untrusted_tool_output")
+
+    def test_dispatch_preserves_guarded_failure_status(self):
+        runtime = GuardedToolRuntime(
+            {"bad": lambda _: (_ for _ in ()).throw(RuntimeError("partial failure"))},
+            self.policy,
+        )
+        result = StructuredToolProtocol(runtime).dispatch(
+            self.envelope([self.call(name="bad")])
+        )[0]
+        self.assertEqual(result.status, "failed")
+        self.assertIn("tool failed", result.output.lower())
 
     def test_runtime_type_is_required(self):
         with self.assertRaises(TypeError):
