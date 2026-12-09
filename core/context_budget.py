@@ -9,9 +9,9 @@ from dataclasses import dataclass
 
 
 # The final context assembler adds an application-owned provenance label
-# and JSON string framing to each of four possible reference sources, plus
+# and JSON string framing to each of five possible reference sources, plus
 # the separators between non-empty blocks. Keep this outside provider budgets.
-CONTEXT_BLOCK_FRAMING_RESERVE_CHARS = 4 * 128 + 3 * 2
+CONTEXT_BLOCK_FRAMING_RESERVE_CHARS = 5 * 128 + 4 * 2
 
 
 @dataclass(frozen=True)
