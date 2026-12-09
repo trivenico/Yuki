@@ -84,7 +84,8 @@ class SQLiteTaskToolAuditLog:
             metadata["error_type"] = error_type
         if dispatch_status is not None:
             if not isinstance(dispatch_status, str) or dispatch_status not in {
-                "completed", "denied", "failed", "ledger_conflict", "empty",
+                "completed", "denied", "failed", "invalid", "not_found",
+                "idempotency_key_required", "ledger_conflict", "empty",
             }:
                 raise ValueError("invalid_dispatch_status")
             metadata["dispatch_status"] = dispatch_status
