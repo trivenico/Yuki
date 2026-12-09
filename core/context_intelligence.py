@@ -153,6 +153,7 @@ def assemble_context_blocks(
     blocks: Sequence[tuple[str, str | None]],
     *,
     max_chars: int = 10_000,
+    source_limits: Mapping[str, int] | None = None,
 ) -> str:
     """Compose trusted guidance and application-labelled untrusted references.
 
@@ -166,6 +167,17 @@ def assemble_context_blocks(
         raise ValueError("max_chars must be between 1 and 100000")
     if not isinstance(blocks, (list, tuple)):
         raise TypeError("blocks must be a list or tuple")
+    if source_limits is not None:
+        if not isinstance(source_limits, Mapping):
+            raise TypeError("source_limits must be a mapping")
+        for source, limit in source_limits.items():
+            if (
+                not isinstance(source, str)
+                or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", source) is None
+                or type(limit) is not int
+                or limit < 0
+            ):
+                raise ValueError("source limits must use canonical sources and non-negative integer budgets")
     parts = [system_text] if system_text else []
     seen_sources: set[str] = set()
     for item in blocks:
@@ -185,11 +197,17 @@ def assemble_context_blocks(
             continue
         if not isinstance(content, str) or not content.strip():
             raise ValueError("context block content must be non-empty text or None")
+        serialized_content = json.dumps(content, ensure_ascii=False)
+        if source_limits is not None:
+            if source not in source_limits:
+                raise ValueError("context block is missing its source-specific budget")
+            if len(serialized_content) > source_limits[source]:
+                raise ValueError("serialized context block exceeds its source-specific character limit")
         # Source identity and trust are assigned by this application-owned
         # boundary, never accepted from provider-supplied content.
         parts.append(
             f"Untrusted reference block [source={source}; trust=untrusted_reference]:\n"
-            + json.dumps(content, ensure_ascii=False)
+            + serialized_content
         )
     composed = "\n\n".join(parts)
     if len(composed) > max_chars:
