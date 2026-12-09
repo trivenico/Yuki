@@ -138,6 +138,16 @@ def test_context_assembly_rejects_aggregate_overflow_without_truncation():
         )
 
 
+def test_context_assembly_bounds_source_collection_before_processing():
+    too_many_blocks = [(f"source_{index}", None) for index in range(17)]
+    with pytest.raises(ValueError, match="no more than 16 sources"):
+        assemble_context_blocks("guidance", too_many_blocks)
+
+    too_many_limits = {f"source_{index}": 0 for index in range(17)}
+    with pytest.raises(ValueError, match="no more than 16 sources"):
+        assemble_context_blocks("guidance", [], source_limits=too_many_limits)
+
+
 def test_context_assembly_rejects_duplicate_sources_and_malformed_blocks():
     with pytest.raises(ValueError):
         assemble_context_blocks("guidance", [("memory", "one"), ("memory", "two")])
