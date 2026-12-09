@@ -109,6 +109,51 @@ class TaskOrchestratorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lease has expired"):
             self.store.heartbeat(self.task["id"], "worker-a")
 
+    def test_handler_mutations_cannot_change_plan_context_or_prior_results(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []},
+            {"id": "b", "title": "B", "depends_on": ["a"]},
+        ]}
+        context = {"nested": {"value": "original"}}
+
+        def first(**kwargs):
+            kwargs["step"]["depends_on"].append("injected")
+            kwargs["context"]["nested"]["value"] = "mutated"
+            return {"status": "completed", "nested": {"value": "committed"}}
+
+        def second(**kwargs):
+            self.assertEqual(kwargs["step"]["depends_on"], ["a"])
+            self.assertEqual(kwargs["context"]["nested"]["value"], "original")
+            self.assertEqual(kwargs["prior_results"]["a"]["nested"]["value"], "committed")
+            kwargs["prior_results"]["a"]["nested"]["value"] = "tampered"
+            return {"status": "completed"}
+
+        self.claim("worker-a")
+        runner = TaskOrchestrator(task_store=self.store, handlers={"a": first, "b": second})
+        result = runner.run(self.task["id"], "worker-a", plan, context=context)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(context["nested"]["value"], "original")
+        saved = self.store.get_checkpoint(self.task["id"], "worker-a")
+        self.assertEqual(
+            saved["checkpoint"]["working_state"]["task_plan_step_results"]["a"]["nested"]["value"],
+            "committed",
+        )
+
+    def test_task_context_rejects_non_json_and_oversized_values_before_dispatch(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []},
+        ]}
+        self.claim("worker-a")
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"a": lambda **_: self.calls.append("a") or {"status": "completed"}},
+        )
+        with self.assertRaisesRegex(ValueError, "bounded finite JSON"):
+            runner.run(self.task["id"], "worker-a", plan, context={"bad": object()})
+        with self.assertRaisesRegex(ValueError, "65536 bytes"):
+            runner.run(self.task["id"], "worker-a", plan, context={"large": "x" * 70000})
+        self.assertEqual(self.calls, [])
+
     def test_unknown_step_handler_fails_closed(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "unknown", "title": "Unknown", "depends_on": []}]}
