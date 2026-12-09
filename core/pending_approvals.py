@@ -175,7 +175,7 @@ class SQLitePendingApprovalStore:
                 if row[4] != actor_hash or row[5] != session_hash:
                     db.execute("COMMIT")
                     return None
-                if not row[6] or not hmac.compare_digest(self._action_digest(row[0], row[1], row[2], row[3]), row[6]):
+                if not row[6] or not hmac.compare_digest(self._action_digest(row[0], row[1], row[2], row[3], row[4], row[5]), row[6]):
                     db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
                     db.execute("COMMIT")
                     return None
