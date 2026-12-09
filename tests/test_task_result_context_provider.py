@@ -50,15 +50,16 @@ class TaskResultContextProviderTests(unittest.TestCase):
         ))
 
 
-    def test_result_context_respects_whole_record_budget(self):
+    def test_result_context_fails_closed_when_whole_record_exceeds_budget(self):
         provider = TaskResultContextProvider(FakeTaskStore({
             "status": "succeeded",
             "result": {"summary": "x" * 2_000},
         }))
-        self.assertIsNone(provider.get_context(
-            "task-123", owner_id="owner-a", session_id="conversation-a",
-            max_chars=256,
-        ))
+        with self.assertRaises(TaskResultContextError):
+            provider.get_context(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+                max_chars=256,
+            )
 
     def test_non_finite_result_fails_closed(self):
         provider = TaskResultContextProvider(FakeTaskStore({
