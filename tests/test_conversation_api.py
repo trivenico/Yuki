@@ -65,6 +65,72 @@ class ConversationAPITests(unittest.TestCase):
             return status, data, response_headers
         return asyncio.run(run())
 
+    def test_approval_preview_and_resolution_are_authenticated_and_owner_scoped(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        observed = {}
+
+        def preview(*, owner_id, conversation_id, pending_id):
+            observed["preview"] = (owner_id, conversation_id, pending_id)
+            return {"pending_id": pending_id, "action": {"tool_name": "safe_read"},
+                    "action_digest": "a" * 64, "status": "pending"}
+
+        def resolve(*, owner_id, conversation_id, pending_id, action_digest, decision):
+            observed["resolve"] = (owner_id, conversation_id, pending_id, action_digest, decision)
+            return {"pending_id": pending_id, "status": "approval_denied", "approved": False}
+
+        self.app.conversations.preview_approval = preview
+        self.app.conversations.resolve_approval = resolve
+        pending_id = "p" * 32
+
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/approvals/{pending_id}",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["action"]["tool_name"], "safe_read")
+        self.assertEqual(observed["preview"], (self.user.user_id, cid, pending_id))
+
+        status, data, _ = self.request(
+            "POST", f"/v1/conversations/{cid}/approvals/{pending_id}",
+            {"action_digest": "a" * 64, "decision": "deny"},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["status"], "approval_denied")
+        self.assertEqual(
+            observed["resolve"],
+            (self.user.user_id, cid, pending_id, "a" * 64, "deny"),
+        )
+
+    def test_approval_endpoints_reject_unauthenticated_and_extra_decision_fields(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        pending_id = "p" * 32
+        path = f"/v1/conversations/{cid}/approvals/{pending_id}"
+
+        status, data, _ = self.request("GET", path)
+        self.assertEqual(status, 401)
+        self.assertEqual(data, {"error": "authentication_required"})
+
+        status, data, _ = self.request(
+            "POST", path,
+            {"action_digest": "a" * 64, "decision": "approve", "tool_name": "forged"},
+            self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_request"})
+
+    def test_approval_endpoint_does_not_accept_malformed_pending_ids(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/approvals/not-valid",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(data, {"error": "not_found"})
+
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
             "name": "openai", "label": "OpenAI", "implemented": True,
