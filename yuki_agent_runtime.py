@@ -349,6 +349,26 @@ class TaskStore:
             return [self._decode(row) for row in rows]
 
 
+
+    def worker_should_stop(self, task_id: str, worker_id: str) -> bool:
+        """Return true when this worker no longer owns an active task.
+
+        Pass this as AgentExecutionLoop.run(cancellation_requested=...). The
+        check is intentionally read-only and fails closed for missing tasks,
+        cancellation, completion, lease reclamation, and ownership changes.
+        """
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        with self._session() as db:
+            row = db.execute(
+                "SELECT status, worker_id FROM agent_tasks WHERE id=?", (task_id,)
+            ).fetchone()
+        return (
+            row is None
+            or row["status"] != "running"
+            or row["worker_id"] != worker_id.strip()
+        )
+
     def record_execution_event(
         self, task_id: str, worker_id: str, event: str,
         details: dict[str, Any] | None = None,
