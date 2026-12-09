@@ -11,6 +11,7 @@ from typing import Any, Callable
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store_factory import create_conversation_store
+from core.approval_recovery import ApprovalRecoveryScanner, ApprovalRecoveryCandidate
 
 
 @dataclass
@@ -22,6 +23,8 @@ class ConversationApplicationRuntime:
     owner_id: str | None = None
     memory_provider: Any = None
     owner_loop_lifecycle: Any = None
+    approval_recovery_scanner: ApprovalRecoveryScanner | None = None
+    recovery_candidates: tuple[ApprovalRecoveryCandidate, ...] = ()
     _closed: bool = False
     _memory_closed: bool = False
     _owner_loop_closed: bool = False
@@ -31,6 +34,16 @@ class ConversationApplicationRuntime:
     def closed(self) -> bool:
         """Expose lifecycle state without allowing callers to mutate it."""
         return self._closed
+
+    def refresh_approval_recovery(self) -> tuple[ApprovalRecoveryCandidate, ...]:
+        \"\"\"Refresh restart-time recovery candidates without replaying work.\"\"\"
+        if self._closed:
+            raise RuntimeError(\"conversation application runtime is closed\")
+        if self.approval_recovery_scanner is None:
+            self.recovery_candidates = ()
+        else:
+            self.recovery_candidates = self.approval_recovery_scanner.scan()
+        return self.recovery_candidates
 
     def close(self) -> None:
         """Close each owned resource once, retrying only resources that failed."""
@@ -70,6 +83,7 @@ def build_conversation_application_runtime(
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
     owner_loop_lifecycle: Any = None,
+    approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
 ) -> ConversationApplicationRuntime:
     """Compose the common durable conversation core for API, CLI and companion.
 
@@ -97,6 +111,7 @@ def build_conversation_application_runtime(
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
             memory_provider=memory_for_owner, owner_loop_lifecycle=owner_loop_lifecycle,
+            approval_recovery_scanner=approval_recovery_scanner,
         )
     except Exception:
         close = getattr(store, "close", None)
