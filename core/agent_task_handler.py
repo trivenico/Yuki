@@ -18,6 +18,7 @@ from core.context_budget import allocate_context_budget
 from core.context_assembler import assemble_recent_history
 from core.context_continuity import build_continuity_context
 from core.task_plan import ready_task_steps, validate_task_plan
+from core.task_orchestrator import TaskOrchestrator
 from yuki_agent_runtime import TaskStore
 
 
@@ -32,6 +33,7 @@ class AgentTaskHandler:
         tool_definitions: Sequence[dict[str, Any]],
         dispatcher: TaskToolApprovalDispatcher | None = None,
         working_memory: WorkingMemory | None = None,
+        task_orchestrator: TaskOrchestrator | None = None,
         system_text: str = "You are Yuki. Propose tools only when needed.",
     ) -> None:
         if not isinstance(task_store, TaskStore):
@@ -52,7 +54,10 @@ class AgentTaskHandler:
         self._loop = agent_loop
         self._tools = tuple(dict(item) for item in tool_definitions)
         self._dispatcher = dispatcher
+        if task_orchestrator is not None and not isinstance(task_orchestrator, TaskOrchestrator):
+            raise TypeError("task_orchestrator must be a TaskOrchestrator")
         self._working_memory = working_memory
+        self._task_orchestrator = task_orchestrator
         self._system_text = system_text
 
     def __call__(
@@ -69,6 +74,30 @@ class AgentTaskHandler:
             raise ValueError("claimed task identity is invalid")
         if not isinstance(payload, Mapping):
             raise ValueError("agent task payload must be an object")
+
+        # Explicit plans run only through an injected trusted handler registry.
+        if "task_plan" in payload:
+            if self._task_orchestrator is None:
+                raise RuntimeError("task plan supplied but no trusted orchestrator is configured")
+            task_context = payload.get("task_context", {})
+            if not isinstance(task_context, Mapping):
+                raise ValueError("task_context must be an object")
+            outcome = self._task_orchestrator.run(
+                task_id, worker_id, payload["task_plan"],
+                context=task_context, cancel_check=cancel_check,
+                on_step_event=lambda event, details: on_event(
+                    "agent.task_plan." + event, dict(details),
+                ),
+            )
+            if outcome["status"] == "cancelled":
+                return {"status": "cancelled"}
+            if outcome["status"] != "completed":
+                raise RuntimeError("task plan did not complete: " + outcome["status"])
+            return {
+                "status": "completed",
+                "task_plan_completed_step_ids": outcome["completed_step_ids"],
+                "task_plan_checkpoint_version": outcome["checkpoint_version"],
+            }
 
         working_owner = task.get("memory_owner_scope")
         working_conversation = task.get("memory_conversation_scope")
