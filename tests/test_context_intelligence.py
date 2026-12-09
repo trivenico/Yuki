@@ -110,6 +110,18 @@ def test_context_selection_uses_metadata_priority_only_after_relevance():
     ]
 
 
+def test_context_selection_validates_metadata_on_duplicate_candidates():
+    with pytest.raises(ValueError, match="selection priority"):
+        select_context_entries(
+            [
+                {"text": "Same deployment note"},
+                {"text": " same   deployment note ", "_selection_priority": True},
+            ],
+            "deployment",
+            deduplicate=True,
+        )
+
+
 def test_context_selection_rejects_malformed_metadata_priority():
     with pytest.raises(ValueError):
         select_context_entries(
