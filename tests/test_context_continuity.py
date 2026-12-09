@@ -125,3 +125,38 @@ def test_continuity_digest_is_full_sha256_for_exact_source_message():
     assert f"sha256:{digest}" in result
     assert len(digest) == 64
 \n
+
+def test_continuity_preserves_timezone_normalized_source_timestamp():
+    result = build_continuity_context(
+        [{
+            "role": "user",
+            "content": "The deployment must wait for security approval.",
+            "sequence": 12,
+            "created_at": "2026-12-08T15:30:00+04:00",
+        }],
+        max_chars=1_000,
+    )
+    assert result is not None
+    assert "recorded_at:2026-12-08T11:30:00+00:00" in result
+    assert "source:12" in result
+
+
+def test_continuity_rejects_timestamp_without_timezone_or_invalid_timestamp():
+    statement = "The deployment must wait for security approval."
+    with pytest.raises(ValueError, match="include a timezone"):
+        build_continuity_context([{
+            "role": "user", "content": statement, "created_at": "2026-12-08T11:30:00",
+        }])
+    with pytest.raises(ValueError, match="ISO-8601"):
+        build_continuity_context([{
+            "role": "user", "content": statement, "created_at": "yesterday",
+        }])
+
+
+def test_continuity_keeps_timestamp_optional_for_legacy_messages():
+    result = build_continuity_context([{
+        "role": "user", "content": "The deployment must wait for security approval.",
+        "sequence": 3,
+    }])
+    assert result is not None
+    assert "recorded_at:" not in result
