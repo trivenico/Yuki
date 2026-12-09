@@ -85,10 +85,6 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(runtime.invoke("echo", "ok"), "ok")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_invoke_with_status_distinguishes_handler_failure(self):
         runtime = GuardedToolRuntime({"bad": lambda _: 1 / 0}, Policy())
         output, status = runtime.invoke_with_status("bad", "{}")
@@ -99,3 +95,7 @@ if __name__ == "__main__":
         runtime = GuardedToolRuntime({"echo": lambda _: "ran"}, Policy(False))
         _output, status = runtime.invoke_with_status("echo", "{}")
         self.assertEqual(status, "denied")
+
+
+if __name__ == "__main__":
+    unittest.main()
