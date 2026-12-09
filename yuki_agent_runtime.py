@@ -686,11 +686,13 @@ class TaskStore:
             raise TypeError('execution_ledger must be a SQLiteToolExecutionLedger')
         with self._session() as db:
             db.execute('BEGIN IMMEDIATE')
-            task = db.execute('SELECT status,worker_id FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
+            task = db.execute('SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
                 raise ValueError('task is not owned by this running worker')
+            if not task['lease_expires_at'] or task['lease_expires_at'] <= _stamp():
+                raise ValueError('worker lease has expired')
             approval = db.execute('SELECT status,action_json,action_digest,claimed_by,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
             if approval is None or approval['status'] != 'approved' or approval['claimed_at'] is None or approval['claimed_by'] != worker_id.strip():
                 raise ValueError('approved tool action is not claimed by this worker')
@@ -721,12 +723,14 @@ class TaskStore:
             raise ValueError("worker_id must be non-empty text")
         with self._session() as db:
             row = db.execute(
-                "SELECT status, worker_id, cancel_requested FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status, worker_id, cancel_requested, lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
         return (
             row is None
             or row["status"] != "running"
             or row["worker_id"] != worker_id.strip()
+            or not row["lease_expires_at"]
+            or row["lease_expires_at"] <= _stamp()
             or bool(row["cancel_requested"])
         )
 
