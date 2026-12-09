@@ -52,6 +52,48 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertFalse(memory.context_consent_is_current(captured))
         self.assertEqual(memory.context_entries(query="anything"), [])
 
+    def test_consent_revocation_waits_for_inflight_context_retrieval(self):
+        import threading
+
+        entry = self.store.add("owner-approved persistent note")
+        retrieval_entered = threading.Event()
+        release_retrieval = threading.Event()
+        revocation_finished = threading.Event()
+        results = []
+
+        class BlockingRetriever:
+            def search(self, query, *, entries, limit):
+                retrieval_entered.set()
+                if not release_retrieval.wait(2):
+                    raise AssertionError("retrieval test timed out")
+                return [{"id": entry["id"]}]
+
+        memory = CompanionMemory(store=self.store, retriever=BlockingRetriever())
+        memory.enable_context()
+
+        retrieval_thread = threading.Thread(
+            target=lambda: results.extend(memory.context_entries(query="persistent note"))
+        )
+        retrieval_thread.start()
+        self.assertTrue(retrieval_entered.wait(1))
+
+        def revoke():
+            memory.disable_context()
+            revocation_finished.set()
+
+        revoke_thread = threading.Thread(target=revoke)
+        revoke_thread.start()
+        self.assertFalse(revocation_finished.wait(0.05))
+        release_retrieval.set()
+        retrieval_thread.join(1)
+        revoke_thread.join(1)
+
+        self.assertFalse(retrieval_thread.is_alive())
+        self.assertFalse(revoke_thread.is_alive())
+        self.assertEqual([item["id"] for item in results], [entry["id"]])
+        self.assertTrue(revocation_finished.is_set())
+        self.assertEqual(memory.context_entries(query="persistent note"), [])
+
     def test_consent_revocation_waits_for_guarded_provider_dispatch(self):
         import threading
 
