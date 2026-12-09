@@ -1,3 +1,5 @@
+import hashlib
+import json
 import math
 
 import pytest
@@ -68,3 +70,17 @@ def test_task_result_context_rejects_noncanonical_task_and_step_ids():
     for step_id in (" step", "step ", "step\n1"):
         with pytest.raises(ValueError, match="step result IDs"):
             build_task_result_context("task-123", {step_id: {"ok": True}})
+
+def test_task_result_fingerprint_is_full_sha256_of_canonical_result():
+    result_value = {"z": 2, "a": {"ok": True}}
+    rendered = build_task_result_context("task-123", {"step": result_value})
+    expected = hashlib.sha256(
+        json.dumps(
+            result_value, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert rendered is not None
+    assert len(expected) == 64
+    assert f'"result_sha256":"{expected}"' in rendered
+
