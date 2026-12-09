@@ -28,6 +28,33 @@ from core.working_memory import WorkingMemory
 from core.task_result_context_provider import TaskResultContextError
 
 
+def _format_recalled_memory_entries(entries: list[dict[str, Any]]) -> str:
+    """Render explicit recall results without presenting superseded facts as current."""
+    lines = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+            continue
+        category = entry.get("category", "note")
+        if not isinstance(category, str) or category not in {"note", "preference", "lesson"}:
+            continue
+        memory_id = entry.get("id", "unknown")
+        if (
+            not isinstance(memory_id, str) or not memory_id
+            or memory_id != memory_id.strip()
+            or any(ord(char) < 32 or ord(char) == 127 for char in memory_id)
+        ):
+            memory_id = "unknown"
+        superseded_by = entry.get("superseded_by")
+        if (
+            isinstance(superseded_by, str) and superseded_by
+            and superseded_by == superseded_by.strip()
+            and not any(ord(char) < 32 or ord(char) == 127 for char in superseded_by)
+        ):
+            category = f"{category}; historical, superseded by {superseded_by}"
+        lines.append(f"- [{category}] (ID: {memory_id}) {entry['text'].strip()[:1000]}")
+    return "\\n".join(lines)
+
+
 class _GenerationLeaseLost(ConversationConflict):
     """Raised when this worker can no longer prove exclusive generation ownership."""
 
@@ -629,15 +656,9 @@ class ConversationService:
                         answer = "I couldn't safely retrieve your saved memories."
                     else:
                         if recalled:
-                            lines = []
-                            for entry in recalled:
-                                if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
-                                    continue
-                                category = entry.get("category", "note")
-                                if category not in {"note", "preference", "lesson"}:
-                                    continue
-                                lines.append(f"- [{category}] (ID: {entry.get('id', 'unknown')}) {entry['text'].strip()[:1000]}")
-                            answer = "\\n".join(lines) if lines else "I couldn't find any saved memories matching that request."
+                            answer = _format_recalled_memory_entries(recalled)
+                            if not answer:
+                                answer = "I couldn't find any saved memories matching that request."
                         else:
                             answer = "I couldn't find any saved memories matching that request."
                 assistant_result = self.store.append_message(
