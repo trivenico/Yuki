@@ -189,3 +189,26 @@ def test_provider_result_deeply_freezes_nested_metadata():
     assert json.loads(json.dumps(result.metadata)) == {"nested": {"labels": ["safe", "bounded"]}}
     with pytest.raises(TypeError):
         result.metadata["nested"]["status"] = "changed"
+
+
+@pytest.mark.parametrize("metadata", [
+    {1: "integer key"},
+    {"1": "string key", 1: "colliding key"},
+    {"nested": {None: "null key"}},
+    {"unsupported": object()},
+])
+def test_provider_metadata_rejects_noncanonical_json_shapes(metadata):
+    with pytest.raises(ValueError, match="provider metadata"):
+        ContextProviderResult("owner_memory", "reference", metadata=metadata)
+
+
+def test_provider_metadata_rejects_excessive_nesting_and_node_count():
+    nested = "leaf"
+    for _ in range(18):
+        nested = {"child": nested}
+    with pytest.raises(ValueError, match="provider metadata"):
+        ContextProviderResult("owner_memory", "reference", metadata=nested)
+
+    broad = {"items": list(range(2_100))}
+    with pytest.raises(ValueError, match="provider metadata"):
+        ContextProviderResult("owner_memory", "reference", metadata=broad)
