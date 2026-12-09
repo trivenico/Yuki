@@ -37,6 +37,46 @@ def test_explicit_recall_marks_superseded_memories_as_historical():
     assert len(rendered.splitlines()) == 2
 
 
+def test_explicit_recall_uses_forward_supersession_pointer():
+    rendered = _format_recalled_memory_entries([
+        {
+            "id": "old-fact",
+            "category": "note",
+            "text": "Office is in London.",
+        },
+        {
+            "id": "new-fact",
+            "category": "note",
+            "text": "Office is in Manchester.",
+            "supersedes": "old-fact",
+        },
+    ])
+
+    assert "[note; historical, superseded by new-fact] (ID: old-fact)" in rendered
+    assert "[note] (ID: new-fact)" in rendered
+
+
+def test_explicit_recall_marks_multiple_successors_as_ambiguous():
+    rendered = _format_recalled_memory_entries([
+        {"id": "old-fact", "category": "note", "text": "Office is in London."},
+        {
+            "id": "new-fact-a", "category": "note",
+            "text": "Office is in Manchester.", "supersedes": "old-fact",
+        },
+        {
+            "id": "new-fact-b", "category": "note",
+            "text": "Office is in Bristol.", "supersedes": "old-fact",
+        },
+    ])
+
+    assert (
+        "[note; historical, conflicting successors: new-fact-a, new-fact-b] "
+        "(ID: old-fact)"
+    ) in rendered
+    assert "Office is in Manchester." in rendered
+    assert "Office is in Bristol." in rendered
+
+
 class ConversationServiceTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
