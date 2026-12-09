@@ -437,9 +437,10 @@ class ConversationService:
                             isinstance(revision_reader, bool)
                             or not isinstance(revision_reader, int)
                             or not callable(consent_check)
+                            or not callable(getattr(memory, "context_consent_guard", None))
                         ):
                             raise MemoryContextError(
-                                "Enabled memory must provide a revisioned consent guard; no model request was sent."
+                                "Enabled memory must provide a synchronized revisioned consent guard; no model request was sent."
                             )
                         memory_context_revision = revision_reader if context_enabled else None
                         memory_text = (
@@ -710,18 +711,19 @@ class ConversationService:
             # provider request, including subsequent model turns after tool results.
             def verify_memory_consent_before_model_request():
                 if memory is None or memory_context_revision is None:
-                    return
-                consent_check = getattr(memory, "context_consent_is_current", None)
+                    from contextlib import nullcontext
+                    return nullcontext()
+                guard_factory = getattr(memory, "context_consent_guard", None)
+                if not callable(guard_factory):
+                    raise MemoryContextError(
+                        "Persistent-memory synchronized consent guard is unavailable; no model request was sent."
+                    )
                 try:
-                    consent_current = callable(consent_check) and consent_check(memory_context_revision)
+                    return guard_factory(memory_context_revision)
                 except Exception as exc:
                     raise MemoryContextError(
-                        "Persistent-memory consent could not be revalidated; no model request was sent."
+                        "Persistent-memory consent could not be guarded; no model request was sent."
                     ) from exc
-                if not consent_current:
-                    raise MemoryContextError(
-                        "Persistent-memory context consent changed before model dispatch; no model request was sent."
-                    )
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
             self.store.update_generation_checkpoint(
