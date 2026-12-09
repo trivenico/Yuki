@@ -254,6 +254,50 @@ class AgentExecutionLoopTests(unittest.TestCase):
                 "Hello", tools=[], allow_tool_calls=1,
             )
 
+    def test_agent_loop_wires_stable_execution_identity_to_durable_ledger(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            calls = []
+
+            def model(**kwargs):
+                calls.append(True)
+                if len(calls) == 1:
+                    return {"text": "", "tool_calls": {"tool_calls": [
+                        {"id": "same_call_id", "name": "echo", "arguments": {"value": "ledger-wired"}}
+                    ]}}
+                return {"text": "Done", "tool_calls": {"tool_calls": []}}
+
+            base_id = "e" * 64
+            result = AgentExecutionLoop(model, self.protocol).run(
+                "Use the durable ledger", tools=self.tools,
+                tool_execution_id=base_id, tool_execution_ledger=ledger,
+            )
+            batch_id = hashlib.sha256(
+                ("yuki-agent-tool-batch:v1:" + base_id + ":1").encode("utf-8")
+            ).hexdigest()
+            record = ledger.get(batch_id, "same_call_id")
+            self.assertEqual(result.status, "completed")
+            self.assertEqual(record["state"], "completed")
+            self.assertEqual(record["tool_name"], "echo")
+            self.assertEqual(self.invocations, [{"value": "ledger-wired"}])
+
+    def test_agent_loop_requires_execution_identity_for_ledger(self):
+        import tempfile
+        from pathlib import Path
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            loop = AgentExecutionLoop(lambda **kwargs: {}, self.protocol)
+            with self.assertRaisesRegex(ValueError, "tool_execution_id is required"):
+                loop.run("Do it", tools=self.tools, tool_execution_ledger=ledger)
+            self.assertEqual(self.invocations, [])
+
     def test_tool_result_is_returned_to_model_before_final_answer(self):
         observed = []
         def model(*, messages, tools, tool_choice):
