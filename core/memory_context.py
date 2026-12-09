@@ -101,6 +101,14 @@ def build_memory_context_system_text(
             temporal_status = classify_temporal_status(content, expires_at=expires_at)
         except (TypeError, ValueError) as exc:
             raise MemoryContextError("Consented memory contains invalid temporal metadata.") from exc
+        supersedes = entry.get("supersedes")
+        superseded_by = entry.get("superseded_by")
+        for relation in (supersedes, superseded_by):
+            if relation is not None and (
+                not isinstance(relation, str) or not relation.strip()
+                or len(relation) > 128 or relation == memory_id
+            ):
+                raise MemoryContextError("Consented memory contains invalid supersession metadata.")
         correction_history = entry.get("correction_history", [])
         if not isinstance(correction_history, list) or len(correction_history) > 20:
             raise MemoryContextError("Consented memory contains invalid correction lineage.")
@@ -131,6 +139,8 @@ def build_memory_context_system_text(
             "created_at": created_at,
             "updated_at": updated_at,
             "correction_count": len(correction_history),
+            "supersedes": supersedes,
+            "superseded_by": superseded_by,
             "temporal_status": temporal_status["status"],
             "temporal_reason": temporal_status["reason"],
             "text": text,
@@ -198,7 +208,7 @@ def build_memory_context_system_text(
         {
             **{
                 key: records_by_text[item["text"]][key]
-                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "temporal_status", "temporal_reason", "text")
+                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "supersedes", "superseded_by", "temporal_status", "temporal_reason", "text")
             },
             "conflict_status": (
                 "possible_conflict" if records_by_text[item["text"]]["id"] in conflict_lookup
