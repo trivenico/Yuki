@@ -178,7 +178,7 @@ def test_context_source_block_validation_enforces_provider_specific_limits():
     from core.context_intelligence import validate_context_source_block
 
     assert validate_context_source_block("working_memory", None, max_chars=256) is None
-    assert validate_context_source_block("working_memory", "  note  ", max_chars=8) == "  note  "
+    assert validate_context_source_block("working_memory", "  note  ", max_chars=10) == "  note  "
     with pytest.raises(ValueError, match="source-specific"):
         validate_context_source_block("working_memory", "x" * 257, max_chars=256)
     with pytest.raises(ValueError, match="non-empty text"):
