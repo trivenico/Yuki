@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import hashlib
+import hmac
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -89,6 +91,7 @@ class TaskStore:
                     approval_required INTEGER NOT NULL DEFAULT 0,
                     approved INTEGER NOT NULL DEFAULT 0,
                     cancel_requested INTEGER NOT NULL DEFAULT 0,
+                    awaiting_tool_approval INTEGER NOT NULL DEFAULT 0,
                     worker_id TEXT,
                     lease_expires_at TEXT,
                     result_json TEXT,
@@ -96,6 +99,17 @@ class TaskStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_agent_tasks_claim
                     ON agent_tasks(status, approved, created_at);
+                CREATE TABLE IF NOT EXISTS agent_task_tool_approvals (
+                    task_id TEXT PRIMARY KEY REFERENCES agent_tasks(id),
+                    status TEXT NOT NULL CHECK(status IN ('pending','approved','denied','expired')),
+                    action_json TEXT NOT NULL,
+                    action_digest TEXT NOT NULL,
+                    owner_hash TEXT NOT NULL,
+                    session_hash TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS agent_task_events (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_id TEXT NOT NULL REFERENCES agent_tasks(id),
@@ -107,6 +121,8 @@ class TaskStore:
             columns = {row[1] for row in db.execute("PRAGMA table_info(agent_tasks)")}
             if "cancel_requested" not in columns:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
+            if "awaiting_tool_approval" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN awaiting_tool_approval INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def _event(db, task_id: str, event: str, details: dict[str, Any] | None = None):
@@ -126,6 +142,7 @@ class TaskStore:
         item["approval_required"] = bool(item["approval_required"])
         item["approved"] = bool(item["approved"])
         item["cancel_requested"] = bool(item.get("cancel_requested", 0))
+        item["awaiting_tool_approval"] = bool(item.get("awaiting_tool_approval", 0))
         return item
 
     def submit(
@@ -242,7 +259,7 @@ class TaskStore:
                 self._event(db, row["id"], "deadline_expired")
             row = db.execute("""
                 SELECT * FROM agent_tasks
-                WHERE status='queued' AND approved=1
+                WHERE status='queued' AND approved=1 AND awaiting_tool_approval=0
                   AND (deadline_at IS NULL OR deadline_at > ?)
                   AND attempts < max_attempts
                 ORDER BY created_at, id LIMIT 1
@@ -395,6 +412,110 @@ class TaskStore:
             return [self._decode(row) for row in rows]
 
 
+
+    @staticmethod
+    def _approval_identity(owner_id: str, session_id: str) -> tuple[str, str]:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
+            raise ValueError('owner_id must be non-empty text of at most 256 characters')
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 256:
+            raise ValueError('session_id must be non-empty text of at most 256 characters')
+        return (hashlib.sha256(owner_id.strip().encode()).hexdigest(),
+                hashlib.sha256(session_id.strip().encode()).hexdigest())
+
+    def request_tool_approval(self, task_id: str, worker_id: str, action: dict[str, Any], *,
+                              owner_id: str, session_id: str, expires_in_seconds: int = 900) -> dict[str, Any]:
+        '''Persist one exact action for owner review; never dispatches a tool.'''
+        expires_in_seconds = _positive_int(expires_in_seconds, 'expires_in_seconds', maximum=86400)
+        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        required = {'kind', 'tool_name', 'call_id', 'arguments'}
+        if not isinstance(action, dict) or set(action) != required:
+            raise ValueError('action must be an exact structured tool-call snapshot')
+        if (action.get('kind') != 'structured_tool_call' or not isinstance(action.get('tool_name'), str)
+                or not action['tool_name'].strip() or not isinstance(action.get('call_id'), str)
+                or not action['call_id'].strip() or not isinstance(action.get('arguments'), dict)):
+            raise ValueError('action snapshot is invalid')
+        try:
+            action_json = json.dumps(action, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(',', ':'))
+        except (TypeError, ValueError) as exc:
+            raise ValueError('action must contain finite JSON-compatible values') from exc
+        if len(action_json.encode('utf-8')) > 12000:
+            raise ValueError('action snapshot exceeds the size limit')
+        digest = hashlib.sha256(action_json.encode('utf-8')).hexdigest()
+        now_dt = _now()
+        now = _stamp(now_dt)
+        expires = _stamp(now_dt + timedelta(seconds=expires_in_seconds))
+        with self._session() as db:
+            db.execute('BEGIN IMMEDIATE')
+            task = db.execute('SELECT * FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
+            if task is None:
+                raise KeyError('task not found')
+            if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
+                raise ValueError('task is not owned by this running worker')
+            if task['cancel_requested']:
+                raise ValueError('task cancellation has been requested')
+            existing = db.execute('SELECT status FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
+            if existing and existing['status'] in {'pending', 'approved'}:
+                raise ValueError('task already has an unresolved tool approval')
+            db.execute('''INSERT INTO agent_task_tool_approvals(task_id,status,action_json,action_digest,owner_hash,session_hash,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET status=excluded.status,action_json=excluded.action_json,action_digest=excluded.action_digest,owner_hash=excluded.owner_hash,session_hash=excluded.session_hash,expires_at=excluded.expires_at,created_at=excluded.created_at,updated_at=excluded.updated_at''',
+                       (task_id, 'pending', action_json, digest, owner_hash, session_hash, expires, now, now))
+            db.execute("UPDATE agent_tasks SET status='queued',awaiting_tool_approval=1,worker_id=NULL,lease_expires_at=NULL,updated_at=?,error=NULL WHERE id=?", (now, task_id))
+            self._event(db, task_id, 'tool_approval_requested', {'action_digest': digest, 'expires_at': expires})
+            return {'task_id': task_id, 'status': 'pending', 'action': json.loads(action_json), 'action_digest': digest, 'expires_at': expires}
+
+    def approve_tool_action(self, task_id: str, *, owner_id: str, session_id: str,
+                            action_digest: str, approved_by: str) -> dict[str, Any]:
+        '''Approve the exact stored action under its original owner and session.'''
+        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        if not isinstance(action_digest, str) or len(action_digest) != 64:
+            raise ValueError('action_digest must be a SHA-256 hex digest')
+        try:
+            int(action_digest, 16)
+        except ValueError as exc:
+            raise ValueError('action_digest must be a SHA-256 hex digest') from exc
+        if not isinstance(approved_by, str) or not approved_by.strip() or len(approved_by) > 256:
+            raise ValueError('approved_by must be non-empty text of at most 256 characters')
+        now = _stamp()
+        with self._session() as db:
+            db.execute('BEGIN IMMEDIATE')
+            task = db.execute('SELECT * FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
+            if task is None:
+                raise KeyError('task not found')
+            pending = db.execute('SELECT * FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
+            if pending is None or pending['status'] != 'pending':
+                raise ValueError('no pending tool approval exists')
+            if not hmac.compare_digest(pending['owner_hash'], owner_hash) or not hmac.compare_digest(pending['session_hash'], session_hash):
+                raise ValueError('tool approval identity mismatch')
+            if not hmac.compare_digest(pending['action_digest'], action_digest):
+                raise ValueError('approved action digest does not match pending action')
+            if pending['expires_at'] <= now:
+                db.execute("UPDATE agent_task_tool_approvals SET status='expired',updated_at=? WHERE task_id=?", (now, task_id))
+                db.execute("UPDATE agent_tasks SET awaiting_tool_approval=0,status='failed',updated_at=?,error=? WHERE id=?", (now, 'tool approval expired', task_id))
+                self._event(db, task_id, 'tool_approval_expired')
+                raise ValueError('tool approval has expired')
+            if task['status'] != 'queued' or not task['awaiting_tool_approval'] or task['cancel_requested']:
+                raise ValueError('task is no longer waiting for tool approval')
+            db.execute("UPDATE agent_task_tool_approvals SET status='approved',updated_at=? WHERE task_id=?", (now, task_id))
+            db.execute('UPDATE agent_tasks SET awaiting_tool_approval=0,updated_at=? WHERE id=?', (now, task_id))
+            self._event(db, task_id, 'tool_action_approved', {'action_digest': pending['action_digest'], 'approved_by': approved_by.strip()[:200]})
+            return {'task_id': task_id, 'status': 'approved', 'action_digest': pending['action_digest']}
+
+    def get_approved_tool_action(self, task_id: str, worker_id: str) -> dict[str, Any] | None:
+        '''Read the approved immutable action for its active worker; dispatch remains external.'''
+        with self._session() as db:
+            task = db.execute('SELECT status,worker_id,cancel_requested FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
+            if task is None:
+                raise KeyError('task not found')
+            if task['status'] != 'running' or task['worker_id'] != worker_id.strip() or task['cancel_requested']:
+                raise ValueError('task is not owned by this active worker')
+            pending = db.execute('SELECT status,action_json,action_digest,expires_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
+            if pending is None or pending['status'] != 'approved' or pending['expires_at'] <= _stamp():
+                return None
+            action = json.loads(pending['action_json'])
+            encoded = json.dumps(action, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(',', ':'))
+            digest = hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+            if not hmac.compare_digest(digest, pending['action_digest']):
+                raise ValueError('approved action snapshot integrity check failed')
+            return {'action': action, 'action_digest': digest}
 
     def worker_should_stop(self, task_id: str, worker_id: str) -> bool:
         """Return true when this worker no longer owns an active task.
