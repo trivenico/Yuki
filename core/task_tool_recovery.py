@@ -1,0 +1,131 @@
+"""Read-only discovery and explicit resolution for ambiguous task tool actions.
+
+This service never dispatches or retries tools. Its resolve method must only be
+exposed behind an authenticated operator/admin API boundary.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from core.task_tool_audit import SQLiteTaskToolAuditLog
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from yuki_agent_runtime import TaskStore
+
+
+class TaskToolRecoveryError(RuntimeError):
+    """Raised when a recovery decision cannot be safely recorded."""
+
+
+class TaskToolRecoveryService:
+    def __init__(self, *, task_store: TaskStore,
+                 execution_ledger: SQLiteToolExecutionLedger,
+                 audit_log: SQLiteTaskToolAuditLog):
+        if not isinstance(task_store, TaskStore):
+            raise TypeError("task_store must be a TaskStore")
+        if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
+            raise TypeError("execution_ledger must be a SQLiteToolExecutionLedger")
+        if not isinstance(audit_log, SQLiteTaskToolAuditLog):
+            raise TypeError("task_tool_audit_log_required")
+        self._tasks = task_store
+        self._ledger = execution_ledger
+        self._audit = audit_log
+
+    def scan(self, *, limit: int = 100) -> tuple[dict[str, Any], ...]:
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        if not self._audit.verify_chain():
+            raise TaskToolRecoveryError("task_tool_audit_integrity_check_failed")
+        candidates = []
+        for task in self._tasks.list_tasks(limit=1000):
+            events = self._audit.list_events(task_id=task["id"], limit=1000)
+            if not events:
+                continue
+            by_execution: dict[str, list[dict[str, Any]]] = {}
+            for event in events:
+                by_execution.setdefault(event["execution_id"], []).append(event)
+            for execution_id, lifecycle in by_execution.items():
+                latest = lifecycle[0]  # list_events is newest-first
+                if latest["event_type"] not in {
+                    "task_tool_execution_started",
+                    "task_tool_execution_unknown",
+                }:
+                    continue
+                ledger_records = self._ledger.list_for_execution(execution_id)
+                matching = [
+                    item for item in ledger_records
+                    if item["tool_name"] == latest["tool_name"]
+                ]
+                if len(matching) != 1:
+                    ledger_state = "missing" if not matching else "conflicting"
+                    call_id = None
+                else:
+                    ledger_state = matching[0]["state"]
+                    call_id = matching[0]["call_id"]
+                candidates.append({
+                    "task_id": task["id"],
+                    "task_status": task["status"],
+                    "execution_id": execution_id,
+                    "action_digest": latest["action_digest"],
+                    "tool_name": latest["tool_name"],
+                    "call_id": call_id,
+                    "ledger_state": ledger_state,
+                    "last_event": latest["event_type"],
+                    "last_event_id": latest["event_id"],
+                })
+                if len(candidates) >= limit:
+                    return tuple(candidates)
+        return tuple(candidates)
+
+    def resolve(self, candidate: dict[str, Any], *, operator_id: str,
+                decision: str, reason: str) -> dict[str, Any]:
+        """Record a constrained operator decision; this never changes or replays a task."""
+        required = {
+            "task_id", "task_status", "execution_id", "action_digest",
+            "tool_name", "call_id", "ledger_state", "last_event", "last_event_id",
+        }
+        if not isinstance(candidate, dict) or set(candidate) != required:
+            raise ValueError("invalid_task_tool_recovery_candidate")
+        if decision not in {"executed", "not_executed", "unresolved"}:
+            raise ValueError("invalid_recovery_decision")
+        if not isinstance(operator_id, str) or not operator_id.strip() or len(operator_id) > 256:
+            raise ValueError("invalid_operator_identity")
+        if not isinstance(reason, str) or len(reason.strip()) < 12 or len(reason) > 2000:
+            raise ValueError("recovery_reason_required")
+        if not self._audit.verify_chain():
+            raise TaskToolRecoveryError("task_tool_audit_integrity_check_failed")
+
+        current = next((item for item in self.scan(limit=1000)
+                        if item["task_id"] == candidate["task_id"]
+                        and item["execution_id"] == candidate["execution_id"]), None)
+        if current != candidate:
+            raise TaskToolRecoveryError("recovery_candidate_stale")
+        record = None
+        if candidate["call_id"] is not None:
+            record = self._ledger.get(candidate["execution_id"], candidate["call_id"])
+        state = record["state"] if record else "missing"
+        if decision == "executed" and state != "completed":
+            raise TaskToolRecoveryError("ledger_does_not_confirm_execution")
+        if decision == "not_executed" and state not in {"prepared", "claimed"}:
+            raise TaskToolRecoveryError("ledger_cannot_prove_non_execution")
+        if decision == "unresolved" and state == "completed":
+            raise TaskToolRecoveryError("completed_execution_requires_executed_decision")
+
+        event_id = self._audit(
+            event="task_tool_recovery_resolved",
+            task_id=candidate["task_id"],
+            worker_id=operator_id,
+            execution_id=candidate["execution_id"],
+            action_digest=candidate["action_digest"],
+            tool_name=candidate["tool_name"],
+            resolution=decision,
+            reason=reason,
+        )
+        return {
+            "status": "recorded",
+            "event_id": event_id,
+            "decision": decision,
+            "task_id": candidate["task_id"],
+            "execution_id": candidate["execution_id"],
+            "ledger_state": state,
+            "replay_performed": False,
+        }
