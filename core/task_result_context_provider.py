@@ -6,6 +6,8 @@ payload remains untrusted reference data.
 """
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
@@ -18,6 +20,55 @@ from core.context_provider_result import ContextProviderResult
 
 class TaskResultContextError(RuntimeError):
     """Selected task context was malformed or unsafe; callers must not dispatch."""
+
+
+def _bounded_result_json(value: Any, *, max_bytes: int) -> Any:
+    """Validate adapter output as bounded strict JSON before claim parsing/rendering."""
+    remaining_nodes = [8_192]
+    remaining_text = [max_bytes]
+
+    def validate(item: Any, depth: int = 0) -> None:
+        remaining_nodes[0] -= 1
+        if remaining_nodes[0] < 0 or depth > 32:
+            raise ValueError("task result exceeds structural limits")
+        if isinstance(item, str):
+            remaining_text[0] -= len(item)
+            if remaining_text[0] < 0:
+                raise ValueError("task result exceeds text budget")
+            return
+        if item is None or isinstance(item, bool):
+            return
+        if isinstance(item, int):
+            if item.bit_length() > 32_768:
+                raise ValueError("task result integer exceeds size limit")
+            return
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("task result numbers must be finite")
+            return
+        if isinstance(item, Mapping):
+            for key, nested in item.items():
+                if not isinstance(key, str):
+                    raise ValueError("task result object keys must be strings")
+                remaining_text[0] -= len(key)
+                if remaining_text[0] < 0:
+                    raise ValueError("task result exceeds text budget")
+                validate(nested, depth + 1)
+            return
+        if isinstance(item, (list, tuple)):
+            for nested in item:
+                validate(nested, depth + 1)
+            return
+        raise ValueError("task result must contain only JSON values")
+
+    validate(value)
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    )
+    if len(encoded.encode("utf-8")) > max_bytes:
+        raise ValueError("task result exceeds its serialized byte budget")
+    return json.loads(encoded)
 
 
 class TaskResultContextProvider:
@@ -135,7 +186,15 @@ class TaskResultContextProvider:
             "interpretation": "age_does_not_establish_current_truth",
             "temporal_evidence": build_temporal_evidence("task_result", event_at=completed_at, created_at=created_at, updated_at=completed_at),
         }
-        result_payload = task["result"]
+        try:
+            # Re-check the actual adapter payload instead of trusting only its
+            # result_bytes claim. This protects alternate TaskStore adapters
+            # that return a large decoded object with understated size metadata.
+            result_payload = _bounded_result_json(task["result"], max_bytes=max_chars)
+        except (TypeError, ValueError, RecursionError, OverflowError) as exc:
+            raise TaskResultContextError(
+                "Selected task result failed strict JSON or resource validation; no model request should be sent."
+            ) from exc
         step_results = {"task_result": result_payload}
         raw_claims = []
         if isinstance(result_payload, Mapping) and "evidence_claims" in result_payload:
