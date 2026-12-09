@@ -307,8 +307,10 @@ class MemoryStore:
             return None
 
     def delete(self, memory_id: str) -> bool:
-        if not isinstance(memory_id, str) or not memory_id.strip():
-            return False
+        """Delete one exact opaque ID; reject malformed or unbounded identifiers."""
+        if (not isinstance(memory_id, str) or not memory_id.strip()
+                or len(memory_id) > 128):
+            raise ValueError("memory_id must be non-empty bounded text.")
         with self._lock, file_lock(self.path):
             entries = self._load()
             remaining = [item for item in entries if item["id"] != memory_id]
