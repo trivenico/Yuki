@@ -253,6 +253,38 @@ class EncryptedMemoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.contradiction_candidates(limit=1)
 
+    def test_forget_deletes_only_the_exact_memory_and_removes_it_from_context(self):
+        facade = CompanionMemory(self.store)
+        first = self.store.add("first private preference", category="preference")
+        second = self.store.add("second private lesson", category="lesson")
+        facade.enable_context()
+        self.assertEqual(len(facade.context_entries(query="private", limit=10)), 2)
+        self.assertTrue(facade.forget(first["id"]))
+        self.assertFalse(facade.forget(first["id"]))
+        self.assertIsNone(self.store.get(first["id"]))
+        self.assertEqual(self.store.get(second["id"])["text"], "second private lesson")
+        remaining = facade.context_entries(query="private", limit=10)
+        self.assertEqual([entry["text"] for entry in remaining], ["second private lesson"])
+
+    def test_forget_rejects_unbounded_memory_identifier(self):
+        facade = CompanionMemory(self.store)
+        with self.assertRaises(ValueError):
+            facade.forget("x" * 129)
+
+    def test_correction_keeps_memory_id_and_context_uses_corrected_value(self):
+        facade = CompanionMemory(self.store)
+        saved = self.store.add("old preference")
+        facade.enable()
+        facade.enable_context()
+        corrected = facade.correct(saved["id"], "new preference", category="preference")
+        self.assertEqual(corrected["id"], saved["id"])
+        self.assertEqual(corrected["created_at"], saved["created_at"])
+        self.assertEqual(corrected["text"], "new preference")
+        self.assertEqual(
+            [entry["text"] for entry in facade.context_entries(query="preference", limit=10)],
+            ["new preference"],
+        )
+
     def test_memory_correction_requires_explicit_consent(self):
         facade = CompanionMemory(self.store)
         created = self.store.add("Original")
