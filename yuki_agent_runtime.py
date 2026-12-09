@@ -348,6 +348,8 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
+            if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
+                raise ValueError("worker lease has expired")
             if row["deadline_at"] and row["deadline_at"] <= now:
                 next_status = "cancelled" if row["cancel_requested"] else "failed"
                 error = "cancelled by request" if row["cancel_requested"] else "task deadline expired"
@@ -384,6 +386,8 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
+            if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
+                raise ValueError("worker lease has expired")
             approval = db.execute(
                 "SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (task_id,)
             ).fetchone()
@@ -769,6 +773,8 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
+            if not row["lease_expires_at"] or row["lease_expires_at"] <= _stamp():
+                raise ValueError("worker lease has expired")
             self._event(db, task_id, event, details)
 
     @staticmethod
@@ -818,12 +824,16 @@ class TaskStore:
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute(
-                "SELECT status,worker_id FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
+            if not task["lease_expires_at"] or task["lease_expires_at"] <= _stamp():
+                raise ValueError("worker lease has expired")
+            if not task["lease_expires_at"] or task["lease_expires_at"] <= _stamp():
+                raise ValueError("worker lease has expired")
             uncertain_approval = db.execute(
                 "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
                 "WHERE task_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL)",
@@ -888,7 +898,7 @@ class TaskStore:
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute(
-                "SELECT status,worker_id FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
@@ -964,12 +974,14 @@ class TaskStore:
             raise ValueError("worker_id must be non-empty text")
         with self._session() as db:
             task = db.execute(
-                "SELECT status,worker_id FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
+            if not task["lease_expires_at"] or task["lease_expires_at"] <= _stamp():
+                raise ValueError("worker lease has expired")
             row = db.execute(
                 "SELECT version,checkpoint_json,digest,updated_at FROM agent_task_checkpoints WHERE task_id=?",
                 (task_id,),
