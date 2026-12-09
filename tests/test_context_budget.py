@@ -17,6 +17,7 @@ def test_context_budget_reserves_mandatory_text_and_orders_optional_context():
     assert budget.history_chars == 5_000
     assert budget.owner_memory_chars == 3_000
     assert budget.working_memory_chars == 2_000
+    assert budget.continuity_chars == 3_000
     assert budget.reserved_chars >= 1_000
     assert budget.mandatory_chars + budget.optional_context_chars + budget.reserved_chars == budget.total_chars
 
@@ -34,6 +35,8 @@ def test_context_budget_drops_lower_priority_context_when_capacity_is_tight():
     assert budget.history_chars == 500
     assert budget.owner_memory_chars == 200
     assert budget.working_memory_chars == 0
+    assert budget.continuity_chars == 300
+    assert budget.reserved_chars == 100
 
 
 def test_context_budget_rejects_invalid_limits_and_mandatory_overflow():
