@@ -42,6 +42,7 @@ def allocate_context_budget(
     owner_memory_chars: int = 6_000,
     working_memory_chars: int = 6_000,
     reserve_chars: int = 8_000,
+    max_system_chars: int = 10_000,
 ) -> ContextBudget:
     """Allocate optional context only after reserving system, user and overhead.
 
@@ -61,6 +62,7 @@ def allocate_context_budget(
         (owner_memory_chars, "owner_memory_chars", 0, 32_000),
         (working_memory_chars, "working_memory_chars", 0, 32_000),
         (reserve_chars, "reserve_chars", 0, 100_000),
+        (max_system_chars, "max_system_chars", 1, 100_000),
     )
     for value, name, minimum, maximum in limits:
         if type(value) is not int or not minimum <= value <= maximum:
@@ -72,9 +74,11 @@ def allocate_context_budget(
     available = total_chars - mandatory - reserve_chars
     history = min(history_chars, available)
     available -= history
-    owner_memory = min(owner_memory_chars, available)
+    system_optional = max(0, max_system_chars - len(system_text))
+    owner_memory = min(owner_memory_chars, available, system_optional)
     available -= owner_memory
-    working = min(working_memory_chars, available)
+    system_optional -= owner_memory
+    working = min(working_memory_chars, available, system_optional)
     return ContextBudget(
         total_chars=total_chars,
         mandatory_chars=mandatory,
