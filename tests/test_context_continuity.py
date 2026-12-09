@@ -80,3 +80,22 @@ def test_continuity_deduplicates_repeated_text_from_the_same_speaker():
     assert result is not None
     assert result.count(statement) == 1
     assert "[role:user;source:6;" in result
+
+
+
+def test_continuity_signal_matching_uses_whole_words_not_substrings():
+    from core.context_continuity import _continuity_signal_count
+
+    assert _continuity_signal_count("The project is important.") == 1
+    assert _continuity_signal_count("The next milestone is ready.") == 1
+    assert _continuity_signal_count("The planning document is ready.") == 1
+    assert _continuity_signal_count("The approval process is complete.") == 1
+    assert _continuity_signal_count("The planogram was updated.") == 0
+    assert _continuity_signal_count("The constraintless design is elegant.") == 0
+
+
+def test_continuity_signal_matching_counts_distinct_terms_not_repetitions():
+    from core.context_continuity import _continuity_signal_count
+
+    assert _continuity_signal_count("Must must MUST preserve this.") == 1
+    assert _continuity_signal_count("Must preserve this important constraint.") == 3
