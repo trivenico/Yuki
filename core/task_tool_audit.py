@@ -67,7 +67,8 @@ class SQLiteTaskToolAuditLog:
                  error_type: str | None = None,
                  dispatch_status: str | None = None,
                  resolution: str | None = None,
-                 reason: str | None = None) -> int:
+                 reason: str | None = None,
+                 expected_last_event_id: int | None = None) -> int:
         if event not in _EVENTS:
             raise ValueError("unsupported_task_tool_audit_event")
         for name, value, limit in (
@@ -99,13 +100,22 @@ class SQLiteTaskToolAuditLog:
                 raise ValueError("recovery_reason_required")
             metadata["resolution"] = resolution
             metadata["reason_hash"] = self._digest(reason.strip())
-        elif resolution is not None or reason is not None:
+            if type(expected_last_event_id) is not int or expected_last_event_id < 1:
+                raise ValueError("expected_last_event_id_required")
+        elif resolution is not None or reason is not None or expected_last_event_id is not None:
             raise ValueError("resolution_fields_require_recovery_event")
         created_at = datetime.now(timezone.utc).isoformat()
         worker_hash = self._digest(worker_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                if event == "task_tool_recovery_resolved":
+                    latest = db.execute(
+                        "SELECT event_id FROM task_tool_audit_events WHERE task_id=? AND execution_id=? ORDER BY event_id DESC LIMIT 1",
+                        (task_id, execution_id),
+                    ).fetchone()
+                    if latest is None or latest[0] != expected_last_event_id:
+                        raise ValueError("recovery_candidate_stale")
                 previous = db.execute(
                     "SELECT event_hash FROM task_tool_audit_events ORDER BY event_id DESC LIMIT 1"
                 ).fetchone()
