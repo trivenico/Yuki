@@ -864,5 +864,99 @@ class ConversationServiceTests(unittest.TestCase):
             ) if item["role"] == "system"
         ))
 
+    def test_explicit_task_result_is_loaded_for_exact_owner_and_conversation(self):
+        calls = []
+
+        class Provider:
+            def get_context(self, task_id, *, owner_id, session_id, max_chars):
+                calls.append((task_id, owner_id, session_id, max_chars))
+                return "Completed task results (untrusted reference data): migration is ready."
+
+        service = ConversationService(
+            self.store, self.loop,
+            task_result_context_for_owner=lambda owner_id: Provider(),
+        )
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Summarize the selected task",
+            request_id="task-context-selected",
+            expected_version=0,
+            tools=[],
+            task_result_id="task-123",
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(calls), 1)
+        task_id, owner_id, session_id, max_chars = calls[0]
+        self.assertEqual((task_id, owner_id, session_id), (
+            "task-123", "owner-a", self.conversation["conversation_id"],
+        ))
+        self.assertGreaterEqual(max_chars, 256)
+        system_message = self.observed[0][0]
+        self.assertIn("untrusted reference data", system_message["content"])
+        self.assertIn("migration is ready", system_message["content"])
+
+    def test_task_result_is_not_resolved_without_explicit_selection(self):
+        selected = []
+        service = ConversationService(
+            self.store, self.loop,
+            task_result_context_for_owner=lambda owner_id: selected.append(owner_id),
+        )
+        service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Ordinary conversation",
+            request_id="task-context-not-selected",
+            expected_version=0,
+            tools=[],
+        )
+        self.assertEqual(selected, [])
+
+    def test_task_result_provider_failure_fails_before_persisting_user_turn(self):
+        from core.task_result_context_provider import TaskResultContextError
+
+        class BrokenProvider:
+            def get_context(self, task_id, *, owner_id, session_id, max_chars):
+                raise TaskResultContextError("unsafe task result")
+
+        service = ConversationService(
+            self.store, self.loop,
+            task_result_context_for_owner=lambda owner_id: BrokenProvider(),
+        )
+        with self.assertRaises(TaskResultContextError):
+            service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Use the selected result",
+                request_id="task-context-failure",
+                expected_version=0,
+                tools=[],
+                task_result_id="task-123",
+            )
+        self.assertEqual(self.observed, [])
+        self.assertEqual(service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+        ), [])
+
+    def test_task_result_selection_is_rejected_when_provider_is_not_configured(self):
+        from core.task_result_context_provider import TaskResultContextError
+
+        with self.assertRaises(TaskResultContextError):
+            self.service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Use a task result",
+                request_id="task-context-unavailable",
+                expected_version=0,
+                tools=[],
+                task_result_id="task-123",
+            )
+        self.assertEqual(self.observed, [])
+        self.assertEqual(self.service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+        ), [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
