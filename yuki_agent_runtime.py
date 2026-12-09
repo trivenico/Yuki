@@ -227,7 +227,8 @@ class TaskStore:
                     UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
                         updated_at=?,error=? WHERE id=?
                 """, (status, now_text, "worker lease expired", row["id"]))
-                self._event(db, row["id"], "cancellation_acknowledged" if status == "cancelled" else "lease_expired", {"next_status": status})
+                event_name = "cancellation_finalized_after_lease_expiry" if status == "cancelled" else "lease_expired"
+                self._event(db, row["id"], event_name, {"next_status": status})
             # Expired queued jobs are failed before claiming.
             overdue = db.execute(
                 "SELECT id FROM agent_tasks WHERE status='queued' AND deadline_at IS NOT NULL AND deadline_at <= ?",
@@ -269,9 +270,11 @@ class TaskStore:
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             if row["deadline_at"] and row["deadline_at"] <= now:
-                db.execute("UPDATE agent_tasks SET status='failed',updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?",
-                           (now, "task deadline expired", task_id))
-                self._event(db, task_id, "deadline_expired")
+                next_status = "cancelled" if row["cancel_requested"] else "failed"
+                error = "cancelled by request" if row["cancel_requested"] else "task deadline expired"
+                db.execute("UPDATE agent_tasks SET status=?,updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?",
+                           (next_status, now, error, task_id))
+                self._event(db, task_id, "cancellation_finalized" if row["cancel_requested"] else "deadline_expired")
                 return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
             db.execute("UPDATE agent_tasks SET lease_expires_at=?,updated_at=? WHERE id=?", (lease, now, task_id))
             self._event(db, task_id, "heartbeat", {"worker_id": worker_id.strip()})
@@ -354,12 +357,13 @@ class TaskStore:
             if row["status"] == "running":
                 # Preserve worker ownership and lease until it observes the signal
                 # and acknowledges cancellation. Never make an active task claimable.
-                db.execute(
-                    "UPDATE agent_tasks SET cancel_requested=1,updated_at=?,error=? WHERE id=?",
-                    (now, "cancellation requested", task_id),
-                )
-                self._event(db, task_id, "cancellation_requested",
-                            {"requested_by": requested_by.strip()[:200]})
+                if not row["cancel_requested"]:
+                    db.execute(
+                        "UPDATE agent_tasks SET cancel_requested=1,updated_at=?,error=? WHERE id=?",
+                        (now, "cancellation requested", task_id),
+                    )
+                    self._event(db, task_id, "cancellation_requested",
+                                {"requested_by": requested_by.strip()[:200]})
             else:
                 db.execute(
                     "UPDATE agent_tasks SET status='cancelled',updated_at=?,worker_id=NULL,"
