@@ -107,3 +107,26 @@ def test_context_budget_leaves_room_for_context_block_framing():
     assert len(system_text) + composed_source_chars <= 9_992
     assert budget.owner_memory_chars == 2
     assert budget.task_result_chars == 0
+
+
+def test_context_budget_can_reserve_application_provenance_framing():
+    from core.context_budget import CONTEXT_BLOCK_FRAMING_RESERVE_CHARS
+
+    assert CONTEXT_BLOCK_FRAMING_RESERVE_CHARS == 518
+    budget = allocate_context_budget(
+        system_text="guidance",
+        user_text="request",
+        total_chars=80_000,
+        history_chars=0,
+        owner_memory_chars=3_000,
+        task_result_chars=3_000,
+        working_memory_chars=2_000,
+        continuity_chars=3_000,
+        reserve_chars=0,
+        max_system_chars=10_000 - CONTEXT_BLOCK_FRAMING_RESERVE_CHARS,
+    )
+    assert (
+        len("guidance") + budget.owner_memory_chars + budget.task_result_chars
+        + budget.working_memory_chars + budget.continuity_chars
+        + CONTEXT_BLOCK_FRAMING_RESERVE_CHARS <= 10_000
+    )
