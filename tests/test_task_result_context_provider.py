@@ -10,7 +10,13 @@ class FakeTaskStore:
 
     def get_for_owner(self, task_id, *, owner_id, session_id):
         self.calls.append((task_id, owner_id, session_id))
-        return self.task
+        if self.task is None or not isinstance(self.task, dict):
+            return self.task
+        record = dict(self.task)
+        record.setdefault("task_id", task_id)
+        record.setdefault("owner_id", owner_id)
+        record.setdefault("session_id", session_id)
+        return record
 
 
 class TaskResultContextProviderTests(unittest.TestCase):
@@ -35,6 +41,40 @@ class TaskResultContextProviderTests(unittest.TestCase):
         self.assertEqual(
             store.calls, [("task-123", "owner-a", "conversation-a")],
         )
+
+    def test_task_store_record_must_prove_exact_task_owner_and_session_identity(self):
+        valid = {
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {"ok": True},
+        }
+        for field, wrong_value in (
+            ("task_id", "another-task"),
+            ("owner_id", "another-owner"),
+            ("session_id", "another-conversation"),
+            ("task_id", None),
+            ("owner_id", "owner-a\\n"),
+        ):
+            with self.subTest(field=field, wrong_value=wrong_value):
+                record = {**valid, field: wrong_value}
+                provider = TaskResultContextProvider(FakeTaskStore(record))
+                with self.assertRaises(TaskResultContextError):
+                    provider.get_context(
+                        "task-123", owner_id="owner-a", session_id="conversation-a",
+                    )
+
+    def test_invalid_context_budget_is_rejected_before_task_lookup(self):
+        store = FakeTaskStore({"status": "succeeded"})
+        provider = TaskResultContextProvider(store)
+        for budget in (True, 255, 16_385, 1.5):
+            with self.subTest(budget=budget):
+                with self.assertRaises(TaskResultContextError):
+                    provider.get_context(
+                        "task-123", owner_id="owner-a", session_id="conversation-a",
+                        max_chars=budget,
+                    )
+        self.assertEqual(store.calls, [])
 
     def test_missing_or_non_succeeded_task_has_no_context(self):
         for task in (None, {"status": "running", "result": {"partial": True}},
