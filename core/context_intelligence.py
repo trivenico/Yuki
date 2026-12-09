@@ -114,7 +114,7 @@ def assemble_context_blocks(
         if not isinstance(content, str) or not content.strip():
             raise ValueError("context block content must be non-empty text or None")
         parts.append(content)
-    composed = "\\n\\n".join(parts)
+    composed = "\n\n".join(parts)
     if len(composed) > max_chars:
         raise ContextAssemblyError(
             "Composed context exceeds the system limit; no model request should be sent."
