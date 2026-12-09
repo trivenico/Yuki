@@ -27,6 +27,7 @@ def test_render_context_prefers_relevant_note_before_newer_unrelated_note():
 
     rendered = memory.render_context(
         owner_id="owner", conversation_id="conversation",
+        query="deployment",
         max_chars=2000,
     )
 
