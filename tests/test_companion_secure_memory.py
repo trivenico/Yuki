@@ -620,6 +620,65 @@ class EncryptedMemoryTests(unittest.TestCase):
                 store.supersede(old["id"], second["id"])
             self.assertEqual(store.get(old["id"])["superseded_by"], first["id"])
 
+
+    def test_retriever_cannot_mutate_canonical_snapshot_or_nested_metadata(self):
+        saved = self.store.add("canonical provider note")
+        # Store APIs preserve nested metadata; this guards against plugin mutation
+        # of the exact snapshot later used for canonical result materialization.
+        raw = self.store.export_all()
+        raw[0]["correction_history"] = [{"text": "original history", "provenance": "owner_confirmed"}]
+        self.store._save(raw)
+
+        class MutatingRetriever:
+            def search(self, query, *, entries, limit):
+                entries[0]["text"] = "forged provider text"
+                entries[0]["correction_history"][0]["text"] = "forged history"
+                entries[0]["metadata"] = {"forged": True}
+                return [{"id": saved["id"], "text": "untrusted result text", "metadata": {"x": 1}}]
+
+        memory = CompanionMemory(store=self.store, retriever=MutatingRetriever())
+        memory.enable_context()
+        result = memory.context_entries(query="canonical provider")
+        self.assertEqual(result[0]["text"], "canonical provider note")
+        self.assertEqual(result[0]["correction_history"][0]["text"], "original history")
+        self.assertNotIn("metadata", result[0])
+        self.assertEqual(self.store.get(saved["id"])["text"], "canonical provider note")
+
+    def test_retriever_integrity_errors_are_not_hidden_by_lexical_fallback(self):
+        saved = self.store.add("canonical provider note")
+        cases = (
+            [{"id": "unknown-memory-id"}],
+            [{"id": saved["id"]}, {"id": saved["id"]}],
+            [{"id": saved["id"]}, {"id": saved["id"] + "-other"}],
+            {"id": saved["id"]},
+            [None],
+        )
+        for rows in cases:
+            class InvalidRetriever:
+                def search(self, query, *, entries, limit):
+                    return rows
+
+            memory = CompanionMemory(store=self.store, retriever=InvalidRetriever())
+            memory.enable_context()
+            with self.subTest(rows=rows):
+                from companion.memory_consent import MemoryRetrievalIntegrityError
+                with self.assertRaises(MemoryRetrievalIntegrityError):
+                    memory.context_entries(query="canonical provider")
+
+    def test_retriever_operational_failure_uses_bounded_lexical_fallback(self):
+        self.store.add("canonical provider note")
+
+        class UnavailableRetriever:
+            def search(self, query, *, entries, limit):
+                raise RuntimeError("provider unavailable")
+
+        memory = CompanionMemory(store=self.store, retriever=UnavailableRetriever())
+        memory.enable_context()
+        self.assertEqual(
+            [item["text"] for item in memory.context_entries(query="canonical provider")],
+            ["canonical provider note"],
+        )
+
 if __name__ == "__main__":
     unittest.main()
 
