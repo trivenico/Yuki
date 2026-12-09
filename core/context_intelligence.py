@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -26,7 +27,7 @@ _STOPWORDS = frozenset({
 
 def _terms(value: str) -> set[str]:
     return {
-        part for part in re.findall(r"[a-z0-9_'-]{2,}", value.casefold())
+        part for part in re.findall(r"[a-z0-9_'-]{2,}", unicodedata.normalize("NFC", value).casefold())
         if part not in _STOPWORDS
     }
 
@@ -37,8 +38,8 @@ def _relevance_score(query: str, query_terms: set[str], content: str) -> int:
         return 0
     content_terms = _terms(content)
     overlap = len(query_terms & content_terms)
-    normalized_query = " ".join(query.casefold().split())
-    normalized_content = " ".join(content.casefold().split())
+    normalized_query = " ".join(unicodedata.normalize("NFC", query).casefold().split())
+    normalized_content = " ".join(unicodedata.normalize("NFC", content).casefold().split())
     phrase_bonus = 2 if len(normalized_query) >= 4 and normalized_query in normalized_content else 0
     return overlap * 2 + phrase_bonus
 
@@ -96,7 +97,7 @@ def select_context_entries(
         if input_chars > 256_000:
             raise ValueError("aggregate context candidate input exceeds the 256000-character limit")
         content = content.strip()
-        identity = " ".join(content.casefold().split())
+        identity = " ".join(unicodedata.normalize("NFC", content).casefold().split())
         if deduplicate and identity in seen:
             continue
         seen.add(identity)
