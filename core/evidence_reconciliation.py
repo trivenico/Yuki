@@ -34,6 +34,8 @@ def reconcile_evidence(records: Sequence[Mapping[str, Any]], *, max_records: int
     for index, record in enumerate(records):
         if not isinstance(record, Mapping):
             raise ValueError("evidence records must be mappings")
+        if set(record) - {"claim_key", "claim_value", "source", "text", "temporal_evidence"}:
+            raise ValueError("evidence record contains unsupported fields")
         key, value, source, text = (record.get("claim_key"), record.get("claim_value"), record.get("source"), record.get("text"))
         if not isinstance(key, str) or _KEY.fullmatch(key) is None:
             raise ValueError("claim_key must be a canonical identifier")
