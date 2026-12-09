@@ -48,8 +48,9 @@ class AgentExecutionLoopTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = SQLitePendingApprovalStore(str(Path(tmp) / "pending.sqlite3"))
+            audit = type("Audit", (), {"append": lambda self, **event: None})()
             approvals = StructuredToolApprovalService(
-                pending_store=store, tool_protocol=self.protocol,
+                pending_store=store, tool_protocol=self.protocol, audit_log=audit,
             )
             def model(**kwargs):
                 return {"text": "", "tool_calls": {"tool_calls": [
@@ -77,8 +78,9 @@ class AgentExecutionLoopTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = SQLitePendingApprovalStore(str(Path(tmp) / "pending.sqlite3"))
+            audit = type("Audit", (), {"append": lambda self, **event: None})()
             approvals = StructuredToolApprovalService(
-                pending_store=store, tool_protocol=self.protocol,
+                pending_store=store, tool_protocol=self.protocol, audit_log=audit,
             )
             model = lambda **kwargs: {"text": "", "tool_calls": {"tool_calls": [
                 {"id": "call_no_identity", "name": "echo", "arguments": {"value": "x"}}
