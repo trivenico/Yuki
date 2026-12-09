@@ -141,9 +141,6 @@ class TaskToolApprovalDispatcher:
 
         # Completion is accepted only after the protocol has durably completed
         # the exact ledger entry. TaskStore independently verifies its digest.
-        completed = self._tasks.mark_approved_tool_action_completed(
-            task_id, worker_id, self._ledger
-        )
         self._audit(
             event="task_tool_execution_completed",
             task_id=task_id,
@@ -151,6 +148,9 @@ class TaskToolApprovalDispatcher:
             execution_id=execution_id,
             action_digest=digest,
             tool_name=tool_name,
+        )
+        completed = self._tasks.mark_approved_tool_action_completed(
+            task_id, worker_id, self._ledger
         )
         return {
             "status": "completed",
