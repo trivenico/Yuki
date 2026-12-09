@@ -65,8 +65,8 @@ class AgentTaskHandler:
         if self._dispatcher is not None:
             dispatched = self._dispatcher.dispatch_claimed_action(task_id, worker_id)
             if dispatched["status"] == "completed":
-                on_event("agent.approved_tool_dispatched", {
-                    "tool_count": 1, "user_chars": 0,
+                on_event("agent.tools_dispatched", {
+                    "count": 1, "total": 1,
                 })
                 return {"status": "tool_action_completed",
                         "action_digest": dispatched["action_digest"]}
