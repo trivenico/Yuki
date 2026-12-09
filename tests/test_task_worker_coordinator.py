@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 
-from core.task_worker_coordinator import TaskWorkerCoordinator
+from core.task_worker_coordinator import RetryableTaskError, TaskWorkerCoordinator
 from yuki_agent_runtime import TaskStore
 
 
@@ -132,6 +132,53 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertEqual(stored["status"], "queued")
         self.assertTrue(stored["awaiting_tool_approval"])
         self.assertIsNone(stored["worker_id"])
+
+    def test_explicit_retryable_failure_requeues_with_bounded_attempts(self):
+        task = self.store.submit(
+            "read_only", {"value": "payload"}, approval_required=False,
+            max_attempts=2,
+        )
+
+        def transient_handler(_claimed, *, cancel_check, on_event):
+            raise RetryableTaskError("temporary upstream outage")
+
+        first_worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": transient_handler},
+        )
+        first = first_worker.run_once()
+        queued = self.store.get(task["id"])
+        self.assertEqual(first["status"], "queued")
+        self.assertEqual(first["reason"], "retryable_handler_failure")
+        self.assertEqual(queued["attempts"], 1)
+        self.assertEqual(queued["error"], "retryable worker failure: RetryableTaskError")
+
+        second_worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-b",
+            handlers={"read_only": lambda *_args, **_kwargs: {"recovered": True}},
+        )
+        second = second_worker.run_once()
+        self.assertEqual(second["status"], "succeeded")
+        stored = self.store.get(task["id"])
+        self.assertEqual(stored["attempts"], 2)
+        self.assertEqual(stored["result"], {"recovered": True})
+
+    def test_explicit_retryable_failure_stops_at_attempt_budget(self):
+        task = self.store.submit(
+            "read_only", {"value": "payload"}, approval_required=False,
+            max_attempts=1,
+        )
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                RetryableTaskError("safe to retry")
+            )},
+        )
+        result = worker.run_once()
+        stored = self.store.get(task["id"])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(stored["status"], "failed")
+        self.assertEqual(stored["attempts"], 1)
 
     def test_empty_queue_returns_none(self):
         worker = TaskWorkerCoordinator(
