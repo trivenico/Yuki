@@ -212,6 +212,13 @@ def build_memory_context_provider_result(
                 raise MemoryContextError("Consented memory contains malformed structured evidence claims.") from exc
         else:
             normalized_claim = None
+        memory_temporal_evidence = build_temporal_evidence(
+            "owner_memory", as_of=as_of,
+            created_at=parsed_recorded_times.get("created_at"),
+            updated_at=parsed_recorded_times.get("updated_at"),
+        )
+        if normalized_claim is not None:
+            normalized_claim["temporal_evidence"] = memory_temporal_evidence
         normalized.append({
             "id": memory_id,
             "category": category,
@@ -222,7 +229,7 @@ def build_memory_context_provider_result(
             "freshness_as_of": as_of.isoformat(),
             "age_basis": age_source,
             "age_seconds": age_seconds,
-            "temporal_evidence": build_temporal_evidence("persistent_memory", as_of=as_of, created_at=parsed_recorded_times.get("created_at"), updated_at=parsed_recorded_times.get("updated_at")),
+            "temporal_evidence": memory_temporal_evidence,
             "correction_count": len(correction_history),
             "supersedes": supersedes,
             "superseded_by": superseded_by,
