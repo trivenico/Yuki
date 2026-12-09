@@ -68,9 +68,6 @@ class AgentTaskHandler:
 
         working_owner = task.get("memory_owner_scope")
         working_conversation = task.get("memory_conversation_scope")
-        if self._working_memory is not None:
-            if (not isinstance(working_owner, str) or not working_owner.strip()
-                    or not isinstance(working_conversation, str) or not working_conversation.strip()):
                 raise ValueError("working-memory tasks require a persisted owner/session identity")
             if (not isinstance(working_owner, str) or not working_owner.strip()
                     or not isinstance(working_conversation, str) or not working_conversation.strip()):
