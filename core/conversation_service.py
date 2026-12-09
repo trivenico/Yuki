@@ -308,16 +308,22 @@ class ConversationService:
         on_text_delta=None, cancellation_requested=None, lease_lost=None, lease_token=None,
     ) -> dict[str, Any]:
         if task_result_id is not None and (
-            not isinstance(task_result_id, str) or not task_result_id.strip() or len(task_result_id) > 128
+            not isinstance(task_result_id, str) or not task_result_id.strip()
+            or task_result_id != task_result_id.strip() or len(task_result_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in task_result_id)
         ):
-            raise ValueError("task_result_id must be non-empty text of at most 128 characters.")
+            raise ValueError("task_result_id must be canonical non-empty text of at most 128 characters.")
         if working_memory_task_id is not None and (
             not isinstance(working_memory_task_id, str)
-            or not working_memory_task_id.strip() or len(working_memory_task_id) > 128
+            or not working_memory_task_id.strip() or working_memory_task_id != working_memory_task_id.strip()
+            or len(working_memory_task_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in working_memory_task_id)
         ):
-            raise ValueError("working_memory_task_id must be non-empty text of at most 128 characters.")
-        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
-            raise ValueError("request_id must be non-empty text of at most 160 characters.")
+            raise ValueError("working_memory_task_id must be canonical non-empty text of at most 128 characters.")
+        if (not isinstance(request_id, str) or not request_id.strip()
+                or request_id != request_id.strip() or len(request_id) > 160
+                or any(ord(char) < 32 or ord(char) == 127 for char in request_id)):
+            raise ValueError("request_id must be canonical non-empty text of at most 160 characters.")
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         if not isinstance(user_text, str) or not user_text.strip() or len(user_text) > 20_000:
