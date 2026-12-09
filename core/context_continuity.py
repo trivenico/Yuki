@@ -70,16 +70,24 @@ def build_continuity_context(
         created_at = message.get("created_at")
         timestamp_label = ";recorded_at:unknown;temporal_contract:yuki.temporal-evidence.v1"
         if created_at is not None:
-            if not isinstance(created_at, str) or not created_at.strip():
-                raise ValueError("message created_at must be an ISO-8601 timestamp")
+            if (
+                not isinstance(created_at, str) or not created_at.strip()
+                or len(created_at) > 64
+            ):
+                raise ValueError("message created_at must be a bounded ISO-8601 timestamp")
             try:
                 parsed_timestamp = datetime.fromisoformat(created_at.strip().replace("Z", "+00:00"))
+                if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
+                    raise ValueError("message created_at must include a timezone")
+                normalized_timestamp = parsed_timestamp.astimezone(timezone.utc).isoformat()
+                temporal_contract = build_temporal_evidence(
+                    "conversation_message", event_at=parsed_timestamp
+                )["contract"]
             except ValueError as exc:
-                raise ValueError("message created_at must be an ISO-8601 timestamp") from exc
-            if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
-                raise ValueError("message created_at must include a timezone")
-            normalized_timestamp = parsed_timestamp.astimezone(timezone.utc).isoformat()
-            timestamp_label = f";recorded_at:{normalized_timestamp};temporal_contract:{build_temporal_evidence('conversation_message', event_at=parsed_timestamp)['contract']}"
+                raise ValueError("message created_at must be a valid timezone-aware ISO-8601 timestamp") from exc
+            except (OverflowError, OSError) as exc:
+                raise ValueError("message created_at is outside the supported timestamp range") from exc
+            timestamp_label = f";recorded_at:{normalized_timestamp};temporal_contract:{temporal_contract}"
         for sentence in _SENTENCE.findall(content):
             excerpt = " ".join(sentence.split()).strip()
             if len(excerpt) < 12:
