@@ -144,6 +144,21 @@ class StructuredToolApprovalService:
                 False, "recovery_required", pending_id=pending_id,
                 result={"error_type": type(exc).__name__},
             )
+        if any(getattr(item, "status", "completed") != "completed" for item in result):
+            # A guarded dispatch can return a policy denial, missing tool, or
+            # handler failure as a bounded string. Never mislabel those outcomes
+            # as successful execution. A handler failure may follow a partial
+            # external side effect, so retain the conservative unknown state.
+            try:
+                self._audit("outcome_unknown", pending_id, actor, claimed.skill_id)
+            except Exception:
+                pass
+            return StructuredApprovalOutcome(
+                False, "recovery_required", pending_id=pending_id,
+                result={"dispatch_statuses": [
+                    getattr(item, "status", "unknown") for item in result
+                ]},
+            )
         try:
             self._audit("executed", pending_id, actor, claimed.skill_id)
         except Exception:
