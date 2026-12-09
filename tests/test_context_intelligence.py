@@ -68,7 +68,7 @@ def test_context_assembly_preserves_source_priority_and_omits_empty_blocks():
             ("conversation_continuity", "Continuity (untrusted): decision"),
         ],
     )
-    assert composed.split("\\n\\n") == [
+    assert composed.split("\n\n") == [
         "Trusted application guidance",
         "Owner memory (untrusted): preference",
         "Task output (untrusted): result",
