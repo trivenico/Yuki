@@ -22,6 +22,8 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
+from core.approval_audit import SQLiteApprovalAuditLog
+from core.approval_recovery import ApprovalRecoveryScanner
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAuthProviderRegistry
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
@@ -405,6 +407,65 @@ class ConversationRuntimeTests(unittest.TestCase):
                     auth_service=auth, agent_loop=_loop(),
                     incident_scheduler_deployment=deployment,
                 )
+
+    def test_asgi_startup_scans_approval_recovery_and_reports_safe_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            audit = SQLiteApprovalAuditLog(str(root / "approval-audit.sqlite"))
+            audit.append(event_type="execution_started", pending_id="pending-secret",
+                         actor="owner-secret", skill_id="email.send")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                approval_recovery_scanner=ApprovalRecoveryScanner(audit),
+            )
+            events = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
+            sent = []
+            async def receive():
+                return events.pop(0)
+            async def send(message):
+                sent.append(message)
+            import asyncio
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+            self.assertEqual(sent, [
+                {"type": "lifespan.startup.complete"},
+                {"type": "lifespan.shutdown.complete"},
+            ])
+            self.assertEqual(runtime.health["approval_recovery"], {
+                "status": "review_required", "candidate_count": 1,
+            })
+            self.assertNotIn("pending-secret", str(runtime.health))
+            self.assertNotIn("owner-secret", str(runtime.health))
+
+    def test_asgi_startup_fails_closed_on_corrupt_approval_audit(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            audit_path = str(root / "approval-audit.sqlite")
+            audit = SQLiteApprovalAuditLog(audit_path)
+            audit.append(event_type="execution_started", pending_id="pending-1",
+                         actor="owner", skill_id="email.send")
+            with sqlite3.connect(audit_path) as db:
+                db.execute("UPDATE approval_audit_events SET skill_id = 'tampered'")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                approval_recovery_scanner=ApprovalRecoveryScanner(audit),
+            )
+            events = [{"type": "lifespan.startup"}]
+            sent = []
+            async def receive():
+                return events.pop(0)
+            async def send(message):
+                sent.append(message)
+            import asyncio
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+            self.assertEqual(sent, [{
+                "type": "lifespan.startup.failed", "message": "runtime_startup_failed",
+            }])
+            self.assertTrue(runtime._closed)
 
     def test_asgi_lifespan_closes_storage_on_shutdown(self):
         with tempfile.TemporaryDirectory() as directory:
