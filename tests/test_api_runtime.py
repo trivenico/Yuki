@@ -199,6 +199,36 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime.close()
             self.assertEqual(memory_provider.close_count, 1)
 
+    def test_runtime_builds_owner_memory_factory_with_explicit_embedding_provider(self):
+        class Embedder:
+            def generate_embeddings(self, *, inputs):
+                return [[1.0, 0.0] for _ in inputs]
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {
+                    "storage_backend": "sqlite",
+                    "workspace": directory,
+                    "memory_enabled": True,
+                    "memory_semantic_retrieval": True,
+                    "memory_directory": str(Path(directory) / "memory"),
+                },
+                auth_service=auth,
+                agent_loop=_loop(),
+                memory_embedding_provider=Embedder(),
+            )
+            factory = runtime.application.memory_provider
+            self.assertIsNotNone(factory)
+            first = factory("owner-a")
+            second = factory("owner-b")
+            self.assertIsNot(first, second)
+            self.assertFalse(first.enabled)
+            self.assertFalse(first.context_enabled)
+            runtime.close()
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                factory("owner-a")
+
     def test_runtime_wires_authenticated_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
