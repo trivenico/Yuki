@@ -51,12 +51,10 @@ class TaskOrchestrator:
         if not callable(cancel_check) or not callable(on_step_event):
             raise TypeError("callbacks must be callable")
 
-        record = self._store.get_checkpoint(task_id, worker_id)
-        version = record["version"] if record else 0
-        checkpoint = record["checkpoint"] if record else {
-            "schema_version": 1, "completed_step_ids": [],
-            "pending_step_id": None, "working_state": {},
-        }
+        # Persist immutable plan identity before invoking any step handler.
+        record = self._store.initialize_task_plan(task_id, worker_id, canonical)
+        version = record["version"]
+        checkpoint = record["checkpoint"]
         state = checkpoint["working_state"]
         completed = state.get("task_plan_completed_step_ids", [])
         if not isinstance(completed, list):
