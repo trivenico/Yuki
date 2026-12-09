@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import threading
 import uuid
+import hashlib
+import hmac
 from typing import Any, Sequence
 
 from core.agent_execution_loop import AgentExecutionLoop
@@ -137,6 +139,72 @@ class ConversationService:
             owner_id=owner_id, conversation_id=conversation_id,
             limit=limit, after_sequence=after_sequence,
         )
+
+    def _approval_loop(self, *, owner_id: str, conversation_id: str):
+        # Prove conversation ownership before resolving the owner's guarded loop.
+        self.store.get_conversation(owner_id=owner_id, conversation_id=conversation_id)
+        loop = self.agent_loop
+        if self.agent_loop_for_owner is not None:
+            loop = self.agent_loop_for_owner(owner_id)
+            if not isinstance(loop, AgentExecutionLoop):
+                raise TypeError("agent_loop_for_owner must return an AgentExecutionLoop.")
+        service = getattr(loop, "approval_service", None)
+        if service is None:
+            raise ConversationConflict("approval management is unavailable.")
+        return service
+
+    def preview_approval(self, *, owner_id: str, conversation_id: str,
+                         pending_id: str) -> dict[str, Any]:
+        """Return the exact action snapshot only to its authenticated owner/session."""
+        service = self._approval_loop(owner_id=owner_id, conversation_id=conversation_id)
+        pending = service.pending_store.get(pending_id)
+        if pending is None:
+            raise ConversationConflict("pending approval not found.")
+        actor_hash = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        session_hash = hashlib.sha256(conversation_id.encode("utf-8")).hexdigest()
+        if (not hmac.compare_digest(pending.actor_hash, actor_hash)
+                or not hmac.compare_digest(pending.session_hash, session_hash)):
+            raise ConversationConflict("pending approval not found.")
+        return {
+            "pending_id": pending.pending_id,
+            "action": pending.action,
+            "action_digest": pending.action_digest,
+            "expires_at": pending.expires_at,
+            "status": "pending",
+        }
+
+    def resolve_approval(self, *, owner_id: str, conversation_id: str,
+                         pending_id: str, action_digest: str,
+                         decision: str) -> dict[str, Any]:
+        """Consume a reviewed snapshot; no client-supplied tool or arguments are dispatched."""
+        if decision not in {"approve", "deny"}:
+            raise ValueError("decision must be approve or deny.")
+        if not isinstance(action_digest, str) or len(action_digest) != 64:
+            raise ValueError("action_digest must be a SHA-256 hex digest.")
+        service = self._approval_loop(owner_id=owner_id, conversation_id=conversation_id)
+        pending = service.pending_store.get(pending_id)
+        if pending is None:
+            raise ConversationConflict("pending approval not found.")
+        actor_hash = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        session_hash = hashlib.sha256(conversation_id.encode("utf-8")).hexdigest()
+        if (not hmac.compare_digest(pending.actor_hash, actor_hash)
+                or not hmac.compare_digest(pending.session_hash, session_hash)
+                or not hmac.compare_digest(pending.action_digest, action_digest)):
+            raise ConversationConflict("pending approval not found.")
+        outcome = service.approve(
+            pending_id, actor=owner_id, session_id=conversation_id,
+            confirm=lambda reviewed: (
+                decision == "approve"
+                and reviewed == pending.action
+                and hmac.compare_digest(pending.action_digest, action_digest)
+            ),
+        )
+        return {
+            "pending_id": pending_id,
+            "status": outcome.status,
+            "approved": outcome.ok,
+            "result": outcome.result if outcome.status in {"completed", "execution_failed", "recovery_required"} else None,
+        }
 
     def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
         system_text = self._system_guidance(system_text)
@@ -331,6 +399,7 @@ class ConversationService:
                 for item in existing_messages[-126:]
             ])
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
+            pending_approval_ids = ()
             self.store.update_generation_checkpoint(
                 owner_id=owner_id, conversation_id=conversation_id,
                 request_id=request_id, checkpoint={"phase": "model_running"},
@@ -352,6 +421,7 @@ class ConversationService:
                 status = result.status
                 model_turns = result.model_turns
                 tool_calls = result.tool_calls
+                pending_approval_ids = tuple(getattr(result, "pending_approval_ids", ()) or ())
                 if result.status == "completed":
                     answer = result.text
                 elif result.status in {"approval_required", "approval_pending"}:
@@ -389,6 +459,7 @@ class ConversationService:
                 "model_turns": model_turns,
                 "tool_calls": tool_calls,
                 "replayed": False,
+                "pending_approval_ids": list(pending_approval_ids),
                 "intent": {
                     "name": intent.name,
                     "confidence": intent.confidence,
