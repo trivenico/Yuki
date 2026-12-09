@@ -488,7 +488,17 @@ class TaskStore:
                 "SELECT * FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?",
                 (task_id, owner_hash, session_hash),
             ).fetchone()
-            return self._decode(row)
+            record = self._decode(row)
+            if record is None:
+                return None
+            # The SQL predicate above is the authority for these identity
+            # values. Return the requested canonical scope only after the
+            # database has matched both one-way hashes; raw identities are
+            # never persisted in the task row.
+            record["task_id"] = record["id"]
+            record["owner_id"] = owner_id
+            record["session_id"] = session_id
+            return record
 
     def list_tasks(self, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         limit = _positive_int(limit, "limit", maximum=1000)
