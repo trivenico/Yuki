@@ -98,6 +98,25 @@ def build_memory_context_system_text(
         correction_history = entry.get("correction_history", [])
         if not isinstance(correction_history, list) or len(correction_history) > 20:
             raise MemoryContextError("Consented memory contains invalid correction lineage.")
+        for revision in correction_history:
+            if (
+                not isinstance(revision, Mapping)
+                or not isinstance(revision.get("text"), str)
+                or not revision["text"].strip() or len(revision["text"]) > 4000
+                or revision.get("category") not in {"note", "preference", "lesson"}
+                or not isinstance(revision.get("recorded_at"), str)
+                or not revision["recorded_at"].strip() or len(revision["recorded_at"]) > 64
+                or revision.get("provenance", "legacy_unknown") not in {
+                    "owner_explicit", "owner_confirmed", "imported", "legacy_unknown"
+                }
+            ):
+                raise MemoryContextError("Consented memory contains malformed correction lineage.")
+            prior_confidence = revision.get("confidence")
+            if prior_confidence is not None and (
+                isinstance(prior_confidence, bool) or not isinstance(prior_confidence, (int, float))
+                or not 0.0 <= prior_confidence <= 1.0
+            ):
+                raise MemoryContextError("Consented memory contains invalid historical confidence.")
         normalized.append({
             "id": memory_id,
             "category": category,
