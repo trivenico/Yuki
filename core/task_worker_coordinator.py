@@ -1,0 +1,113 @@
+"""Registered-handler-only worker coordinator for durable Yuki tasks.
+
+The coordinator never interprets task payloads as code, tool names, or executable
+instructions. Task types select only handlers supplied by trusted application
+composition. Long-running handlers must cooperatively call cancel_check and
+emit events so the coordinator can renew the lease.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable, Mapping
+
+from yuki_agent_runtime import TaskStore
+
+
+TaskHandler = Callable[..., Any]
+
+
+class TaskWorkerCoordinator:
+    """Claim and execute one task through an explicit task-type allow-list."""
+
+    def __init__(
+        self,
+        *,
+        task_store: TaskStore,
+        worker_id: str,
+        handlers: Mapping[str, TaskHandler],
+        lease_seconds: int = 60,
+        max_result_bytes: int = 64_000,
+    ) -> None:
+        if not isinstance(task_store, TaskStore):
+            raise TypeError("task_store must be a TaskStore")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
+            raise ValueError("worker_id must be non-empty text of at most 200 characters")
+        if not isinstance(handlers, Mapping) or not handlers:
+            raise ValueError("handlers must be a non-empty trusted mapping")
+        normalized = {}
+        for task_type, handler in handlers.items():
+            if (not isinstance(task_type, str) or not task_type.strip()
+                    or len(task_type) > 120 or not callable(handler)):
+                raise ValueError("each task type must map to a callable registered handler")
+            if task_type in normalized:
+                raise ValueError("duplicate task type")
+            normalized[task_type] = handler
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 1 and 3600")
+        if type(max_result_bytes) is not int or not 1 <= max_result_bytes <= 1_000_000:
+            raise ValueError("max_result_bytes must be between 1 and 1000000")
+        self._store = task_store
+        self.worker_id = worker_id.strip()
+        self._handlers = normalized
+        self.lease_seconds = lease_seconds
+        self.max_result_bytes = max_result_bytes
+
+    def run_once(self) -> dict[str, Any] | None:
+        """Claim and process at most one task. Unknown task types fail closed."""
+        task = self._store.claim_next(self.worker_id, lease_seconds=self.lease_seconds)
+        if task is None:
+            return None
+        task_id = task["id"]
+        task_type = task["task_type"]
+        handler = self._handlers.get(task_type)
+        if handler is None:
+            failed = self._store.fail(
+                task_id, self.worker_id, "task type has no registered worker handler",
+                retryable=False,
+            )
+            return {"status": failed["status"], "task_id": task_id,
+                    "reason": "unregistered_task_type"}
+
+        def cancel_check() -> bool:
+            return self._store.worker_should_stop(task_id, self.worker_id)
+
+        def on_event(event: str, details: dict[str, Any] | None = None) -> None:
+            self._store.record_execution_event(
+                task_id, self.worker_id, event, details or {}
+            )
+            # Event callbacks are safe cooperative points to renew the lease.
+            self._store.heartbeat(
+                task_id, self.worker_id, lease_seconds=self.lease_seconds
+            )
+
+        try:
+            # The handler is selected solely by task_type from this constructor's
+            # trusted registry. Payload is data, never imported or executed.
+            result = handler(task, cancel_check=cancel_check, on_event=on_event)
+            if cancel_check():
+                finished = self._store.finish_cancelled(task_id, self.worker_id)
+                return {"status": finished["status"], "task_id": task_id}
+            encoded = json.dumps(
+                result, ensure_ascii=False, allow_nan=False,
+                sort_keys=True, separators=(",", ":"),
+            )
+            if len(encoded.encode("utf-8")) > self.max_result_bytes:
+                raise ValueError("task result exceeds the configured storage limit")
+            finished = self._store.complete(task_id, self.worker_id, result)
+            return {"status": finished["status"], "task_id": task_id}
+        except Exception as exc:
+            # Handler exceptions can occur after partial external effects. Never
+            # retry automatically; a dedicated recovery decision is required.
+            try:
+                failed = self._store.fail(
+                    task_id, self.worker_id,
+                    "worker handler failed: " + type(exc).__name__,
+                    retryable=False,
+                )
+                return {"status": failed["status"], "task_id": task_id,
+                        "reason": "handler_failed"}
+            except (KeyError, ValueError):
+                # Lease loss or an ambiguous approved action is not recoverable
+                # by this worker. Do not attempt to reclaim or replay the task.
+                return {"status": "recovery_required", "task_id": task_id,
+                        "reason": "worker_lost_ownership"}
