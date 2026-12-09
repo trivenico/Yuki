@@ -121,6 +121,7 @@ class AgentTaskHandler:
                 owner_id=working_owner,
                 conversation_id=working_conversation,
                 task_id=task_id,
+                query=user_text,
             )
             if working_context:
                 task_system_text += "\n\n" + working_context
