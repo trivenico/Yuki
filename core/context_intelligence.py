@@ -172,10 +172,10 @@ def assemble_context_blocks(
     if len(blocks) > 16:
         raise ValueError("context blocks must contain no more than 16 sources")
     if source_limits is not None:
-        if len(source_limits) > 16:
-            raise ValueError("source limits must contain no more than 16 sources")
         if not isinstance(source_limits, Mapping):
             raise TypeError("source_limits must be a mapping")
+        if len(source_limits) > 16:
+            raise ValueError("source limits must contain no more than 16 sources")
         for source, limit in source_limits.items():
             if (
                 not isinstance(source, str)
