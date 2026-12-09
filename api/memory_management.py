@@ -51,6 +51,37 @@ class AuthenticatedMemoryManagementAPI:
             if operation is None:
                 return await self._respond(send, 404, {"error": "not_found"})
             if operation == "list":
+                if method == "POST":
+                    body = await self._body(receive)
+                    allowed = {"text", "category", "importance", "expires_at", "confidence", "claim_key", "claim_value"}
+                    if not isinstance(body, dict) or set(body) - allowed or not isinstance(body.get("text"), str):
+                        return await self._respond(send, 400, {"error": "invalid_memory"})
+                    if ("claim_key" in body) != ("claim_value" in body):
+                        return await self._respond(send, 400, {"error": "incomplete_structured_claim"})
+                    category = body.get("category", "note")
+                    if category not in {"note", "preference", "lesson"}:
+                        return await self._respond(send, 400, {"error": "invalid_category"})
+                    await self._audit(owner_id, "remember", "started", {
+                        "category": category,
+                        "structured_claim_present": "claim_key" in body,
+                        "text_digest": self._digest(body["text"]),
+                    })
+                    entry = await asyncio.to_thread(
+                        memory.remember,
+                        body["text"],
+                        category=category,
+                        importance=body.get("importance", 0.5),
+                        expires_at=body.get("expires_at"),
+                        confidence=body.get("confidence"),
+                        claim_key=body.get("claim_key"),
+                        claim_value=body.get("claim_value"),
+                    )
+                    await self._audit(owner_id, "remember", "completed", {
+                        "category": category,
+                        "structured_claim_present": "claim_key" in body,
+                        "memory_id_digest": self._digest(entry["id"]),
+                    })
+                    return await self._respond(send, 201, {"memory": entry})
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
                 query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
