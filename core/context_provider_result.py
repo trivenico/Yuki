@@ -10,7 +10,6 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any
 
 from core.structured_evidence import normalize_source_claims
@@ -20,10 +19,26 @@ from core.evidence_reconciliation import reconcile_evidence
 _SOURCE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
+class _FrozenDict(dict):
+    """JSON-serializable dictionary that rejects mutation after construction."""
+
+    def _immutable(self, *args, **kwargs):
+        raise TypeError("provider result data is immutable")
+
+    __setitem__ = _immutable
+    __delitem__ = _immutable
+    clear = _immutable
+    pop = _immutable
+    popitem = _immutable
+    setdefault = _immutable
+    update = _immutable
+    __ior__ = _immutable
+
+
 def _freeze_json(value: Any) -> Any:
-    """Recursively freeze validated JSON so frozen results stay immutable."""
+    """Recursively freeze validated JSON while preserving JSON encoding."""
     if isinstance(value, dict):
-        return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
+        return _FrozenDict({key: _freeze_json(item) for key, item in value.items()})
     if isinstance(value, list):
         return tuple(_freeze_json(item) for item in value)
     return value
