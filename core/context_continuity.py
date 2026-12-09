@@ -60,13 +60,15 @@ def build_continuity_context(
     seen: set[str] = set()
     for _, sequence, _, _, rendered in candidates:
         normalized = rendered.split(" [role:", 1)[0].casefold()
-        if normalized in seen:
+        # Identical wording from different speakers is distinct provenance.
+        identity = (rendered.split(" [role:", 1)[1].split(";", 1)[0], normalized)
+        if identity in seen:
             continue
         cost = len(rendered) + 1
         if cost > max_chars - used:
             continue
         selected.append((sequence, rendered))
-        seen.add(normalized)
+        seen.add(identity)
         used += cost
     if not selected:
         return None
