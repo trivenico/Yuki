@@ -213,7 +213,7 @@ class SQLiteApprovalAuditLog:
                     (candidate["started_event_id"], candidate["pending_id_hash"], candidate["actor_hash"], candidate["skill_id"])).fetchone()
                 if exists is None:
                     raise ValueError("recovery_candidate_stale")
-                prior = db.execute("SELECT 1 FROM approval_audit_events WHERE event_type IN ('recovery_resolved_executed','recovery_resolved_not_executed','recovery_unresolved') AND pending_id_hash=? AND subject_actor_hash=? AND skill_id=? AND resolution_started_event_id=?",
+                prior = db.execute("SELECT 1 FROM approval_audit_events WHERE event_type IN ('recovery_resolved_executed','recovery_resolved_not_executed') AND pending_id_hash=? AND subject_actor_hash=? AND skill_id=? AND resolution_started_event_id=?",
                     (candidate["pending_id_hash"], candidate["actor_hash"], candidate["skill_id"], candidate["started_event_id"])).fetchone()
                 if prior is not None:
                     raise ValueError("recovery_already_resolved")
