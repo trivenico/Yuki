@@ -35,7 +35,7 @@ def test_context_budget_drops_lower_priority_context_when_capacity_is_tight():
     assert budget.history_chars == 500
     assert budget.owner_memory_chars == 200
     assert budget.working_memory_chars == 0
-    assert budget.continuity_chars == 300
+    assert budget.continuity_chars == 0
     assert budget.reserved_chars == 100
 
 
