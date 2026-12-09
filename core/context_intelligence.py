@@ -137,8 +137,12 @@ def assemble_context_blocks(
         if not isinstance(item, tuple) or len(item) != 2:
             raise ValueError("context blocks must be (source, text) pairs")
         source, content = item
-        if not isinstance(source, str) or not source.strip() or len(source) > 64:
-            raise ValueError("context block source must be bounded non-empty text")
+        if (
+            not isinstance(source, str)
+            or len(source) > 64
+            or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", source) is None
+        ):
+            raise ValueError("context block source must be a canonical lowercase identifier")
         if source in seen_sources:
             raise ValueError("context block sources must be unique")
         seen_sources.add(source)
