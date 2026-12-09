@@ -123,7 +123,7 @@ class AgentTaskHandler:
                 task_id=task_id,
             )
             if working_context:
-                task_system_text += "\\n\\n" + working_context
+                task_system_text += "\n\n" + working_context
 
         result = self._loop.run(
             user_text,
