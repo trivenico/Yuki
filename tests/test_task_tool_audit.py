@@ -49,6 +49,19 @@ class SQLiteTaskToolAuditLogTests(unittest.TestCase):
                 error_type="private error text with spaces",
             )
 
+    def test_append_fails_closed_when_existing_chain_is_tampered(self):
+        self._append("task_tool_execution_started")
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "UPDATE task_tool_audit_events SET tool_name=? WHERE event_id=1",
+                ("tampered.tool",),
+            )
+        with self.assertRaisesRegex(ValueError, "integrity_check_failed"):
+            self._append("task_tool_execution_completed")
+        with sqlite3.connect(self.path) as db:
+            count = db.execute("SELECT COUNT(*) FROM task_tool_audit_events").fetchone()[0]
+        self.assertEqual(count, 1)
+
     def test_chain_verification_detects_database_tampering(self):
         self._append("task_tool_execution_started")
         with sqlite3.connect(self.path) as db:
