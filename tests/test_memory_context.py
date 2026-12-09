@@ -39,6 +39,15 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn("A" * 100, result)
         self.assertNotIn("B" * 100, result)
 
+    def test_duplicate_text_keeps_first_retrieved_provenance_category(self):
+        memory = self.Memory([
+            {"category": "preference", "text": "Use concise answers"},
+            {"category": "lesson", "text": "  USE CONCISE ANSWERS  "},
+        ])
+        result = build_memory_context_system_text(memory, "concise answers", max_chars=1200)
+        self.assertIn('"category":"preference"', result)
+        self.assertNotIn('"category":"lesson"', result)
+
     def test_invalid_entries_fail_closed(self):
         for entries in ([{"category": "secret", "text": "x"}], [{"category": "note", "text": ""}], [None]):
             with self.subTest(entries=entries):
