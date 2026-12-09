@@ -11,6 +11,10 @@ from typing import Any
 from core.task_result_context import build_task_result_context
 
 
+class TaskResultContextError(RuntimeError):
+    """Selected task context was malformed or unsafe; callers must not dispatch."""
+
+
 class TaskResultContextProvider:
     """Resolve one completed task result through TaskStore's owner boundary."""
 
@@ -40,9 +44,14 @@ class TaskResultContextProvider:
             return None
         if "result" not in task or task["result"] is None:
             return None
-        return build_task_result_context(
-            task_id, {"task_result": task["result"]}, max_chars=max_chars,
-        )
+        try:
+            return build_task_result_context(
+                task_id, {"task_result": task["result"]}, max_chars=max_chars,
+            )
+        except (TypeError, ValueError) as exc:
+            raise TaskResultContextError(
+                "Selected task result could not be safely prepared; no model request should be sent."
+            ) from exc
 
 
-__all__ = ["TaskResultContextProvider"]
+__all__ = ["TaskResultContextError", "TaskResultContextProvider"]
