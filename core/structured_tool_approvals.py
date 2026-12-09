@@ -171,7 +171,7 @@ class StructuredToolApprovalService:
         except Exception:
             return StructuredApprovalOutcome(
                 False, "recovery_required", pending_id=pending_id,
-                result={"execution_result": result, "audit": "unavailable"},
+                result={"audit": "unavailable"},
             )
         return StructuredApprovalOutcome(True, "completed", pending_id=pending_id, result=result)
 
