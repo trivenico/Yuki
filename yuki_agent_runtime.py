@@ -253,9 +253,10 @@ class TaskStore:
             ).fetchall()
             for row in overdue:
                 db.execute(
-                    "UPDATE agent_tasks SET status='failed',updated_at=?,error=? WHERE id=?",
+                    "UPDATE agent_tasks SET status='failed',awaiting_tool_approval=0,updated_at=?,error=? WHERE id=?",
                     (now_text, "task deadline expired before execution", row["id"]),
                 )
+                db.execute("UPDATE agent_task_tool_approvals SET status='expired',updated_at=? WHERE task_id=? AND status='pending'", (now_text, row["id"]))
                 self._event(db, row["id"], "deadline_expired")
             row = db.execute("""
                 SELECT * FROM agent_tasks
@@ -383,10 +384,11 @@ class TaskStore:
                                 {"requested_by": requested_by.strip()[:200]})
             else:
                 db.execute(
-                    "UPDATE agent_tasks SET status='cancelled',updated_at=?,worker_id=NULL,"
+                    "UPDATE agent_tasks SET status='cancelled',awaiting_tool_approval=0,updated_at=?,worker_id=NULL,"
                     "lease_expires_at=NULL,error=? WHERE id=?",
                     (now, "cancelled by request", task_id),
                 )
+                db.execute("UPDATE agent_task_tool_approvals SET status='expired',updated_at=? WHERE task_id=? AND status='pending'", (now, task_id))
                 self._event(db, task_id, "cancelled",
                             {"requested_by": requested_by.strip()[:200]})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
@@ -426,6 +428,8 @@ class TaskStore:
                               owner_id: str, session_id: str, expires_in_seconds: int = 900) -> dict[str, Any]:
         '''Persist one exact action for owner review; never dispatches a tool.'''
         expires_in_seconds = _positive_int(expires_in_seconds, 'expires_in_seconds', maximum=86400)
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
+            raise ValueError('worker_id must be non-empty text of at most 200 characters')
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
         required = {'kind', 'tool_name', 'call_id', 'arguments'}
         if not isinstance(action, dict) or set(action) != required:
