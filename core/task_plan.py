@@ -73,10 +73,12 @@ def ready_task_steps(
     canonical = validate_task_plan(plan)
     if not isinstance(completed_step_ids, (list, tuple)):
         raise TypeError("completed_step_ids must be a list or tuple")
+    if any(not isinstance(item, str) for item in completed_step_ids):
+        raise ValueError("completed_step_ids must contain only strings")
     if len(set(completed_step_ids)) != len(completed_step_ids):
         raise ValueError("completed_step_ids must be unique")
     known = {step["id"] for step in canonical["steps"]}
-    if any(not isinstance(item, str) or item not in known for item in completed_step_ids):
+    if any(item not in known for item in completed_step_ids):
         raise ValueError("completed_step_ids contains an unknown step")
     completed = set(completed_step_ids)
     return [
