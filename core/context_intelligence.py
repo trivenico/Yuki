@@ -97,14 +97,17 @@ def select_context_entries(
         if input_chars > 256_000:
             raise ValueError("aggregate context candidate input exceeds the 256000-character limit")
         content = content.strip()
+        # Validate every candidate's metadata before deduplication. Otherwise
+        # a malformed duplicate could bypass the input contract simply because
+        # an earlier record happened to contain the same normalized text.
+        priority = entry.get("_selection_priority", 0)
+        if isinstance(priority, bool) or not isinstance(priority, int) or not -100 <= priority <= 100:
+            raise ValueError("context selection priority must be an integer from -100 to 100")
         identity = " ".join(unicodedata.normalize("NFC", content).casefold().split())
         if deduplicate and identity in seen:
             continue
         seen.add(identity)
         score = _relevance_score(query, query_terms, content)
-        priority = entry.get("_selection_priority", 0)
-        if isinstance(priority, bool) or not isinstance(priority, int) or not -100 <= priority <= 100:
-            raise ValueError("context selection priority must be an integer from -100 to 100")
         candidates.append((-score, -priority, index, {"text": content}))
 
     candidates.sort(key=lambda item: (item[0], item[1], item[2]))
