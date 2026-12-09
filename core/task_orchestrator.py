@@ -1,6 +1,7 @@
 """Trusted, resumable orchestration for validated Yuki task plans."""
 from __future__ import annotations
 import json
+import hashlib
 from collections.abc import Callable, Mapping
 from typing import Any
 from core.task_plan import ready_task_steps, validate_task_plan
@@ -65,7 +66,7 @@ class TaskOrchestrator:
         # only at checkpoint commit would permit a changed plan to cause an
         # external side effect before the mismatch is detected.
         stored_plan_digest = state.get("task_plan_digest")
-        plan_digest = __import__("hashlib").sha256(
+        plan_digest = hashlib.sha256(
             json.dumps(canonical, ensure_ascii=False, sort_keys=True,
                        separators=(",", ":"), allow_nan=False).encode("utf-8")
         ).hexdigest()
