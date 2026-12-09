@@ -53,6 +53,7 @@ from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
 from companion.owner_memory_factory import OwnerMemoryFactory
+from core.approval_recovery import ApprovalRecoveryScanner
 from automation.recurring_job_store import RecurringJobStore
 
 
@@ -78,12 +79,13 @@ class ConversationRuntime:
             message = await receive()
             if message["type"] == "lifespan.startup":
                 try:
+                    self.application.refresh_approval_recovery()
                     if self.incident_scheduler_deployment is not None:
                         self.incident_scheduler_deployment.start()
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
                     self.close()
-                    await send({"type": "lifespan.startup.failed", "message": "incident_scheduler_startup_failed"})
+                    await send({"type": "lifespan.startup.failed", "message": "runtime_startup_failed"})
                     return
             elif message["type"] == "lifespan.shutdown":
                 self.close()
@@ -100,6 +102,10 @@ class ConversationRuntime:
         return {
             "status": "degraded" if self._incident_scheduler_shutdown_error else "ready",
             "incident_scheduler": scheduler,
+            "approval_recovery": {
+                "status": "review_required" if self.application.recovery_candidates else "clear",
+                "candidate_count": len(self.application.recovery_candidates),
+            },
             "shutdown_error": self._incident_scheduler_shutdown_error,
         }
 
@@ -161,6 +167,7 @@ def build_conversation_runtime(
     recovery_rehearsal_verifier: RecoveryRehearsalEvidenceVerifier | None = None,
     recovery_rehearsal_producer: RecoveryRehearsalEvidenceProducer | None = None,
     recovery_archive_retention_monitor: RecoveryArchiveRetentionMonitor | None = None,
+    approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -273,6 +280,7 @@ def build_conversation_runtime(
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
         memory_for_owner=memory_for_owner, owner_loop_lifecycle=owner_loop_lifecycle,
+        approval_recovery_scanner=approval_recovery_scanner,
     )
     try:
         app = YukiConversationAPI(
