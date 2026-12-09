@@ -6,6 +6,7 @@ payload remains untrusted reference data.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -38,6 +39,8 @@ class TaskResultContextProvider:
         No task discovery, cross-session lookup, or automatic conversation
         injection is performed by this provider.
         """
+        if type(max_chars) is not int or not 256 <= max_chars <= 16_384:
+            raise TaskResultContextError("Selected task context budget must be between 256 and 16384 characters.")
         for name, value, limit in (
             ("task_id", task_id, 160),
             ("owner_id", owner_id, 128),
@@ -61,8 +64,23 @@ class TaskResultContextProvider:
             ) from exc
         if task is None:
             return None
-        if not isinstance(task, dict):
+        if not isinstance(task, Mapping):
             raise TaskResultContextError("Task store returned a malformed task record.")
+        # get_for_owner is an authorization boundary, but its returned record
+        # must independently prove the same scope. This catches adapters that
+        # accidentally query globally or drop a session predicate.
+        for field, expected in (
+            ("task_id", task_id), ("owner_id", owner_id), ("session_id", session_id),
+        ):
+            actual = task.get(field)
+            if (
+                not isinstance(actual, str) or actual != expected
+                or actual != actual.strip()
+                or any(ord(char) < 32 or ord(char) == 127 for char in actual)
+            ):
+                raise TaskResultContextError(
+                    f"Task store returned a record with mismatched or missing {field} identity."
+                )
         if task.get("status") != "succeeded":
             return None
         if "result" not in task or task["result"] is None:
