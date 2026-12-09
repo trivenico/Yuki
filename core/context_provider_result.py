@@ -15,6 +15,7 @@ from typing import Any
 
 from core.structured_evidence import normalize_source_claims
 from core.evidence_reconciliation import reconcile_evidence
+from core.temporal_evidence import validate_temporal_evidence
 
 
 _SOURCE = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -130,6 +131,13 @@ class ContextProviderResult:
                 if len(encoded) > 8_192:
                     raise ValueError("provider metadata exceeds its size limit")
                 copied = json.loads(encoded)
+                if "temporal_evidence" in copied:
+                    temporal = validate_temporal_evidence(copied["temporal_evidence"])
+                    if temporal["source"] != self.source:
+                        raise ValueError(
+                            "provider metadata temporal evidence source must match provider identity"
+                        )
+                    copied["temporal_evidence"] = temporal
             except (TypeError, ValueError, RecursionError) as exc:
                 raise ValueError("provider metadata must be bounded finite JSON") from exc
             object.__setattr__(self, "metadata", _freeze_json(copied))
