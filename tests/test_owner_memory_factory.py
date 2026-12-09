@@ -56,6 +56,35 @@ class OwnerMemoryFactoryTests(unittest.TestCase):
             self.assertEqual(len(list(Path(directory).glob("*.json"))), 1)
             factory.close()
 
+    def test_separate_factory_instances_serialize_concurrent_writes_for_same_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = {
+                "memory_enabled": True,
+                "memory_directory": directory,
+            }
+            first_factory = OwnerMemoryFactory(config)
+            second_factory = OwnerMemoryFactory(config)
+            first = first_factory("owner-a")
+            second = second_factory("owner-a")
+            first.enable()
+            second.enable()
+
+            def write(index):
+                target = first if index % 2 == 0 else second
+                target.remember(f"concurrent owner note {index}")
+
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                list(pool.map(write, range(48)))
+
+            entries = first.list_memories(limit=100)
+            self.assertEqual(len(entries), 48)
+            self.assertEqual(
+                {entry["text"] for entry in entries},
+                {f"concurrent owner note {index}" for index in range(48)},
+            )
+            first_factory.close()
+            second_factory.close()
+
     def test_semantic_retrieval_is_injected_but_still_requires_context_consent(self):
         with tempfile.TemporaryDirectory() as directory:
             embedder = FakeEmbedder()
