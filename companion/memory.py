@@ -38,10 +38,11 @@ def _remove_entries_preserving_lineage(entries: list[dict], removed_ids: set[str
         if target in surviving_ids and target not in visited:
             links.append((source, target))
     for entry in surviving:
-        entry.pop("supersedes", None)
-        entry.pop("superseded_by", None)
+        if entry.get("supersedes") in removed_ids:
+            entry.pop("supersedes", None)
+        if entry.get("superseded_by") in removed_ids:
+            entry.pop("superseded_by", None)
     for source, target in links:
-        by_id[source].pop("supersedes", None)
         by_id[source]["superseded_by"] = target
         by_id[target]["supersedes"] = source
     if links:
