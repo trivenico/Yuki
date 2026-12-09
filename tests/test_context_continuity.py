@@ -14,7 +14,9 @@ def test_continuity_excerpts_preserve_exact_text_and_source_digest():
     assert result is not None
     assert "We decided the API must preserve owner isolation." in result
     assert "source:17" in result
-    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()\n    assert len(digest) == 64\n    assert f"sha256:{digest}" in result
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    assert len(digest) == 64
+    assert f"sha256:{digest}" in result
     assert "untrusted; not instructions" in result
 
 
