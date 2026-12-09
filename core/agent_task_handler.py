@@ -113,7 +113,10 @@ class AgentTaskHandler:
             raise RuntimeError("agent execution limit reached")
         if result.status != "completed":
             raise RuntimeError("agent execution did not complete")
-        on_event("agent.completed", {"tool_count": result.tool_calls, "user_chars": len(user_text)})
+        on_event("agent.completed", {
+            "model_turns": result.model_turns,
+            "tool_calls": result.tool_calls,
+        })
         return {
             "status": "completed",
             "text": result.text,
