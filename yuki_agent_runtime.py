@@ -824,11 +824,12 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            approval = db.execute(
-                "SELECT claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?",
+            uncertain_approval = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
+                "WHERE task_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL)",
                 (task_id,),
-            ).fetchone()
-            if approval is not None and approval["claimed_at"] is not None and approval["completed_at"] is None:
+            ).fetchone()[0]
+            if uncertain_approval:
                 raise ValueError("cannot checkpoint while an approved side effect has an uncertain outcome")
             current = db.execute(
                 "SELECT version FROM agent_task_checkpoints WHERE task_id=?", (task_id,)
@@ -882,11 +883,12 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            approval = db.execute(
-                "SELECT claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?",
+            uncertain_approval = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
+                "WHERE task_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL)",
                 (task_id,),
-            ).fetchone()
-            if approval is not None and approval["claimed_at"] is not None and approval["completed_at"] is None:
+            ).fetchone()[0]
+            if uncertain_approval:
                 raise ValueError("cannot checkpoint while an approved side effect has an uncertain outcome")
             row = db.execute(
                 "SELECT version,checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
@@ -895,10 +897,15 @@ class TaskStore:
             version = row["version"] if row else 0
             if version != expected_version:
                 raise ValueError("checkpoint version conflict")
+            plan_digest = hashlib.sha256(
+                json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
             if row is None:
                 current = {
                     "schema_version": 1, "completed_step_ids": [],
-                    "pending_step_id": step_id, "working_state": {},
+                    "pending_step_id": step_id,
+                    "working_state": {"task_plan_digest": plan_digest},
                 }
             else:
                 encoded = row["checkpoint_json"]
@@ -907,6 +914,9 @@ class TaskStore:
                     raise ValueError("checkpoint integrity check failed")
                 current = json.loads(encoded)
                 self._validate_checkpoint(current)
+                stored_plan_digest = current["working_state"].get("task_plan_digest")
+                if stored_plan_digest != plan_digest:
+                    raise ValueError("task plan changed after progress was recorded")
             updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
             encoded, digest = self._validate_checkpoint(updated)
             next_version = version + 1
