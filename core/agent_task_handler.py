@@ -104,7 +104,8 @@ class AgentTaskHandler:
             tool_approval_requester=request_approval,
         )
         if result.status == "approval_pending":
-            on_event("agent.approval_pending", {"tool_count": 1, "user_chars": len(user_text)})
+            # request_tool_approval already released the worker lease and moved
+            # the task back to queued; do not append worker-owned events afterward.
             return {"status": "approval_pending"}
         if result.status in {"cancelled", "limit_reached"}:
             if result.status == "cancelled":
