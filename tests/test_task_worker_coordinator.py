@@ -1,0 +1,95 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.task_worker_coordinator import TaskWorkerCoordinator
+from yuki_agent_runtime import TaskStore
+
+
+class TaskWorkerCoordinatorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = TaskStore(Path(self.temp.name) / "tasks.sqlite3")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _task(self, task_type="read_only"):
+        return self.store.submit(
+            task_type, {"value": "payload"}, approval_required=False
+        )
+
+    def test_runs_only_registered_handler_and_persists_result(self):
+        task = self._task()
+        invoked = []
+
+        def handler(claimed, *, cancel_check, on_event):
+            invoked.append(claimed["payload"]["value"])
+            self.assertFalse(cancel_check())
+            on_event("agent.started", {"user_chars": 5, "tool_count": 0})
+            return {"processed": True}
+
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": handler},
+        )
+        result = worker.run_once()
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(invoked, ["payload"])
+        self.assertEqual(self.store.get(task["id"])["result"], {"processed": True})
+        self.assertIn("agent.started", [e["event"] for e in self.store.events(task["id"])])
+
+    def test_unknown_task_type_fails_without_executing_payload(self):
+        task = self._task("untrusted_task_type")
+        invoked = []
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": lambda *_args, **_kwargs: invoked.append(True)},
+        )
+        result = worker.run_once()
+        self.assertEqual(result["reason"], "unregistered_task_type")
+        self.assertEqual(invoked, [])
+        self.assertEqual(self.store.get(task["id"])["status"], "failed")
+
+    def test_cooperative_cancellation_is_acknowledged(self):
+        task = self._task()
+
+        def handler(claimed, *, cancel_check, on_event):
+            self.store.cancel(claimed["id"], requested_by="owner")
+            self.assertTrue(cancel_check())
+            return {"must_not_persist": True}
+
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": handler},
+        )
+        result = worker.run_once()
+        self.assertEqual(result["status"], "cancelled")
+        self.assertIsNone(self.store.get(task["id"])["result"])
+
+    def test_handler_exception_is_not_automatically_retried(self):
+        task = self._task()
+
+        def handler(_claimed, *, cancel_check, on_event):
+            raise RuntimeError("do not persist exception message")
+
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": handler},
+        )
+        result = worker.run_once()
+        stored = self.store.get(task["id"])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(stored["attempts"], 1)
+        self.assertNotIn("do not persist", stored["error"])
+
+    def test_empty_queue_returns_none(self):
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": lambda *_args, **_kwargs: {}},
+        )
+        self.assertIsNone(worker.run_once())
+
+
+if __name__ == "__main__":
+    unittest.main()
