@@ -50,3 +50,18 @@ def test_continuity_excerpts_validate_inputs():
         build_continuity_context([], max_chars=255)
     with pytest.raises(TypeError):
         build_continuity_context("not a message sequence")
+
+
+def test_continuity_preserves_identical_text_from_distinct_speakers():
+    statement = "The deployment must wait for security approval."
+    result = build_continuity_context(
+        [
+            {"role": "user", "content": statement, "sequence": 4},
+            {"role": "assistant", "content": statement, "sequence": 5},
+        ],
+        max_chars=1_000,
+    )
+    assert result is not None
+    assert result.count(statement) == 2
+    assert "[role:user;source:4;" in result
+    assert "[role:assistant;source:5;" in result
