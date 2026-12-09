@@ -128,10 +128,24 @@ class TaskToolRecoveryService:
         if candidate["call_id"] is not None:
             record = self._ledger.get(candidate["execution_id"], candidate["call_id"])
         state = record["state"] if record else "missing"
+        # The ledger and audit journal are separate SQLite transactions.
+        # A crash can therefore leave either side ahead of the other. Never
+        # let one record override a contradictory terminal audit event.
         if decision == "executed" and state != "completed":
             raise TaskToolRecoveryError("ledger_does_not_confirm_execution")
         if decision == "not_executed" and state not in {"prepared", "claimed"}:
             raise TaskToolRecoveryError("ledger_cannot_prove_non_execution")
+        if (
+            decision == "not_executed"
+            and candidate["last_event"] == "task_tool_execution_completed"
+        ):
+            raise TaskToolRecoveryError("audit_confirms_execution")
+        if (
+            decision == "executed"
+            and candidate["last_event"] == "task_tool_execution_unknown"
+            and state != "completed"
+        ):
+            raise TaskToolRecoveryError("audit_and_ledger_outcomes_conflict")
         if decision == "unresolved" and state == "completed":
             raise TaskToolRecoveryError("completed_execution_requires_executed_decision")
 
