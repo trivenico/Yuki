@@ -56,13 +56,21 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(sum(claim is not None for claim in claims), 1)
         self.assertEqual(self.ledger.get(self.execution_id, "call_1")["state"], "claimed")
 
-    def test_recovery_fence_prevents_claim_or_start_after_non_execution_decision(self):
+    def test_recovery_fence_prevents_prepared_action_from_being_claimed(self):
+        self.prepare()
+        fenced = self.ledger.fence_not_executed(self.execution_id, "call_1")
+        self.assertEqual(fenced["state"], "prepared")
+        self.assertIsNone(self.ledger.claim(self.execution_id, "call_1"))
+        self.assertEqual(
+            self.ledger.get(self.execution_id, "call_1")["state"], "prepared"
+        )
+
+    def test_recovery_fence_prevents_claimed_action_from_starting(self):
         self.prepare()
         self.ledger.claim(self.execution_id, "call_1")
         fenced = self.ledger.fence_not_executed(self.execution_id, "call_1")
         self.assertEqual(fenced["state"], "claimed")
         self.assertIsNone(self.ledger.mark_started(self.execution_id, "call_1"))
-        self.assertIsNone(self.ledger.claim(self.execution_id, "call_1"))
         self.assertEqual(
             self.ledger.get(self.execution_id, "call_1")["state"], "claimed"
         )
