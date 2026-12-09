@@ -1175,6 +1175,28 @@ class ConversationServiceTests(unittest.TestCase):
         ), [])
 
 
+    def test_task_working_memory_must_match_selected_task_result(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.service.add_working_note(
+            owner_id="owner-a", conversation_id=conversation_id,
+            task_id="task-a", content="Task A private working note",
+        )
+        self.service.add_working_note(
+            owner_id="owner-a", conversation_id=conversation_id,
+            task_id="task-b", content="Task B private working note",
+        )
+        with self.assertRaisesRegex(ValueError, "must match"):
+            self.service.reply(
+                owner_id="owner-a", conversation_id=conversation_id,
+                user_text="Use task context", request_id="mismatched-task-context",
+                expected_version=0, tools=[], task_result_id="task-a",
+                working_memory_task_id="task-b",
+            )
+        self.assertEqual(self.observed, [])
+        self.assertEqual(
+            self.service.history(owner_id="owner-a", conversation_id=conversation_id), []
+        )
+
     def test_context_selector_and_request_ids_reject_noncanonical_text(self):
         conversation_id = self.conversation["conversation_id"]
         invalid_calls = (
