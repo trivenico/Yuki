@@ -1,0 +1,121 @@
+"""Adapter that runs the bounded agent loop as a durable task handler.
+
+All model-proposed tools are paused for task-store owner approval. The handler
+never enables direct tool dispatch; an approved action is consumed separately
+through TaskToolApprovalDispatcher on a later worker claim.
+"""
+from __future__ import annotations
+
+from typing import Any, Mapping, Sequence
+
+from core.agent_execution_loop import AgentExecutionLoop
+from core.task_tool_approval_dispatcher import TaskToolApprovalDispatcher
+from core.structured_tool_protocol import StructuredToolCall
+from yuki_agent_runtime import TaskStore
+
+
+class AgentTaskHandler:
+    """Run one bounded AgentExecutionLoop turn with durable task approval."""
+
+    def __init__(
+        self,
+        *,
+        task_store: TaskStore,
+        agent_loop: AgentExecutionLoop,
+        tool_definitions: Sequence[dict[str, Any]],
+        dispatcher: TaskToolApprovalDispatcher | None = None,
+        system_text: str = "You are Yuki. Propose tools only when needed.",
+    ) -> None:
+        if not isinstance(task_store, TaskStore):
+            raise TypeError("task_store must be a TaskStore")
+        if not isinstance(agent_loop, AgentExecutionLoop):
+            raise TypeError("agent_loop must be an AgentExecutionLoop")
+        if dispatcher is not None and not isinstance(dispatcher, TaskToolApprovalDispatcher):
+            raise TypeError("dispatcher must be a TaskToolApprovalDispatcher")
+        if not isinstance(tool_definitions, (list, tuple)) or len(tool_definitions) > 32:
+            raise ValueError("tool_definitions must contain at most 32 trusted definitions")
+        if any(not isinstance(item, dict) for item in tool_definitions):
+            raise ValueError("each trusted tool definition must be an object")
+        if not isinstance(system_text, str) or len(system_text) > 10_000:
+            raise ValueError("system_text must be bounded text")
+        self._store = task_store
+        self._loop = agent_loop
+        self._tools = tuple(dict(item) for item in tool_definitions)
+        self._dispatcher = dispatcher
+        self._system_text = system_text
+
+    def __call__(
+        self,
+        task: Mapping[str, Any],
+        *,
+        cancel_check,
+        on_event,
+    ) -> dict[str, Any]:
+        task_id = task.get("id")
+        worker_id = task.get("worker_id")
+        payload = task.get("payload")
+        if not isinstance(task_id, str) or not isinstance(worker_id, str):
+            raise ValueError("claimed task identity is invalid")
+        if not isinstance(payload, Mapping):
+            raise ValueError("agent task payload must be an object")
+
+        # Approved actions are dispatched before another model turn. The task
+        # then completes this bounded unit; a later orchestration step can resume
+        # conversation state without silently repeating the side effect.
+        if self._dispatcher is not None:
+            dispatched = self._dispatcher.dispatch_claimed_action(task_id, worker_id)
+            if dispatched["status"] == "completed":
+                on_event("agent.approved_tool_dispatched", {
+                    "tool_count": 1, "user_chars": 0,
+                })
+                return {"status": "tool_action_completed",
+                        "action_digest": dispatched["action_digest"]}
+            if dispatched["status"] not in {"no_claimable_action"}:
+                raise RuntimeError("approved tool action requires recovery")
+
+        user_text = payload.get("user_text")
+        if not isinstance(user_text, str) or not user_text.strip():
+            raise ValueError("agent task payload requires non-empty user_text")
+        history = payload.get("history", ())
+        if not isinstance(history, (list, tuple)):
+            raise ValueError("agent task history must be a list")
+
+        def request_approval(calls: tuple[StructuredToolCall, ...]) -> Mapping[str, Any]:
+            if len(calls) != 1:
+                raise ValueError("one task can hold only one outstanding tool approval")
+            call = calls[0]
+            action = {
+                "kind": "structured_tool_call",
+                "tool_name": call.name,
+                "call_id": call.call_id,
+                "arguments": dict(call.arguments),
+            }
+            return self._store.request_tool_approval(
+                task_id, worker_id, action,
+            )
+
+        result = self._loop.run(
+            user_text,
+            tools=list(self._tools),
+            system_text=self._system_text,
+            history=history,
+            cancellation_requested=cancel_check,
+            allow_tool_calls=False,
+            tool_approval_requester=request_approval,
+        )
+        if result.status == "approval_pending":
+            on_event("agent.approval_pending", {"tool_count": 1, "user_chars": len(user_text)})
+            return {"status": "approval_pending"}
+        if result.status in {"cancelled", "limit_reached"}:
+            if result.status == "cancelled":
+                return {"status": "cancelled"}
+            raise RuntimeError("agent execution limit reached")
+        if result.status != "completed":
+            raise RuntimeError("agent execution did not complete")
+        on_event("agent.completed", {"tool_count": result.tool_calls, "user_chars": len(user_text)})
+        return {
+            "status": "completed",
+            "text": result.text,
+            "model_turns": result.model_turns,
+            "tool_calls": result.tool_calls,
+        }
