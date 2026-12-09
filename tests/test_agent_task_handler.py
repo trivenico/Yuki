@@ -184,6 +184,99 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             ["research", "draft"],
         )
 
+    def test_task_plan_resumes_committed_steps_after_explicit_retryable_failure(self):
+        from core.task_worker_coordinator import RetryableTaskError
+
+        calls = []
+        attempts = {"draft": 0}
+
+        def research(**kwargs):
+            calls.append("research")
+            return {"status": "completed", "evidence": "persisted"}
+
+        def draft(**kwargs):
+            attempts["draft"] += 1
+            calls.append("draft")
+            self.assertEqual(kwargs["prior_results"]["research"]["evidence"], "persisted")
+            if attempts["draft"] == 1:
+                raise RetryableTaskError("transient provider failure")
+            return {"status": "completed", "artifact_id": "draft-1"}
+
+        plan = {"schema_version": 1, "steps": [
+            {"id": "research", "title": "Research", "depends_on": []},
+            {"id": "draft", "title": "Draft", "depends_on": ["research"]},
+        ]}
+        orchestrator = TaskOrchestrator(
+            task_store=self.store, handlers={"research": research, "draft": draft},
+        )
+        handler = AgentTaskHandler(
+            task_store=self.store, agent_loop=self.loop, tool_definitions=[],
+            task_orchestrator=orchestrator,
+        )
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False,
+            owner_id="owner-a", session_id="session-a", max_attempts=3,
+        )
+        first = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-plan-a",
+            handlers={"agent": handler},
+        ).run_once()
+        self.assertEqual(first["status"], "queued")
+        self.assertEqual(calls, ["research", "draft"])
+        queued = self.store.get(task["id"])
+        self.assertEqual(queued["attempts"], 1)
+
+        second = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-plan-b",
+            handlers={"agent": handler},
+        ).run_once()
+        self.assertEqual(second["status"], "succeeded")
+        self.assertEqual(calls, ["research", "draft", "draft"])
+        final = self.store.get(task["id"])
+        self.assertEqual(final["status"], "succeeded")
+        self.assertEqual(
+            final["result"]["task_plan_completed_step_ids"],
+            ["research", "draft"],
+        )
+
+    def test_task_plan_cooperative_cancellation_is_finalized_by_coordinator(self):
+        calls = []
+
+        def research(**kwargs):
+            calls.append("research")
+            self.store.cancel(kwargs["task_id"], requested_by="owner-a")
+            self.assertTrue(kwargs["cancel_check"]())
+            return {"status": "completed", "evidence": "not-committed"}
+
+        orchestrator = TaskOrchestrator(
+            task_store=self.store, handlers={"research": research},
+        )
+        handler = AgentTaskHandler(
+            task_store=self.store, agent_loop=self.loop, tool_definitions=[],
+            task_orchestrator=orchestrator,
+        )
+        task = self.store.submit(
+            "agent",
+            {"task_plan": {"schema_version": 1, "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+            ]}},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+        result = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-plan-cancel",
+            handlers={"agent": handler},
+        ).run_once()
+        self.assertEqual(result["status"], "cancelled")
+        stored = self.store.get(task["id"])
+        self.assertEqual(stored["status"], "cancelled")
+        self.assertIsNone(stored["result"])
+        self.assertEqual(calls, ["research"])
+        checkpoint = self.store.get_checkpoint(task["id"], "worker-plan-cancel")
+        self.assertEqual(
+            checkpoint["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
+            [],
+        )
+
     def test_task_plan_fails_closed_without_trusted_orchestrator(self):
         handler = AgentTaskHandler(
             task_store=self.store, agent_loop=self.loop, tool_definitions=[],
