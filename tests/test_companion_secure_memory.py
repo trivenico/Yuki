@@ -121,6 +121,36 @@ class EncryptedMemoryTests(unittest.TestCase):
             self.assertEqual(updated["confidence"], 1.0)
             self.assertIsNone(store.update("missing", "Not present"))
 
+    def test_owner_correction_preserves_bounded_revision_lineage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            original = store.add("I prefer tea", category="preference", confidence=0.7)
+            first = store.update(original["id"], "I prefer coffee", category="preference")
+            second = store.update(original["id"], "I prefer herbal tea", category="preference")
+            self.assertEqual(second["id"], original["id"])
+            self.assertEqual(second["created_at"], original["created_at"])
+            self.assertEqual(second["text"], "I prefer herbal tea")
+            self.assertEqual(len(second["correction_history"]), 2)
+            self.assertEqual(second["correction_history"][0]["text"], "I prefer tea")
+            self.assertEqual(second["correction_history"][0]["provenance"], "owner_explicit")
+            self.assertEqual(second["correction_history"][1]["text"], "I prefer coffee")
+            self.assertEqual(second["correction_history"][1]["provenance"], "owner_confirmed")
+            self.assertEqual(first["correction_history"][0]["text"], "I prefer tea")
+
+    def test_correction_history_is_bounded_and_validated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            store = MemoryStore(path)
+            item = store.add("Revision 0")
+            for index in range(1, 24):
+                item = store.update(item["id"], f"Revision {index}")
+            self.assertEqual(len(item["correction_history"]), 20)
+            self.assertEqual(item["correction_history"][0]["text"], "Revision 3")
+            corrupted = dict(item, correction_history=[{"text": "bad"}])
+            store._save([corrupted])
+            with self.assertRaises(RuntimeError):
+                store.list()
+
     def test_encrypted_retention_policy_persists_and_applies_only_to_new_memories(self):
         existing = self.store.add("saved before policy")
         policy = self.store.get_retention_policy()
