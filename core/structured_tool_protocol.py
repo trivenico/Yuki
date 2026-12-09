@@ -7,6 +7,7 @@ implement an autonomous model/tool loop or provider-specific API transport.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -88,14 +89,21 @@ class StructuredToolProtocol:
             raise TypeError("runtime must be a GuardedToolRuntime.")
         self._runtime = runtime
 
-    def dispatch(self, response: str) -> tuple[StructuredToolResult, ...]:
+    def dispatch(self, response: str, *, execution_id: str | None = None) -> tuple[StructuredToolResult, ...]:
         # Parse the entire envelope before dispatching to avoid partial execution
         # when a later call in the same batch is malformed.
         calls = parse_tool_calls(response)
+        if execution_id is not None and (not isinstance(execution_id, str) or len(execution_id) != 64
+                or any(ch not in "0123456789abcdef" for ch in execution_id)):
+            raise ToolProtocolError("execution_id must be a lowercase SHA-256 identifier.")
         results = []
         for call in calls:
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
-            output, status = self._runtime.invoke_with_status(call.name, argument)
+            call_key = (hashlib.sha256(("yuki-tool-call:v1:" + execution_id + ":" + call.call_id).encode("utf-8")).hexdigest()
+                        if execution_id is not None else None)
+            output, status = self._runtime.invoke_with_status(
+                call.name, argument, idempotency_key=call_key,
+            )
             results.append(StructuredToolResult(call.call_id, call.name, output, status))
         return tuple(results)
 
