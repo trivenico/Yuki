@@ -38,7 +38,35 @@ class TaskToolRecoveryService:
         candidates = []
         for task in self._tasks.list_tasks(limit=1000):
             events = self._audit.list_events(task_id=task["id"], limit=1000)
+            approval = self._tasks.tool_action_recovery_metadata(task["id"])
             if not events:
+                # TaskStore and the audit journal commit independently. A worker
+                # can crash after claiming an approved action but before writing
+                # its first audit anchor; do not silently hide that side effect.
+                if approval is not None and approval["claimed"] and not approval["completed"]:
+                    call_id = approval["call_id"]
+                    record = self._ledger.get(approval["execution_id"], call_id)
+                    records = self._ledger.list_for_execution(approval["execution_id"])
+                    if len(records) > 1:
+                        ledger_state = "conflicting"
+                    elif record is None:
+                        ledger_state = "missing"
+                    elif (record["tool_name"] != approval["tool_name"]
+                          or record["payload_hash"] != approval["payload_hash"]):
+                        ledger_state = "conflicting"
+                    else:
+                        ledger_state = record["state"]
+                    candidates.append({
+                        "task_id": task["id"], "task_status": task["status"],
+                        "execution_id": approval["execution_id"],
+                        "action_digest": approval["action_digest"],
+                        "tool_name": approval["tool_name"], "call_id": call_id,
+                        "ledger_state": ledger_state,
+                        "last_event": "task_tool_execution_missing_audit",
+                        "last_event_id": 0,
+                    })
+                    if len(candidates) >= limit:
+                        return tuple(candidates)
                 continue
             by_execution: dict[str, list[dict[str, Any]]] = {}
             for event in events:
@@ -149,6 +177,8 @@ class TaskToolRecoveryService:
         if decision == "unresolved" and state == "completed":
             raise TaskToolRecoveryError("completed_execution_requires_executed_decision")
 
+        if candidate["last_event_id"] == 0 and candidate["last_event"] != "task_tool_execution_missing_audit":
+            raise TaskToolRecoveryError("invalid_missing_audit_candidate")
         event_id = self._audit(
             event="task_tool_recovery_resolved",
             task_id=candidate["task_id"],
