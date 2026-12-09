@@ -438,9 +438,6 @@ class MemoryContextTests(unittest.TestCase):
                     build_memory_context_system_text(memory, "current fact")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_memory_context_exposes_deterministic_age_without_claiming_current_truth(self):
         from datetime import datetime, timezone
 
@@ -519,3 +516,7 @@ if __name__ == "__main__":
         ])
         result = build_memory_context_system_text(memory, "fact", max_chars=1800)
         self.assertIsNone(result)
+
+
+if __name__ == "__main__":
+    unittest.main()
