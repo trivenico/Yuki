@@ -350,7 +350,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
 
     def test_guarded_handler_failure_is_not_a_successful_execution(self):
         class FailingProtocol:
-            def dispatch(self, envelope):
+            def dispatch(self, envelope, *, execution_id=None):
                 from core.structured_tool_protocol import StructuredToolResult
                 return (StructuredToolResult("call_1", "echo", "The tool failed.", "failed"),)
 
