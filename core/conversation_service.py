@@ -706,10 +706,11 @@ class ConversationService:
                     "memory_status": memory_status,
                     "proposed_tasks": [],
                 }
-            # Consent may be revoked while history and other context are assembled.
-            # Recheck immediately before model dispatch so stale saved notes never
-            # cross the provider boundary after an observed revocation.
-            if memory is not None and memory_context_revision is not None:
+            # The execution loop invokes this fence immediately before every
+            # provider request, including subsequent model turns after tool results.
+            def verify_memory_consent_before_model_request():
+                if memory is None or memory_context_revision is None:
+                    return
                 consent_check = getattr(memory, "context_consent_is_current", None)
                 try:
                     consent_current = callable(consent_check) and consent_check(memory_context_revision)
@@ -719,7 +720,7 @@ class ConversationService:
                     ) from exc
                 if not consent_current:
                     raise MemoryContextError(
-                        "Persistent-memory context consent changed during request preparation; no model request was sent."
+                        "Persistent-memory context consent changed before model dispatch; no model request was sent."
                     )
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
@@ -737,6 +738,7 @@ class ConversationService:
                     allow_tool_calls=not intent.requires_approval,
                     approval_actor=owner_id,
                     approval_session_id=conversation_id,
+                    before_model_request=verify_memory_consent_before_model_request,
                     **kwargs,
                 )
                 if lease_lost is not None and lease_lost.is_set():
