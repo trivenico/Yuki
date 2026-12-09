@@ -153,13 +153,22 @@ class SQLitePendingApprovalStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                row = db.execute("""SELECT skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash
+                row = db.execute("""SELECT skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash, action_digest
                     FROM pending_approvals WHERE pending_id = ?""", (pending_id,)).fetchone()
-                if (row is None or row[3] <= now or row[4] != actor_hash
-                        or row[5] != session_hash or not row[6]
-                        or not hmac.compare_digest(self._action_digest(row[2]), row[6])):
-                    if row is not None:
-                        db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
+                if row is None:
+                    db.execute("COMMIT")
+                    return None
+                if row[3] <= now:
+                    db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
+                    db.execute("COMMIT")
+                    return None
+                # A mismatched caller must not be able to invalidate another
+                # owner's still-valid approval by guessing its bearer ID.
+                if row[4] != actor_hash or row[5] != session_hash:
+                    db.execute("COMMIT")
+                    return None
+                if not row[6] or not hmac.compare_digest(self._action_digest(row[2]), row[6]):
+                    db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
                     db.execute("COMMIT")
                     return None
                 db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
