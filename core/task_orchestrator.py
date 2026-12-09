@@ -61,6 +61,19 @@ class TaskOrchestrator:
         if not isinstance(completed, list):
             raise ValueError("stored task-plan progress is malformed")
 
+        # Check immutable plan identity before dispatching any handler. Checking
+        # only at checkpoint commit would permit a changed plan to cause an
+        # external side effect before the mismatch is detected.
+        stored_plan_digest = state.get("task_plan_digest")
+        plan_digest = __import__("hashlib").sha256(
+            json.dumps(canonical, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        if stored_plan_digest is not None and stored_plan_digest != plan_digest:
+            raise ValueError("task plan changed after progress was recorded")
+        if completed and stored_plan_digest is None:
+            raise ValueError("task checkpoint is missing its immutable plan identity")
+
         executed = 0
         while executed < self._max_steps:
             if cancel_check():
