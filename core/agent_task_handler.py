@@ -68,8 +68,10 @@ class AgentTaskHandler:
 
         working_owner = task.get("memory_owner_scope")
         working_conversation = task.get("memory_conversation_scope")
-        working_context = None
-        if self._working_memory is not None and context_budget.working_memory_chars >= 256:
+        if self._working_memory is not None:
+            if (not isinstance(working_owner, str) or not working_owner.strip()
+                    or not isinstance(working_conversation, str) or not working_conversation.strip()):
+                raise ValueError("working-memory tasks require a persisted owner/session identity")
             if (not isinstance(working_owner, str) or not working_owner.strip()
                     or not isinstance(working_conversation, str) or not working_conversation.strip()):
                 raise ValueError("working-memory tasks require a persisted owner/session identity")
@@ -127,12 +129,11 @@ class AgentTaskHandler:
             )
 
         task_system_text = self._system_text
-        if self._working_memory is not None:
+        if self._working_memory is not None and context_budget.working_memory_chars >= 256:
             working_context = self._working_memory.render_context(
                 owner_id=working_owner,
                 conversation_id=working_conversation,
                 task_id=task_id,
-                query=user_text,
                 query=user_text,
                 max_chars=context_budget.working_memory_chars,
             )
