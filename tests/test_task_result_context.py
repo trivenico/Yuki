@@ -84,3 +84,23 @@ def test_task_result_fingerprint_is_full_sha256_of_canonical_result():
     assert len(expected) == 64
     assert f'"result_sha256":"{expected}"' in rendered
 
+
+def test_task_lifecycle_metadata_is_embedded_in_each_result_record():
+    rendered = build_task_result_context(
+        "task-123", {"step": {"ok": True}},
+        lifecycle_metadata={
+            "source": "task_store_lifecycle",
+            "completed_at": "2026-12-08T11:30:00+00:00",
+            "freshness": "not_inferred",
+        },
+    )
+    assert rendered is not None
+    assert '"lifecycle":{"completed_at":"2026-12-08T11:30:00+00:00","freshness":"not_inferred","source":"task_store_lifecycle"}' in rendered
+
+
+def test_task_lifecycle_metadata_rejects_non_finite_or_non_json_values():
+    with pytest.raises(ValueError, match="finite JSON"):
+        build_task_result_context(
+            "task-123", {"step": {"ok": True}},
+            lifecycle_metadata={"confidence": math.nan},
+        )
