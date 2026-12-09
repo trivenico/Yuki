@@ -622,3 +622,52 @@ class EncryptedMemoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_context_retrieval_excludes_expired_archived_and_superseded_records_before_ranking(self):
+        from datetime import datetime, timedelta, timezone
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            expired = store.add(
+                "deployment region east", expires_at=(
+                    datetime.now(timezone.utc) - timedelta(days=1)
+                ).isoformat(),
+            )
+            archived = store.add("deployment region west")
+            replacement = store.add("deployment region central")
+            store.supersede(archived["id"], replacement["id"])
+            raw = store.export_all()
+            for item in raw:
+                if item["id"] == replacement["id"]:
+                    item["archived"] = True
+                    item["archived_at"] = datetime.now(timezone.utc).isoformat()
+            store._save(raw)
+
+            memory = CompanionMemory(store=store)
+            memory.enable_context()
+            self.assertEqual(
+                memory.context_entries(query="deployment region", limit=10), [],
+            )
+            self.assertEqual(store.get(expired["id"])["text"], "deployment region east")
+
+    def test_context_retrieval_rejects_malformed_archive_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            item = store.add("A saved fact")
+            raw = store.export_all()
+            raw[0]["archived"] = "yes"
+            store._save(raw)
+            memory = CompanionMemory(store=store)
+            memory.enable_context()
+            with self.assertRaisesRegex(ValueError, "archive metadata"):
+                memory.context_entries(query="saved fact")
+
+    def test_revoked_context_consent_returns_no_saved_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            store.add("owner private note")
+            memory = CompanionMemory(store=store)
+            memory.enable_context()
+            self.assertEqual(len(memory.context_entries(query="private note")), 1)
+            memory.disable_context()
+            self.assertEqual(memory.context_entries(query="private note"), [])
