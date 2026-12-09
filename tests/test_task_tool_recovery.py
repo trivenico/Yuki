@@ -116,6 +116,12 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
             reason="Ledger proves the action was never started.",
         )
         self.assertEqual(result["decision"], "not_executed")
+        self.assertIsNone(
+            self.ledger.mark_started(self.execution_id, self.call_id)
+        )
+        self.assertEqual(
+            self.ledger.get(self.execution_id, self.call_id)["state"], "claimed"
+        )
         self.assertTrue(self.audit.verify_chain())
 
     def test_completed_action_without_audit_anchor_is_visible(self):
