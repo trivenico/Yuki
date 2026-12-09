@@ -1,6 +1,6 @@
 import unittest
 
-from core.task_result_context_provider import TaskResultContextProvider
+from core.task_result_context_provider import TaskResultContextError, TaskResultContextProvider
 
 
 class FakeTaskStore:
@@ -65,7 +65,7 @@ class TaskResultContextProviderTests(unittest.TestCase):
             "status": "succeeded",
             "result": {"score": float("nan")},
         }))
-        with self.assertRaises(ValueError):
+        with self.assertRaises(TaskResultContextError):
             provider.get_context(
                 "task-123", owner_id="owner-a", session_id="conversation-a",
             )
