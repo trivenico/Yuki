@@ -338,5 +338,78 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(len(reopened.list_tasks(status="queued")), 1)
 
 
+    def test_checkpoint_is_versioned_integrity_checked_and_resumable_by_new_worker(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        checkpoint = {
+            "schema_version": 1,
+            "completed_step_ids": ["research", "outline"],
+            "pending_step_id": "draft",
+            "working_state": {"cursor": 3, "facts": ["a", "b"]},
+        }
+        first = self.store.save_checkpoint(task["id"], "worker-a", checkpoint, expected_version=0)
+        self.assertEqual(first["version"], 1)
+        self.assertEqual(self.store.get_checkpoint(task["id"], "worker-a")["checkpoint"], checkpoint)
+        self.store.fail(task["id"], "worker-a", "worker interrupted", retryable=True)
+        self.store.claim_next("worker-b")
+        resumed = self.store.get_checkpoint(task["id"], "worker-b")
+        self.assertEqual(resumed["version"], 1)
+        self.assertEqual(resumed["checkpoint"]["completed_step_ids"], ["research", "outline"])
+        second = self.store.save_checkpoint(
+            task["id"], "worker-b", {**checkpoint, "completed_step_ids": ["research", "outline", "draft"],
+            "pending_step_id": None}, expected_version=1,
+        )
+        self.assertEqual(second["version"], 2)
+        self.assertEqual(
+            [event["event"] for event in self.store.events(task["id"])].count("checkpoint_saved"), 2
+        )
+
+    def test_checkpoint_compare_and_swap_rejects_stale_writer(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        checkpoint = {"schema_version": 1, "completed_step_ids": [], "pending_step_id": "step-1", "working_state": {}}
+        self.store.save_checkpoint(task["id"], "worker-a", checkpoint, expected_version=0)
+        with self.assertRaisesRegex(ValueError, "version conflict"):
+            self.store.save_checkpoint(task["id"], "worker-a", checkpoint, expected_version=0)
+
+    def test_checkpoint_requires_current_worker_lease(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        checkpoint = {"schema_version": 1, "completed_step_ids": [], "pending_step_id": None, "working_state": {}}
+        with self.assertRaisesRegex(ValueError, "not owned"):
+            self.store.save_checkpoint(task["id"], "worker-b", checkpoint)
+        with self.assertRaisesRegex(ValueError, "not owned"):
+            self.store.get_checkpoint(task["id"], "worker-b")
+
+    def test_checkpoint_rejects_malformed_or_oversized_snapshots(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        invalid = [
+            {"schema_version": 2, "completed_step_ids": [], "pending_step_id": None, "working_state": {}},
+            {"schema_version": 1, "completed_step_ids": ["x", "x"], "pending_step_id": None, "working_state": {}},
+            {"schema_version": 1, "completed_step_ids": ["x"], "pending_step_id": "x", "working_state": {}},
+            {"schema_version": 1, "completed_step_ids": [], "pending_step_id": None, "working_state": {"x": float("nan")}},
+        ]
+        for checkpoint in invalid:
+            with self.subTest(checkpoint=checkpoint):
+                with self.assertRaises(ValueError):
+                    self.store.save_checkpoint(task["id"], "worker-a", checkpoint)
+        oversized = {"schema_version": 1, "completed_step_ids": [], "pending_step_id": None, "working_state": {"blob": "x" * 66000}}
+        with self.assertRaisesRegex(ValueError, "65536-byte"):
+            self.store.save_checkpoint(task["id"], "worker-a", oversized)
+
+    def test_checkpoint_cannot_claim_progress_during_uncertain_tool_side_effect(self):
+        task = self.store.submit("agent", {}, approval_required=False, owner_id="owner", session_id="session")
+        self.store.claim_next("worker-a")
+        action = {"kind": "structured_tool_call", "tool_name": "calendar.create", "call_id": "uncertain", "arguments": {"title": "May execute"}}
+        pending = self.store.request_tool_approval(task["id"], "worker-a", action, owner_id="owner", session_id="session")
+        self.store.approve_tool_action(task["id"], owner_id="owner", session_id="session",
+                                       action_digest=pending["action_digest"], approved_by="owner")
+        self.store.claim_next("worker-b")
+        self.store.get_approved_tool_action(task["id"], "worker-b")
+        checkpoint = {"schema_version": 1, "completed_step_ids": ["calendar-create"], "pending_step_id": None, "working_state": {}}
+        with self.assertRaisesRegex(ValueError, "uncertain outcome"):
+            self.store.save_checkpoint(task["id"], "worker-b", checkpoint)
+
 if __name__ == "__main__":
     unittest.main()
