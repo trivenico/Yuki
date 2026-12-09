@@ -190,6 +190,28 @@ def test_context_assembly_accounts_for_every_nonempty_block_separator():
         assemble_context_blocks("guidance", blocks, max_chars=len(composed) - 1)
 
 
+def test_context_selection_deduplicates_canonically_equivalent_unicode():
+    entries = [
+        {"text": "Cafe\u0301 project deployment notes"},
+        {"text": "Caf\u00e9 project deployment notes"},
+    ]
+    selected = select_context_entries(
+        entries, "caf\u00e9 deployment", max_entries=10, max_chars=1000,
+    )
+    assert selected == [{"text": "Cafe\u0301 project deployment notes"}]
+
+
+def test_context_selection_relevance_matching_normalizes_unicode_canonically():
+    entries = [
+        {"text": "The Cafe\u0301 migration is ready"},
+        {"text": "Unrelated gardening notes"},
+    ]
+    selected = select_context_entries(
+        entries, "Caf\u00e9 migration", max_entries=1, max_chars=1000,
+    )
+    assert selected == [{"text": "The Cafe\u0301 migration is ready"}]
+
+
 def test_context_source_block_validation_enforces_provider_specific_limits():
     from core.context_intelligence import validate_context_source_block
 
