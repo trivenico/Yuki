@@ -33,6 +33,7 @@ class WorkingMemory:
         max_entries: int = 12,
         max_entry_chars: int = 2000,
         max_scope_chars: int = 8000,
+        max_scopes: int = 1024,
         clock: Any = time.monotonic,
     ) -> None:
         if type(ttl_seconds) is not int or not 30 <= ttl_seconds <= 86_400:
@@ -43,12 +44,15 @@ class WorkingMemory:
             raise ValueError("max_entry_chars must be between 64 and 8000.")
         if type(max_scope_chars) is not int or not max_entry_chars <= max_scope_chars <= 32_000:
             raise ValueError("max_scope_chars must fit one entry and be at most 32000.")
+        if type(max_scopes) is not int or not 1 <= max_scopes <= 10_000:
+            raise ValueError("max_scopes must be between 1 and 10000.")
         if not callable(clock):
             raise TypeError("clock must be callable.")
         self.ttl_seconds = ttl_seconds
         self.max_entries = max_entries
         self.max_entry_chars = max_entry_chars
         self.max_scope_chars = max_scope_chars
+        self.max_scopes = max_scopes
         self._clock = clock
         self._scopes: dict[tuple[str, str, str], deque[WorkingMemoryEntry]] = {}
         self._lock = threading.RLock()
@@ -71,6 +75,21 @@ class WorkingMemory:
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("working memory is closed.")
+
+    def _prune_all(self, now: float) -> None:
+        """Sweep expired scopes so abandoned conversations cannot accumulate forever."""
+        for key in tuple(self._scopes):
+            self._prune(key, now)
+
+    def _touch(self, key: tuple[str, str, str]) -> None:
+        """Move an active scope to the newest position for bounded LRU eviction."""
+        entries = self._scopes.pop(key, None)
+        if entries:
+            self._scopes[key] = entries
+
+    def _enforce_scope_limit(self) -> None:
+        while len(self._scopes) > self.max_scopes:
+            self._scopes.pop(next(iter(self._scopes)))
 
     def _prune(self, key: tuple[str, str, str], now: float) -> deque[WorkingMemoryEntry]:
         entries = self._scopes.get(key, deque())
@@ -97,6 +116,7 @@ class WorkingMemory:
         entry = WorkingMemoryEntry(content.strip(), now, now + self.ttl_seconds)
         with self._lock:
             self._ensure_open()
+            self._prune_all(now)
             entries = self._prune(key, now)
             entries.append(entry)
             while len(entries) > self.max_entries:
@@ -104,6 +124,8 @@ class WorkingMemory:
             while sum(len(item.content) for item in entries) > self.max_scope_chars:
                 entries.popleft()
             self._scopes[key] = entries
+            self._touch(key)
+            self._enforce_scope_limit()
         return {"stored": True, "expires_in_seconds": self.ttl_seconds, "entry_count": len(entries)}
 
     def read(
@@ -116,7 +138,11 @@ class WorkingMemory:
         key = self._scope(owner_id, conversation_id, task_id)
         with self._lock:
             self._ensure_open()
-            entries = self._prune(key, self._clock())
+            now = self._clock()
+            self._prune_all(now)
+            entries = self._prune(key, now)
+            if entries:
+                self._touch(key)
             return [{"content": item.content} for item in entries]
 
     def render_context(
@@ -154,7 +180,9 @@ class WorkingMemory:
         key = self._scope(owner_id, conversation_id, task_id)
         with self._lock:
             self._ensure_open()
-            entries = self._prune(key, self._clock())
+            now = self._clock()
+            self._prune_all(now)
+            entries = self._prune(key, now)
             count = len(entries)
             self._scopes.pop(key, None)
             return count
@@ -164,6 +192,7 @@ class WorkingMemory:
             raise ValueError("owner_id must be non-empty bounded text.")
         with self._lock:
             self._ensure_open()
+            self._prune_all(self._clock())
             keys = [key for key in self._scopes if key[0] == owner_id.strip()]
             count = sum(len(self._scopes[key]) for key in keys)
             for key in keys:
