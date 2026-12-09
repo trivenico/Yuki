@@ -392,5 +392,61 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertEqual(self.memory._store.get(saved["id"])["text"], "new canonical text")
 
 
+    def test_persisted_memory_lifecycle_timestamps_are_timezone_aware_and_ordered(self):
+        saved = self.memory._store.add("lifecycle validation")
+        original = self.memory._store.export_all()[0]
+        invalid_records = (
+            dict(original, created_at="2026-01-01T00:00:00"),
+            dict(original, created_at="not-a-timestamp"),
+            dict(original, created_at="2026-01-02T00:00:00+00:00",
+                 updated_at="2026-01-01T00:00:00+00:00"),
+            dict(original, created_at="2026-01-01T00:00:00+00:00",
+                 updated_at="2026-01-02T00:00:00"),
+        )
+        for corrupted in invalid_records:
+            with self.subTest(record=corrupted):
+                self.memory._store._save([corrupted])
+                with self.assertRaisesRegex(RuntimeError, "lifecycle"):
+                    self.memory._store.list()
+        self.memory._store._save([original])
+        self.assertEqual(self.memory._store.get(saved["id"])["text"], "lifecycle validation")
+
+    def test_persisted_correction_history_must_fit_record_lifecycle_and_order(self):
+        saved = self.memory._store.add("original lifecycle text")
+        base = self.memory._store.export_all()[0]
+        base["created_at"] = "2026-01-02T00:00:00+00:00"
+        base["updated_at"] = "2026-01-04T00:00:00+00:00"
+        revision = {
+            "text": "previous text", "category": "note",
+            "recorded_at": "2026-01-03T00:00:00+00:00",
+            "provenance": "owner_explicit", "confidence": 0.8,
+        }
+        invalid_histories = (
+            [dict(revision, recorded_at="2026-01-01T23:59:59+00:00")],
+            [dict(revision, recorded_at="2026-01-04T00:00:01+00:00")],
+            [
+                dict(revision, recorded_at="2026-01-03T00:00:02+00:00"),
+                dict(revision, recorded_at="2026-01-03T00:00:01+00:00"),
+            ],
+        )
+        for history in invalid_histories:
+            with self.subTest(history=history):
+                self.memory._store._save([dict(base, correction_history=history)])
+                with self.assertRaisesRegex(RuntimeError, "correction history outside its lifecycle"):
+                    self.memory._store.list()
+
+        valid = dict(base, correction_history=[
+            dict(revision, recorded_at="2026-01-03T00:00:00+00:00"),
+            dict(revision, recorded_at="2026-01-04T00:00:00+00:00"),
+        ])
+        self.memory._store._save([valid])
+        self.assertEqual(len(self.memory._store.list()[0]["correction_history"]), 2)
+
+    def test_store_generated_correction_history_remains_valid(self):
+        saved = self.memory._store.add("before correction")
+        corrected = self.memory._store.update(saved["id"], "after correction")
+        self.assertEqual(len(self.memory._store.list()[0]["correction_history"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
