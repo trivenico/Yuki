@@ -39,6 +39,23 @@ def test_context_budget_drops_lower_priority_context_when_capacity_is_tight():
     assert budget.reserved_chars == 100
 
 
+
+def test_explicitly_selected_task_result_outranks_working_memory_when_tight():
+    budget = allocate_context_budget(
+        system_text="s" * 100,
+        user_text="u" * 100,
+        total_chars=1_000,
+        history_chars=500,
+        owner_memory_chars=0,
+        working_memory_chars=500,
+        task_result_chars=500,
+        continuity_chars=0,
+        reserve_chars=100,
+    )
+    assert budget.task_result_chars == 200
+    assert budget.working_memory_chars == 0
+    assert budget.reserved_chars == 100
+
 def test_context_budget_rejects_invalid_limits_and_mandatory_overflow():
     with pytest.raises(ValueError):
         allocate_context_budget(system_text="", user_text="", total_chars=0)

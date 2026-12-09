@@ -50,9 +50,11 @@ def allocate_context_budget(
 ) -> ContextBudget:
     """Allocate optional context only after reserving system, user and overhead.
 
-    Priority is recent history, then consented owner memory, ephemeral working
-    notes, explicitly selected task results, and finally older-history continuity excerpts. Mandatory system guidance and the current user request are
-    never truncated by this allocator.
+    Priority is recent history, then consented owner memory, explicitly
+    selected task results, ephemeral working notes, and finally older-history
+    continuity excerpts. Explicit task selection outranks incidental scratchpad
+    context. Mandatory system guidance and the current user request are never
+    truncated by this allocator.
     """
     for value, name in (
         (system_text, "system_text"),
@@ -84,12 +86,12 @@ def allocate_context_budget(
     owner_memory = min(owner_memory_chars, available, system_optional)
     available -= owner_memory
     system_optional -= owner_memory
-    working = min(working_memory_chars, available, system_optional)
-    available -= working
-    system_optional -= working
     task_result = min(task_result_chars, available, system_optional)
     available -= task_result
     system_optional -= task_result
+    working = min(working_memory_chars, available, system_optional)
+    available -= working
+    system_optional -= working
     continuity = min(continuity_chars, available, system_optional)
     return ContextBudget(
         total_chars=total_chars,
