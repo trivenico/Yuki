@@ -3,8 +3,9 @@
 The service accepts an authenticated owner_id from its caller. It never derives
 identity from request payloads and never constructs an unguarded tool runtime.
 """
-from contextlib import contextmanager
 from __future__ import annotations
+
+from contextlib import contextmanager
 
 import threading
 import uuid
