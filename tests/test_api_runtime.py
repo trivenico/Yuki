@@ -435,6 +435,7 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.health["approval_recovery"], {
                 "status": "review_required", "candidate_count": 1,
             })
+            self.assertEqual(runtime.health["status"], "degraded")
             self.assertNotIn("pending-secret", str(runtime.health))
             self.assertNotIn("owner-secret", str(runtime.health))
 
