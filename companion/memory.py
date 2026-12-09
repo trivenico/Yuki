@@ -39,6 +39,13 @@ class MemoryStore:
             self._validate_confidence(item.get("confidence"))
             self._validate_provenance(item.get("provenance", "legacy_unknown"))
             self._parse_expiry(item.get("expires_at"))
+            for relation in ("supersedes", "superseded_by"):
+                related_id = item.get(relation)
+                if related_id is not None and (
+                    not isinstance(related_id, str) or not related_id.strip()
+                    or len(related_id) > 128 or related_id == item["id"]
+                ):
+                    raise RuntimeError("Memory file contains invalid supersession metadata.")
             if type(item.get("retention_pinned", False)) is not bool:
                 raise RuntimeError("Memory file contains invalid retention pin metadata.")
             history = item.get("correction_history", [])
@@ -316,6 +323,35 @@ class MemoryStore:
                     self._save(entries)
                     return dict(item)
             return None
+
+
+    def supersede(self, old_memory_id: str, new_memory_id: str) -> dict | None:
+        """Explicitly link a newer memory to the fact it supersedes; retain both records."""
+        for value in (old_memory_id, new_memory_id):
+            if not isinstance(value, str) or not value.strip() or len(value) > 128:
+                raise ValueError("memory IDs must be non-empty bounded text.")
+        if old_memory_id == new_memory_id:
+            raise ValueError("A memory cannot supersede itself.")
+        with self._lock, file_lock(self.path):
+            entries = self._load()
+            by_id = {item["id"]: item for item in entries}
+            old, new = by_id.get(old_memory_id), by_id.get(new_memory_id)
+            if old is None or new is None:
+                return None
+            existing = old.get("superseded_by")
+            if existing not in (None, new_memory_id):
+                raise ValueError("Memory already has a different superseding record.")
+            prior = new.get("supersedes")
+            if prior not in (None, old_memory_id):
+                raise ValueError("New memory already supersedes a different record.")
+            old["superseded_by"] = new_memory_id
+            new["supersedes"] = old_memory_id
+            linked_at = datetime.now(timezone.utc).isoformat()
+            old["supersession_updated_at"] = linked_at
+            new["supersession_updated_at"] = linked_at
+            self._save(entries)
+            return {"superseded_id": old_memory_id, "superseding_id": new_memory_id,
+                    "linked_at": linked_at}
 
     def confirm(self, memory_id: str) -> dict | None:
         """Record an explicit owner confirmation without changing memory text."""
