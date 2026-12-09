@@ -44,7 +44,7 @@ class HybridMemoryRetriever:
 
     @staticmethod
     def _tokens(value: str) -> set[str]:
-        return set(re.findall(r"[^\\W_]{2,}", value.casefold(), flags=re.UNICODE))
+        return set(re.findall(r"[^\W_]{2,}", value.casefold(), flags=re.UNICODE))
 
     @staticmethod
     def _cosine(left: list[float], right: list[float]) -> float:
