@@ -125,9 +125,13 @@ class ConversationServiceTests(unittest.TestCase):
 
         class Memory:
             context_enabled = True
+            context_revision = 1
 
             def __init__(self, note):
                 self.note = note
+
+            def context_consent_is_current(self, revision):
+                return revision == 1
 
             def context_entries(self, *, query, limit):
                 return [{"category": "preference", "text": self.note}]
@@ -154,6 +158,58 @@ class ConversationServiceTests(unittest.TestCase):
         system_prompt = observed[0][0]["content"]
         self.assertIn("Owner A prefers concise answers.", system_prompt)
         self.assertNotIn("Owner B prefers detailed answers.", system_prompt)
+
+    def test_enabled_memory_without_revisioned_consent_guard_fails_closed(self):
+        from core.memory_context import MemoryContextError
+
+        class UnguardedMemory:
+            context_enabled = True
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "note", "text": "must not reach provider"}]
+
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=lambda owner_id: UnguardedMemory(),
+        )
+        with self.assertRaisesRegex(MemoryContextError, "revisioned consent guard"):
+            service.reply(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                user_text="Use saved memory", request_id="unguarded-memory-consent",
+                expected_version=0, tools=[],
+            )
+        self.assertEqual(self.observed, [])
+        self.assertEqual(
+            service.history(owner_id="owner-a", conversation_id=self.conversation["conversation_id"]),
+            [],
+        )
+
+    def test_memory_consent_recheck_exception_fails_before_model_dispatch(self):
+        from core.memory_context import MemoryContextError
+
+        class RevocationCheckFailure:
+            context_enabled = True
+            context_revision = 7
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "note", "text": "private saved note"}]
+
+            def context_consent_is_current(self, revision):
+                raise OSError("private consent backend failure")
+
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=lambda owner_id: RevocationCheckFailure(),
+        )
+        with self.assertRaisesRegex(MemoryContextError, "could not be revalidated"):
+            service.reply(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                user_text="Use saved memory", request_id="consent-check-exception",
+                expected_version=0, tools=[],
+            )
+        self.assertEqual(self.observed, [])
+        self.assertEqual(
+            service.history(owner_id="owner-a", conversation_id=self.conversation["conversation_id"]),
+            [],
+        )
 
     def test_memory_retrieval_failure_stops_before_model_call_or_user_persistence(self):
         from core.memory_context import MemoryContextError
