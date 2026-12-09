@@ -22,7 +22,7 @@ from core.role_engine import RoleEngine
 from core.memory_context import MemoryContextError, build_memory_context_system_text
 from core.context_assembler import assemble_recent_history
 from core.context_budget import allocate_context_budget
-from core.context_intelligence import assemble_context_blocks
+from core.context_intelligence import assemble_context_blocks, validate_context_source_block
 from core.context_continuity import build_continuity_context
 from core.intent_router import IntentRouter
 from core.planner import Planner
@@ -518,11 +518,20 @@ class ConversationService:
             # It is populated only through explicit application calls.
             working_text = None
             if context_budget.working_memory_chars >= 256:
-                working_text = self.working_memory.render_context(
-                    owner_id=owner_id, conversation_id=conversation_id,
-                    task_id=working_memory_task_id, query=user_text,
-                    max_chars=context_budget.working_memory_chars,
-                )
+                try:
+                    working_text = self.working_memory.render_context(
+                        owner_id=owner_id, conversation_id=conversation_id,
+                        task_id=working_memory_task_id, query=user_text,
+                        max_chars=context_budget.working_memory_chars,
+                    )
+                    working_text = validate_context_source_block(
+                        "working_memory", working_text,
+                        max_chars=context_budget.working_memory_chars,
+                    )
+                except Exception as exc:
+                    raise MemoryContextError(
+                        "Working-memory context could not be safely resolved; no model request was sent."
+                    ) from exc
             context_blocks.append(("working_memory", working_text))
 
             # Task results are never discovered or injected implicitly. A caller
@@ -591,12 +600,20 @@ class ConversationService:
             )
             recent_count = len(history)
             older_messages = existing_messages[:-recent_count] if recent_count else existing_messages
-            continuity_text = (
-                build_continuity_context(
-                    older_messages, max_chars=context_budget.continuity_chars,
-                )
-                if context_budget.continuity_chars >= 256 else None
-            )
+            continuity_text = None
+            if context_budget.continuity_chars >= 256:
+                try:
+                    continuity_text = build_continuity_context(
+                        older_messages, max_chars=context_budget.continuity_chars,
+                    )
+                    continuity_text = validate_context_source_block(
+                        "conversation_continuity", continuity_text,
+                        max_chars=context_budget.continuity_chars,
+                    )
+                except Exception as exc:
+                    raise MemoryContextError(
+                        "Conversation continuity could not be safely resolved; no model request was sent."
+                    ) from exc
             context_blocks.append(("conversation_continuity", continuity_text))
             try:
                 system_text = assemble_context_blocks(
