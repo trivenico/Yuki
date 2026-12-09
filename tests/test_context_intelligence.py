@@ -66,6 +66,15 @@ def test_context_selection_never_truncates_records_to_fit_budget():
     assert selected == [{"text": "small deployment note"}]
 
 
+def test_context_selection_rejects_excessive_candidate_count_before_scoring():
+    with pytest.raises(ValueError, match="2000 candidates"):
+        select_context_entries([{"text": "valid"}] * 2001, "valid")
+
+
+def test_context_selection_rejects_oversized_individual_candidate():
+    with pytest.raises(ValueError, match="32000-character limit"):
+        select_context_entries([{"text": "x" * 32001}], "x")
+
 def test_context_selection_validates_input_and_limits():
     with pytest.raises(ValueError):
         select_context_entries([{"text": ""}], "query")
