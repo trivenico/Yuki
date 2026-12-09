@@ -197,10 +197,18 @@ class TaskResultContextProvider:
             ) from exc
         step_results = {"task_result": result_payload}
         raw_claims = []
+        provider_claims = []
         if isinstance(result_payload, Mapping) and "evidence_claims" in result_payload:
             raw_claims = result_payload["evidence_claims"]
             try:
-                claims = normalize_source_claims("task_result", raw_claims)
+                # Validate the task-authored schema before attaching lifecycle
+                # provenance owned by the trusted task-result provider.
+                normalize_source_claims("task_result", raw_claims)
+                provider_claims = [
+                    {**dict(claim), "temporal_evidence": lifecycle["temporal_evidence"]}
+                    for claim in raw_claims
+                ]
+                claims = normalize_source_claims("task_result", provider_claims)
             except (TypeError, ValueError) as exc:
                 raise TaskResultContextError(
                     "Selected task returned malformed structured evidence claims; no model request should be sent."
@@ -216,7 +224,7 @@ class TaskResultContextProvider:
             return ContextProviderResult(
                 source="task_result",
                 rendered_text=rendered_text,
-                claims=raw_claims,
+                claims=provider_claims,
                 metadata={"task_id": task_id, "temporal_evidence": lifecycle["temporal_evidence"]},
             )
         except (TypeError, ValueError) as exc:
