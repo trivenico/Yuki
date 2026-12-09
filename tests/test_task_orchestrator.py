@@ -56,6 +56,33 @@ class TaskOrchestratorTests(unittest.TestCase):
         second = runner.run(self.task["id"], "worker-b", plan)
         self.assertEqual(second["status"], "completed")
         self.assertEqual(self.calls, ["a", "b"])
+    def test_changed_plan_is_rejected_before_any_resumed_handler_dispatch(self):
+        original = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []},
+            {"id": "b", "title": "B", "depends_on": ["a"]},
+        ]}
+        changed = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []},
+            {"id": "b", "title": "Changed B", "depends_on": ["a"]},
+        ]}
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={
+                "a": lambda **_: self.calls.append("a") or {"status": "completed"},
+                "b": lambda **_: self.calls.append("b") or {"status": "completed"},
+            },
+            max_steps_per_run=1,
+        )
+        self.claim("worker-a")
+        first = runner.run(self.task["id"], "worker-a", original)
+        self.assertEqual(first["status"], "yielded")
+        self.assertEqual(self.calls, ["a"])
+        self.store.fail(self.task["id"], "worker-a", "worker restart", retryable=True)
+        self.claim("worker-b")
+        with self.assertRaisesRegex(ValueError, "task plan changed"):
+            runner.run(self.task["id"], "worker-b", changed)
+        self.assertEqual(self.calls, ["a"])
+
     def test_unknown_step_handler_fails_closed(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "unknown", "title": "Unknown", "depends_on": []}]}
