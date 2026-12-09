@@ -16,20 +16,21 @@ from core.context_intelligence import select_context_entries
 from core.temporal_context import classify_temporal_status
 from core.temporal_evidence import build_temporal_evidence
 from core.structured_evidence import normalize_source_claims
+from core.context_provider_result import ContextProviderResult
 
 
 class MemoryContextError(RuntimeError):
     """Raised when opted-in memory cannot be safely prepared for a model turn."""
 
 
-def build_memory_context_system_text(
+def build_memory_context_provider_result(
     memory: Any,
     query: str,
     *,
     max_entries: int = 10,
     max_chars: int = 6000,
     now: datetime | None = None,
-) -> str | None:
+) -> ContextProviderResult | None:
     """Return a bounded system-context addition only when consent is enabled.
 
     A memory facade must expose a boolean `context_enabled` property and a
@@ -453,4 +454,33 @@ def build_memory_context_system_text(
     block = block_prefix + payload
     if len(block) > max_chars:
         raise MemoryContextError("Context selection exceeded its character budget.")
-    return block
+    claims = [
+        record["structured_claim"]
+        for record in selected_records
+        if record.get("structured_claim") is not None
+    ]
+    return ContextProviderResult(
+        source="owner_memory",
+        rendered_text=block,
+        claims=claims,
+        metadata={
+            "selected_memory_count": len(selected_records),
+            "structured_claim_count": len(claims),
+            "as_of": as_of.isoformat(),
+        },
+    )
+
+
+def build_memory_context_system_text(
+    memory: Any,
+    query: str,
+    *,
+    max_entries: int = 10,
+    max_chars: int = 6000,
+    now: datetime | None = None,
+) -> str | None:
+    """Backward-compatible rendered-text interface for existing callers."""
+    result = build_memory_context_provider_result(
+        memory, query, max_entries=max_entries, max_chars=max_chars, now=now
+    )
+    return result.rendered_text if result is not None else None
