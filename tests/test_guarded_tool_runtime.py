@@ -71,6 +71,25 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         self.assertEqual((output, status), ("ok", "completed"))
         self.assertEqual(received, [("payload", key)])
 
+    def test_idempotent_protocol_handler_is_not_invoked_as_plain_callable(self):
+        received = []
+
+        class ProtocolOnlyHandler:
+            def invoke_idempotent(self, argument, *, idempotency_key):
+                received.append((argument, idempotency_key))
+                return "protocol-ok"
+
+        runtime = GuardedToolRuntime({"write": ProtocolOnlyHandler()}, Policy())
+        output, status = runtime.invoke_with_status("write", "payload")
+        self.assertEqual(status, "invalid")
+        self.assertEqual(received, [])
+        key = "b" * 64
+        output, status = runtime.invoke_with_status(
+            "write", "payload", idempotency_key=key
+        )
+        self.assertEqual((output, status), ("protocol-ok", "completed"))
+        self.assertEqual(received, [("payload", key)])
+
     def test_rejects_non_dictionary_registry_and_non_callable_handlers(self):
         with self.assertRaises(TypeError):
             GuardedToolRuntime([], Policy())
