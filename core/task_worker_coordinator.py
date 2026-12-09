@@ -17,6 +17,14 @@ from yuki_agent_runtime import TaskStore
 TaskHandler = Callable[..., Any]
 
 
+class RetryableTaskError(Exception):
+    """Handler signal that replay is safe within the task attempt budget.
+
+    Raise only when external effects are protected by stable idempotency keys.
+    TaskStore still fences ambiguous approved-tool outcomes.
+    """
+
+
 class TaskWorkerCoordinator:
     """Claim and execute one task through an explicit task-type allow-list."""
 
@@ -138,9 +146,21 @@ class TaskWorkerCoordinator:
                 raise ValueError("task result exceeds the configured storage limit")
             finished = self._store.complete(task_id, self.worker_id, result)
             return {"status": finished["status"], "task_id": task_id}
+        except RetryableTaskError:
+            # Retry is opt-in and bounded by TaskStore's attempt/deadline policy.
+            try:
+                failed = self._store.fail(
+                    task_id, self.worker_id,
+                    "retryable worker failure: RetryableTaskError",
+                    retryable=True,
+                )
+                return {"status": failed["status"], "task_id": task_id,
+                        "reason": "retryable_handler_failure"}
+            except (KeyError, ValueError):
+                return {"status": "recovery_required", "task_id": task_id,
+                        "reason": "worker_lost_ownership"}
         except Exception as exc:
-            # Handler exceptions can occur after partial external effects. Never
-            # retry automatically; a dedicated recovery decision is required.
+            # Unclassified failures may follow partial external effects.
             try:
                 failed = self._store.fail(
                     task_id, self.worker_id,
@@ -150,8 +170,6 @@ class TaskWorkerCoordinator:
                 return {"status": failed["status"], "task_id": task_id,
                         "reason": "handler_failed"}
             except (KeyError, ValueError):
-                # Lease loss or an ambiguous approved action is not recoverable
-                # by this worker. Do not attempt to reclaim or replay the task.
                 return {"status": "recovery_required", "task_id": task_id,
                         "reason": "worker_lost_ownership"}
         finally:
