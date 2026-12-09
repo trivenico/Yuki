@@ -170,3 +170,16 @@ def test_context_assembly_accounts_for_every_nonempty_block_separator():
     assert len(composed) == 20
     with pytest.raises(ContextAssemblyError, match="no model request"):
         assemble_context_blocks("guidance", blocks, max_chars=19)
+
+
+def test_context_source_block_validation_enforces_provider_specific_limits():
+    from core.context_intelligence import validate_context_source_block
+
+    assert validate_context_source_block("working_memory", None, max_chars=256) is None
+    assert validate_context_source_block("working_memory", "  note  ", max_chars=8) == "  note  "
+    with pytest.raises(ValueError, match="source-specific"):
+        validate_context_source_block("working_memory", "x" * 257, max_chars=256)
+    with pytest.raises(ValueError, match="non-empty text"):
+        validate_context_source_block("working_memory", "  ", max_chars=256)
+    with pytest.raises(ValueError, match="canonical lowercase"):
+        validate_context_source_block("Working-Memory", "note", max_chars=256)
