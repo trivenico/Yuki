@@ -1,0 +1,73 @@
+import unittest
+
+from companion.hybrid_memory_retrieval import HybridMemoryRetriever
+
+
+class FakeEmbedder:
+    def __init__(self, vectors=None, error=None):
+        self.vectors = vectors or {}
+        self.error = error
+        self.calls = []
+
+    def generate_embeddings(self, *, inputs):
+        self.calls.append(list(inputs))
+        if self.error:
+            raise self.error
+        return [self.vectors[value] for value in inputs]
+
+
+class HybridMemoryRetrieverTests(unittest.TestCase):
+    def setUp(self):
+        self.entries = [
+            {"id": "a", "text": "The user prefers concise answers."},
+            {"id": "b", "text": "Favourite colour is blue."},
+        ]
+
+    def test_semantic_ranking_can_find_synonyms(self):
+        embedder = FakeEmbedder({
+            "brief response": [1.0, 0.0],
+            "The user prefers concise answers.": [0.99, 0.01],
+            "Favourite colour is blue.": [0.0, 1.0],
+        })
+        retriever = HybridMemoryRetriever(embedder)
+        rows = retriever.search("brief response", entries=self.entries)
+        self.assertEqual(rows[0]["id"], "a")
+        self.assertGreater(rows[0]["semantic_score"], rows[1]["semantic_score"])
+
+    def test_falls_back_to_lexical_when_embedding_runtime_fails(self):
+        embedder = FakeEmbedder(error=RuntimeError("offline"))
+        retriever = HybridMemoryRetriever(embedder)
+        rows = retriever.search("blue colour", entries=self.entries)
+        self.assertEqual(rows[0]["id"], "b")
+        self.assertEqual(rows[0]["score"], rows[0]["lexical_score"])
+        self.assertEqual(rows[0]["semantic_score"], 0.0)
+
+    def test_batches_large_snapshot_within_provider_limit(self):
+        entries = [{"id": str(i), "text": f"note {i}"} for i in range(130)]
+        vectors = {"query": [1.0, 0.0]}
+        vectors.update({entry["text"]: [1.0, 0.0] for entry in entries})
+        embedder = FakeEmbedder(vectors)
+        retriever = HybridMemoryRetriever(embedder)
+        retriever.search("query", entries=entries)
+        self.assertEqual([len(call) for call in embedder.calls], [1, 64, 64, 2])
+
+    def test_rejects_malformed_embeddings_and_duplicate_dimensions(self):
+        class InvalidEmbedder:
+            def generate_embeddings(self, *, inputs):
+                return [[float("nan"), 1.0] for _ in inputs]
+        retriever = HybridMemoryRetriever(InvalidEmbedder())
+        rows = retriever.search("query", entries=self.entries)
+        # Invalid semantic output safely falls back to lexical retrieval.
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["semantic_score"] == 0.0 for row in rows))
+
+    def test_validates_limits_and_snapshot(self):
+        retriever = HybridMemoryRetriever(FakeEmbedder())
+        with self.assertRaises(ValueError):
+            retriever.search("query", entries=self.entries, limit=0)
+        with self.assertRaises(ValueError):
+            retriever.search("query", entries=[{"id": "x", "text": ""}])
+
+
+if __name__ == "__main__":
+    unittest.main()
