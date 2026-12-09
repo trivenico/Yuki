@@ -50,3 +50,14 @@ def test_task_result_context_validates_task_and_step_identity():
         build_task_result_context("task-123", {" ": {"ok": True}})
     with pytest.raises(ValueError, match="max_chars"):
         build_task_result_context("task-123", {}, max_chars=255)
+
+def test_task_result_context_has_stable_step_order_for_equivalent_mappings():
+    first = build_task_result_context(
+        "task-123", {"z-step": {"value": 2}, "a-step": {"value": 1}},
+    )
+    second = build_task_result_context(
+        "task-123", {"a-step": {"value": 1}, "z-step": {"value": 2}},
+    )
+    assert first == second
+    assert first.index('"step_id":"a-step"') < first.index('"step_id":"z-step"')
+

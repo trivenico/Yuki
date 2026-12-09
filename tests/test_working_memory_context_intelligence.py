@@ -48,3 +48,25 @@ def test_render_context_never_truncates_a_note_to_fit():
     assert rendered is not None
     assert "small note" in rendered
     assert "x" * 100 in rendered is False
+
+def test_readding_identical_note_refreshes_ttl_without_duplicate_context():
+    class Clock:
+        value = 100.0
+        def __call__(self):
+            return self.value
+
+    clock = Clock()
+    memory = WorkingMemory(ttl_seconds=300, clock=clock)
+    memory.add(owner_id="owner", conversation_id="conversation", content="same note")
+    clock.value += 100
+    memory.add(owner_id="owner", conversation_id="conversation", content="same note")
+    assert memory.read(owner_id="owner", conversation_id="conversation") == [
+        {"content": "same note"}
+    ]
+    rendered = memory.render_context(
+        owner_id="owner", conversation_id="conversation", max_chars=2000,
+    )
+    assert rendered is not None
+    assert rendered.count('"content":"same note"') == 1
+    assert '"expires_in_seconds":300' in rendered
+

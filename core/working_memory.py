@@ -121,6 +121,9 @@ class WorkingMemory:
             self._ensure_open()
             self._prune_all(now)
             entries = self._prune(key, now)
+            # Repeated identical notes refresh their TTL and recency instead
+            # of occupying multiple slots or appearing repeatedly in context.
+            entries = deque(item for item in entries if item.content != entry.content)
             entries.append(entry)
             while len(entries) > self.max_entries:
                 entries.popleft()
