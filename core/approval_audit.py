@@ -146,6 +146,12 @@ class SQLiteApprovalAuditLog:
                 )
                 SELECT pending_id_hash, actor_hash, skill_id, started_id,
                        unknown_id,
+                       EXISTS (SELECT 1 FROM approval_audit_events resolution
+                           WHERE resolution.event_type = 'recovery_unresolved'
+                             AND resolution.pending_id_hash = lifecycle.pending_id_hash
+                             AND resolution.skill_id = lifecycle.skill_id
+                             AND resolution.subject_actor_hash = lifecycle.actor_hash
+                             AND resolution.resolution_started_event_id = lifecycle.started_id) AS unresolved,
                        (SELECT created_at FROM approval_audit_events
                         WHERE event_id = started_id) AS started_at
                 FROM lifecycle
@@ -164,7 +170,7 @@ class SQLiteApprovalAuditLog:
                 LIMIT ?
             """, (limit,)).fetchall()
         candidates = []
-        for pending_hash, actor_hash, skill_id, started_id, unknown_id, started_at in rows:
+        for pending_hash, actor_hash, skill_id, started_id, unknown_id, unresolved, started_at in rows:
             candidates.append({
                 "pending_id_hash": pending_hash,
                 "actor_hash": actor_hash,
@@ -172,8 +178,8 @@ class SQLiteApprovalAuditLog:
                 "started_event_id": started_id,
                 "started_at": started_at,
                 "status": (
-                    "outcome_unknown"
-                    if unknown_id is not None and unknown_id > started_id
+                    "unresolved" if unresolved else
+                    "outcome_unknown" if unknown_id is not None and unknown_id > started_id
                     else "interrupted"
                 ),
             })
