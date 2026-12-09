@@ -81,6 +81,22 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
                 scanner.resolve(candidate, operator_id="admin2", decision="executed",
                                 reason="A conflicting later review was attempted")
 
+    def test_unresolved_review_remains_visible_and_can_be_finally_resolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-1",
+                         actor="owner-1", skill_id="email.send")
+            scanner = ApprovalRecoveryScanner(audit)
+            candidate = scanner.scan()[0]
+            scanner.resolve(candidate, operator_id="admin-1", decision="unresolved",
+                            reason="Current provider evidence is inconclusive")
+            visible = scanner.scan()
+            self.assertEqual(len(visible), 1)
+            self.assertEqual(visible[0].status, "unresolved")
+            scanner.resolve(visible[0], operator_id="admin-2", decision="executed",
+                            reason="Later verified receipt confirms execution")
+            self.assertEqual(scanner.scan(), ())
+
     def test_resolution_reason_hash_is_integrity_protected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "audit.sqlite3")
