@@ -38,6 +38,23 @@ def test_context_selection_prioritizes_query_relevance_and_keeps_stable_ties():
     ]
 
 
+
+def test_context_selection_ignores_common_stopwords_and_rewards_exact_phrases():
+    selected = select_context_entries(
+        [
+            {"text": "The system is reliable"},
+            {"text": "Deployment rollout is ready"},
+            {"text": "A deployment rollout is ready for review"},
+        ],
+        "the deployment rollout",
+    )
+    assert [item["text"] for item in selected] == [
+        "A deployment rollout is ready for review",
+        "Deployment rollout is ready",
+        "The system is reliable",
+    ]
+
+
 def test_context_selection_never_truncates_records_to_fit_budget():
     entries = [
         {"text": "high relevance deployment " + "x" * 500},
