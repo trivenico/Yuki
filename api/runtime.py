@@ -55,6 +55,8 @@ from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
 from companion.owner_memory_factory import OwnerMemoryFactory
 from core.approval_recovery import ApprovalRecoveryScanner
+from core.structured_tool_approvals import StructuredToolApprovalService
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from automation.recurring_job_store import RecurringJobStore
 
 
@@ -169,6 +171,7 @@ def build_conversation_runtime(
     recovery_rehearsal_producer: RecoveryRehearsalEvidenceProducer | None = None,
     recovery_archive_retention_monitor: RecoveryArchiveRetentionMonitor | None = None,
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
+    tool_execution_ledger: SQLiteToolExecutionLedger | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -179,6 +182,33 @@ def build_conversation_runtime(
         raise TypeError("auth_service must be a BuiltInAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
+    if tool_execution_ledger is not None and not isinstance(
+        tool_execution_ledger, SQLiteToolExecutionLedger
+    ):
+        raise TypeError("tool_execution_ledger must be a SQLiteToolExecutionLedger.")
+
+    def wire_execution_ledger(loop: AgentExecutionLoop) -> AgentExecutionLoop:
+        if not isinstance(loop, AgentExecutionLoop):
+            raise TypeError("owner loop resolver must return an AgentExecutionLoop.")
+        service = loop.approval_service
+        if service is None:
+            return loop
+        if not isinstance(service, StructuredToolApprovalService):
+            raise TypeError("agent loop approval_service must be a StructuredToolApprovalService.")
+        if tool_execution_ledger is not None:
+            if service.execution_ledger not in (None, tool_execution_ledger):
+                raise ValueError("approval service is already bound to a different execution ledger.")
+            service.execution_ledger = tool_execution_ledger
+        return loop
+
+    wire_execution_ledger(agent_loop)
+    if agent_loop_for_owner is not None:
+        if not callable(agent_loop_for_owner):
+            raise TypeError("agent_loop_for_owner must be callable.")
+        owner_loop_resolver = agent_loop_for_owner
+        agent_loop_for_owner = lambda owner_id: wire_execution_ledger(
+            owner_loop_resolver(owner_id)
+        )
     if memory_for_owner is not None and not callable(memory_for_owner):
         raise TypeError("memory_for_owner must be callable.")
     if memory_for_owner is None and config.get("memory_enabled", False):

@@ -24,6 +24,9 @@ from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.approval_recovery import ApprovalRecoveryScanner
+from core.pending_approvals import SQLitePendingApprovalStore
+from core.structured_tool_approvals import StructuredToolApprovalService
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAuthProviderRegistry
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
@@ -77,6 +80,43 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+
+    def test_runtime_wires_shared_ledger_into_primary_and_owner_approval_loops(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            ledger = SQLiteToolExecutionLedger(str(root / "tool-executions.sqlite"))
+            primary = _loop()
+            primary.approval_service = StructuredToolApprovalService(
+                pending_store=SQLitePendingApprovalStore(str(root / "primary-pending.sqlite")),
+                tool_protocol=primary.tool_protocol,
+                audit_log=SQLiteApprovalAuditLog(str(root / "primary-audit.sqlite")),
+            )
+            owner_loop = _loop()
+            owner_loop.approval_service = StructuredToolApprovalService(
+                pending_store=SQLitePendingApprovalStore(str(root / "owner-pending.sqlite")),
+                tool_protocol=owner_loop.tool_protocol,
+                audit_log=SQLiteApprovalAuditLog(str(root / "owner-audit.sqlite")),
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=primary,
+                agent_loop_for_owner=lambda owner_id: owner_loop,
+                tool_execution_ledger=ledger,
+            )
+            self.assertIs(primary.approval_service.execution_ledger, ledger)
+            resolved = runtime.application.conversations.agent_loop_for_owner("owner-1")
+            self.assertIs(resolved.approval_service.execution_ledger, ledger)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_execution_ledger_before_opening_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "tool_execution_ledger"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), tool_execution_ledger=object(),
+                )
 
     def test_runtime_mounts_authenticated_workflow_api_when_store_is_configured(self):
         with tempfile.TemporaryDirectory() as directory:
