@@ -77,7 +77,11 @@ def select_context_entries(
 
     if type(deduplicate) is not bool:
         raise ValueError("deduplicate must be a boolean")
+    # Bound aggregate provider input before tokenization, deduplication, or
+    # relevance scoring. Per-record and candidate-count limits alone still
+    # permit tens of megabytes of adversarial text in one selection request.
     query_terms = _terms(query)
+    input_chars = 0
     seen: set[str] = set()
     candidates: list[tuple[int, int, int, dict[str, str]]] = []
     for index, entry in enumerate(entries):
@@ -88,6 +92,9 @@ def select_context_entries(
             raise ValueError("context entry text must be non-empty")
         if len(content) > 32_000:
             raise ValueError("context entry text exceeds the 32000-character limit")
+        input_chars += len(content)
+        if input_chars > 256_000:
+            raise ValueError("aggregate context candidate input exceeds the 256000-character limit")
         content = content.strip()
         identity = " ".join(content.casefold().split())
         if deduplicate and identity in seen:
