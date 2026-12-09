@@ -12,6 +12,8 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.task_tool_approval_dispatcher import TaskToolApprovalDispatcher
 from core.structured_tool_protocol import StructuredToolCall
 from core.working_memory import WorkingMemory
+from core.context_budget import allocate_context_budget
+from core.context_assembler import assemble_recent_history
 from yuki_agent_runtime import TaskStore
 
 
@@ -66,7 +68,8 @@ class AgentTaskHandler:
 
         working_owner = task.get("memory_owner_scope")
         working_conversation = task.get("memory_conversation_scope")
-        if self._working_memory is not None:
+        working_context = None
+        if self._working_memory is not None and context_budget.working_memory_chars >= 256:
             if (not isinstance(working_owner, str) or not working_owner.strip()
                     or not isinstance(working_conversation, str) or not working_conversation.strip()):
                 raise ValueError("working-memory tasks require a persisted owner/session identity")
@@ -101,6 +104,14 @@ class AgentTaskHandler:
         if not isinstance(history, (list, tuple)):
             raise ValueError("agent task history must be a list")
 
+        context_budget = allocate_context_budget(
+            system_text=self._system_text, user_text=user_text,
+            owner_memory_chars=0,
+        )
+        history = assemble_recent_history(
+            history, max_chars=context_budget.history_chars,
+        )
+
         def request_approval(calls: tuple[StructuredToolCall, ...]) -> Mapping[str, Any]:
             if len(calls) != 1:
                 raise ValueError("one task can hold only one outstanding tool approval")
@@ -122,6 +133,8 @@ class AgentTaskHandler:
                 conversation_id=working_conversation,
                 task_id=task_id,
                 query=user_text,
+                query=user_text,
+                max_chars=context_budget.working_memory_chars,
             )
             if working_context:
                 task_system_text += "\n\n" + working_context
