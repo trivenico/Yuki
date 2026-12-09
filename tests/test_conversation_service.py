@@ -744,3 +744,82 @@ class ConversationServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_working_notes_are_isolated_by_task_through_conversation_service(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.service.add_working_note(
+            owner_id="owner-a", conversation_id=conversation_id,
+            task_id="task-a", content="Task A private working note",
+        )
+        self.service.add_working_note(
+            owner_id="owner-a", conversation_id=conversation_id,
+            task_id="task-b", content="Task B private working note",
+        )
+        self.assertEqual(
+            self.service.working_notes(
+                owner_id="owner-a", conversation_id=conversation_id, task_id="task-a",
+            ),
+            [{"content": "Task A private working note"}],
+        )
+        self.assertEqual(
+            self.service.working_notes(
+                owner_id="owner-a", conversation_id=conversation_id, task_id="task-b",
+            ),
+            [{"content": "Task B private working note"}],
+        )
+        self.assertEqual(
+            self.service.working_notes(owner_id="owner-a", conversation_id=conversation_id),
+            [],
+        )
+
+    def test_working_note_mutations_require_conversation_ownership(self):
+        conversation_id = self.conversation["conversation_id"]
+        with self.assertRaises(ConversationNotFound):
+            self.service.add_working_note(
+                owner_id="owner-b", conversation_id=conversation_id,
+                task_id="task-a", content="must not be stored",
+            )
+        with self.assertRaises(ConversationNotFound):
+            self.service.working_notes(
+                owner_id="owner-b", conversation_id=conversation_id, task_id="task-a",
+            )
+        with self.assertRaises(ConversationNotFound):
+            self.service.clear_working_memory(
+                owner_id="owner-b", conversation_id=conversation_id, task_id="task-a",
+            )
+        self.assertEqual(
+            self.service.working_notes(
+                owner_id="owner-a", conversation_id=conversation_id, task_id="task-a",
+            ),
+            [],
+        )
+
+    def test_clearing_one_task_working_memory_preserves_other_task(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.service.add_working_note(
+            owner_id="owner-a", conversation_id=conversation_id,
+            task_id="task-a", content="Task A note",
+        )
+        self.service.add_working_note(
+            owner_id="owner-a", conversation_id=conversation_id,
+            task_id="task-b", content="Task B note",
+        )
+        self.assertEqual(
+            self.service.clear_working_memory(
+                owner_id="owner-a", conversation_id=conversation_id, task_id="task-a",
+            ),
+            1,
+        )
+        self.assertEqual(
+            self.service.working_notes(
+                owner_id="owner-a", conversation_id=conversation_id, task_id="task-a",
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.service.working_notes(
+                owner_id="owner-a", conversation_id=conversation_id, task_id="task-b",
+            ),
+            [{"content": "Task B note"}],
+        )
