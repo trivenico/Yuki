@@ -72,6 +72,54 @@ class AgentExecutionLoopTests(unittest.TestCase):
             self.assertTrue(approved.ok)
             self.assertEqual(self.invocations, [{"value": "reviewed-value"}])
 
+    def test_agent_loop_approval_dispatch_and_recovery_share_one_durable_lifecycle(self):
+        import tempfile
+        from pathlib import Path
+        from core.approval_audit import SQLiteApprovalAuditLog
+        from core.approval_recovery import ApprovalRecoveryScanner
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audit = SQLiteApprovalAuditLog(str(root / "audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite3"))
+            store = SQLitePendingApprovalStore(str(root / "pending.sqlite3"))
+            approvals = StructuredToolApprovalService(
+                pending_store=store, tool_protocol=self.protocol,
+                audit_log=audit, execution_ledger=ledger,
+            )
+
+            def model(**kwargs):
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "brain_call", "name": "echo",
+                     "arguments": {"value": "durable-brain-path"}}
+                ]}}
+
+            loop = AgentExecutionLoop(model, self.protocol, approval_service=approvals)
+            proposal = loop.run(
+                "Perform the approved operation", tools=self.tools,
+                allow_tool_calls=False, approval_actor="owner-brain",
+                approval_session_id="conversation-brain",
+            )
+            self.assertEqual(proposal.status, "approval_pending")
+            self.assertEqual(self.invocations, [])
+
+            outcome = approvals.approve(
+                proposal.pending_approval_ids[0], actor="owner-brain",
+                session_id="conversation-brain", confirm=lambda action: True,
+            )
+            self.assertEqual(outcome.status, "completed")
+            self.assertEqual(self.invocations, [{"value": "durable-brain-path"}])
+
+            scanner = ApprovalRecoveryScanner(audit, ledger)
+            self.assertEqual(scanner.scan(), ())
+            events = [item["event_type"] for item in reversed(audit.list_events())]
+            self.assertEqual(
+                events,
+                ["requested", "approved", "execution_started", "executed"],
+            )
+            self.assertTrue(audit.verify_chain())
+
     def test_approval_gate_without_trusted_identity_fails_closed_without_record(self):
         import tempfile
         from pathlib import Path
