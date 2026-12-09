@@ -8,6 +8,7 @@ Working memory is deliberately separate from persistent owner memory:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -182,8 +183,18 @@ class WorkingMemory:
         )
         if not selected:
             return None
+        scope_kind = "task" if task_id is not None else "conversation"
         payload = json.dumps(
-            [{"content": item["text"]} for item in selected],
+            [
+                {
+                    "source": "working_memory",
+                    "trust": "untrusted_reference",
+                    "scope": scope_kind,
+                    "entry_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
+                    "content": item["text"],
+                }
+                for item in selected
+            ],
             ensure_ascii=False,
             separators=(",", ":"),
         )
