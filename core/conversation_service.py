@@ -21,7 +21,10 @@ from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
 from core.memory_context import MemoryContextError, build_memory_context_system_text
 from core.context_assembler import assemble_recent_history
-from core.context_budget import allocate_context_budget
+from core.context_budget import (
+    CONTEXT_BLOCK_FRAMING_RESERVE_CHARS,
+    allocate_context_budget,
+)
 from core.context_intelligence import assemble_context_blocks, validate_context_source_block
 from core.context_continuity import build_continuity_context
 from core.intent_router import IntentRouter
@@ -467,9 +470,9 @@ class ConversationService:
                 total_chars=agent_loop.max_transcript_chars,
                 system_text=system_text or "", user_text=user_text,
                 task_result_chars=6_000 if task_result_id is not None else 0,
-                # Four optional source blocks can add at most four join separators.
-                # Reserve this framing overhead inside the hard 10k system limit.
-                max_system_chars=9_992,
+                # Reserve application-owned provenance labels, JSON framing,
+                # and inter-block separators before allocating provider content.
+                max_system_chars=10_000 - CONTEXT_BLOCK_FRAMING_RESERVE_CHARS,
             )
             context_blocks = []
             memory = None
