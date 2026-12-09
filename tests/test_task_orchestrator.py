@@ -20,6 +20,7 @@ class TaskOrchestratorTests(unittest.TestCase):
             {"id": "draft", "title": "Draft", "depends_on": ["research"]}]}
         def research(**kwargs):
             self.calls.append("research")
+            self.assertEqual(kwargs["idempotency_key"], self.task["id"] + ":research")
             return {"status": "completed", "evidence": "source-1"}
         def draft(**kwargs):
             self.calls.append("draft")
@@ -34,6 +35,10 @@ class TaskOrchestratorTests(unittest.TestCase):
         saved = self.store.get_checkpoint(self.task["id"], "worker-a")
         self.assertEqual(saved["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
                          ["research", "draft"])
+        self.assertEqual(
+            saved["checkpoint"]["working_state"]["task_plan_step_results"]["research"]["evidence"],
+            "source-1",
+        )
     def test_resume_after_step_budget_yield(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "a", "title": "A", "depends_on": []},
