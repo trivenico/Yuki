@@ -209,8 +209,21 @@ def build_memory_context_system_text(
     available_chars = max_chars - len(block_prefix) - 2
     if available_chars < 256:
         return None
+    # Expired facts are never injected. An older fact is suppressed only
+    # when its explicitly linked successor is present in this same retrieval;
+    # an unresolved/dangling reference remains visible rather than guessed.
+    superseded_in_context = {
+        item["id"] for item in normalized
+        if item["id"] is not None
+        and item["superseded_by"] in retrieved_ids
+    }
+    eligible = [
+        item for item in normalized
+        if item["temporal_status"] != "expired"
+        and item["id"] not in superseded_in_context
+    ]
     selected = select_context_entries(
-        normalized,
+        eligible,
         query,
         max_entries=max_entries,
         max_chars=min(32_000, available_chars),

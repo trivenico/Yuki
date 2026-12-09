@@ -180,6 +180,36 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn('"text":"I used to work in Berlin"', result)
         self.assertIn('"text":"I plan to move to Berlin"', result)
 
+    def test_expired_memories_are_not_injected_into_model_context(self):
+        memory = self.Memory([{
+            "id": "mem-expired", "category": "note",
+            "text": "The temporary deployment token is alpha",
+            "expires_at": "2020-01-01T00:00:00+00:00",
+        }])
+        self.assertIsNone(build_memory_context_system_text(
+            memory, "temporary deployment token", max_chars=1600,
+        ))
+
+    def test_explicitly_superseded_fact_is_suppressed_when_successor_is_retrieved(self):
+        memory = self.Memory([
+            {"id": "mem-old", "category": "note", "text": "Office is in London",
+             "superseded_by": "mem-new"},
+            {"id": "mem-new", "category": "note", "text": "Office is in Manchester",
+             "supersedes": "mem-old"},
+        ])
+        result = build_memory_context_system_text(memory, "office location", max_chars=2200)
+        self.assertIn("Office is in Manchester", result)
+        self.assertNotIn("Office is in London", result)
+
+    def test_unresolved_supersession_does_not_suppress_the_only_retrieved_fact(self):
+        memory = self.Memory([{
+            "id": "mem-old", "category": "note",
+            "text": "Office is in London", "superseded_by": "mem-new",
+        }])
+        result = build_memory_context_system_text(memory, "office location", max_chars=1800)
+        self.assertIn("Office is in London", result)
+        self.assertIn('"superseded_by_context_status":"reference_not_in_retrieved_context"', result)
+
     def test_invalid_expiry_metadata_fails_closed(self):
         memory = self.Memory([{
             "id": "mem-expiry", "category": "note", "text": "A saved fact",
