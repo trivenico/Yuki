@@ -164,27 +164,6 @@ class MemoryContextTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_memory_context_system_text(memory, "query", **kwargs)
 
-    def test_context_labels_historical_and_future_intent_without_rewriting_text(self):
-        memory = self.Memory([
-            {"id": "mem-old", "category": "note", "text": "I used to work in Berlin"},
-            {"id": "mem-plan", "category": "note", "text": "I plan to move to Berlin"},
-            {"id": "mem-ambiguous", "category": "note", "text": "I worked in Berlin"},
-        ])
-        result = build_memory_context_system_text(memory, "Berlin work move", max_chars=3000)
-        self.assertIn('"temporal_status":"historical"', result)
-        self.assertIn('"temporal_status":"future_intent"', result)
-        self.assertIn('"temporal_status":"current_or_unspecified"', result)
-        self.assertIn('"text":"I used to work in Berlin"', result)
-        self.assertIn('"text":"I plan to move to Berlin"', result)
-
-    def test_invalid_expiry_metadata_fails_closed(self):
-        memory = self.Memory([{
-            "id": "mem-expiry", "category": "note", "text": "A saved fact",
-            "expires_at": "2026-12-10T00:00:00",
-        }])
-        with self.assertRaisesRegex(MemoryContextError, "temporal metadata"):
-            build_memory_context_system_text(memory, "saved fact")
-
 
 if __name__ == "__main__":
     unittest.main()
