@@ -426,14 +426,22 @@ class ConversationService:
                     # when memory is disabled. That is a normal degraded mode,
                     # not a reason to block ordinary conversation.
                     if memory is not None:
+                        context_enabled = getattr(memory, "context_enabled", False)
+                        if type(context_enabled) is not bool:
+                            raise MemoryContextError(
+                                "Owner-scoped memory consent state is invalid; no model request was sent."
+                            )
                         revision_reader = getattr(memory, "context_revision", None)
-                        memory_context_revision = (
-                            revision_reader
-                            if getattr(memory, "context_enabled", False)
-                            and isinstance(revision_reader, int)
-                            and not isinstance(revision_reader, bool)
-                            else None
-                        )
+                        consent_check = getattr(memory, "context_consent_is_current", None)
+                        if context_enabled and (
+                            isinstance(revision_reader, bool)
+                            or not isinstance(revision_reader, int)
+                            or not callable(consent_check)
+                        ):
+                            raise MemoryContextError(
+                                "Enabled memory must provide a revisioned consent guard; no model request was sent."
+                            )
+                        memory_context_revision = revision_reader if context_enabled else None
                         memory_text = (
                             build_memory_context_system_text(
                                 memory, user_text,
@@ -703,7 +711,13 @@ class ConversationService:
             # cross the provider boundary after an observed revocation.
             if memory is not None and memory_context_revision is not None:
                 consent_check = getattr(memory, "context_consent_is_current", None)
-                if callable(consent_check) and not consent_check(memory_context_revision):
+                try:
+                    consent_current = callable(consent_check) and consent_check(memory_context_revision)
+                except Exception as exc:
+                    raise MemoryContextError(
+                        "Persistent-memory consent could not be revalidated; no model request was sent."
+                    ) from exc
+                if not consent_current:
                     raise MemoryContextError(
                         "Persistent-memory context consent changed during request preparation; no model request was sent."
                     )
