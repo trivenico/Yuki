@@ -74,6 +74,31 @@ class TaskResultContextProviderTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             TaskResultContextProvider(object())
 
+    def test_noncanonical_scope_identifiers_are_rejected_before_lookup(self):
+        store = FakeTaskStore({"status": "succeeded", "result": {"ok": True}})
+        provider = TaskResultContextProvider(store)
+        for task_id, owner_id, session_id in (
+            (" task-123", "owner-a", "conversation-a"),
+            ("task-123", "owner-a\n", "conversation-a"),
+            ("task-123", "owner-a", " conversation-a"),
+        ):
+            with self.subTest(task_id=task_id, owner_id=owner_id, session_id=session_id):
+                with self.assertRaises(TaskResultContextError):
+                    provider.get_context(task_id, owner_id=owner_id, session_id=session_id)
+        self.assertEqual(store.calls, [])
+
+    def test_malformed_task_store_record_fails_closed(self):
+        provider = TaskResultContextProvider(FakeTaskStore(["not", "a", "task"] ))
+        with self.assertRaises(TaskResultContextError):
+            provider.get_context("task-123", owner_id="owner-a", session_id="conversation-a")
+
+    def test_task_store_lookup_failure_fails_closed(self):
+        class BrokenStore:
+            def get_for_owner(self, task_id, *, owner_id, session_id):
+                raise RuntimeError("database unavailable")
+        provider = TaskResultContextProvider(BrokenStore())
+        with self.assertRaises(TaskResultContextError):
+            provider.get_context("task-123", owner_id="owner-a", session_id="conversation-a")
 
 if __name__ == "__main__":
     unittest.main()
