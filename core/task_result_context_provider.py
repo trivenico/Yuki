@@ -57,6 +57,7 @@ class TaskResultContextProvider:
         try:
             task = self._task_store.get_for_owner(
                 task_id, owner_id=owner_id, session_id=session_id,
+                max_result_bytes=max_chars,
             )
         except Exception as exc:
             raise TaskResultContextError(
@@ -81,6 +82,13 @@ class TaskResultContextProvider:
                 raise TaskResultContextError(
                     f"Task store returned a record with mismatched or missing {field} identity."
                 )
+        result_bytes = task.get("result_bytes")
+        if type(result_bytes) is not int or result_bytes < 0:
+            raise TaskResultContextError("Task store returned invalid result-size metadata.")
+        if result_bytes > max_chars:
+            raise TaskResultContextError(
+                "Selected task result exceeds the retrieval byte budget; no model request should be sent."
+            )
         if task.get("status") != "succeeded":
             return None
         if "result" not in task or task["result"] is None:
