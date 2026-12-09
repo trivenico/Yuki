@@ -69,6 +69,8 @@ class TaskToolApprovalDispatcher:
         arguments = action["arguments"]
         # Unknown tools are rejected before ledger creation or any handler call.
         # Idempotency capability is read only from the trusted handler registry.
+        if not self._protocol.has_registered_tool(tool_name):
+            raise TaskToolApprovalDispatchError("approved tool is not registered")
         supports_idempotency = self._protocol.tool_supports_idempotency(tool_name)
         envelope = json.dumps(
             {"tool_calls": [{"id": call_id, "name": tool_name, "arguments": arguments}]},
