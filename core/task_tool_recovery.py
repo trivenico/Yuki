@@ -119,6 +119,7 @@ class TaskToolRecoveryService:
             tool_name=candidate["tool_name"],
             resolution=decision,
             reason=reason,
+            expected_last_event_id=candidate["last_event_id"],
         )
         return {
             "status": "recorded",
