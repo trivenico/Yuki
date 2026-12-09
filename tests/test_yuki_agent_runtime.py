@@ -397,6 +397,37 @@ class TaskStoreTests(unittest.TestCase):
             2,
         )
 
+    def test_task_plan_progress_rejects_plan_drift(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        plan = {
+            "schema_version": 1,
+            "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+                {"id": "draft", "title": "Draft", "depends_on": ["research"]},
+            ],
+        }
+        self.store.complete_task_plan_step(
+            task["id"], "worker-a", plan, "research", expected_version=0,
+        )
+        changed_plan = {
+            "schema_version": 1,
+            "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+                {"id": "draft", "title": "Publish externally", "depends_on": ["research"]},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "task plan changed"):
+            self.store.complete_task_plan_step(
+                task["id"], "worker-a", changed_plan, "draft", expected_version=1,
+            )
+        checkpoint = self.store.get_checkpoint(task["id"], "worker-a")
+        self.assertEqual(checkpoint["version"], 1)
+        self.assertEqual(
+            checkpoint["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
+            ["research"],
+        )
+
     def test_task_plan_step_completion_rejects_out_of_order_and_stale_updates(self):
         task = self.store.submit("agent", {}, approval_required=False)
         self.store.claim_next("worker-a")
