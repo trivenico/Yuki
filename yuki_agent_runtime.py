@@ -504,7 +504,6 @@ class TaskStore:
             if row is not None:
                 row = dict(row)
                 row["result_json"] = row.pop("bounded_result_json")
-                row = type("ScopedTaskRow", (), row)() if False else row
                 # _decode consumes a sqlite Row; keep the selected record as a
                 # plain mapping and decode the bounded JSON field explicitly.
                 record = dict(row)
