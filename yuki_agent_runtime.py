@@ -493,7 +493,7 @@ class TaskStore:
             row = db.execute(
                 """
                 SELECT agent_tasks.*,
-                       length(CAST(result_json AS BLOB)) AS result_bytes,
+                       COALESCE(length(CAST(result_json AS BLOB)), 0) AS result_bytes,
                        CASE WHEN result_json IS NULL OR length(CAST(result_json AS BLOB)) <= ?
                             THEN result_json ELSE NULL END AS bounded_result_json
                 FROM agent_tasks
