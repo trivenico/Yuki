@@ -195,6 +195,7 @@ class WorkingMemory:
             text_key="content",
             max_entries=self.max_entries,
             max_chars=min(32_000, available_chars),
+            record_overhead_chars=160,
         )
         if not selected:
             return None
