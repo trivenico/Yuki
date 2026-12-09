@@ -222,6 +222,7 @@ class CompanionMemory:
         if not query.strip():
             return entries[-limit:]
         if self._retriever is not None:
+            provider_entries = None
             try:
                 # Expose only retrieval-relevant fields and enforce a serialized
                 # budget before crossing the optional provider boundary.
@@ -236,9 +237,10 @@ class CompanionMemory:
                 # Provider availability failures may use the bounded local fallback.
                 rows = None
             else:
-                # Invalid provider output is an integrity failure, not an availability
-                # failure; surface it rather than silently changing retrieval semantics.
-                return _canonical_retrieval_rows(rows, entries, limit)
+                if provider_entries is not None:
+                    # Invalid provider output is an integrity failure, not an availability
+                    # failure; surface it rather than silently changing retrieval semantics.
+                    return _canonical_retrieval_rows(rows, entries, limit)
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             return entries[-limit:]
@@ -269,6 +271,7 @@ class CompanionMemory:
         if not query.strip():
             return entries[-limit:]
         if self._retriever is not None:
+            provider_entries = None
             try:
                 # Minimize provider data and bound serialized input independently
                 # of the canonical snapshot used for result materialization.
@@ -283,8 +286,9 @@ class CompanionMemory:
                 # Transport/provider failures may fall back to deterministic lexical search.
                 rows = None
             else:
-                # Malformed IDs, duplicates, and invalid result shapes fail closed.
-                return _canonical_retrieval_rows(rows, entries, limit)
+                if provider_entries is not None:
+                    # Malformed IDs, duplicates, and invalid result shapes fail closed.
+                    return _canonical_retrieval_rows(rows, entries, limit)
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             return entries[-limit:]
