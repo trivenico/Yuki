@@ -18,6 +18,7 @@ from core.role_engine import RoleEngine
 from core.memory_context import MemoryContextError, build_memory_context_system_text
 from core.context_assembler import assemble_recent_history
 from core.context_budget import allocate_context_budget
+from core.context_intelligence import assemble_context_blocks
 from core.context_continuity import build_continuity_context
 from core.intent_router import IntentRouter
 from core.planner import Planner
@@ -415,6 +416,7 @@ class ConversationService:
                 system_text=system_text or "", user_text=user_text,
                 task_result_chars=6_000 if task_result_id is not None else 0,
             )
+            context_blocks = []
             memory = None
             memory_context_revision = None
             if self.memory_for_owner is not None:
@@ -447,10 +449,7 @@ class ConversationService:
                     raise MemoryContextError(
                         "Owner-scoped memory could not be safely resolved; no model request was sent."
                     ) from exc
-                if memory_text is not None:
-                    system_text = (system_text or "") + "\n\n" + memory_text
-                    if len(system_text) > 10_000:
-                        raise ValueError("combined system and memory context exceeds the agent-loop limit.")
+                context_blocks.append(("owner_memory", memory_text))
             # Working memory is process-local and conversation/task scoped.
             # It is populated only through explicit application calls.
             working_text = None
@@ -460,10 +459,7 @@ class ConversationService:
                     query=user_text,
                     max_chars=context_budget.working_memory_chars,
                 )
-            if working_text is not None:
-                system_text = (system_text or "") + "\n\n" + working_text
-                if len(system_text) > 10_000:
-                    raise ValueError("combined system and working-memory context exceeds the agent-loop limit.")
+            context_blocks.append(("working_memory", working_text))
 
             # Task results are never discovered or injected implicitly. A caller
             # must select one explicitly; the provider enforces exact owner/session
@@ -495,11 +491,7 @@ class ConversationService:
                     raise TaskResultContextError(
                         "Selected task result is unavailable or exceeds its context budget; no model request was sent."
                     )
-                system_text = (system_text or "") + "\n\n" + task_result_text
-                if len(system_text) > 10_000:
-                    raise TaskResultContextError(
-                        "Selected task result exceeds the system context limit; no model request was sent."
-                    )
+                context_blocks.append(("selected_task_result", task_result_text))
 
             user_result = self.store.append_message(
                 owner_id=owner_id, conversation_id=conversation_id,
@@ -693,10 +685,19 @@ class ConversationService:
                 )
                 if context_budget.continuity_chars >= 256 else None
             )
-            if continuity_text is not None:
-                system_text = (system_text or "") + "\n\n" + continuity_text
-                if len(system_text) > 10_000:
-                    raise ValueError("combined continuity context exceeds the agent-loop limit.")
+            context_blocks.append(("conversation_continuity", continuity_text))
+            try:
+                system_text = assemble_context_blocks(
+                    system_text or "", context_blocks, max_chars=10_000,
+                )
+            except (TypeError, ValueError) as exc:
+                if task_result_id is not None:
+                    raise TaskResultContextError(
+                        "Selected context could not be safely composed; no model request was sent."
+                    ) from exc
+                raise MemoryContextError(
+                    "Conversation context could not be safely composed; no model request was sent."
+                ) from exc
             # Consent may be revoked while history and other context are assembled.
             # Recheck immediately before model dispatch so stale saved notes never
             # cross the provider boundary after an observed revocation.
