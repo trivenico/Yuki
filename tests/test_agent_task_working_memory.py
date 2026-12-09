@@ -24,7 +24,7 @@ class AgentTaskWorkingMemoryTests(unittest.TestCase):
         protocol = StructuredToolProtocol(GuardedToolRuntime({}, _DenyPolicy()))
 
         def model(**kwargs):
-            self.seen_system_text.append(kwargs["system_text"])
+            self.seen_system_text.append(kwargs["messages"][0]["content"])
             return {"text": "done", "tool_calls": {"tool_calls": []}}
 
         self.loop = AgentExecutionLoop(model, protocol)
