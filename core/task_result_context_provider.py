@@ -70,6 +70,7 @@ class TaskResultContextProvider:
         # updated_at is written in the same transaction as the terminal
         # status; for succeeded tasks it is the authoritative completion time.
         created_at, completed_at = task.get("created_at"), task.get("updated_at")
+        parsed_lifecycle = {}
         for field, value in (("created_at", created_at), ("completed_at", completed_at)):
             if not isinstance(value, str) or not value.strip() or len(value) > 64:
                 raise TaskResultContextError(f"Task store returned invalid {field} lifecycle metadata.")
@@ -79,6 +80,11 @@ class TaskResultContextProvider:
                 raise TaskResultContextError(f"Task store returned invalid {field} lifecycle metadata.") from exc
             if parsed.tzinfo is None or parsed.utcoffset() is None:
                 raise TaskResultContextError(f"Task store returned timezone-naive {field} lifecycle metadata.")
+            parsed_lifecycle[field] = parsed
+        if parsed_lifecycle["completed_at"] < parsed_lifecycle["created_at"]:
+            raise TaskResultContextError(
+                "Task store returned completion metadata earlier than task creation."
+            )
         lifecycle = {
             "source": "task_store_lifecycle", "status": "succeeded",
             "created_at": created_at, "completed_at": completed_at,
