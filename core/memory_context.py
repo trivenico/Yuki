@@ -101,6 +101,42 @@ def build_memory_context_system_text(
 
     if not normalized:
         return None
+
+    # Conflict detection is advisory only: it marks selected records for
+    # cautious interpretation but never chooses a winner or rewrites facts.
+    conflict_lookup: dict[str, set[str]] = {}
+    detect_conflicts = getattr(memory, "contradiction_candidates", None)
+    if callable(detect_conflicts):
+        try:
+            conflicts = detect_conflicts(min_overlap=0.5, limit=100)
+        except Exception as exc:
+            raise MemoryContextError(
+                "Consented memory conflict metadata could not be safely retrieved; no model request was sent."
+            ) from exc
+        if not isinstance(conflicts, (list, tuple)) or len(conflicts) > 100:
+            raise MemoryContextError("Consented memory returned invalid conflict metadata.")
+        valid_ids = {item["id"] for item in normalized if item["id"] is not None}
+        for conflict in conflicts:
+            if not isinstance(conflict, Mapping):
+                raise MemoryContextError("Consented memory returned an invalid conflict record.")
+            left_id, right_id = conflict.get("left_id"), conflict.get("right_id")
+            signals = conflict.get("signals")
+            if (
+                not isinstance(left_id, str) or not left_id.strip() or len(left_id) > 128
+                or not isinstance(right_id, str) or not right_id.strip() or len(right_id) > 128
+                or left_id == right_id
+                or not isinstance(signals, (list, tuple)) or not signals
+                or len(signals) > 8
+                or any(not isinstance(signal, str) or signal not in {
+                    "negation_polarity", "opposing_terms", "different_numeric_values"
+                } for signal in signals)
+            ):
+                raise MemoryContextError("Consented memory returned malformed conflict metadata.")
+            if left_id in valid_ids:
+                conflict_lookup.setdefault(left_id, set()).update(signals)
+            if right_id in valid_ids:
+                conflict_lookup.setdefault(right_id, set()).update(signals)
+
     # Keep only deduplicated, relevant whole records within the context budget.
     # The retrieval order remains the tie-breaker for equal lexical relevance.
     block_prefix = (
@@ -123,8 +159,17 @@ def build_memory_context_system_text(
     records_by_text = {item["text"]: item for item in normalized}
     selected_records = [
         {
-            key: records_by_text[item["text"]][key]
-            for key in ("id", "category", "provenance", "confidence", "created_at", "text")
+            **{
+                key: records_by_text[item["text"]][key]
+                for key in ("id", "category", "provenance", "confidence", "created_at", "text")
+            },
+            "conflict_status": (
+                "possible_conflict" if records_by_text[item["text"]]["id"] in conflict_lookup
+                else "no_detected_conflict"
+            ),
+            "conflict_signals": sorted(
+                conflict_lookup.get(records_by_text[item["text"]]["id"], set())
+            ),
         }
         for item in selected
     ]
