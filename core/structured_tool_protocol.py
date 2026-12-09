@@ -89,6 +89,10 @@ class StructuredToolProtocol:
             raise TypeError("runtime must be a GuardedToolRuntime.")
         self._runtime = runtime
 
+    def has_registered_tool(self, name: str) -> bool:
+        """Return whether a name exists in the trusted handler registry."""
+        return self._runtime.has_registered_tool(name)
+
     def tool_supports_idempotency(self, name: str) -> bool:
         return self._runtime.tool_supports_idempotency(name)
 
