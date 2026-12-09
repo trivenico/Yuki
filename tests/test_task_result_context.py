@@ -61,3 +61,10 @@ def test_task_result_context_has_stable_step_order_for_equivalent_mappings():
     assert first == second
     assert first.index('"step_id":"a-step"') < first.index('"step_id":"z-step"')
 
+def test_task_result_context_rejects_noncanonical_task_and_step_ids():
+    for task_id in (" task-123", "task-123 ", "task\n123"):
+        with pytest.raises(ValueError, match="task_id"):
+            build_task_result_context(task_id, {"step": {"ok": True}})
+    for step_id in (" step", "step ", "step\n1"):
+        with pytest.raises(ValueError, match="step result IDs"):
+            build_task_result_context("task-123", {step_id: {"ok": True}})
