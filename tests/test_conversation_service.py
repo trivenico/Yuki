@@ -706,6 +706,7 @@ class ConversationServiceTests(unittest.TestCase):
             decision="approve",
         )
         self.assertEqual(resolved["status"], "completed")
+        self.assertNotIn("result", resolved)
         self.assertEqual(len(invoked), 1)
         self.assertEqual(selected, ["owner-a", "owner-a", "owner-a"])
 
