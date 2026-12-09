@@ -1,0 +1,123 @@
+"""Execution-bound, durable approvals for exact structured tool calls.
+
+This service creates reviewable snapshots and consumes each approval exactly once
+before dispatching the same tool name and arguments through StructuredToolProtocol.
+GuardedToolRuntime authorization remains mandatory at dispatch time.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from typing import Any, Callable
+
+from core.structured_tool_protocol import StructuredToolProtocol
+
+
+@dataclass(frozen=True)
+class StructuredApprovalOutcome:
+    ok: bool
+    status: str
+    pending_id: str | None = None
+    result: Any = None
+
+
+class StructuredToolApprovalService:
+    def __init__(self, *, pending_store, tool_protocol: StructuredToolProtocol, audit_log=None):
+        if pending_store is None:
+            raise TypeError("pending_store is required.")
+        if not isinstance(tool_protocol, StructuredToolProtocol):
+            raise TypeError("tool_protocol must be a StructuredToolProtocol.")
+        self.pending_store = pending_store
+        self.tool_protocol = tool_protocol
+        self.audit_log = audit_log
+
+    @staticmethod
+    def _identity(actor: str, session_id: str) -> None:
+        if not isinstance(actor, str) or not actor.strip() or len(actor) > 256:
+            raise ValueError("A bounded authenticated actor is required.")
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 256:
+            raise ValueError("A bounded conversation/session identity is required.")
+
+    def request(self, calls, *, actor: str, session_id: str) -> tuple[StructuredApprovalOutcome, ...]:
+        self._identity(actor, session_id)
+        if not isinstance(calls, tuple) or not 1 <= len(calls) <= 5:
+            raise ValueError("calls must be a tuple containing one to five validated tool calls.")
+        pending = []
+        for call in calls:
+            action = {
+                "kind": "structured_tool_call",
+                "tool_name": call.name,
+                "call_id": call.call_id,
+                "arguments": dict(call.arguments),
+            }
+            stored = self.pending_store.put(
+                call.name, dict(call.arguments), action, actor=actor, session_id=session_id
+            )
+            pending.append(StructuredApprovalOutcome(
+                False, "pending_approval", pending_id=stored.pending_id, result=action
+            ))
+            self._audit("requested", stored.pending_id, actor, call.name)
+        return tuple(pending)
+
+    def approve(self, pending_id: str, *, actor: str, session_id: str,
+                confirm: Callable[[dict[str, Any]], bool]) -> StructuredApprovalOutcome:
+        self._identity(actor, session_id)
+        if not callable(confirm):
+            raise TypeError("confirm must be callable.")
+        preview = self.pending_store.get(pending_id)
+        if preview is None:
+            return StructuredApprovalOutcome(False, "pending_not_found", pending_id=pending_id)
+        display = json.loads(json.dumps(preview.action, ensure_ascii=False))
+        try:
+            confirmed = confirm(display) is True
+        except Exception:
+            confirmed = False
+
+        # Consume even an explicit denial. The user must request a fresh approval
+        # rather than being able to replay a previously reviewed proposal.
+        claimed = self.pending_store.consume(pending_id, actor=actor, session_id=session_id)
+        if claimed is None:
+            return StructuredApprovalOutcome(False, "pending_not_found", pending_id=pending_id)
+        if not confirmed:
+            self._audit("denied", pending_id, actor, claimed.skill_id)
+            return StructuredApprovalOutcome(False, "approval_denied", pending_id=pending_id)
+
+        action = claimed.action
+        if (set(action) != {"kind", "tool_name", "call_id", "arguments"}
+                or action.get("kind") != "structured_tool_call"
+                or action.get("tool_name") != claimed.skill_id
+                or action.get("arguments") != claimed.arguments
+                or not isinstance(action.get("call_id"), str)):
+            self._audit("invalid_snapshot", pending_id, actor, claimed.skill_id)
+            return StructuredApprovalOutcome(False, "invalid_approval_snapshot", pending_id=pending_id)
+
+        # Audit must succeed before any side effect. The one-time claim has already
+        # been consumed, so audit or dispatch failures cannot be replayed.
+        self._audit("approved", pending_id, actor, claimed.skill_id)
+        envelope = json.dumps({"tool_calls": [{
+            "id": action["call_id"], "name": action["tool_name"],
+            "arguments": action["arguments"],
+        }]}, ensure_ascii=False, separators=(",", ":"))
+        try:
+            result = self.tool_protocol.dispatch(envelope)
+        except Exception as exc:
+            try:
+                self._audit("execution_failed", pending_id, actor, claimed.skill_id)
+            except Exception:
+                return StructuredApprovalOutcome(
+                    False, "recovery_required", pending_id=pending_id,
+                    result={"error_type": type(exc).__name__, "audit": "unavailable"},
+                )
+            return StructuredApprovalOutcome(
+                False, "execution_failed", pending_id=pending_id,
+                result={"error_type": type(exc).__name__},
+            )
+        self._audit("executed", pending_id, actor, claimed.skill_id)
+        return StructuredApprovalOutcome(True, "completed", pending_id=pending_id, result=result)
+
+    def _audit(self, event_type: str, pending_id: str, actor: str, tool_name: str) -> None:
+        if self.audit_log is not None:
+            self.audit_log.append(
+                event_type=event_type, pending_id=pending_id,
+                actor=actor, skill_id=tool_name,
+            )
