@@ -272,6 +272,58 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertIsNone(stored["result"])
         self.assertEqual(calls, ["research"])
 
+    def test_plan_identity_is_pinned_before_first_handler_dispatch(self):
+        calls = []
+        def research(**kwargs):
+            calls.append("research")
+            raise RuntimeError("simulated worker interruption")
+
+        plan = {"schema_version": 1, "steps": [
+            {"id": "research", "title": "Research", "depends_on": []},
+        ]}
+        orchestrator = TaskOrchestrator(task_store=self.store, handlers={"research": research})
+        handler = AgentTaskHandler(
+            task_store=self.store, agent_loop=self.loop, tool_definitions=[],
+            task_orchestrator=orchestrator,
+        )
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False,
+            owner_id="owner-a", session_id="session-a", max_attempts=2,
+        )
+        first = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-pin-a", handlers={"agent": handler},
+        ).run_once()
+        self.assertEqual(first["status"], "failed")
+        self.assertEqual(calls, ["research"])
+
+        changed = {"schema_version": 1, "steps": [
+            {"id": "research", "title": "Changed research instructions", "depends_on": []},
+        ]}
+        replacement = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"research": lambda **kwargs: calls.append("changed") or {"status": "completed"}},
+        )
+        replacement_handler = AgentTaskHandler(
+            task_store=self.store, agent_loop=self.loop, tool_definitions=[],
+            task_orchestrator=replacement,
+        )
+        # Requeue explicitly to simulate recovery with a tampered task payload.
+        self.store.fail(task["id"], "worker-pin-a", "retry", retryable=True) if False else None
+        # The coordinator's non-retryable handler failure is terminal; claim a
+        # fresh worker through a direct, controlled task-state recovery fixture.
+        with self.store._session() as db:
+            db.execute("UPDATE agent_tasks SET status='queued',error=NULL WHERE id=?", (task["id"],))
+        claimed = self.store.claim_next("worker-pin-b")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET payload_json=? WHERE id=?",
+                (json.dumps({"task_plan": changed}, sort_keys=True), task["id"]),
+            )
+        claimed["payload"] = {"task_plan": changed}
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            replacement_handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(calls, ["research"])
+
     def test_task_plan_fails_closed_without_trusted_orchestrator(self):
         handler = AgentTaskHandler(
             task_store=self.store, agent_loop=self.loop, tool_definitions=[],
