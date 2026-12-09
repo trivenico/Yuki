@@ -250,6 +250,30 @@ class StructuredToolApprovalTests(unittest.TestCase):
             ["requested", "approved", "execution_started", "executed"],
         )
 
+    def test_sqlite_audit_persists_ambiguous_dispatch_outcome(self):
+        class RaisingProtocol:
+            def dispatch(self, envelope):
+                raise TimeoutError("remote outcome unknown")
+
+        audit_path = str(Path(self.tmp.name) / "ambiguous-audit.sqlite3")
+        durable_audit = SQLiteApprovalAuditLog(audit_path)
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=RaisingProtocol(), audit_log=durable_audit
+        )
+        pending = service.request(
+            (self.call,), actor="owner-1", session_id="conversation-1"
+        )[0]
+        outcome = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        self.assertEqual(outcome.status, "recovery_required")
+        self.assertTrue(durable_audit.verify_chain())
+        self.assertEqual(
+            [event["event_type"] for event in reversed(durable_audit.list_events())],
+            ["requested", "approved", "execution_started", "outcome_unknown"],
+        )
+
     def test_request_batch_is_cleaned_up_if_audit_fails(self):
         audit = AuditLog(fail_on="requested")
         service = StructuredToolApprovalService(
