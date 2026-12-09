@@ -190,7 +190,6 @@ class WorkingMemory:
             entries = [
                 {
                     "content": item.content,
-                    "expires_in_seconds": max(0, int(item.expires_at - now + 0.999999)),
                     "lifecycle": {
                         "kind": "ephemeral_ttl",
                         "expires_in_seconds": max(0, int(item.expires_at - now + 0.999999)),
