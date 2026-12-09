@@ -76,6 +76,27 @@ class TaskToolApprovalDispatcherTests(unittest.TestCase):
         self.assertNotIn("arguments", self.audit_events[0])
         self.assertNotIn("result", self.audit_events[0])
 
+    def test_started_audit_is_written_after_durable_ledger_start(self):
+        task_id, worker = self._approved_task()
+        observed_states = []
+
+        def audit(**event):
+            if event["event"] == "task_tool_execution_started":
+                record = self.ledger.get(event["execution_id"], "call-1")
+                observed_states.append(record["state"])
+            self.audit_events.append(event)
+
+        self.dispatcher = TaskToolApprovalDispatcher(
+            task_store=self.tasks,
+            tool_protocol=self.protocol,
+            execution_ledger=self.ledger,
+            audit=audit,
+        )
+        result = self.dispatcher.dispatch_claimed_action(task_id, worker)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(observed_states, ["started"])
+        self.assertEqual(len(self.calls), 1)
+
     def test_unknown_tool_is_rejected_before_ledger_or_handler(self):
         task_id, worker = self._approved_task("not_registered")
         with self.assertRaisesRegex(TaskToolApprovalDispatchError, "not registered"):
