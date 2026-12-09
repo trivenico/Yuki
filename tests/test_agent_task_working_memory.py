@@ -44,6 +44,7 @@ class AgentTaskWorkingMemoryTests(unittest.TestCase):
             "agent", {"user_text": "continue", "owner_id": "spoofed"},
             approval_required=False, owner_id="owner-real", session_id="session-real",
         )
+        task = self.store.claim_next("worker-1")
         owner_scope = task["memory_owner_scope"]
         conversation_scope = task["memory_conversation_scope"]
         self.memory.add(
@@ -54,7 +55,6 @@ class AgentTaskWorkingMemoryTests(unittest.TestCase):
             owner_id="another-owner", conversation_id=conversation_scope,
             task_id=task["id"], content="must never appear",
         )
-        task["worker_id"] = "worker-1"
 
         result = self.handler(
             task, cancel_check=lambda: False, on_event=lambda *_args: None,
@@ -72,10 +72,10 @@ class AgentTaskWorkingMemoryTests(unittest.TestCase):
         )
 
     def test_missing_persisted_identity_fails_closed_when_memory_is_enabled(self):
-        task = self.store.submit(
+        self.store.submit(
             "agent", {"user_text": "continue"}, approval_required=False,
         )
-        task["worker_id"] = "worker-1"
+        task = self.store.claim_next("worker-1")
         with self.assertRaisesRegex(ValueError, "persisted owner/session identity"):
             self.handler(
                 task, cancel_check=lambda: False, on_event=lambda *_args: None,
