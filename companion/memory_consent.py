@@ -6,7 +6,6 @@ Disabling memory prevents future writes but does not silently erase existing dat
 """
 from __future__ import annotations
 
-import copy
 import json
 import os
 import re
@@ -23,6 +22,27 @@ class MemoryConsentError(RuntimeError):
 
 class MemoryRetrievalIntegrityError(ValueError):
     """Raised when a retrieval provider returns malformed or non-canonical results."""
+
+# Maximum serialized input passed to an optional semantic retrieval plugin.
+_RETRIEVER_INPUT_MAX_CHARS = 256_000
+
+
+def _provider_retrieval_snapshot(entries: list[dict]) -> list[dict] | None:
+    """Build a minimal, bounded provider view; None means use local retrieval."""
+    snapshot = [
+        {
+            "id": entry["id"],
+            "text": entry.get("text", ""),
+            "category": entry.get("category", "note"),
+            "created_at": entry.get("created_at"),
+        }
+        for entry in entries
+    ]
+    serialized = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized) > _RETRIEVER_INPUT_MAX_CHARS:
+        return None
+    return snapshot
+
 
 
 def _canonical_retrieval_rows(rows: Any, entries: list[dict], limit: int) -> list[dict]:
@@ -203,10 +223,15 @@ class CompanionMemory:
             return entries[-limit:]
         if self._retriever is not None:
             try:
-                # Plugins receive an isolated snapshot: even nested mutations cannot
-                # corrupt the canonical records used for validation or lexical fallback.
-                provider_entries = copy.deepcopy(entries)
-                rows = self._retriever.search(query, entries=provider_entries, limit=limit)
+                # Expose only retrieval-relevant fields and enforce a serialized
+                # budget before crossing the optional provider boundary.
+                provider_entries = _provider_retrieval_snapshot(entries)
+                if provider_entries is None:
+                    rows = None
+                else:
+                    rows = self._retriever.search(
+                        query, entries=provider_entries, limit=limit,
+                    )
             except Exception:
                 # Provider availability failures may use the bounded local fallback.
                 rows = None
@@ -245,9 +270,15 @@ class CompanionMemory:
             return entries[-limit:]
         if self._retriever is not None:
             try:
-                # Keep provider mutation isolated from the canonical retrieval snapshot.
-                provider_entries = copy.deepcopy(entries)
-                rows = self._retriever.search(query, entries=provider_entries, limit=limit)
+                # Minimize provider data and bound serialized input independently
+                # of the canonical snapshot used for result materialization.
+                provider_entries = _provider_retrieval_snapshot(entries)
+                if provider_entries is None:
+                    rows = None
+                else:
+                    rows = self._retriever.search(
+                        query, entries=provider_entries, limit=limit,
+                    )
             except Exception:
                 # Transport/provider failures may fall back to deterministic lexical search.
                 rows = None
