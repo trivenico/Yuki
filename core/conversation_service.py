@@ -545,6 +545,10 @@ class ConversationService:
                         "Working-memory context could not be safely resolved; no model request was sent."
                     ) from exc
             context_blocks.append(("working_memory", working_text))
+            if working_text is not None:
+                provider_results.append(ContextProviderResult(
+                    source="working_memory", rendered_text=working_text,
+                ))
 
             # Task results are never discovered or injected implicitly. A caller
             # must select one explicitly; the provider enforces exact owner/session
@@ -653,6 +657,10 @@ class ConversationService:
                         "Conversation continuity could not be safely resolved; no model request was sent."
                     ) from exc
             context_blocks.append(("conversation_continuity", continuity_text))
+            if continuity_text is not None:
+                provider_results.append(ContextProviderResult(
+                    source="conversation_continuity", rendered_text=continuity_text,
+                ))
             try:
                 reconciled_claims = reconcile_context_evidence(provider_results)
                 structured_evidence_block = None
