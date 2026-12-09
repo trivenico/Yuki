@@ -1,0 +1,119 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.agent_execution_loop import AgentExecutionLoop
+from core.agent_task_handler import AgentTaskHandler
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.structured_tool_protocol import StructuredToolProtocol
+from core.task_tool_approval_dispatcher import TaskToolApprovalDispatcher
+from core.task_worker_coordinator import TaskWorkerCoordinator
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from yuki_agent_runtime import TaskStore
+
+
+class _AllowPolicy:
+    def authorize_tool(self, name):
+        return True
+
+
+class AgentTaskHandlerIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.store = TaskStore(root / "tasks.sqlite3")
+        self.ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite3"))
+        self.tool_calls = []
+        runtime = GuardedToolRuntime(
+            {"echo": lambda raw: self.tool_calls.append(raw) or "ok"},
+            _AllowPolicy(),
+        )
+        self.protocol = StructuredToolProtocol(runtime)
+        self.model_calls = 0
+
+        def model(**_kwargs):
+            self.model_calls += 1
+            return {
+                "text": "",
+                "tool_calls": {"tool_calls": [{
+                    "id": "call-1",
+                    "name": "echo",
+                    "arguments": {"value": "approved"},
+                }]},
+            }
+
+        self.loop = AgentExecutionLoop(model, self.protocol)
+        self.audit = []
+        self.dispatcher = TaskToolApprovalDispatcher(
+            task_store=self.store,
+            tool_protocol=self.protocol,
+            execution_ledger=self.ledger,
+            audit=lambda **event: self.audit.append(event),
+        )
+        self.handler = AgentTaskHandler(
+            task_store=self.store,
+            agent_loop=self.loop,
+            tool_definitions=[{"type": "function", "function": {"name": "echo"}}],
+            dispatcher=self.dispatcher,
+        )
+        self.worker = TaskWorkerCoordinator(
+            task_store=self.store,
+            worker_id="worker-agent",
+            handlers={"agent": self.handler},
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _submit(self):
+        return self.store.submit(
+            "agent", {"user_text": "Please run the approved operation."},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+
+    def test_agent_proposal_pauses_task_and_owner_approval_resumes_dispatch(self):
+        task = self._submit()
+
+        first = self.worker.run_once()
+        self.assertEqual(first["status"], "approval_pending")
+        paused = self.store.get(task["id"])
+        self.assertEqual(paused["status"], "queued")
+        self.assertTrue(paused["awaiting_tool_approval"])
+        self.assertEqual(self.tool_calls, [])
+
+        requested = next(
+            event for event in self.store.events(task["id"])
+            if event["event"] == "tool_approval_requested"
+        )
+        digest = requested["details"]["action_digest"]
+        approved = self.store.approve_tool_action(
+            task["id"], owner_id="owner-a", session_id="session-a",
+            action_digest=digest, approved_by="owner-a",
+        )
+        self.assertEqual(approved["status"], "approved")
+
+        second = self.worker.run_once()
+        self.assertEqual(second["status"], "succeeded")
+        self.assertEqual(len(self.tool_calls), 1)
+        self.assertEqual(self.store.get(task["id"])["status"], "succeeded")
+        self.assertEqual(self.model_calls, 1)
+        self.assertEqual(self.ledger.get(
+            self.store.events(task["id"])[-2]["details"].get("execution_id", "")
+            if "execution_id" in self.store.events(task["id"])[-2]["details"] else
+            next(e["execution_id"] for e in self.audit if e["event"] == "task_tool_execution_completed"),
+            "call-1",
+        )["state"], "completed")
+        self.assertNotIn("arguments", self.audit[0])
+        self.assertNotIn("result", self.audit[-1])
+
+    def test_worker_rejects_task_without_authenticated_owner_binding(self):
+        task = self.store.submit(
+            "agent", {"user_text": "Do something"}, approval_required=False,
+        )
+        result = self.worker.run_once()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.store.get(task["id"])["status"], "failed")
+
+
+if __name__ == "__main__":
+    unittest.main()
