@@ -220,3 +220,28 @@ def test_context_source_validation_budgets_exact_json_serialized_size():
     payload = 'line one\\nline two\\\\tail'
     composed = assemble_context_blocks("guidance", [("owner_memory", payload)])
     assert json.dumps(payload, ensure_ascii=False) in composed
+
+
+def test_context_assembler_enforces_source_budget_even_when_provider_skips_validator():
+    with pytest.raises(ValueError, match="source-specific character limit"):
+        assemble_context_blocks(
+            "guidance",
+            [("owner_memory", 'quote " and slash \\\\')],
+            source_limits={"owner_memory": 8},
+        )
+
+
+def test_context_assembler_requires_a_budget_for_each_present_source():
+    with pytest.raises(ValueError, match="missing its source-specific budget"):
+        assemble_context_blocks(
+            "guidance",
+            [("working_memory", "note")],
+            source_limits={"owner_memory": 100},
+        )
+
+
+def test_context_assembler_rejects_malformed_source_budget_mapping():
+    with pytest.raises(ValueError, match="canonical sources"):
+        assemble_context_blocks(
+            "guidance", [], source_limits={"Owner-Memory": 100},
+        )
