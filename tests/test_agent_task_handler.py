@@ -273,10 +273,12 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(calls, ["research"])
 
     def test_plan_identity_is_pinned_before_first_handler_dispatch(self):
+        from core.task_worker_coordinator import RetryableTaskError
+
         calls = []
         def research(**kwargs):
             calls.append("research")
-            raise RuntimeError("simulated worker interruption")
+            raise RetryableTaskError("simulated interruption after plan identity pinning")
 
         plan = {"schema_version": 1, "steps": [
             {"id": "research", "title": "Research", "depends_on": []},
@@ -293,12 +295,17 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         first = TaskWorkerCoordinator(
             task_store=self.store, worker_id="worker-pin-a", handlers={"agent": handler},
         ).run_once()
-        self.assertEqual(first["status"], "failed")
+        self.assertEqual(first["status"], "queued")
         self.assertEqual(calls, ["research"])
 
         changed = {"schema_version": 1, "steps": [
             {"id": "research", "title": "Changed research instructions", "depends_on": []},
         ]}
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET payload_json=? WHERE id=?",
+                (json.dumps({"task_plan": changed}, sort_keys=True), task["id"]),
+            )
         replacement = TaskOrchestrator(
             task_store=self.store,
             handlers={"research": lambda **kwargs: calls.append("changed") or {"status": "completed"}},
@@ -307,21 +314,10 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             task_store=self.store, agent_loop=self.loop, tool_definitions=[],
             task_orchestrator=replacement,
         )
-        # Requeue explicitly to simulate recovery with a tampered task payload.
-        self.store.fail(task["id"], "worker-pin-a", "retry", retryable=True) if False else None
-        # The coordinator's non-retryable handler failure is terminal; claim a
-        # fresh worker through a direct, controlled task-state recovery fixture.
-        with self.store._session() as db:
-            db.execute("UPDATE agent_tasks SET status='queued',error=NULL WHERE id=?", (task["id"],))
-        claimed = self.store.claim_next("worker-pin-b")
-        with self.store._session() as db:
-            db.execute(
-                "UPDATE agent_tasks SET payload_json=? WHERE id=?",
-                (json.dumps({"task_plan": changed}, sort_keys=True), task["id"]),
-            )
-        claimed["payload"] = {"task_plan": changed}
-        with self.assertRaisesRegex(ValueError, "plan changed"):
-            replacement_handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        second = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-pin-b", handlers={"agent": replacement_handler},
+        ).run_once()
+        self.assertEqual(second["status"], "failed")
         self.assertEqual(calls, ["research"])
 
     def test_task_plan_fails_closed_without_trusted_orchestrator(self):
