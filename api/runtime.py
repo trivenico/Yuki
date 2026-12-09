@@ -60,6 +60,7 @@ from core.structured_tool_approvals import StructuredToolApprovalService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.task_tool_recovery import TaskToolRecoveryService
 from core.task_execution_runtime import TaskExecutionRuntime
+from core.task_result_context_provider import TaskResultContextProvider
 from automation.recurring_job_store import RecurringJobStore
 
 
@@ -374,9 +375,16 @@ def build_conversation_runtime(
     if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
         raise ValueError("OAuth provider catalog requires authorization service configuration")
 
+    task_result_provider = (
+        TaskResultContextProvider(task_execution_runtime.task_store)
+        if task_execution_runtime is not None else None
+    )
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
-        memory_for_owner=memory_for_owner, owner_loop_lifecycle=owner_loop_lifecycle,
+        memory_for_owner=memory_for_owner,
+        task_result_context_for_owner=(lambda owner_id: task_result_provider)
+        if task_result_provider is not None else None,
+        owner_loop_lifecycle=owner_loop_lifecycle,
         approval_recovery_scanner=approval_recovery_scanner,
     )
     try:
