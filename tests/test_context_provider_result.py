@@ -221,3 +221,19 @@ def test_provider_metadata_rejects_excessive_nesting_and_node_count():
 def test_provider_metadata_rejects_oversized_primitives_before_encoding(metadata):
     with pytest.raises(ValueError, match="provider metadata"):
         ContextProviderResult("owner_memory", "reference", metadata=metadata)
+
+
+def test_temporal_provenance_source_must_match_provider_identity():
+    from core.temporal_evidence import build_temporal_evidence
+
+    with pytest.raises(ValueError, match="trusted provider source"):
+        ContextProviderResult(
+            "owner_memory",
+            "reference",
+            claims=[{
+                "claim_key": "deployment.region",
+                "claim_value": "east",
+                "text": "Owner supplied east.",
+                "temporal_evidence": build_temporal_evidence("task_result"),
+            }],
+        )
