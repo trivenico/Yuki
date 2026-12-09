@@ -6,6 +6,7 @@ GuardedToolRuntime remain the only execution and authorization boundary.
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -176,19 +177,26 @@ class AgentExecutionLoop:
                 return AgentExecutionResult("limit_reached", "", turns, calls_total,
                                             max(0.0, self.clock() - started))
 
-            # Invoke the caller's final policy/consent fence immediately before
-            # opening a provider request, once for every model turn.
-            if before_model_request is not None:
-                before_model_request()
+            # Acquire a caller-owned dispatch guard for each provider turn.
+            # Context-manager guards can synchronize consent revocation with the
+            # provider invocation; legacy callbacks returning None remain valid.
+            dispatch_guard = (
+                before_model_request() if before_model_request is not None
+                else nullcontext()
+            )
+            if dispatch_guard is None:
+                dispatch_guard = nullcontext()
             try:
                 if self.stream_model is not None and on_text_delta is not None:
                     response = None
                     streamed_text = []
                     streamed_size = 0
-                    stream_events = iter(self.stream_model(
-                        messages=list(messages), tools=list(tools), tool_choice="auto",
-                        cancellation_requested=cancel_check,
-                    ))
+                    with dispatch_guard:
+                        stream_source = self.stream_model(
+                            messages=list(messages), tools=list(tools), tool_choice="auto",
+                            cancellation_requested=cancel_check,
+                        )
+                    stream_events = iter(stream_source)
                     while True:
                         stop_reason = self._stop_reason(started, cancel_check)
                         if stop_reason:
@@ -238,7 +246,10 @@ class AgentExecutionLoop:
                         if not final_text:
                             response = {**response, "text": streamed_answer}
                 else:
-                    response = self.model(messages=list(messages), tools=list(tools), tool_choice="auto")
+                    with dispatch_guard:
+                        response = self.model(
+                            messages=list(messages), tools=list(tools), tool_choice="auto",
+                        )
             except AgentExecutionError:
                 raise
             except Exception as exc:
