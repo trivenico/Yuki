@@ -66,7 +66,9 @@ def _format_recalled_memory_entries(entries: list[dict[str, Any]]) -> str:
         direct_successor = entry.get("superseded_by")
         reverse_successors = successors.get(memory_id, set()) if memory_id != "unknown" else set()
         successor_ids = set(reverse_successors)
-        if valid_id(direct_successor):
+        # A self-edge is malformed lineage, not evidence that the fact has
+        # been replaced. Keep it visible without labeling it historical.
+        if valid_id(direct_successor) and direct_successor != memory_id:
             successor_ids.add(direct_successor)
         if len(successor_ids) == 1:
             category = f"{category}; historical, superseded by {next(iter(successor_ids))}"
