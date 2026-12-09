@@ -14,9 +14,9 @@ class FakeTaskStore:
 
 
 class TaskResultContextProviderTests(unittest.TestCase):
-    def test_completed_result_is_returned_only_as_untrusted_context(self):
+    def test_succeeded_result_is_returned_only_as_untrusted_context(self):
         store = FakeTaskStore({
-            "status": "completed",
+            "status": "succeeded",
             "result": {"summary": "The migration plan is ready."},
         })
         provider = TaskResultContextProvider(store)
@@ -34,7 +34,7 @@ class TaskResultContextProviderTests(unittest.TestCase):
             store.calls, [("task-123", "owner-a", "conversation-a")],
         )
 
-    def test_missing_or_non_completed_task_has_no_context(self):
+    def test_missing_or_non_succeeded_task_has_no_context(self):
         for task in (None, {"status": "running", "result": {"partial": True}},
                      {"status": "failed", "result": {"error": "private"}}):
             with self.subTest(task=task):
@@ -43,8 +43,8 @@ class TaskResultContextProviderTests(unittest.TestCase):
                     "task-123", owner_id="owner-a", session_id="conversation-a",
                 ))
 
-    def test_completed_task_without_result_has_no_context(self):
-        provider = TaskResultContextProvider(FakeTaskStore({"status": "completed"}))
+    def test_succeeded_task_without_result_has_no_context(self):
+        provider = TaskResultContextProvider(FakeTaskStore({"status": "succeeded"}))
         self.assertIsNone(provider.get_context(
             "task-123", owner_id="owner-a", session_id="conversation-a",
         ))
