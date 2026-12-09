@@ -366,12 +366,17 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_wires_authenticated_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
-            factory = lambda owner_id: _loop()
+            calls = []
+            owner_loop = _loop()
+            factory = lambda owner_id: calls.append(owner_id) or owner_loop
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(), agent_loop_for_owner=factory,
             )
-            self.assertIs(runtime.app.conversations.agent_loop_for_owner, factory)
+            resolver = runtime.app.conversations.agent_loop_for_owner
+            self.assertIsNot(resolver, factory)
+            self.assertIs(resolver("owner-a"), owner_loop)
+            self.assertEqual(calls, ["owner-a"])
             runtime.close()
 
     def test_runtime_rejects_invalid_owner_execution_factory(self):
