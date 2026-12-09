@@ -529,8 +529,8 @@ class MemoryContextTests(unittest.TestCase):
         self.assertEqual(len(result.claims), 1)
         temporal = result.claims[0]["temporal_evidence"]
         self.assertEqual(temporal["source"], result.source)
-        self.assertEqual(temporal["age_basis"], "recorded_update_time")
-        self.assertEqual(temporal["recorded_update_at"], "2026-12-08T10:00:00+00:00")
+        self.assertEqual(temporal["age_basis"], "record_updated_at")
+        self.assertEqual(temporal["record_updated_at"], "2026-12-08T10:00:00+00:00")
 
     def test_supersession_cycle_excludes_all_cyclic_records(self):
         memory = self.Memory([
