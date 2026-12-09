@@ -88,11 +88,12 @@ class SQLitePendingApprovalStore:
         return encoded
 
     @staticmethod
-    def _action_digest(skill_id: str, encoded_arguments: str, encoded_action: str) -> str:
-        # Bind every persisted field that can affect approval display, audit, or execution.
+    def _action_digest(skill_id: str, encoded_arguments: str, encoded_action: str,
+                       expires_at: str) -> str:
+        # Bind the action and its expiry so partial database edits fail closed.
         snapshot = json.dumps(
             {"skill_id": skill_id, "arguments": json.loads(encoded_arguments),
-             "action": json.loads(encoded_action)},
+             "action": json.loads(encoded_action), "expires_at": expires_at},
             ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"),
         )
         return hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
@@ -107,7 +108,7 @@ class SQLitePendingApprovalStore:
         now = datetime.now(timezone.utc)
         expires = (now + timedelta(seconds=self.ttl_seconds)).isoformat()
         actor_hash, session_hash = self._identity_hash(actor), self._identity_hash(session_id)
-        action_digest = self._action_digest(skill_id, args_json, action_json)
+        action_digest = self._action_digest(skill_id, args_json, action_json, expires)
         item = StoredPendingAction(secrets.token_urlsafe(24), skill_id, json.loads(args_json),
                                    json.loads(action_json), expires, actor_hash, session_hash, action_digest)
         with self._connect() as db:
@@ -143,7 +144,7 @@ class SQLitePendingApprovalStore:
             if not row[4] or not row[5] or not row[6]:
                 db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
                 return None
-            if not hmac.compare_digest(self._action_digest(row[0], row[1], row[2]), row[6]):
+            if not hmac.compare_digest(self._action_digest(row[0], row[1], row[2], row[3]), row[6]):
                 db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
                 return None
             return StoredPendingAction(pending_id, row[0], json.loads(row[1]), json.loads(row[2]),
