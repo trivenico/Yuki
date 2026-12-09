@@ -192,7 +192,8 @@ def build_memory_context_system_text(
 
     # Conflict detection is advisory only: it marks selected records for
     # cautious interpretation but never chooses a winner or rewrites facts.
-    conflict_lookup: dict[str, set[str]] = {}\n    conflict_peer_lookup: dict[str, set[str]] = {}
+    conflict_lookup: dict[str, set[str]] = {}
+    conflict_peer_lookup: dict[str, set[str]] = {}
     detect_conflicts = getattr(memory, "contradiction_candidates", None)
     if callable(detect_conflicts):
         try:
@@ -285,15 +286,20 @@ def build_memory_context_system_text(
             "conflict_signals": sorted(
                 conflict_lookup.get(record["id"], set())
             ),
-            # A conflict detector can return a peer outside the relevance-limited
-            # retrieval. Do not imply that both sides were supplied to the model.
-            "conflict_peer_context_status": (
-                "no_detected_conflict" if record["id"] not in conflict_peer_lookup
-                else "linked_record_in_context"
-                if conflict_peer_lookup[record["id"]] & retrieved_ids
-                else "reference_not_in_retrieved_context"
-            ),
         })
+    # Distinguish records actually supplied to the model from records merely
+    # returned by the retriever. Relevance and budget selection may omit a peer.
+    selected_memory_ids = {
+        record["id"] for record in selected_records if record["id"] is not None
+    }
+    for record in selected_records:
+        peers = conflict_peer_lookup.get(record["id"], set())
+        record["conflict_peer_context_status"] = (
+            "no_detected_conflict" if not peers
+            else "linked_record_in_model_context"
+            if peers & selected_memory_ids
+            else "reference_not_in_model_context"
+        )
     payload = json.dumps(selected_records, ensure_ascii=False, separators=(",", ":"))
     block = block_prefix + payload
     if len(block) > max_chars:
