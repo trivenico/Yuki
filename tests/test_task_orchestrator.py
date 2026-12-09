@@ -83,6 +83,32 @@ class TaskOrchestratorTests(unittest.TestCase):
             runner.run(self.task["id"], "worker-b", changed)
         self.assertEqual(self.calls, ["a"])
 
+    def test_expired_lease_cannot_commit_step_or_be_renewed(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []},
+        ]}
+        self.claim("worker-a")
+
+        def expire_lease(**_):
+            with self.store._session() as db:
+                db.execute(
+                    "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                    ("2000-01-01T00:00:00+00:00", self.task["id"]),
+                )
+            return {"status": "completed", "result": "must-not-commit"}
+
+        runner = TaskOrchestrator(task_store=self.store, handlers={"a": expire_lease})
+        with self.assertRaisesRegex(ValueError, "lease has expired"):
+            runner.run(self.task["id"], "worker-a", plan)
+        with self.store._session() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM agent_task_checkpoints WHERE task_id=?",
+                (self.task["id"],),
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+        with self.assertRaisesRegex(ValueError, "lease has expired"):
+            self.store.heartbeat(self.task["id"], "worker-a")
+
     def test_unknown_step_handler_fails_closed(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "unknown", "title": "Unknown", "depends_on": []}]}
