@@ -110,7 +110,7 @@ class ConversationService:
     lease additionally coordinates independent service instances sharing storage.
     """
 
-    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None, task_result_context_for_owner=None):
+    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None, task_result_context_for_owner=None, tool_execution_ledger=None):
         if not isinstance(store, ConversationStore):
             raise TypeError("store must be a ConversationStore.")
         if not isinstance(agent_loop, AgentExecutionLoop):
@@ -130,6 +130,12 @@ class ConversationService:
         self.agent_loop_for_owner = agent_loop_for_owner
         self.memory_for_owner = memory_for_owner
         self.task_result_context_for_owner = task_result_context_for_owner
+        if tool_execution_ledger is not None and not all(
+            callable(getattr(tool_execution_ledger, method, None))
+            for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown")
+        ):
+            raise TypeError("tool_execution_ledger does not implement the required lifecycle.")
+        self.tool_execution_ledger = tool_execution_ledger
         if working_memory is not None and not isinstance(working_memory, WorkingMemory):
             raise TypeError("working_memory must be a WorkingMemory instance.")
         self.working_memory = working_memory or WorkingMemory()
@@ -898,6 +904,15 @@ class ConversationService:
             )
             try:
                 kwargs = {"tools": list(tools), "history": history}
+                if self.tool_execution_ledger is not None:
+                    execution_identity = json.dumps(
+                        ["yuki-conversation-tool-execution:v1", owner_id, conversation_id, request_id],
+                        ensure_ascii=False, separators=(",", ":"),
+                    )
+                    kwargs["tool_execution_id"] = hashlib.sha256(
+                        execution_identity.encode("utf-8")
+                    ).hexdigest()
+                    kwargs["tool_execution_ledger"] = self.tool_execution_ledger
                 if system_text is not None:
                     kwargs["system_text"] = system_text
                 result = agent_loop.run(
