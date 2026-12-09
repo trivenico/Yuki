@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import datetime, timezone
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -56,6 +57,19 @@ def build_continuity_context(
         seen_sequences.add(sequence)
         # Full digests correlate excerpts to their exact source without short-hash collisions.
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        created_at = message.get("created_at")
+        timestamp_label = ""
+        if created_at is not None:
+            if not isinstance(created_at, str) or not created_at.strip():
+                raise ValueError("message created_at must be an ISO-8601 timestamp")
+            try:
+                parsed_timestamp = datetime.fromisoformat(created_at.strip().replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("message created_at must be an ISO-8601 timestamp") from exc
+            if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
+                raise ValueError("message created_at must include a timezone")
+            normalized_timestamp = parsed_timestamp.astimezone(timezone.utc).isoformat()
+            timestamp_label = f";recorded_at:{normalized_timestamp}"
         for sentence in _SENTENCE.findall(content):
             excerpt = " ".join(sentence.split()).strip()
             if len(excerpt) < 12:
@@ -65,7 +79,7 @@ def build_continuity_context(
             # chronological output order.
             candidates.append((
                 signal_count, sequence, index, role,
-                excerpt + f" [role:{role};source:{sequence};sha256:{digest}]",
+                excerpt + f" [role:{role};source:{sequence}{timestamp_label};sha256:{digest}]",
             ))
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
     selected: list[tuple[int, str]] = []
