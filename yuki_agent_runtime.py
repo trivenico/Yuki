@@ -178,6 +178,11 @@ class TaskStore:
             raise TypeError("payload must be a JSON object")
         if not isinstance(approval_required, bool):
             raise TypeError("approval_required must be a boolean")
+        if (owner_id is None) != (session_id is None):
+            raise ValueError("owner_id and session_id must be provided together")
+        owner_hash, session_hash = (
+            self._approval_identity(owner_id, session_id) if owner_id is not None else (None, None)
+        )
         max_attempts = _positive_int(max_attempts, "max_attempts", maximum=20)
         if deadline_seconds is not None:
             deadline_seconds = _positive_int(deadline_seconds, "deadline_seconds", maximum=604800)
