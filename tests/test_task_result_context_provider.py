@@ -1,6 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from core.task_result_context_provider import TaskResultContextError, TaskResultContextProvider
+from yuki_agent_runtime import TaskStore
 
 
 class FakeTaskStore:
@@ -20,6 +23,30 @@ class FakeTaskStore:
 
 
 class TaskResultContextProviderTests(unittest.TestCase):
+    def test_real_task_store_exposes_only_database_verified_owner_session_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStore(Path(directory) / "tasks.sqlite3")
+            task = store.submit(
+                "read_only", {"request": "summarize"}, approval_required=False,
+                owner_id="owner-a", session_id="conversation-a",
+            )
+            claimed = store.claim_next("worker-a")
+            self.assertEqual(claimed["id"], task["id"])
+            store.complete(task["id"], "worker-a", {"summary": "Verified result"})
+
+            provider = TaskResultContextProvider(store)
+            context = provider.get_context(
+                task["id"], owner_id="owner-a", session_id="conversation-a",
+            )
+            self.assertIn("Verified result", context)
+
+            self.assertIsNone(store.get_for_owner(
+                task["id"], owner_id="owner-b", session_id="conversation-a",
+            ))
+            self.assertIsNone(provider.get_context(
+                task["id"], owner_id="owner-a", session_id="conversation-b",
+            ))
+
     def test_succeeded_result_is_returned_only_as_untrusted_context(self):
         store = FakeTaskStore({
             "status": "succeeded",
