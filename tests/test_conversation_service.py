@@ -742,8 +742,6 @@ class ConversationServiceTests(unittest.TestCase):
                 pending_id=pending.pending_id,
             )
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_working_notes_are_isolated_by_task_through_conversation_service(self):
@@ -865,3 +863,6 @@ if __name__ == "__main__":
                 owner_id="owner-a", conversation_id=conversation_id,
             ) if item["role"] == "system"
         ))
+
+if __name__ == "__main__":
+    unittest.main()
