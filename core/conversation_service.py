@@ -450,6 +450,66 @@ class ConversationService:
                     "proposed_tasks": [],
                 }
 
+            # Explicit recall is a one-shot read for this authenticated owner.
+            # It does not turn on persistent model-context consent.
+            if intent.name == "retrieve":
+                if memory is None:
+                    answer = "Memory is not available in this session."
+                    recalled = []
+                else:
+                    query = user_text.strip()
+                    for prefix in ("what do you remember", "what did i tell you", "recall", "find in my memories"):
+                        if query.casefold().startswith(prefix):
+                            query = query[len(prefix):].lstrip(" :,-? about")
+                            break
+                    try:
+                        recalled = memory.retrieve_entries(query=query, limit=8)
+                    except Exception:
+                        recalled = []
+                        answer = "I couldn't safely retrieve your saved memories."
+                    else:
+                        if recalled:
+                            lines = []
+                            for entry in recalled:
+                                if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+                                    continue
+                                category = entry.get("category", "note")
+                                if category not in {"note", "preference", "lesson"}:
+                                    continue
+                                lines.append(f"- [{category}] {entry['text'].strip()[:1000]}")
+                            answer = "\\n".join(lines) if lines else "I couldn't find any saved memories matching that request."
+                        else:
+                            answer = "I couldn't find any saved memories matching that request."
+                assistant_result = self.store.append_message(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    role="assistant", content=answer,
+                    idempotency_key=f"assistant:{request_id}",
+                    expected_version=user_result["version"], lease_token=lease_token,
+                )
+                self.store.finish_generation(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    request_id=request_id, status="completed",
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "status": "completed",
+                    "answer": assistant_result["message"]["content"],
+                    "version": assistant_result["version"],
+                    "model_turns": 0,
+                    "tool_calls": 0,
+                    "replayed": False,
+                    "pending_approval_ids": [],
+                    "intent": {
+                        "name": intent.name,
+                        "confidence": intent.confidence,
+                        "requires_consent": intent.requires_consent,
+                        "requires_approval": intent.requires_approval,
+                        "reason": intent.reason,
+                    },
+                    "memory_status": "retrieved" if recalled else "empty",
+                    "proposed_tasks": [],
+                }
+
             history = assemble_recent_history([
                 {"role": item["role"], "content": item["content"]}
                 for item in existing_messages[-126:]
