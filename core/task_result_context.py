@@ -52,7 +52,9 @@ def build_task_result_context(
         )
         cost = len(rendered) + (1 if records else 0)
         if cost > max_chars - used:
-            continue
+            raise ValueError(
+                "selected task result cannot be represented completely within the context budget"
+            )
         records.append(rendered)
         used += cost
     if not records:
