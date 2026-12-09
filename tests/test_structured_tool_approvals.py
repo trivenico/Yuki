@@ -440,5 +440,48 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertEqual(len(audit.events), 0)
 
 
+    def test_ledger_completion_failure_after_handler_side_effect_requires_reconciliation(self):
+        from core.approval_recovery import ApprovalRecoveryScanner
+
+        audit = SQLiteApprovalAuditLog(str(Path(self.tmp.name) / "completion-failure-audit.sqlite3"))
+        ledger = SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "completion-failure-ledger.sqlite3"))
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=self.protocol,
+            audit_log=audit, execution_ledger=ledger,
+        )
+        pending = service.request(
+            (self.call,), actor="owner-1", session_id="conversation-1"
+        )[0]
+        original_complete = ledger.complete
+
+        def fail_complete(*args, **kwargs):
+            raise OSError("simulated durable completion write failure")
+
+        ledger.complete = fail_complete
+        outcome = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+
+        pending_hash = __import__("hashlib").sha256(
+            pending.pending_id.encode()
+        ).hexdigest()
+        execution_id = __import__("hashlib").sha256(
+            ("yuki-approved-execution:v1:" + pending_hash).encode()
+        ).hexdigest()
+        record = ledger.get(execution_id, "call_1")
+        candidate = ApprovalRecoveryScanner(audit, ledger).scan()[0]
+
+        self.assertEqual(outcome.status, "recovery_required")
+        self.assertEqual(outcome.result, {"error_type": "OSError"})
+        self.assertEqual(len(self.invocations), 1)
+        self.assertEqual(record["state"], "started")
+        self.assertEqual(candidate.ledger_status, "started")
+        self.assertEqual(candidate.ledger_records[0]["state"], "started")
+        self.assertEqual(candidate.status, "outcome_unknown")
+        self.assertIsNone(ledger.claim(execution_id, "call_1"))
+        self.assertTrue(audit.verify_chain())
+
+
 if __name__ == "__main__":
     unittest.main()
