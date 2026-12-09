@@ -44,7 +44,6 @@ def select_context_entries(
         raise ValueError("max_chars must be between 256 and 32000")
     if type(record_overhead_chars) is not int or not 0 <= record_overhead_chars <= 512:
         raise ValueError("record_overhead_chars must be between 0 and 512")
-        raise ValueError("max_chars must be between 256 and 32000")
 
     query_terms = _terms(query)
     seen: set[str] = set()
