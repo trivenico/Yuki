@@ -161,7 +161,22 @@ class WorkingMemory:
             raise ValueError("query must be bounded text.")
         if type(max_chars) is not int or not 256 <= max_chars <= self.max_scope_chars:
             raise ValueError("max_chars must be within the working-memory scope limit.")
-        entries = self.read(owner_id=owner_id, conversation_id=conversation_id, task_id=task_id)
+        key = self._scope(owner_id, conversation_id, task_id)
+        with self._lock:
+            self._ensure_open()
+            now = self._clock()
+            self._prune_all(now)
+            stored_entries = self._prune(key, now)
+            if stored_entries:
+                self._touch(key)
+            entries = [
+                {
+                    "content": item.content,
+                    "expires_in_seconds": max(0, int(item.expires_at - now + 0.999999)),
+                    "lifecycle": "ephemeral_ttl",
+                }
+                for item in stored_entries
+            ]
         if not entries:
             return None
         # Prefer relevant notes; newest notes win relevance ties. The selector
@@ -184,12 +199,15 @@ class WorkingMemory:
         if not selected:
             return None
         scope_kind = "task" if task_id is not None else "conversation"
+        lifecycle_by_content = {item["content"]: item for item in entries}
         payload = json.dumps(
             [
                 {
                     "source": "working_memory",
                     "trust": "untrusted_reference",
                     "scope": scope_kind,
+                    "lifecycle": lifecycle_by_content[item["text"]]["lifecycle"],
+                    "expires_in_seconds": lifecycle_by_content[item["text"]]["expires_in_seconds"],
                     "entry_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
                     "content": item["text"],
                 }
