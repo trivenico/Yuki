@@ -9,7 +9,7 @@ from yuki_agent_runtime import TaskStore
 class TaskOrchestrator:
     """Execute ready steps using only an application-owned handler registry."""
     def __init__(self, *, task_store: TaskStore, handlers: Mapping[str, Callable],
-                 max_steps_per_run: int = 8, max_result_bytes: int = 16384):
+                 max_steps_per_run: int = 32, max_result_bytes: int = 16384):
         if not isinstance(task_store, TaskStore):
             raise TypeError("task_store must be a TaskStore")
         if not isinstance(handlers, Mapping) or not handlers:
