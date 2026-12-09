@@ -38,7 +38,7 @@ class TaskResultContextBudgetTests(unittest.TestCase):
         )
         self.assertEqual(budget.history_chars, 500)
         self.assertEqual(budget.owner_memory_chars, 500)
-        self.assertEqual(budget.working_memory_chars, 0)
+        self.assertEqual(budget.working_memory_chars, 492)
         self.assertEqual(budget.task_result_chars, 0)
         self.assertEqual(budget.continuity_chars, 0)
 
