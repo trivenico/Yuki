@@ -192,9 +192,11 @@ class WorkingMemory:
                     "content": item.content,
                     "lifecycle": {
                         "kind": "ephemeral_ttl",
+                        "age_basis": "process_monotonic_elapsed",
+                        "age_seconds": max(0, int(now - item.created_at)),
                         "expires_in_seconds": max(0, int(item.expires_at - now + 0.999999)),
                         "freshness": "not_inferred",
-                        "interpretation": "remaining_ttl_is_retention_not_truth",
+                        "interpretation": "age_and_remaining_ttl_describe_retention_not_truth",
                     },
                 }
                 for item in stored_entries
