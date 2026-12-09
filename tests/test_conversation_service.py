@@ -1070,6 +1070,10 @@ class ConversationServiceTests(unittest.TestCase):
             def context_consent_is_current(self, revision):
                 return revision == 1
 
+            def context_consent_guard(self, revision):
+                from contextlib import nullcontext
+                return nullcontext()
+
         class TaskProvider:
             def get_context(self, task_id, *, owner_id, session_id, max_chars):
                 return "TASK_RESULT_SOURCE_MARKER (untrusted reference data)"
