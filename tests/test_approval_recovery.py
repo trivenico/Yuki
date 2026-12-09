@@ -43,6 +43,62 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "integrity_check_failed"):
                 ApprovalRecoveryScanner(audit).scan()
 
+    def test_resolution_is_append_only_reasoned_and_removes_candidate_without_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-1",
+                         actor="owner-1", skill_id="email.send")
+            scanner = ApprovalRecoveryScanner(audit)
+            candidate = scanner.scan()[0]
+            event_id = scanner.resolve(
+                candidate, operator_id="admin-1", decision="executed",
+                reason="Verified provider receipt and matching message identifier",
+            )
+            self.assertGreater(event_id, candidate.started_event_id)
+            self.assertEqual(scanner.scan(), ())
+            self.assertTrue(audit.verify_chain())
+            events = audit.list_events(limit=10)
+            resolution = next(item for item in events if item["event_id"] == event_id)
+            self.assertEqual(resolution["event_type"], "recovery_resolved_executed")
+            self.assertEqual(resolution["actor_hash"], audit._digest("admin-1"))
+            self.assertNotIn("admin-1", str(events))
+            self.assertNotIn("Verified provider receipt", str(events))
+
+    def test_resolution_rejects_duplicate_stale_and_weak_decisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-1",
+                         actor="owner-1", skill_id="email.send")
+            scanner = ApprovalRecoveryScanner(audit)
+            candidate = scanner.scan()[0]
+            with self.assertRaisesRegex(ValueError, "recovery_reason_required"):
+                scanner.resolve(candidate, operator_id="admin", decision="executed", reason="no")
+            with self.assertRaisesRegex(ValueError, "invalid_recovery_decision"):
+                scanner.resolve(candidate, operator_id="admin", decision="retry", reason="Enough evidence to resolve this incident")
+            scanner.resolve(candidate, operator_id="admin", decision="not_executed",
+                            reason="Provider confirms no side effect occurred")
+            with self.assertRaisesRegex(ValueError, "recovery_already_resolved"):
+                scanner.resolve(candidate, operator_id="admin2", decision="executed",
+                                reason="A conflicting later review was attempted")
+
+    def test_resolution_reason_hash_is_integrity_protected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "audit.sqlite3")
+            audit = SQLiteApprovalAuditLog(path)
+            audit.append(event_type="execution_started", pending_id="pending-1",
+                         actor="owner-1", skill_id="email.send")
+            scanner = ApprovalRecoveryScanner(audit)
+            scanner.resolve(scanner.scan()[0], operator_id="admin",
+                            decision="unresolved",
+                            reason="Insufficient external evidence to determine outcome")
+            import sqlite3
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE approval_audit_events SET resolution_reason_hash = ? WHERE event_type = 'recovery_unresolved'",
+                           ("0" * 64,))
+            self.assertFalse(audit.verify_chain())
+            with self.assertRaisesRegex(RuntimeError, "integrity_check_failed"):
+                scanner.scan()
+
     def test_scan_limit_is_validated(self):
         with tempfile.TemporaryDirectory() as tmp:
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
