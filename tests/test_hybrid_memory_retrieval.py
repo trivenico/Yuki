@@ -55,6 +55,20 @@ class HybridMemoryRetrieverTests(unittest.TestCase):
         retriever.search("query", entries=entries)
         self.assertEqual([len(call) for call in embedder.calls], [1, 64, 64, 2])
 
+    def test_lexical_fallback_tokenizes_words_not_punctuation_spans(self):
+        class OfflineEmbedder:
+            def generate_embeddings(self, *, inputs):
+                raise RuntimeError("offline")
+
+        retriever = HybridMemoryRetriever(OfflineEmbedder())
+        entries = [
+            {"id": "a", "text": "The deployment region is west."},
+            {"id": "b", "text": "Colour preference is blue!"},
+        ]
+        rows = retriever.search("deployment, region!", entries=entries)
+        self.assertEqual(rows[0]["id"], "a")
+        self.assertGreater(rows[0]["lexical_score"], rows[1]["lexical_score"])
+
     def test_rejects_malformed_embeddings_and_duplicate_dimensions(self):
         class InvalidEmbedder:
             def generate_embeddings(self, *, inputs):
