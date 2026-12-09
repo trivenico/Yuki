@@ -283,6 +283,7 @@ class TaskStore:
                         updated_at=?,error=? WHERE id=?
                 """, (status, now_text,
                       "approved tool action outcome requires recovery" if unresolved_action else
+                      "cancelled by request" if status == "cancelled" else
                       "approved tool action completed; task continuation requires recovery" if completed_action else
                       "worker lease expired",
                       row["id"]))
