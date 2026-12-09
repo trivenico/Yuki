@@ -1,0 +1,63 @@
+import json
+
+from core.working_memory import WorkingMemory
+
+
+class Clock:
+    def __init__(self):
+        self.value = 100.0
+
+    def __call__(self):
+        return self.value
+
+
+def test_working_memory_context_exposes_remaining_ttl_and_lifecycle():
+    clock = Clock()
+    memory = WorkingMemory(ttl_seconds=300, clock=clock)
+    memory.add(
+        owner_id="owner-1", conversation_id="conversation-1",
+        content="The context lifecycle must expose expiration.",
+    )
+    clock.value += 42.0
+    rendered = memory.render_context(
+        owner_id="owner-1", conversation_id="conversation-1",
+        query="context lifecycle expiration", max_chars=2000,
+    )
+    assert rendered is not None
+    record = json.loads(rendered.splitlines()[1])[0]
+    assert record["lifecycle"] == "ephemeral_ttl"
+    assert record["expires_in_seconds"] == 258
+    assert record["source"] == "working_memory"
+
+
+def test_expired_working_memory_is_not_rendered_or_retrieved():
+    clock = Clock()
+    memory = WorkingMemory(ttl_seconds=30, clock=clock)
+    memory.add(
+        owner_id="owner-1", conversation_id="conversation-1",
+        content="This note will expire before retrieval.",
+    )
+    clock.value += 30.0
+    assert memory.read(owner_id="owner-1", conversation_id="conversation-1") == []
+    assert memory.render_context(
+        owner_id="owner-1", conversation_id="conversation-1",
+        query="expire retrieval", max_chars=2000,
+    ) is None
+
+
+def test_working_memory_lifecycle_metadata_respects_task_scope():
+    memory = WorkingMemory()
+    memory.add(
+        owner_id="owner-1", conversation_id="conversation-1", task_id="task-1",
+        content="Task scoped notes remain task scoped.",
+    )
+    rendered = memory.render_context(
+        owner_id="owner-1", conversation_id="conversation-1", task_id="task-1",
+        query="task scoped notes", max_chars=2000,
+    )
+    assert rendered is not None
+    record = json.loads(rendered.splitlines()[1])[0]
+    assert record["scope"] == "task"
+    assert record["lifecycle"] == "ephemeral_ttl"
+    assert record["expires_in_seconds"] > 0
+    assert memory.read(owner_id="owner-1", conversation_id="conversation-1") == []
