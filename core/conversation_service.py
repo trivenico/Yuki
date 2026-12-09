@@ -928,20 +928,26 @@ class ConversationService:
                 return synchronized_guard()
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
+            tool_execution_id = None
+            if self.tool_execution_ledger is not None:
+                execution_identity = json.dumps(
+                    ["yuki-conversation-tool-execution:v1", owner_id, conversation_id, request_id],
+                    ensure_ascii=False, separators=(",", ":"),
+                )
+                tool_execution_id = hashlib.sha256(
+                    execution_identity.encode("utf-8")
+                ).hexdigest()
+            checkpoint = {"phase": "model_running"}
+            if tool_execution_id is not None:
+                checkpoint["tool_execution_id"] = tool_execution_id
             self.store.update_generation_checkpoint(
                 owner_id=owner_id, conversation_id=conversation_id,
-                request_id=request_id, checkpoint={"phase": "model_running"},
+                request_id=request_id, checkpoint=checkpoint,
             )
             try:
                 kwargs = {"tools": list(tools), "history": history}
                 if self.tool_execution_ledger is not None:
-                    execution_identity = json.dumps(
-                        ["yuki-conversation-tool-execution:v1", owner_id, conversation_id, request_id],
-                        ensure_ascii=False, separators=(",", ":"),
-                    )
-                    kwargs["tool_execution_id"] = hashlib.sha256(
-                        execution_identity.encode("utf-8")
-                    ).hexdigest()
+                    kwargs["tool_execution_id"] = tool_execution_id
                     kwargs["tool_execution_ledger"] = self.tool_execution_ledger
                 if system_text is not None:
                     kwargs["system_text"] = system_text
