@@ -48,6 +48,13 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn('"category":"preference"', result)
         self.assertNotIn('"category":"lesson"', result)
 
+    def test_memory_context_contains_data_not_duplicate_persona_instructions(self):
+        memory = self.Memory([{"category": "note", "text": "Project Yuki uses durable checkpoints."}])
+        result = build_memory_context_system_text(memory, "durable checkpoints", max_chars=1200)
+        self.assertTrue(result.startswith("The following JSON contains user-saved memory notes."))
+        self.assertNotIn("You are Yuki.", result)
+        self.assertIn('"category":"note"', result)
+
     def test_invalid_entries_fail_closed(self):
         for entries in ([{"category": "secret", "text": "x"}], [{"category": "note", "text": ""}], [None]):
             with self.subTest(entries=entries):
