@@ -53,6 +53,20 @@ class WorkingMemoryIsolationTests(unittest.TestCase):
             [{"content": "still private"}],
         )
 
+    def test_noncanonical_scope_identifiers_are_rejected_without_aliasing(self):
+        memory = WorkingMemory()
+        invalid_scopes = (
+            {"owner_id": " owner-a", "conversation_id": "chat-a"},
+            {"owner_id": "owner-a", "conversation_id": "chat-a "},
+            {"owner_id": "owner-a\\n", "conversation_id": "chat-a"},
+            {"owner_id": "owner-a", "conversation_id": "chat-a", "task_id": " task-a"},
+            {"owner_id": "owner-a", "conversation_id": "chat-a", "task_id": "task-a\\x7f"},
+        )
+        for scope in invalid_scopes:
+            with self.subTest(scope=scope):
+                with self.assertRaises(ValueError):
+                    memory.read(**scope)
+
     def test_scope_limit_evicts_oldest_scope_without_merging_data(self):
         memory = WorkingMemory(max_scopes=2)
         memory.add(owner_id="owner-a", conversation_id="chat-a", content="oldest")
