@@ -271,6 +271,18 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'authenticated owner'):
             self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='other')
 
+    def test_task_identity_is_required_and_scoped_for_approval_and_idempotency(self):
+        unbound = self.store.submit('agent', {}, approval_required=False)
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'identity-1', 'arguments': {'path': 'README.md'}}
+        with self.assertRaisesRegex(ValueError, 'owner/session identity mismatch'):
+            self.store.request_tool_approval(unbound['id'], 'worker-a', action, owner_id='owner', session_id='session')
+        first = self.store.submit('agent', {}, idempotency_key='owner-scoped-key', owner_id='owner-a', session_id='session-a')
+        with self.assertRaisesRegex(ValueError, 'another task identity'):
+            self.store.submit('agent', {}, idempotency_key='owner-scoped-key', owner_id='owner-b', session_id='session-b')
+        self.assertNotIn('owner_hash', first)
+        self.assertNotIn('session_hash', first)
+
     def test_invalid_payload_and_budgets_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "JSON-compatible"):
             self.store.submit("test", {"not_json": object()})
