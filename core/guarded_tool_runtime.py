@@ -53,6 +53,10 @@ class GuardedToolRuntime:
         self._max_argument_chars = max_argument_chars
         self._max_result_chars = max_result_chars
 
+    def has_registered_tool(self, name: str) -> bool:
+        """Return registry membership without invoking or authorizing a handler."""
+        return isinstance(name, str) and name in self._tools
+
     def tool_supports_idempotency(self, name: str) -> bool:
         """Return capability from the trusted registration, never caller input."""
         handler = self._tools.get(name)
