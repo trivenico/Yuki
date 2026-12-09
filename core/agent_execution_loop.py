@@ -24,6 +24,7 @@ class AgentExecutionResult:
     model_turns: int
     tool_calls: int
     elapsed_seconds: float
+    pending_approval_ids: tuple[str, ...] = ()
 
 
 class AgentExecutionLoop:
@@ -41,6 +42,7 @@ class AgentExecutionLoop:
         model: Callable[..., Mapping[str, Any]],
         tool_protocol: StructuredToolProtocol,
         *,
+        approval_service=None,
         stream_model: Callable[..., Iterable[Mapping[str, Any]]] | None = None,
         max_model_turns: int = 8,
         max_tool_calls: int = 20,
@@ -76,6 +78,7 @@ class AgentExecutionLoop:
         self.model = model
         self.stream_model = stream_model
         self.tool_protocol = tool_protocol
+        self.approval_service = approval_service
         self.max_model_turns = max_model_turns
         self.max_tool_calls = max_tool_calls
         self.max_duration_seconds = float(max_duration_seconds)
@@ -108,11 +111,17 @@ class AgentExecutionLoop:
         on_text_delta: Callable[[str], None] | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
         allow_tool_calls: bool = True,
+        approval_actor: str | None = None,
+        approval_session_id: str | None = None,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
         if type(allow_tool_calls) is not bool:
             raise TypeError("allow_tool_calls must be a boolean.")
+        if approval_actor is not None and (not isinstance(approval_actor, str) or not approval_actor.strip()):
+            raise ValueError("approval_actor must be non-empty text when provided.")
+        if approval_session_id is not None and (not isinstance(approval_session_id, str) or not approval_session_id.strip()):
+            raise ValueError("approval_session_id must be non-empty text when provided.")
         cancel_check = cancellation_requested or self.cancellation_requested
         if on_text_delta is not None and not callable(on_text_delta):
             raise TypeError("on_text_delta must be callable.")
@@ -256,6 +265,20 @@ class AgentExecutionLoop:
                                             max(0.0, self.clock() - started))
 
             if not allow_tool_calls:
+                if (self.approval_service is not None
+                        and approval_actor is not None and approval_session_id is not None):
+                    pending = self.approval_service.request(
+                        parsed, actor=approval_actor, session_id=approval_session_id,
+                    )
+                    pending_ids = tuple(item.pending_id for item in pending if item.pending_id)
+                    self._event("agent.approvals_requested", count=len(pending_ids),
+                                model_turns=turns)
+                    return AgentExecutionResult(
+                        "approval_pending",
+                        "Yuki prepared the following action(s) for your approval: "
+                        + ", ".join(pending_ids),
+                        turns, calls_total, max(0.0, self.clock() - started), pending_ids,
+                    )
                 self._event("agent.tools_blocked", reason="approval_required",
                             proposed_calls=len(parsed), model_turns=turns)
                 return AgentExecutionResult(
