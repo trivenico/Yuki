@@ -55,6 +55,8 @@ class AuthenticatedApprovalRecoveryAPI:
                         "started_event_id": item.started_event_id,
                         "started_at": item.started_at,
                         "status": item.status,
+                        "ledger_status": item.ledger_status,
+                        "ledger_records": list(item.ledger_records),
                     } for item in candidates],
                 })
             match = _CANDIDATE.fullmatch(path[len(_PREFIX) + 1:]) if path.startswith(_PREFIX + "/") else None

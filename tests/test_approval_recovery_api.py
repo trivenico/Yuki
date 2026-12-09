@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.approval_recovery import ApprovalRecoveryScanner
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 
 class _Auth:
@@ -49,6 +50,8 @@ class ApprovalRecoveryAPITests(unittest.TestCase):
         self.assertEqual(len(payload["candidates"]), 1)
         candidate = payload["candidates"][0]
         self.assertNotIn("actor_hash", candidate)
+        self.assertIn("ledger_status", candidate)
+        self.assertEqual(candidate["ledger_status"], "not_configured")
         path = f"/v1/approval-recovery/{candidate['pending_id_hash']}/{candidate['started_event_id']}"
         status, result = self.request("POST", path, body=json.dumps({
             "decision": "not_executed",

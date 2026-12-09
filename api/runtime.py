@@ -178,6 +178,8 @@ def build_conversation_runtime(
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
+    if approval_recovery_scanner is not None and tool_execution_ledger is not None:
+        approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
     if not isinstance(auth_service, BuiltInAuthService):
         raise TypeError("auth_service must be a BuiltInAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):

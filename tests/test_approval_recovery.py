@@ -6,6 +6,7 @@ from pathlib import Path
 
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.approval_recovery import ApprovalRecoveryScanner
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 
 class ApprovalRecoveryScannerTests(unittest.TestCase):
@@ -31,6 +32,50 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             self.assertTrue(all(item.pending_id_hash for item in candidates))
             self.assertTrue(all(not hasattr(item, "pending_id") for item in candidates))
             self.assertTrue(all(not hasattr(item, "arguments") for item in candidates))
+
+    def test_scan_correlates_audit_candidates_with_durable_ledger_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audit = SQLiteApprovalAuditLog(str(root / "audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite3"))
+            pending_id = "pending-correlated"
+            pending_hash = __import__("hashlib").sha256(pending_id.encode()).hexdigest()
+            execution_id = __import__("hashlib").sha256(
+                ("yuki-approved-execution:v1:" + pending_hash).encode()
+            ).hexdigest()
+            ledger.prepare(execution_id, "call_1", "mail.send", {"to": "private@example.test"})
+            ledger.claim(execution_id, "call_1")
+            audit.append(event_type="execution_started", pending_id=pending_id,
+                         actor="owner", skill_id="mail.send")
+            scanner = ApprovalRecoveryScanner(audit, ledger)
+            candidate = scanner.scan()[0]
+            self.assertEqual(candidate.ledger_status, "claimed")
+            self.assertEqual(candidate.ledger_records[0]["state"], "claimed")
+            self.assertNotIn("private@example.test", repr(candidate))
+            ledger.mark_started(execution_id, "call_1")
+            self.assertEqual(scanner.scan()[0].ledger_status, "started")
+            ledger.mark_unknown(execution_id, "call_1")
+            self.assertEqual(scanner.scan()[0].ledger_status, "unknown")
+
+    def test_scan_reports_completed_ledger_when_audit_completion_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audit = SQLiteApprovalAuditLog(str(root / "audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite3"))
+            pending_id = "pending-completed"
+            pending_hash = __import__("hashlib").sha256(pending_id.encode()).hexdigest()
+            execution_id = __import__("hashlib").sha256(
+                ("yuki-approved-execution:v1:" + pending_hash).encode()
+            ).hexdigest()
+            ledger.prepare(execution_id, "call_1", "mail.send", {"to": "private@example.test"})
+            ledger.claim(execution_id, "call_1")
+            ledger.mark_started(execution_id, "call_1")
+            ledger.complete(execution_id, "call_1")
+            audit.append(event_type="execution_started", pending_id=pending_id,
+                         actor="owner", skill_id="mail.send")
+            candidate = ApprovalRecoveryScanner(audit, ledger).scan()[0]
+            self.assertEqual(candidate.ledger_status, "completed")
+            self.assertEqual(candidate.ledger_records[0]["state"], "completed")
 
     def test_scan_fails_closed_when_audit_chain_is_tampered(self):
         with tempfile.TemporaryDirectory() as tmp:

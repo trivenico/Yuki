@@ -155,6 +155,15 @@ class SQLiteToolExecutionLedger:
                 WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
         return self._record(row) if row else None
 
+    def list_for_execution(self, execution_id: str) -> list[dict[str, Any]]:
+        """Return metadata for every call in one opaque execution, including completed calls."""
+        self._validate(execution_id, "call_1", "ledger.placeholder")
+        with self._connect() as db:
+            rows = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
+                idempotency_supported,created_at,updated_at FROM tool_execution_ledger
+                WHERE execution_id=? ORDER BY created_at,call_id""", (execution_id,)).fetchall()
+        return [self._record(row) for row in rows]
+
     def list_recoverable(self, *, limit: int = 100) -> list[dict[str, Any]]:
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000.")
