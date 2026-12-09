@@ -339,3 +339,65 @@ class OllamaProvider:
         if not isinstance(text, str) or not text.strip():
             raise RuntimeError("Ollama returned no text response.")
         return text.strip()
+
+
+    def generate_embeddings(self, *, inputs):
+        """Return bounded local Ollama embeddings for one or more text inputs.
+
+        Uses Ollama's /api/embed endpoint. It never falls back to a hosted
+        provider, follows redirects, or accepts unbounded response payloads.
+        """
+        if not isinstance(inputs, (list, tuple)) or not 1 <= len(inputs) <= 64:
+            raise ValueError("inputs must contain between 1 and 64 text values.")
+        normalized = []
+        total_chars = 0
+        for value in inputs:
+            if not isinstance(value, str) or not value.strip() or len(value) > 8000:
+                raise ValueError("Each embedding input must be non-empty text up to 8000 characters.")
+            total_chars += len(value)
+            if total_chars > 100_000:
+                raise ValueError("Embedding inputs exceed the total size limit.")
+            normalized.append(value)
+        payload = json.dumps({
+            "model": self.model, "input": normalized,
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            self.base_url + "/api/embed", data=payload,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+
+        class RejectRedirects(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        try:
+            opener = urllib.request.build_opener(RejectRedirects())
+            with opener.open(request, timeout=self.timeout) as response:
+                raw = response.read(2_000_001)
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError("Local Ollama embedding request failed; redirects are not followed.") from exc
+        if len(raw) > 2_000_000:
+            raise RuntimeError("Ollama embedding response exceeded the 2 MB limit.")
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Ollama returned invalid embedding JSON.") from exc
+        vectors = body.get("embeddings") if isinstance(body, dict) else None
+        if not isinstance(vectors, list) or len(vectors) != len(normalized):
+            raise RuntimeError("Ollama returned an invalid number of embeddings.")
+        dimensions = None
+        result = []
+        import math
+        for vector in vectors:
+            if not isinstance(vector, list) or not 1 <= len(vector) <= 16_384:
+                raise RuntimeError("Ollama returned an invalid embedding vector.")
+            if dimensions is None:
+                dimensions = len(vector)
+            if len(vector) != dimensions:
+                raise RuntimeError("Ollama returned inconsistent embedding dimensions.")
+            if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   or not math.isfinite(value) for value in vector):
+                raise RuntimeError("Ollama returned non-finite embedding values.")
+            result.append([float(value) for value in vector])
+        return result
