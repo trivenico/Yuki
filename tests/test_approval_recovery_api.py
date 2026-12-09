@@ -9,6 +9,7 @@ from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.approval_recovery import ApprovalRecoveryScanner
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from core.auth import BuiltInAuthService
 
 
 class _Auth:
@@ -61,6 +62,31 @@ class ApprovalRecoveryAPITests(unittest.TestCase):
         self.assertEqual(result["decision"], "not_executed")
         self.assertEqual(self.scanner.scan(), ())
         self.assertTrue(self.audit.verify_chain())
+
+    def test_recovery_api_accepts_real_builtin_admin_session(self):
+        auth = BuiltInAuthService(
+            str(Path(self.tmp.name) / "real-auth.sqlite"),
+            password_iterations=100_000,
+        )
+        auth.bootstrap_admin("recovery.admin", "A strong recovery password 2026!")
+        session = auth.authenticate("recovery.admin", "A strong recovery password 2026!")
+        app = AuthenticatedApprovalRecoveryAPI(None, auth, self.scanner)
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        asyncio.run(app({
+            "type": "http", "method": "GET", "path": "/v1/approval-recovery",
+            "query_string": b"",
+            "headers": [(b"authorization", f"Bearer {session.token}".encode())],
+        }, receive, send))
+        self.assertEqual(sent[0]["status"], 200)
+        payload = json.loads(sent[1]["body"])
+        self.assertEqual(len(payload["candidates"]), 1)
 
     def test_non_admin_and_unauthenticated_users_are_rejected(self):
         self.assertEqual(self.request("GET", "/v1/approval-recovery", token="member")[0], 403)
