@@ -136,7 +136,7 @@ class StructuredToolApprovalService:
         # or storing the original bearer token.
         pending_hash = hashlib.sha256(pending_id.encode("utf-8")).hexdigest()
         execution_id = hashlib.sha256(
-            ("yuki-approved-execution:v1:" + pending_hash + ":" + action["call_id"]).encode("utf-8")
+            ("yuki-approved-execution:v1:" + pending_hash).encode("utf-8")
         ).hexdigest()
         try:
             result = self.tool_protocol.dispatch(envelope, execution_id=execution_id)
