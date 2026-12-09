@@ -36,9 +36,9 @@ class ConversationApplicationRuntime:
         return self._closed
 
     def refresh_approval_recovery(self) -> tuple[ApprovalRecoveryCandidate, ...]:
-        \"\"\"Refresh restart-time recovery candidates without replaying work.\"\"\"
+        """Refresh restart-time recovery candidates without replaying work."""
         if self._closed:
-            raise RuntimeError(\"conversation application runtime is closed\")
+            raise RuntimeError("conversation application runtime is closed")
         if self.approval_recovery_scanner is None:
             self.recovery_candidates = ()
         else:
@@ -99,6 +99,8 @@ def build_conversation_application_runtime(
         raise TypeError("store_factory must be callable.")
     if memory_for_owner is not None and not callable(memory_for_owner):
         raise TypeError("memory_for_owner must be callable.")
+    if approval_recovery_scanner is not None and not isinstance(approval_recovery_scanner, ApprovalRecoveryScanner):
+        raise TypeError("approval_recovery_scanner must be an ApprovalRecoveryScanner.")
     if owner_loop_lifecycle is not None and not callable(getattr(owner_loop_lifecycle, "close", None)):
         raise TypeError("owner_loop_lifecycle must provide close().")
     if owner_id is not None and (
