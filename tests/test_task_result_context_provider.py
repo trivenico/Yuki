@@ -17,6 +17,8 @@ class TaskResultContextProviderTests(unittest.TestCase):
     def test_succeeded_result_is_returned_only_as_untrusted_context(self):
         store = FakeTaskStore({
             "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
             "result": {"summary": "The migration plan is ready."},
         })
         provider = TaskResultContextProvider(store)
@@ -53,6 +55,8 @@ class TaskResultContextProviderTests(unittest.TestCase):
     def test_result_context_fails_closed_when_whole_record_exceeds_budget(self):
         provider = TaskResultContextProvider(FakeTaskStore({
             "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
             "result": {"summary": "x" * 2_000},
         }))
         with self.assertRaises(TaskResultContextError):
@@ -64,6 +68,8 @@ class TaskResultContextProviderTests(unittest.TestCase):
     def test_non_finite_result_fails_closed(self):
         provider = TaskResultContextProvider(FakeTaskStore({
             "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
             "result": {"score": float("nan")},
         }))
         with self.assertRaises(TaskResultContextError):
@@ -76,7 +82,9 @@ class TaskResultContextProviderTests(unittest.TestCase):
             TaskResultContextProvider(object())
 
     def test_noncanonical_scope_identifiers_are_rejected_before_lookup(self):
-        store = FakeTaskStore({"status": "succeeded", "result": {"ok": True}})
+        store = FakeTaskStore({"status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00", "result": {"ok": True}})
         provider = TaskResultContextProvider(store)
         for task_id, owner_id, session_id in (
             (" task-123", "owner-a", "conversation-a"),
@@ -100,6 +108,31 @@ class TaskResultContextProviderTests(unittest.TestCase):
         provider = TaskResultContextProvider(BrokenStore())
         with self.assertRaises(TaskResultContextError):
             provider.get_context("task-123", owner_id="owner-a", session_id="conversation-a")
+
+    def test_succeeded_result_includes_authoritative_lifecycle_without_claiming_freshness(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {"summary": "An older deployment completed."},
+        }))
+        context = provider.get_context(
+            "task-123", owner_id="owner-a", session_id="conversation-a",
+        )
+        self.assertIn('"source":"task_store_lifecycle"', context)
+        self.assertIn('"completed_at":"2026-12-08T11:30:00+00:00"', context)
+        self.assertIn('"freshness":"not_inferred"', context)
+        self.assertIn("age does not establish that result claims remain current", context)
+
+    def test_succeeded_result_rejects_missing_or_naive_lifecycle_timestamps(self):
+        for task in (
+            {"status": "succeeded", "result": {"ok": True}},
+            {"status": "succeeded", "created_at": "2026-12-01T10:00:00", "updated_at": "2026-12-08T11:30:00+00:00", "result": {"ok": True}},
+        ):
+            with self.subTest(task=task):
+                provider = TaskResultContextProvider(FakeTaskStore(task))
+                with self.assertRaises(TaskResultContextError):
+                    provider.get_context("task-123", owner_id="owner-a", session_id="conversation-a")
 
 if __name__ == "__main__":
     unittest.main()
