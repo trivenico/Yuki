@@ -71,6 +71,31 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertEqual(replay.status, "pending_not_found")
         self.assertEqual(len(self.invocations), 1)
 
+    def test_approval_passes_recoverable_stable_execution_identity(self):
+        class CapturingProtocol:
+            def __init__(self):
+                self.execution_ids = []
+            def dispatch(self, envelope, *, execution_id=None):
+                self.execution_ids.append(execution_id)
+                from core.structured_tool_protocol import StructuredToolResult
+                return (StructuredToolResult("call_1", "echo", "ok", "completed"),)
+
+        protocol = CapturingProtocol()
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=protocol, audit_log=self.audit
+        )
+        pending = service.request((self.call,), actor="owner-1", session_id="conversation-1")[0]
+        outcome = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        self.assertEqual(outcome.status, "completed")
+        pending_hash = __import__("hashlib").sha256(pending.pending_id.encode()).hexdigest()
+        expected = __import__("hashlib").sha256(
+            ("yuki-approved-execution:v1:" + pending_hash + ":call_1").encode()
+        ).hexdigest()
+        self.assertEqual(protocol.execution_ids, [expected])
+
     def test_consumed_snapshot_must_match_the_confirmed_preview(self):
         import hashlib
         import json
@@ -207,7 +232,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
 
     def test_dispatch_exception_is_recovery_required_not_retryable(self):
         class RaisingProtocol:
-            def dispatch(self, envelope):
+            def dispatch(self, envelope, *, execution_id=None):
                 raise TimeoutError("remote side effect outcome unknown")
 
         pending = self.request_one()
@@ -232,7 +257,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
 
     def test_guarded_handler_failure_is_not_a_successful_execution(self):
         class FailingProtocol:
-            def dispatch(self, envelope):
+            def dispatch(self, envelope, *, execution_id=None):
                 from core.structured_tool_protocol import StructuredToolResult
                 return (StructuredToolResult("call_1", "echo", "The tool failed.", "failed"),)
 
@@ -273,7 +298,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
 
     def test_sqlite_audit_persists_ambiguous_dispatch_outcome(self):
         class RaisingProtocol:
-            def dispatch(self, envelope):
+            def dispatch(self, envelope, *, execution_id=None):
                 raise TimeoutError("remote outcome unknown")
 
         audit_path = str(Path(self.tmp.name) / "ambiguous-audit.sqlite3")
