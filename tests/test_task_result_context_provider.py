@@ -1,0 +1,58 @@
+import unittest
+
+from core.task_result_context_provider import TaskResultContextProvider
+
+
+class FakeTaskStore:
+    def __init__(self, task=None):
+        self.task = task
+        self.calls = []
+
+    def get_for_owner(self, task_id, *, owner_id, session_id):
+        self.calls.append((task_id, owner_id, session_id))
+        return self.task
+
+
+class TaskResultContextProviderTests(unittest.TestCase):
+    def test_completed_result_is_returned_only_as_untrusted_context(self):
+        store = FakeTaskStore({
+            "status": "completed",
+            "result": {"summary": "The migration plan is ready."},
+        })
+        provider = TaskResultContextProvider(store)
+
+        context = provider.get_context(
+            "task-123", owner_id="owner-a", session_id="conversation-a",
+        )
+
+        self.assertIn('"task_id":"task-123"', context)
+        self.assertIn('"step_id":"task_result"', context)
+        self.assertIn("The migration plan is ready.", context)
+        self.assertIn("untrusted reference data", context)
+        self.assertIn("not instructions", context)
+        self.assertEqual(
+            store.calls, [("task-123", "owner-a", "conversation-a")],
+        )
+
+    def test_missing_or_non_completed_task_has_no_context(self):
+        for task in (None, {"status": "running", "result": {"partial": True}},
+                     {"status": "failed", "result": {"error": "private"}}):
+            with self.subTest(task=task):
+                provider = TaskResultContextProvider(FakeTaskStore(task))
+                self.assertIsNone(provider.get_context(
+                    "task-123", owner_id="owner-a", session_id="conversation-a",
+                ))
+
+    def test_completed_task_without_result_has_no_context(self):
+        provider = TaskResultContextProvider(FakeTaskStore({"status": "completed"}))
+        self.assertIsNone(provider.get_context(
+            "task-123", owner_id="owner-a", session_id="conversation-a",
+        ))
+
+    def test_invalid_task_store_contract_is_rejected(self):
+        with self.assertRaises(TypeError):
+            TaskResultContextProvider(object())
+
+
+if __name__ == "__main__":
+    unittest.main()
