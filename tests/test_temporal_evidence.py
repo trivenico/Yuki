@@ -1,5 +1,5 @@
 import unittest
-from core.temporal_evidence import build_temporal_evidence
+from core.temporal_evidence import build_temporal_evidence, validate_temporal_evidence
 
 class TemporalEvidenceTests(unittest.TestCase):
     def test_unknown_time_is_explicit(self):
@@ -18,5 +18,39 @@ class TemporalEvidenceTests(unittest.TestCase):
     def test_naive_and_reversed_timestamps_rejected(self):
         with self.assertRaises(ValueError): build_temporal_evidence("memory", created_at="2026-12-09T08:00:00")
         with self.assertRaises(ValueError): build_temporal_evidence("memory", created_at="2026-12-09T09:00:00Z", updated_at="2026-12-09T08:00:00Z")
+
+
+    def test_contract_validator_accepts_builder_output_and_returns_copy(self):
+        evidence = build_temporal_evidence(
+            "task_result",
+            event_at="2026-12-09T12:00:00+04:00",
+            created_at="2026-12-09T07:00:00Z",
+            updated_at="2026-12-09T08:00:00Z",
+        )
+        validated = validate_temporal_evidence(evidence)
+        self.assertEqual(validated, evidence)
+        self.assertIsNot(validated, evidence)
+
+    def test_contract_validator_rejects_inconsistent_age_basis(self):
+        evidence = build_temporal_evidence("task_result", created_at="2026-12-09T07:00:00Z")
+        evidence["age_basis"] = "unknown"
+        with self.assertRaises(ValueError):
+            validate_temporal_evidence(evidence)
+
+    def test_contract_validator_rejects_age_seconds_with_wall_clock_basis(self):
+        evidence = build_temporal_evidence("task_result", created_at="2026-12-09T07:00:00Z")
+        evidence["age_seconds"] = 12
+        with self.assertRaises(ValueError):
+            validate_temporal_evidence(evidence)
+
+    def test_contract_validator_rejects_noncanonical_utc_timestamp(self):
+        evidence = build_temporal_evidence("task_result", event_at="2026-12-09T12:00:00+04:00")
+        evidence["source_event_at"] = "2026-12-09T12:00:00+04:00"
+        with self.assertRaises(ValueError):
+            validate_temporal_evidence(evidence)
+
+    def test_builder_rejects_noncanonical_source(self):
+        with self.assertRaises(ValueError):
+            build_temporal_evidence("Task-Result")
 
 if __name__ == "__main__": unittest.main()
