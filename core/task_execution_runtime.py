@@ -16,6 +16,7 @@ from core.task_tool_audit import SQLiteTaskToolAuditLog
 from core.task_tool_recovery import TaskToolRecoveryService
 from core.task_worker_coordinator import TaskWorkerCoordinator
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from core.working_memory import WorkingMemory
 from yuki_agent_runtime import TaskStore
 
 
@@ -35,6 +36,7 @@ class TaskExecutionRuntime:
         agent_task_type: str = "agent",
         lease_seconds: int = 60,
         max_result_bytes: int = 64_000,
+        working_memory: WorkingMemory | None = None,
         system_text: str = "You are Yuki. Propose tools only when needed.",
     ) -> None:
         if not isinstance(task_store, TaskStore):
@@ -49,6 +51,8 @@ class TaskExecutionRuntime:
             raise TypeError("agent_loop must be an AgentExecutionLoop")
         if agent_loop.tool_protocol is not tool_protocol:
             raise ValueError("agent_loop must use the configured tool_protocol")
+        if working_memory is not None and not isinstance(working_memory, WorkingMemory):
+            raise TypeError("working_memory must be a WorkingMemory")
         if not isinstance(agent_task_type, str) or not agent_task_type.strip() or len(agent_task_type) > 120:
             raise ValueError("agent_task_type must be bounded non-empty text")
 
@@ -63,6 +67,7 @@ class TaskExecutionRuntime:
             agent_loop=agent_loop,
             tool_definitions=tool_definitions,
             dispatcher=dispatcher,
+            working_memory=working_memory,
             system_text=system_text,
         )
         worker = TaskWorkerCoordinator(
@@ -85,6 +90,7 @@ class TaskExecutionRuntime:
         self.audit_log = audit_log
         self.tool_protocol = tool_protocol
         self.agent_loop = agent_loop
+        self.working_memory = working_memory
         self.dispatcher = dispatcher
         self.agent_handler = handler
         self.worker = worker
