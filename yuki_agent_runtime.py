@@ -263,8 +263,8 @@ class TaskStore:
                 approval = db.execute("SELECT status,claimed_at FROM agent_task_tool_approvals WHERE task_id=?", (row["id"],)).fetchone()
                 ambiguous_approved_action = (approval is not None and approval["status"] == "approved"
                                              and approval["claimed_at"] is not None)
-                status = "cancelled" if row["cancel_requested"] else (
-                    "failed" if ambiguous_approved_action else (
+                status = "failed" if ambiguous_approved_action else (
+                    "cancelled" if row["cancel_requested"] else (
                         "queued" if row["attempts"] < row["max_attempts"] else "failed"
                     )
                 )
