@@ -1,7 +1,7 @@
 """Tests for guarded CLI tool dispatch."""
 import unittest
 
-from core.guarded_tool_runtime import GuardedToolRuntime
+from core.guarded_tool_runtime import GuardedToolRuntime, IdempotentToolHandler
 
 
 class Policy:
@@ -56,6 +56,20 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         runtime = GuardedToolRuntime({"echo": lambda _: self.calls.append("ran")}, BrokenPolicy())
         self.assertIn("blocked", runtime.invoke("echo"))
         self.assertEqual(self.calls, [])
+
+    def test_idempotent_handler_requires_and_receives_stable_key(self):
+        received = []
+        handler = IdempotentToolHandler(
+            lambda argument, key: received.append((argument, key)) or "ok"
+        )
+        runtime = GuardedToolRuntime({"write": handler}, Policy())
+        output, status = runtime.invoke_with_status("write", "payload")
+        self.assertEqual(status, "invalid")
+        self.assertEqual(received, [])
+        key = "a" * 64
+        output, status = runtime.invoke_with_status("write", "payload", idempotency_key=key)
+        self.assertEqual((output, status), ("ok", "completed"))
+        self.assertEqual(received, [("payload", key)])
 
     def test_rejects_non_dictionary_registry_and_non_callable_handlers(self):
         with self.assertRaises(TypeError):
