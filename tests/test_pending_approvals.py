@@ -53,6 +53,28 @@ class SQLitePendingApprovalStoreTests(unittest.TestCase):
             self.assertEqual(outcomes.count(True), 1)
             self.assertEqual(outcomes.count(False), 1)
 
+    def test_tampered_action_snapshot_is_rejected_and_consumed(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            item = store.put(
+                "notes.write", {"text": "original"},
+                {"skill_id": "notes.write", "arguments": {"text": "original"}},
+                actor="owner", session_id="session-a",
+            )
+            self.assertEqual(len(item.action_digest), 64)
+            db = sqlite3.connect(store.database_path)
+            try:
+                db.execute(
+                    "UPDATE pending_approvals SET action_json = ? WHERE pending_id = ?",
+                    ('{"arguments":{"text":"tampered"},"skill_id":"notes.write"}', item.pending_id),
+                )
+                db.commit()
+            finally:
+                db.close()
+            self.assertIsNone(store.get(item.pending_id))
+            self.assertIsNone(store.consume(item.pending_id, actor="owner", session_id="session-a"))
+
     def test_rejects_oversized_or_non_json_snapshots(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = self.make_store(tmp)
