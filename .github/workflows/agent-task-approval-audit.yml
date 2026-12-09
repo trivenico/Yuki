@@ -39,6 +39,9 @@ on:
       - "tests/test_task_tool_recovery.py"
       - "tests/test_task_worker_coordinator.py"
       - ".github/workflows/agent-task-approval-audit.yml"
+      - "api/runtime.py"
+      - "tests/test_task_tool_recovery_api.py"
+      - "tests/test_api_runtime.py"
   workflow_dispatch:
 
 permissions:
