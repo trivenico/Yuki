@@ -267,12 +267,25 @@ def build_memory_context_system_text(
     for record_id in by_id:
         visit_lineage(record_id, [])
 
+    conflicted_ids: set[str] = set()
+    for predecessor_id, successor_ids in successors.items():
+        if len(successor_ids) > 1:
+            conflicted_ids.add(predecessor_id)
+            conflicted_ids.update(successor_ids & retrieved_ids)
+    for item in normalized:
+        if item["superseded_by"] is not None:
+            target = by_id.get(item["superseded_by"])
+            if target is not None and target["supersedes"] != item["id"]:
+                conflicted_ids.update((item["id"], target["id"]))
+
     for item in normalized:
         record_id = item["id"]
         claimed_successors = successors.get(record_id, set())
         in_retrieved_successors = claimed_successors & retrieved_ids
         if record_id in cyclic_ids:
             lineage_status = "supersession_cycle"
+        elif record_id in conflicted_ids:
+            lineage_status = "supersession_conflict"
         elif item["superseded_by"] is not None:
             target = by_id.get(item["superseded_by"])
             lineage_status = (
@@ -281,16 +294,16 @@ def build_memory_context_system_text(
                 else "superseded_unresolved"
             )
         elif claimed_successors:
-            lineage_status = (
-                "superseded_reverse_reference"
-                if len(claimed_successors) == 1
-                else "supersession_conflict"
-            )
+            lineage_status = "superseded_reverse_reference"
         else:
             lineage_status = "no_supersession_recorded"
         item["supersession_status"] = lineage_status
         item["supersession_successor_count"] = len(claimed_successors)
         item["supersession_successor_in_context"] = bool(in_retrieved_successors)
+        item["supersession_predecessor_successor_count"] = (
+            len(successors.get(item["supersedes"], set()))
+            if item["supersedes"] is not None else 0
+        )
 
     duplicate_groups: dict[str, list[dict[str, Any]]] = {}
     for item in normalized:
@@ -396,7 +409,7 @@ def build_memory_context_system_text(
         selected_records.append({
             **{
                 key: record[key]
-                for key in ("id", "category", "provenance", "confidence",  "created_at", "updated_at", "freshness_as_of", "age_basis", "age_seconds", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "supersession_status", "supersession_successor_count", "supersession_successor_in_context", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text")
+                for key in ("id", "category", "provenance", "confidence",  "created_at", "updated_at", "freshness_as_of", "age_basis", "age_seconds", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "supersession_status", "supersession_successor_count", "supersession_successor_in_context", "supersession_predecessor_successor_count", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text")
             },
             "conflict_status": (
                 "possible_conflict" if record["id"] in conflict_lookup
