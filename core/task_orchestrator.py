@@ -31,6 +31,13 @@ class TaskOrchestrator:
             context: Mapping[str, Any] | None = None,
             cancel_check: Callable[[], bool] = lambda: False,
             on_step_event: Callable = lambda *_: None) -> dict[str, Any]:
+        """Run bounded ready steps while the caller holds the task lease.
+
+        Handlers receive a stable task/step idempotency key. Any external side
+        effect must honor that key because a worker can crash after the effect
+        succeeds but before its checkpoint transaction commits. Plan data never
+        selects a handler or grants tool permissions.
+        """
         canonical = validate_task_plan(plan)
         if not isinstance(task_id, str) or not task_id.strip():
             raise ValueError("task_id must be non-empty text")
