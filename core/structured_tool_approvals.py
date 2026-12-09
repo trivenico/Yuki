@@ -98,6 +98,15 @@ class StructuredToolApprovalService:
         claimed = self.pending_store.consume(pending_id, actor=actor, session_id=session_id)
         if claimed is None:
             return StructuredApprovalOutcome(False, "pending_not_found", pending_id=pending_id)
+        # The user confirmed the preview read before the atomic claim. Re-check
+        # that the exact reviewed snapshot is the one actually claimed; this
+        # closes a read/confirm/consume time-of-check-to-time-of-use gap.
+        if (claimed.skill_id != preview.skill_id
+                or claimed.arguments != preview.arguments
+                or claimed.action != preview.action
+                or claimed.action_digest != preview.action_digest):
+            self._audit("invalid_snapshot", pending_id, actor, claimed.skill_id)
+            return StructuredApprovalOutcome(False, "invalid_approval_snapshot", pending_id=pending_id)
         if not confirmed:
             self._audit("denied", pending_id, actor, claimed.skill_id)
             return StructuredApprovalOutcome(False, "approval_denied", pending_id=pending_id)
