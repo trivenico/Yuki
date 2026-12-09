@@ -156,10 +156,34 @@ class TaskToolRecoveryService:
                         and item["execution_id"] == candidate["execution_id"]), None)
         if current != candidate:
             raise TaskToolRecoveryError("recovery_candidate_stale")
+        approval = self._tasks.tool_action_recovery_metadata(candidate["task_id"])
+        if (
+            approval is None
+            or not approval["claimed"]
+            or approval["execution_id"] != candidate["execution_id"]
+            or approval["action_digest"] != candidate["action_digest"]
+            or approval["tool_name"] != candidate["tool_name"]
+            or approval["call_id"] != candidate["call_id"]
+        ):
+            raise TaskToolRecoveryError("approved_action_identity_changed")
+
         record = None
+        records = self._ledger.list_for_execution(candidate["execution_id"])
         if candidate["call_id"] is not None:
             record = self._ledger.get(candidate["execution_id"], candidate["call_id"])
-        state = record["state"] if record else "missing"
+        if len(records) > 1:
+            state = "conflicting"
+        elif record is None:
+            state = "missing"
+        elif (
+            record["tool_name"] != approval["tool_name"]
+            or record["payload_hash"] != approval["payload_hash"]
+        ):
+            state = "conflicting"
+        else:
+            state = record["state"]
+        if state != candidate["ledger_state"]:
+            raise TaskToolRecoveryError("recovery_candidate_stale")
         # The ledger and audit journal are separate SQLite transactions.
         # A crash can therefore leave either side ahead of the other. Never
         # let one record override a contradictory terminal audit event.
