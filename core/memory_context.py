@@ -6,7 +6,7 @@ storage backend. Memory entries are treated as untrusted data, never instruction
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from collections import defaultdict, deque
 from collections.abc import Mapping
@@ -125,6 +125,7 @@ def build_memory_context_system_text(
         correction_history = entry.get("correction_history", [])
         if not isinstance(correction_history, list) or len(correction_history) > 20:
             raise MemoryContextError("Consented memory contains invalid correction lineage.")
+        previous_revision_time = None
         for revision in correction_history:
             if not isinstance(revision, Mapping):
                 raise MemoryContextError("Consented memory contains malformed correction lineage.")
@@ -154,6 +155,23 @@ def build_memory_context_system_text(
                 raise MemoryContextError("Consented memory contains invalid correction timestamp.") from exc
             if parsed_recorded_at.tzinfo is None or parsed_recorded_at.utcoffset() is None:
                 raise MemoryContextError("Consented memory contains invalid correction timestamp.")
+            parsed_recorded_at = parsed_recorded_at.astimezone(timezone.utc)
+            if (
+                previous_revision_time is not None
+                and parsed_recorded_at < previous_revision_time
+            ):
+                raise MemoryContextError("Consented memory correction history is not chronological.")
+            if (
+                "created_at" in parsed_recorded_times
+                and parsed_recorded_at < parsed_recorded_times["created_at"].astimezone(timezone.utc)
+            ):
+                raise MemoryContextError("Consented memory correction predates creation.")
+            if (
+                "updated_at" in parsed_recorded_times
+                and parsed_recorded_at > parsed_recorded_times["updated_at"].astimezone(timezone.utc)
+            ):
+                raise MemoryContextError("Consented memory correction postdates last update.")
+            previous_revision_time = parsed_recorded_at
             prior_confidence = revision.get("confidence")
             if prior_confidence is not None and (
                 isinstance(prior_confidence, bool) or not isinstance(prior_confidence, (int, float))
