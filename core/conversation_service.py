@@ -503,12 +503,18 @@ class ConversationService:
                                 "Enabled memory must provide a synchronized revisioned consent guard; no model request was sent."
                             )
                         memory_context_revision = revision_reader if context_enabled else None
+                        # Do not call the retrieval provider when context consent
+                        # was disabled at the start of this request. Otherwise a
+                        # concurrent enable_context() could make the provider return
+                        # saved notes even though this request captured no revision
+                        # and therefore has no dispatch-time consent fence.
                         memory_result = (
                             build_memory_context_provider_result(
                                 memory, user_text,
                                 max_chars=context_budget.owner_memory_chars,
                             )
-                            if context_budget.owner_memory_chars >= 256 else None
+                            if context_enabled and context_budget.owner_memory_chars >= 256
+                            else None
                         )
                         memory_text = memory_result.rendered_text if memory_result is not None else None
                         if memory_result is not None:
