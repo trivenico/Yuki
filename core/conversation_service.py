@@ -22,6 +22,7 @@ from core.context_continuity import build_continuity_context
 from core.intent_router import IntentRouter
 from core.planner import Planner
 from core.working_memory import WorkingMemory
+from core.task_result_context_provider import TaskResultContextError
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -73,7 +74,7 @@ class ConversationService:
     lease additionally coordinates independent service instances sharing storage.
     """
 
-    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None):
+    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None, task_result_context_for_owner=None):
         if not isinstance(store, ConversationStore):
             raise TypeError("store must be a ConversationStore.")
         if not isinstance(agent_loop, AgentExecutionLoop):
@@ -82,6 +83,8 @@ class ConversationService:
             raise TypeError("agent_loop_for_owner must be callable.")
         if memory_for_owner is not None and not callable(memory_for_owner):
             raise TypeError("memory_for_owner must be callable.")
+        if task_result_context_for_owner is not None and not callable(task_result_context_for_owner):
+            raise TypeError("task_result_context_for_owner must be callable.")
         self.store = store
         if not isinstance(persona, Persona):
             raise TypeError("persona must be a Persona instance.")
@@ -90,6 +93,7 @@ class ConversationService:
         self.agent_loop = agent_loop
         self.agent_loop_for_owner = agent_loop_for_owner
         self.memory_for_owner = memory_for_owner
+        self.task_result_context_for_owner = task_result_context_for_owner
         if working_memory is not None and not isinstance(working_memory, WorkingMemory):
             raise TypeError("working_memory must be a WorkingMemory instance.")
         self.working_memory = working_memory or WorkingMemory()
@@ -247,7 +251,7 @@ class ConversationService:
             "approved": outcome.ok,
         }
 
-    def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
+    def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], task_result_id: str | None = None, system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
         if self._closed:
             raise RuntimeError("conversation service is closed.")
         system_text = self._system_guidance(system_text)
@@ -279,6 +283,7 @@ class ConversationService:
                 owner_id=owner_id, conversation_id=conversation_id,
                 user_text=user_text, request_id=request_id,
                 expected_version=expected_version, tools=tools,
+                task_result_id=task_result_id,
                 system_text=system_text, on_text_delta=on_text_delta,
                 cancellation_requested=cancellation_check,
                 lease_lost=heartbeat.lost, lease_token=token,
@@ -293,9 +298,14 @@ class ConversationService:
     def _reply_unleased(
         self, *, owner_id: str, conversation_id: str, user_text: str,
         request_id: str, expected_version: int,
-        tools: Sequence[dict[str, Any]], system_text: str | None = None,
+        tools: Sequence[dict[str, Any]], task_result_id: str | None = None,
+        system_text: str | None = None,
         on_text_delta=None, cancellation_requested=None, lease_lost=None, lease_token=None,
     ) -> dict[str, Any]:
+        if task_result_id is not None and (
+            not isinstance(task_result_id, str) or not task_result_id.strip() or len(task_result_id) > 128
+        ):
+            raise ValueError("task_result_id must be non-empty text of at most 128 characters.")
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
             raise ValueError("request_id must be non-empty text of at most 160 characters.")
         if type(expected_version) is not int or expected_version < 0:
@@ -403,6 +413,7 @@ class ConversationService:
             context_budget = allocate_context_budget(
                 total_chars=agent_loop.max_transcript_chars,
                 system_text=system_text or "", user_text=user_text,
+                task_result_chars=6_000 if task_result_id is not None else 0,
             )
             memory = None
             memory_context_revision = None
@@ -453,6 +464,39 @@ class ConversationService:
                 system_text = (system_text or "") + "\n\n" + working_text
                 if len(system_text) > 10_000:
                     raise ValueError("combined system and working-memory context exceeds the agent-loop limit.")
+
+            # Task results are never discovered or injected implicitly. A caller
+            # must select one explicitly; the provider enforces exact owner/session
+            # access through TaskStore before any user turn is persisted.
+            if task_result_id is not None:
+                if self.task_result_context_for_owner is None:
+                    raise TaskResultContextError(
+                        "Task-result context is unavailable; no model request was sent."
+                    )
+                if context_budget.task_result_chars < 256:
+                    raise TaskResultContextError(
+                        "Selected task result exceeds available context capacity; no model request was sent."
+                    )
+                try:
+                    task_provider = self.task_result_context_for_owner(owner_id)
+                    if task_provider is None or not callable(getattr(task_provider, "get_context", None)):
+                        raise TypeError("task-result provider is unavailable")
+                    task_result_text = task_provider.get_context(
+                        task_result_id, owner_id=owner_id, session_id=conversation_id,
+                        max_chars=context_budget.task_result_chars,
+                    )
+                except TaskResultContextError:
+                    raise
+                except Exception as exc:
+                    raise TaskResultContextError(
+                        "Selected task result could not be safely resolved; no model request was sent."
+                    ) from exc
+                if task_result_text is not None:
+                    system_text = (system_text or "") + "\\n\\n" + task_result_text
+                    if len(system_text) > 10_000:
+                        raise TaskResultContextError(
+                            "Selected task result exceeds the system context limit; no model request was sent."
+                        )
 
             user_result = self.store.append_message(
                 owner_id=owner_id, conversation_id=conversation_id,
