@@ -28,7 +28,9 @@ def estimate_token_count(text: str) -> int:
         raise TypeError("text must be a string")
     # Four characters/token is a common rough estimate; 3 adds safety margin
     # for code, punctuation, and non-Latin scripts without external dependencies.
-    return (len(text) + 2) // 3
+    ascii_chars = sum(1 for char in text if ord(char) < 128)
+    non_ascii_chars = len(text) - ascii_chars
+    return (ascii_chars + 2) // 3 + non_ascii_chars
 
 
 def allocate_context_budget(
@@ -65,7 +67,9 @@ def allocate_context_budget(
             raise ValueError(f"{name} must be between {minimum} and {maximum}")
 
     mandatory = len(system_text) + len(user_text)
-    available = max(0, total_chars - mandatory - reserve_chars)
+    if mandatory + reserve_chars > total_chars:
+        raise ValueError("mandatory system/user text and reserve exceed total_chars")
+    available = total_chars - mandatory - reserve_chars
     history = min(history_chars, available)
     available -= history
     owner_memory = min(owner_memory_chars, available)
