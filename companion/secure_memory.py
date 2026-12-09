@@ -376,6 +376,30 @@ class EncryptedMemoryStore(MemoryStore):
                 MemoryStore._parse_expiry(expires_at)
             if type(item.get("retention_pinned", False)) is not bool:
                 raise ValueError("Memory payload contains invalid retention pin metadata.")
+            history = item.get("correction_history", [])
+            if not isinstance(history, list) or len(history) > 20:
+                raise ValueError("Memory payload contains invalid correction history.")
+            for revision in history:
+                if (
+                    not isinstance(revision, dict)
+                    or not isinstance(revision.get("text"), str)
+                    or not revision["text"].strip() or len(revision["text"]) > MemoryStore.MAX_TEXT
+                    or revision.get("category") not in {"note", "preference", "lesson"}
+                    or not isinstance(revision.get("recorded_at"), str)
+                    or not revision["recorded_at"].strip() or len(revision["recorded_at"]) > 64
+                    or revision.get("provenance", "legacy_unknown") not in {
+                        "owner_explicit", "owner_confirmed", "imported", "legacy_unknown"
+                    }
+                ):
+                    raise ValueError("Memory payload contains malformed correction history.")
+                revision_confidence = revision.get("confidence")
+                if revision_confidence is not None and (
+                    isinstance(revision_confidence, bool)
+                    or not isinstance(revision_confidence, (int, float))
+                    or not math.isfinite(revision_confidence)
+                    or not 0.0 <= revision_confidence <= 1.0
+                ):
+                    raise ValueError("Memory payload contains invalid correction confidence.")
             validated.append(dict(item))
         return validated
 
