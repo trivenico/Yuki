@@ -195,6 +195,18 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
                 enabled=True, interval_seconds=30, now=now,
             )
 
+    def test_incident_evaluation_uses_injected_aware_clock(self):
+        now = datetime(2026, 12, 7, 8, tzinfo=timezone.utc)
+        trends = self.store.get_reliability_trends(now=now, days=3)
+        self.assertEqual(trends["window_ended_date"], "2026-12-07")
+        result = self.store.evaluate_reliability_incidents(now=now)
+        self.assertEqual(result["evaluated_at"], now.isoformat())
+        self.assertEqual(result["window_date"], "2026-12-07")
+        with self.assertRaisesRegex(ValueError, "must_be_aware"):
+            self.store.evaluate_reliability_incidents(
+                now=datetime(2026, 12, 7, 8),
+            )
+
     def test_tampered_payload_is_detected(self):
         self.append()
         with closing(sqlite3.connect(self.path)) as db, db:
