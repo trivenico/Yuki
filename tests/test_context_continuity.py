@@ -40,7 +40,8 @@ def test_continuity_excerpts_are_bounded_and_deduplicated():
     )
     assert result is not None
     assert len(result) <= 256
-    assert result.count("The project must preserve all important decisions.") == 1
+    # Same wording from different speakers remains distinct provenance.
+    assert result.count("The project must preserve all important decisions.") == 2
 
 
 def test_continuity_excerpts_validate_inputs():
@@ -65,3 +66,17 @@ def test_continuity_preserves_identical_text_from_distinct_speakers():
     assert result.count(statement) == 2
     assert "[role:user;source:4;" in result
     assert "[role:assistant;source:5;" in result
+
+
+def test_continuity_deduplicates_repeated_text_from_the_same_speaker():
+    statement = "The deployment must wait for security approval."
+    result = build_continuity_context(
+        [
+            {"role": "user", "content": statement, "sequence": 4},
+            {"role": "user", "content": statement, "sequence": 6},
+        ],
+        max_chars=1_000,
+    )
+    assert result is not None
+    assert result.count(statement) == 1
+    assert "[role:user;source:6;" in result
