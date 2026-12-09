@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
+import json
+
 import threading
 import uuid
 import hashlib
