@@ -100,6 +100,16 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(finished["status"], "cancelled")
         self.assertEqual(finished["attempts"], 1)
         self.assertIsNone(finished["worker_id"])
+        self.assertEqual(self.store.events(task["id"])[-1]["event"], "cancellation_finalized_after_lease_expiry")
+
+    def test_repeated_running_cancellation_is_idempotent(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        first = self.store.cancel(task["id"], requested_by="owner")
+        second = self.store.cancel(task["id"], requested_by="owner")
+        self.assertEqual(first["status"], "running")
+        self.assertEqual(second["status"], "running")
+        self.assertEqual([e["event"] for e in self.store.events(task["id"])].count("cancellation_requested"), 1)
 
     def test_cancellation_acknowledgement_requires_current_worker_and_request(self):
         task = self.store.submit("agent", {}, approval_required=False)
