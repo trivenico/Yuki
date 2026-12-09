@@ -102,6 +102,47 @@ class CompanionMemory:
         ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
         return [entry for _, _, entry in ranked[:limit]]
 
+    def retrieve_entries(self, *, query: str = "", limit: int = 10) -> list[dict]:
+        """Perform a bounded one-time recall after an explicit owner request.
+
+        Unlike context_entries(), this does not enable ongoing model-context
+        access. The caller must invoke it only for an authenticated owner's
+        explicit recall request.
+        """
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
+            raise ValueError("retrieval limit must be between 1 and 10.")
+        if not isinstance(query, str) or len(query) > 4000:
+            raise ValueError("memory retrieval query must be a string up to 4000 characters.")
+        entries = self._store.list(limit=200)
+        from datetime import datetime, timezone
+        current = datetime.now(timezone.utc)
+        entries = [
+            entry for entry in entries
+            if self._store._parse_expiry(entry.get("expires_at")) is None
+            or self._store._parse_expiry(entry.get("expires_at")) > current
+        ]
+        if not query.strip():
+            return entries[-limit:]
+        if self._retriever is not None:
+            try:
+                rows = self._retriever.search(query, entries=entries, limit=limit)
+                if isinstance(rows, list) and len(rows) <= limit:
+                    return rows
+            except Exception:
+                # Bounded lexical matching remains available if semantic search fails.
+                pass
+        tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", query, flags=re.UNICODE)}
+        if not tokens:
+            return entries[-limit:]
+        ranked = []
+        for index, entry in enumerate(entries):
+            text_tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", entry.get("text", ""), flags=re.UNICODE)}
+            overlap = len(tokens.intersection(text_tokens))
+            if overlap:
+                ranked.append((overlap, index, entry))
+        ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [entry for _, _, entry in ranked[:limit]]
+
     def export_key_for_encrypted_backup(self, profile_id: str) -> bytes:
         """Export only through the encrypted-memory backend for an explicit backup operation."""
         from companion.secure_memory import EncryptedMemoryStore
