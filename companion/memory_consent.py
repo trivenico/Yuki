@@ -10,6 +10,7 @@ import json
 import os
 import re
 import threading
+from contextlib import contextmanager
 from typing import Any
 
 from companion.memory import MemoryStore
@@ -62,6 +63,23 @@ class CompanionMemory:
             return False
         with self._consent_lock:
             return self._context_enabled and self._context_revision == revision
+
+    @contextmanager
+    def context_consent_guard(self, revision: int):
+        """Hold the consent lock while a provider request is synchronously initiated.
+
+        Revocation waits for an already-authorized dispatch to leave this guard.
+        Once disable_context()/disable() returns, no later guarded dispatch using
+        this revision can begin. This cannot recall a request already sent.
+        """
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            raise MemoryConsentError("Persistent-memory context consent revision is invalid.")
+        with self._consent_lock:
+            if not self._context_enabled or self._context_revision != revision:
+                raise MemoryConsentError(
+                    "Persistent-memory context consent changed before model dispatch."
+                )
+            yield
 
     def enable(self) -> None:
         """Enable explicit remember operations for this running application session."""
