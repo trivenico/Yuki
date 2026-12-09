@@ -180,6 +180,46 @@ class TaskStoreTests(unittest.TestCase):
                 task["id"], "worker-a", "custom.event", {}
             )
 
+    def test_task_tool_approval_pauses_and_resumes_exact_action(self):
+        task = self.store.submit('agent', {}, approval_required=False)
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'calendar.create', 'call_id': 'call-1', 'arguments': {'title': 'Planning', 'day': 'Friday'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner-1', session_id='session-1')
+        self.assertEqual(pending['status'], 'pending')
+        self.assertEqual(self.store.get(task['id'])['status'], 'queued')
+        self.assertTrue(self.store.get(task['id'])['awaiting_tool_approval'])
+        self.assertIsNone(self.store.claim_next('worker-b'))
+        with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+            self.store.approve_tool_action(task['id'], owner_id='owner-2', session_id='session-1', action_digest=pending['action_digest'], approved_by='owner-2')
+        with self.assertRaisesRegex(ValueError, 'digest'):
+            self.store.approve_tool_action(task['id'], owner_id='owner-1', session_id='session-1', action_digest='0' * 64, approved_by='owner-1')
+        approved = self.store.approve_tool_action(task['id'], owner_id='owner-1', session_id='session-1', action_digest=pending['action_digest'], approved_by='owner-1')
+        self.assertEqual(approved['status'], 'approved')
+        claimed = self.store.claim_next('worker-b')
+        self.assertEqual(claimed['id'], task['id'])
+        with self.assertRaisesRegex(ValueError, 'not owned'):
+            self.store.get_approved_tool_action(task['id'], 'worker-a')
+        resumed = self.store.get_approved_tool_action(task['id'], 'worker-b')
+        self.assertEqual(resumed['action'], action)
+        self.assertEqual(resumed['action_digest'], pending['action_digest'])
+
+    def test_task_tool_approval_requires_running_worker_and_valid_snapshot(self):
+        task = self.store.submit('agent', {}, approval_required=False)
+        with self.assertRaisesRegex(ValueError, 'not owned'):
+            self.store.request_tool_approval(task['id'], 'worker-a', {}, owner_id='owner', session_id='session')
+        self.store.claim_next('worker-a')
+        with self.assertRaisesRegex(ValueError, 'snapshot'):
+            self.store.request_tool_approval(task['id'], 'worker-a', {'kind': 'shell'}, owner_id='owner', session_id='session')
+
+    def test_task_tool_approval_cannot_be_reapproved(self):
+        task = self.store.submit('agent', {}, approval_required=False)
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'files.read', 'call_id': 'call-2', 'arguments': {'path': 'README.md'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
+        self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
+        with self.assertRaisesRegex(ValueError, 'no pending'):
+            self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
+
     def test_invalid_payload_and_budgets_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "JSON-compatible"):
             self.store.submit("test", {"not_json": object()})
