@@ -106,6 +106,39 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertTrue(self.audit.verify_chain())
         self.assertTrue(all("arguments" not in item and "result" not in item for item in audit_events))
 
+    def test_completed_agent_turn_is_restored_without_repeating_model_execution(self):
+        calls = {"count": 0}
+
+        def text_model(**_kwargs):
+            calls["count"] += 1
+            return {"text": "The durable answer.", "tool_calls": None}
+
+        loop = AgentExecutionLoop(text_model, self.protocol)
+        handler = AgentTaskHandler(
+            task_store=self.store,
+            agent_loop=loop,
+            tool_definitions=[],
+        )
+        task = self.store.submit(
+            "agent", {"user_text": "Explain the result."},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+        first_claim = self.store.claim_next("worker-a")
+        first = handler(first_claim, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(first["status"], "completed")
+        self.assertEqual(first["text"], "The durable answer.")
+        self.assertEqual(calls["count"], 1)
+        checkpoint = self.store.get_checkpoint(task["id"], "worker-a")
+        self.assertEqual(checkpoint["checkpoint"]["completed_step_ids"], ["agent_response"])
+
+        self.store.fail(task["id"], "worker-a", "worker stopped before task acknowledgement", retryable=True)
+        second_claim = self.store.claim_next("worker-b")
+        resumed = handler(second_claim, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(resumed["status"], "completed")
+        self.assertTrue(resumed["resumed_from_checkpoint"])
+        self.assertEqual(resumed["text"], "The durable answer.")
+        self.assertEqual(calls["count"], 1)
+
     def test_worker_rejects_task_without_authenticated_owner_binding(self):
         task = self.store.submit(
             "agent", {"user_text": "Do something"}, approval_required=False,
