@@ -4,6 +4,7 @@ import unittest
 from core.guarded_tool_runtime import GuardedToolRuntime, IdempotentToolHandler
 from core.structured_tool_protocol import (
     StructuredToolProtocol,
+    StructuredToolResult,
     ToolProtocolError,
     parse_tool_calls,
 )
@@ -120,6 +121,20 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual(self.protocol.dispatch(self.envelope([])), ())
         encoded = self.protocol.format_results(())
         self.assertEqual(json.loads(encoded), {"tool_results": []})
+
+    def test_result_format_bounds_multibyte_output_and_marks_truncation(self):
+        results = tuple(
+            StructuredToolResult(f"call_{index}", "echo", "🔐" * 4_000)
+            for index in range(5)
+        )
+        encoded = StructuredToolProtocol.format_results(results)
+        self.assertLessEqual(len(encoded.encode("utf-8")), 24_000)
+        payload = json.loads(encoded)
+        self.assertEqual(len(payload["tool_results"]), 5)
+        for item in payload["tool_results"]:
+            self.assertEqual(item["status"], "completed_output_truncated")
+            self.assertIn("output truncated by Yuki", item["output"])
+            self.assertEqual(item["trust"], "untrusted_tool_output")
 
     def test_tool_outputs_are_marked_untrusted(self):
         results = self.protocol.dispatch(self.envelope([self.call()]))
