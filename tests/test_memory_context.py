@@ -54,6 +54,33 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn('"confidence":1.0', result)
         self.assertIn('"created_at":"2026-12-01T10:00:00+00:00"', result)
 
+    def test_context_exposes_correction_lineage_without_old_text(self):
+        memory = self.Memory([{
+            "id": "mem-corrected",
+            "category": "preference",
+            "provenance": "owner_confirmed",
+            "confidence": 1.0,
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T10:00:00+00:00",
+            "correction_history": [
+                {"text": "I prefer tea", "category": "preference", "recorded_at": "2026-12-02T10:00:00+00:00"}
+            ],
+            "text": "I prefer coffee",
+        }])
+        result = build_memory_context_system_text(memory, "coffee preference", max_chars=1800)
+        self.assertIn('"correction_count":1', result)
+        self.assertIn('"updated_at":"2026-12-08T10:00:00+00:00"', result)
+        self.assertIn('"text":"I prefer coffee"', result)
+        self.assertNotIn("I prefer tea", result)
+
+    def test_invalid_correction_lineage_metadata_fails_closed(self):
+        entry = {
+            "id": "mem-invalid-lineage", "category": "note",
+            "text": "A valid current fact", "correction_history": [{"text": "x"}] * 21,
+        }
+        with self.assertRaises(MemoryContextError):
+            build_memory_context_system_text(self.Memory([entry]), "current fact")
+
     def test_invalid_memory_provenance_metadata_fails_closed(self):
         for metadata in (
             {"provenance": "model_inferred"},
