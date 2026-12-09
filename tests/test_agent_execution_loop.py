@@ -28,6 +28,42 @@ class AgentExecutionLoopTests(unittest.TestCase):
                              "value": {"type": "string"}}, "required": ["value"]}},
         }]
 
+    def test_before_model_request_guard_runs_for_every_turn(self):
+        model_calls = []
+        guard_calls = []
+
+        def model(**kwargs):
+            model_calls.append(True)
+            if len(model_calls) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "guarded-turn", "name": "echo", "arguments": {"value": "continue"}}
+                ]}}
+            return {"text": "done", "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(model, self.protocol).run(
+            "Continue", tools=self.tools,
+            before_model_request=lambda: guard_calls.append(len(model_calls)),
+        )
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(model_calls), 2)
+        self.assertEqual(guard_calls, [0, 1])
+
+    def test_before_model_request_guard_can_block_provider_dispatch(self):
+        model_calls = []
+
+        def model(**kwargs):
+            model_calls.append(True)
+            return {"text": "must not be requested", "tool_calls": {"tool_calls": []}}
+
+        def deny():
+            raise PermissionError("consent revoked")
+
+        with self.assertRaisesRegex(PermissionError, "consent revoked"):
+            AgentExecutionLoop(model, self.protocol).run(
+                "Use saved context", tools=[], before_model_request=deny,
+            )
+        self.assertEqual(model_calls, [])
+
     def test_approval_gate_blocks_valid_tool_proposal_before_dispatch(self):
         def model(**kwargs):
             return {"text": "", "tool_calls": {"tool_calls": [
