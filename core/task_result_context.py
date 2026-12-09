@@ -35,13 +35,17 @@ def build_task_result_context(
     )
     records = []
     used = len(header)
-    # Stable step ordering makes equivalent mappings render identically,
-    # independent of the insertion order used by the upstream task store.
-    for step_id in sorted(step_results):
-        result = step_results[step_id]
+    # Validate before sorting so mixed or non-string mapping keys fail with
+    # the documented validation error rather than Python comparison errors.
+    step_ids = list(step_results)
+    for step_id in step_ids:
         if (not isinstance(step_id, str) or not step_id.strip()
                 or len(step_id) > 64):
             raise ValueError("step result IDs must be non-empty bounded text")
+    # Stable ordering makes equivalent mappings render identically,
+    # independent of insertion order in the upstream task store.
+    for step_id in sorted(step_ids):
+        result = step_results[step_id]
         try:
             encoded = json.dumps(
                 result, ensure_ascii=False, sort_keys=True,
