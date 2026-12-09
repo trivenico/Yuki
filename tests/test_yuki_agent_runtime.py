@@ -68,9 +68,10 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.get_for_owner(
             task["id"], owner_id="owner-a", session_id="conversation-b",
         ))
-        self.assertIsNone(self.store.get_for_owner(
-            task["id"], owner_id="owner-a", session_id="",
-        ))
+        with self.assertRaises(ValueError):
+            self.store.get_for_owner(
+                task["id"], owner_id="owner-a", session_id="",
+            )
         self.assertIsNone(self.store.get_for_owner(
             "missing-task", owner_id="owner-a", session_id="conversation-a",
         ))
