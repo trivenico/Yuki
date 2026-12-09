@@ -114,18 +114,34 @@ def build_memory_context_system_text(
         if not isinstance(correction_history, list) or len(correction_history) > 20:
             raise MemoryContextError("Consented memory contains invalid correction lineage.")
         for revision in correction_history:
+            if not isinstance(revision, Mapping):
+                raise MemoryContextError("Consented memory contains malformed correction lineage.")
+            prior_text = revision.get("text")
+            prior_category = revision.get("category")
+            prior_recorded_at = revision.get("recorded_at")
+            prior_provenance = revision.get("provenance", "legacy_unknown")
             if (
-                not isinstance(revision, Mapping)
-                or not isinstance(revision.get("text"), str)
-                or not revision["text"].strip() or len(revision["text"]) > 4000
-                or revision.get("category") not in {"note", "preference", "lesson"}
-                or not isinstance(revision.get("recorded_at"), str)
-                or not revision["recorded_at"].strip() or len(revision["recorded_at"]) > 64
-                or revision.get("provenance", "legacy_unknown") not in {
+                not isinstance(prior_text, str)
+                or not prior_text.strip() or prior_text != prior_text.strip()
+                or len(prior_text) > 4000
+                or not isinstance(prior_category, str)
+                or prior_category not in {"note", "preference", "lesson"}
+                or not isinstance(prior_provenance, str)
+                or prior_provenance not in {
                     "owner_explicit", "owner_confirmed", "imported", "legacy_unknown"
                 }
+                or not isinstance(prior_recorded_at, str)
+                or not prior_recorded_at.strip() or len(prior_recorded_at) > 64
             ):
                 raise MemoryContextError("Consented memory contains malformed correction lineage.")
+            try:
+                parsed_recorded_at = __import__("datetime").datetime.fromisoformat(
+                    prior_recorded_at.replace("Z", "+00:00")
+                )
+            except ValueError as exc:
+                raise MemoryContextError("Consented memory contains invalid correction timestamp.") from exc
+            if parsed_recorded_at.tzinfo is None or parsed_recorded_at.utcoffset() is None:
+                raise MemoryContextError("Consented memory contains invalid correction timestamp.")
             prior_confidence = revision.get("confidence")
             if prior_confidence is not None and (
                 isinstance(prior_confidence, bool) or not isinstance(prior_confidence, (int, float))
