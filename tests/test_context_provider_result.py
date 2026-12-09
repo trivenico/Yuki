@@ -72,6 +72,48 @@ def test_cross_provider_claim_conflict_is_detected_without_selecting_winner():
     assert {item["conflict_resolution"] for item in reconciled} == {"none_selected"}
 
 
+
+def test_reconciled_prompt_index_is_compact_and_excludes_claim_prose():
+    provider = ContextProviderResult(
+        "owner_memory", "memory",
+        claims=[{
+            "claim_key": "deployment.region",
+            "claim_value": "east",
+            "text": "Private source prose that must not be duplicated into the evidence index.",
+        }],
+    )
+    result = reconcile_context_evidence([provider])
+    assert len(result) == 1
+    assert result[0]["claim_value"] == "east"
+    assert "text" not in result[0]
+    assert "temporal_evidence" not in result[0]
+
+
+def test_reconciled_prompt_index_fails_closed_when_output_budget_is_exceeded():
+    provider = ContextProviderResult(
+        "owner_memory", "memory",
+        claims=[{
+            "claim_key": "deployment.region",
+            "claim_value": "e" * 900,
+            "text": "Explicit value",
+        }],
+    )
+    with pytest.raises(ValueError, match="output budget"):
+        reconcile_context_evidence([provider])
+
+
+def test_reconciled_evidence_input_has_aggregate_character_budget():
+    provider = ContextProviderResult(
+        "owner_memory", "memory",
+        claims=[{
+            "claim_key": "deployment.region",
+            "claim_value": "east",
+            "text": "x" * 100,
+        }],
+    )
+    with pytest.raises(ValueError, match="input exceeds"):
+        reconcile_context_evidence([provider], max_input_chars=50)
+
 def test_unstructured_provider_results_do_not_create_claims():
     result = ContextProviderResult("conversation_continuity", "Earlier discussion text.")
     assert reconcile_context_evidence([result]) == []
