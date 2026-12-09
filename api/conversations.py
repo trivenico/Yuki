@@ -17,6 +17,7 @@ from api.auth_headers import single_authorization_header
 
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
+from core.task_result_context_provider import TaskResultContextError
 from core.conversation_store import (
     ConversationConflict,
     ConversationNotFound,
@@ -298,6 +299,8 @@ class YukiConversationAPI:
                 return await self._respond(send, 200, result)
 
             return await self._respond(send, 404, {"error": "not_found"})
+        except TaskResultContextError:
+            return await self._respond(send, 404, {"error": "task_result_unavailable"})
         except ConversationNotFound:
             return await self._respond(send, 404, {"error": "not_found"})
         except ConversationConflict:
@@ -354,6 +357,8 @@ class YukiConversationAPI:
                     cancellation_requested=cancellation.is_set,
                 )
                 publish({"type": "cancelled" if result.get("status") == "cancelled" else "completed", "result": result})
+            except TaskResultContextError:
+                publish({"type": "error", "error": "task_result_unavailable"})
             except ConversationNotFound:
                 publish({"type": "error", "error": "not_found"})
             except ConversationConflict:
