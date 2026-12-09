@@ -237,3 +237,26 @@ def test_temporal_provenance_source_must_match_provider_identity():
                 "temporal_evidence": build_temporal_evidence("task_result"),
             }],
         )
+
+def test_provider_metadata_temporal_provenance_must_match_provider_identity():
+    from core.temporal_evidence import build_temporal_evidence
+
+    with pytest.raises(ValueError, match="provider metadata"):
+        ContextProviderResult(
+            "owner_memory",
+            "reference",
+            metadata={"temporal_evidence": build_temporal_evidence("task_result")},
+        )
+
+
+def test_provider_metadata_accepts_matching_temporal_provenance():
+    from core.temporal_evidence import build_temporal_evidence
+
+    temporal = build_temporal_evidence("task_result")
+    result = ContextProviderResult(
+        "task_result",
+        "reference",
+        metadata={"temporal_evidence": temporal},
+    )
+    assert result.metadata["temporal_evidence"]["source"] == "task_result"
+    assert result.metadata["temporal_evidence"]["freshness"] == "not_inferred"
