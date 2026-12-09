@@ -83,6 +83,13 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
             "GET", "/v1/specialist-tool-audit", query=b"limit=201",
         )[0], 400)
         self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit", query=b"limit=10&limit=200",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "GET", f"/v1/specialist-tool-audit/correlations/{self.correlation}",
+            query=b"limit=10&limit=200",
+        )[0], 400)
+        self.assertEqual(self.request(
             "GET", "/v1/specialist-tool-audit/unknown",
         )[0], 404)
 
