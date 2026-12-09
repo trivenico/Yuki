@@ -64,12 +64,12 @@ class AgentTaskHandler:
         if not isinstance(payload, Mapping):
             raise ValueError("agent task payload must be an object")
 
-        working_owner = payload.get("owner_id")
-        working_conversation = payload.get("conversation_id")
+        working_owner = task.get("memory_owner_scope")
+        working_conversation = task.get("memory_conversation_scope")
         if self._working_memory is not None:
             if (not isinstance(working_owner, str) or not working_owner.strip()
                     or not isinstance(working_conversation, str) or not working_conversation.strip()):
-                raise ValueError("working-memory tasks require trusted owner_id and conversation_id")
+                raise ValueError("working-memory tasks require a persisted owner/session identity")
 
         def clear_task_memory() -> None:
             if self._working_memory is not None:
