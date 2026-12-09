@@ -113,11 +113,16 @@ class AgentExecutionLoop:
         allow_tool_calls: bool = True,
         approval_actor: str | None = None,
         approval_session_id: str | None = None,
+        tool_approval_requester: Callable[[tuple[Any, ...]], Mapping[str, Any]] | None = None,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
         if type(allow_tool_calls) is not bool:
             raise TypeError("allow_tool_calls must be a boolean.")
+        if tool_approval_requester is not None and not callable(tool_approval_requester):
+            raise TypeError("tool_approval_requester must be callable when provided.")
+        if tool_approval_requester is not None and allow_tool_calls:
+            raise ValueError("task approval handoff requires allow_tool_calls=False.")
         if approval_actor is not None and (not isinstance(approval_actor, str) or not approval_actor.strip()):
             raise ValueError("approval_actor must be non-empty text when provided.")
         if approval_session_id is not None and (not isinstance(approval_session_id, str) or not approval_session_id.strip()):
@@ -265,6 +270,19 @@ class AgentExecutionLoop:
                                             max(0.0, self.clock() - started))
 
             if not allow_tool_calls:
+                if tool_approval_requester is not None:
+                    handoff = tool_approval_requester(parsed)
+                    if not isinstance(handoff, Mapping) or handoff.get("status") != "pending":
+                        raise AgentExecutionError("task approval handoff did not persist a pending action.")
+                    digest = handoff.get("action_digest")
+                    if not isinstance(digest, str) or len(digest) != 64:
+                        raise AgentExecutionError("task approval handoff returned an invalid action reference.")
+                    self._event("agent.task_approval_requested", model_turns=turns)
+                    return AgentExecutionResult(
+                        "approval_pending",
+                        "Yuki paused this task for owner approval of a proposed tool action.",
+                        turns, calls_total, max(0.0, self.clock() - started), (digest,),
+                    )
                 if (self.approval_service is not None
                         and approval_actor is not None and approval_session_id is not None):
                     pending = self.approval_service.request(
