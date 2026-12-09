@@ -1040,5 +1040,33 @@ class ConversationServiceTests(unittest.TestCase):
 
 
 
+    def test_oversized_composed_task_context_fails_before_user_turn_persistence(self):
+        from core.task_result_context_provider import TaskResultContextError
+
+        class OversizedProvider:
+            def get_context(self, task_id, *, owner_id, session_id, max_chars):
+                return "UNTRUSTED_TASK_DATA " + ("x" * 12_000)
+
+        service = ConversationService(
+            self.store, self.loop,
+            task_result_context_for_owner=lambda owner_id: OversizedProvider(),
+        )
+        with self.assertRaises(TaskResultContextError):
+            service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Use the selected task",
+                request_id="task-context-overflow",
+                expected_version=0,
+                tools=[],
+                task_result_id="task-overflow",
+            )
+        self.assertEqual(self.observed, [])
+        self.assertEqual(service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+        ), [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
