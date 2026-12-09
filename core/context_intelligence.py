@@ -1,0 +1,72 @@
+"""Context selection primitives for Yuki's bounded attention budget.
+
+Context payloads remain data, not policy. This module only selects and sizes
+candidate records; callers are responsible for placing trusted instructions
+and untrusted reference data in separate prompt sections.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+
+def _terms(value: str) -> set[str]:
+    return {part for part in re.findall(r"[a-z0-9_'-]{2,}", value.casefold())}
+
+
+def select_context_entries(
+    entries: Sequence[Mapping[str, Any]],
+    query: str,
+    *,
+    text_key: str = "text",
+    max_entries: int = 10,
+    max_chars: int = 6000,
+) -> list[dict[str, str]]:
+    """Deduplicate, relevance-rank, and bound untrusted context records.
+
+    Original retrieval order is the stable tie-breaker (semantic retrievers
+    commonly return ranked results). Lexical overlap provides a deterministic
+    relevance signal when candidates are otherwise unordered. Whole records
+    are retained or dropped; content is never truncated.
+    """
+    if not isinstance(entries, (list, tuple)):
+        raise TypeError("entries must be a list or tuple")
+    if not isinstance(query, str) or len(query) > 20_000:
+        raise ValueError("query must be bounded text")
+    if not isinstance(text_key, str) or not text_key:
+        raise ValueError("text_key must be non-empty text")
+    if type(max_entries) is not int or not 1 <= max_entries <= 50:
+        raise ValueError("max_entries must be between 1 and 50")
+    if type(max_chars) is not int or not 256 <= max_chars <= 32_000:
+        raise ValueError("max_chars must be between 256 and 32000")
+
+    query_terms = _terms(query)
+    seen: set[str] = set()
+    candidates: list[tuple[int, int, dict[str, str]]] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, Mapping):
+            raise ValueError("context entries must be mappings")
+        content = entry.get(text_key)
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("context entry text must be non-empty")
+        content = content.strip()
+        identity = " ".join(content.casefold().split())
+        if identity in seen:
+            continue
+        seen.add(identity)
+        overlap = len(query_terms & _terms(content))
+        candidates.append((-overlap, index, {"text": content}))
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    selected: list[dict[str, str]] = []
+    used = 2  # JSON list delimiters
+    for _, _, item in candidates:
+        if len(selected) >= max_entries:
+            break
+        encoded_cost = len(item["text"]) + 12
+        if encoded_cost > max_chars - used:
+            continue
+        selected.append(item)
+        used += encoded_cost
+    return selected
