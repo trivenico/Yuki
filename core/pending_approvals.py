@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import json
 from pathlib import Path
 
@@ -27,6 +28,7 @@ class StoredPendingAction:
     expires_at: str
     actor_hash: str
     session_hash: str
+    action_digest: str
 
 
 class SQLitePendingApprovalStore:
@@ -50,13 +52,16 @@ class SQLitePendingApprovalStore:
                 action_json TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 actor_hash TEXT,
-                session_hash TEXT
+                session_hash TEXT,
+                action_digest TEXT
             )""")
             columns = {row[1] for row in db.execute("PRAGMA table_info(pending_approvals)")}
             if "actor_hash" not in columns:
                 db.execute("ALTER TABLE pending_approvals ADD COLUMN actor_hash TEXT")
             if "session_hash" not in columns:
                 db.execute("ALTER TABLE pending_approvals ADD COLUMN session_hash TEXT")
+            if "action_digest" not in columns:
+                db.execute("ALTER TABLE pending_approvals ADD COLUMN action_digest TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_pending_approval_expiry ON pending_approvals(expires_at)")
 
     @contextmanager
@@ -82,6 +87,10 @@ class SQLitePendingApprovalStore:
             raise ValueError("Pending action exceeds 16 KiB.")
         return encoded
 
+    @staticmethod
+    def _action_digest(encoded_action: str) -> str:
+        return hashlib.sha256(encoded_action.encode("utf-8")).hexdigest()
+
     def put(self, skill_id: str, arguments: dict[str, Any], action: dict[str, Any], *,
             actor: str, session_id: str) -> StoredPendingAction:
         if not isinstance(skill_id, str) or not skill_id.strip() or len(skill_id) > 120:
@@ -92,8 +101,9 @@ class SQLitePendingApprovalStore:
         now = datetime.now(timezone.utc)
         expires = (now + timedelta(seconds=self.ttl_seconds)).isoformat()
         actor_hash, session_hash = self._identity_hash(actor), self._identity_hash(session_id)
+        action_digest = self._action_digest(action_json)
         item = StoredPendingAction(secrets.token_urlsafe(24), skill_id, json.loads(args_json),
-                                   json.loads(action_json), expires, actor_hash, session_hash)
+                                   json.loads(action_json), expires, actor_hash, session_hash, action_digest)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -102,9 +112,9 @@ class SQLitePendingApprovalStore:
                 if count >= self.max_pending:
                     raise RuntimeError("Pending approval capacity reached.")
                 db.execute("""INSERT INTO pending_approvals
-                    (pending_id, skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (item.pending_id, skill_id, args_json, action_json, expires, actor_hash, session_hash))
+                    (pending_id, skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash, action_digest)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (item.pending_id, skill_id, args_json, action_json, expires, actor_hash, session_hash, action_digest))
                 db.execute("COMMIT")
             except Exception:
                 db.execute("ROLLBACK")
@@ -116,19 +126,22 @@ class SQLitePendingApprovalStore:
             return None
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
-            row = db.execute("""SELECT skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash
+            row = db.execute("""SELECT skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash, action_digest
                 FROM pending_approvals WHERE pending_id = ?""", (pending_id,)).fetchone()
             if row is None:
                 return None
             if row[3] <= now:
                 db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
                 return None
-            # Old rows from before identity binding are rejected, not silently upgraded.
-            if not row[4] or not row[5]:
+            # Legacy rows without identity or digest binding are rejected.
+            if not row[4] or not row[5] or not row[6]:
+                db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
+                return None
+            if not hmac.compare_digest(self._action_digest(row[2]), row[6]):
                 db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
                 return None
             return StoredPendingAction(pending_id, row[0], json.loads(row[1]), json.loads(row[2]),
-                                       row[3], row[4], row[5])
+                                       row[3], row[4], row[5], row[6])
 
     def consume(self, pending_id: str, *, actor: str, session_id: str) -> StoredPendingAction | None:
         if not isinstance(pending_id, str) or not pending_id:
@@ -142,15 +155,17 @@ class SQLitePendingApprovalStore:
             try:
                 row = db.execute("""SELECT skill_id, arguments_json, action_json, expires_at, actor_hash, session_hash
                     FROM pending_approvals WHERE pending_id = ?""", (pending_id,)).fetchone()
-                if row is None or row[3] <= now or row[4] != actor_hash or row[5] != session_hash:
-                    if row is not None and row[3] <= now:
+                if (row is None or row[3] <= now or row[4] != actor_hash
+                        or row[5] != session_hash or not row[6]
+                        or not hmac.compare_digest(self._action_digest(row[2]), row[6])):
+                    if row is not None:
                         db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
                     db.execute("COMMIT")
                     return None
                 db.execute("DELETE FROM pending_approvals WHERE pending_id = ?", (pending_id,))
                 db.execute("COMMIT")
                 return StoredPendingAction(pending_id, row[0], json.loads(row[1]), json.loads(row[2]),
-                                           row[3], row[4], row[5])
+                                           row[3], row[4], row[5], row[6])
             except Exception:
                 db.execute("ROLLBACK")
                 raise
