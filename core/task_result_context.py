@@ -22,8 +22,10 @@ def build_task_result_context(
     The caller controls which task's results are supplied. Step IDs and values
     are preserved, finite JSON is required, and records are never truncated.
     """
-    if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
-        raise ValueError("task_id must be non-empty bounded text")
+    if (not isinstance(task_id, str) or not task_id.strip()
+            or task_id != task_id.strip() or len(task_id) > 160
+            or any(ord(char) < 32 or ord(char) == 127 for char in task_id)):
+        raise ValueError("task_id must be canonical non-empty bounded text")
     if not isinstance(step_results, Mapping):
         raise TypeError("step_results must be a mapping")
     if type(max_chars) is not int or not 256 <= max_chars <= 16_384:
@@ -40,8 +42,9 @@ def build_task_result_context(
     step_ids = list(step_results)
     for step_id in step_ids:
         if (not isinstance(step_id, str) or not step_id.strip()
-                or len(step_id) > 64):
-            raise ValueError("step result IDs must be non-empty bounded text")
+                or step_id != step_id.strip() or len(step_id) > 64
+                or any(ord(char) < 32 or ord(char) == 127 for char in step_id)):
+            raise ValueError("step result IDs must be canonical non-empty bounded text")
     # Stable ordering makes equivalent mappings render identically,
     # independent of insertion order in the upstream task store.
     for step_id in sorted(step_ids):
