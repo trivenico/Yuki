@@ -661,6 +661,40 @@ class EncryptedMemoryTests(unittest.TestCase):
                 with self.assertRaises(MemoryRetrievalIntegrityError):
                     memory.context_entries(query="canonical provider")
 
+    def test_retriever_receives_only_minimal_entry_fields(self):
+        saved = self.store.add("minimal provider projection")
+        observed = {}
+
+        class InspectingRetriever:
+            def search(self, query, *, entries, limit):
+                observed["keys"] = set(entries[0])
+                observed["id"] = entries[0]["id"]
+                return [{"id": saved["id"]}]
+
+        memory = CompanionMemory(store=self.store, retriever=InspectingRetriever())
+        memory.enable_context()
+        result = memory.context_entries(query="minimal provider")
+        self.assertEqual(observed["keys"], {"id", "text", "category", "created_at"})
+        self.assertEqual(observed["id"], saved["id"])
+        self.assertEqual(result[0]["id"], saved["id"])
+
+    def test_oversized_provider_snapshot_skips_plugin_and_uses_lexical_fallback(self):
+        for index in range(70):
+            self.store.add("budgettoken " + (str(index % 10) * 3900))
+        calls = []
+
+        class MustNotRunRetriever:
+            def search(self, query, *, entries, limit):
+                calls.append(True)
+                raise AssertionError("oversized provider input must be skipped")
+
+        memory = CompanionMemory(store=self.store, retriever=MustNotRunRetriever())
+        memory.enable_context()
+        results = memory.context_entries(query="budgettoken", limit=3)
+        self.assertEqual(calls, [])
+        self.assertEqual(len(results), 3)
+        self.assertTrue(all("budgettoken" in item["text"] for item in results))
+
     def test_retriever_operational_failure_uses_bounded_lexical_fallback(self):
         self.store.add("canonical provider note")
 
