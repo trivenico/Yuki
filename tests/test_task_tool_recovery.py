@@ -92,6 +92,21 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
         )
         self.assertEqual(result["ledger_state"], "claimed")
 
+    def test_completed_audit_event_blocks_not_executed_when_ledger_disagrees(self):
+        self._record("claimed")
+        self.audit(
+            event="task_tool_execution_completed", task_id=self.task["id"],
+            worker_id="worker", execution_id=self.execution_id,
+            action_digest=self.digest, tool_name="safe.read",
+        )
+        candidate = self.service.scan()[0]
+        self.assertEqual(candidate["ledger_state"], "claimed")
+        with self.assertRaisesRegex(TaskToolRecoveryError, "audit_confirms_execution"):
+            self.service.resolve(
+                candidate, operator_id="admin-1", decision="not_executed",
+                reason="Ledger and audit journal disagree on the outcome.",
+            )
+
     def test_unknown_outcome_cannot_be_resolved_as_not_executed(self):
         self._record("unknown")
         candidate = self.service.scan()[0]
