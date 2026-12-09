@@ -32,6 +32,18 @@ def test_working_memory_context_exposes_remaining_ttl_and_lifecycle():
         "expires_in_seconds": 258,
         "freshness": "not_inferred",
         "interpretation": "age_and_remaining_ttl_describe_retention_not_truth",
+        "temporal_evidence": {
+            "contract": "yuki.temporal-evidence.v1",
+            "source": "working_memory",
+            "source_event_at": None,
+            "record_created_at": None,
+            "record_updated_at": None,
+            "as_of": None,
+            "age_basis": "process_monotonic_elapsed",
+            "age_seconds": 42,
+            "freshness": "not_inferred",
+            "interpretation": "timestamps_and_elapsed_age_describe_provenance_or_retention_not_truth",
+        },
     }
     assert record["source"] == "working_memory"
 
