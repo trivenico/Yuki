@@ -92,12 +92,21 @@ class TaskExecutionRuntime:
         self.worker_id = worker_id.strip()
         self.agent_task_type = agent_task_type
         self._closed = False
+        self._recovery_candidate_count: int | None = None
 
     def run_once(self) -> dict[str, Any] | None:
         """Process at most one task; the host owns scheduling and supervision."""
         if self._closed:
             raise RuntimeError("task_execution_runtime_closed")
         return self.worker.run_once()
+
+    def refresh_recovery(self) -> int:
+        """Verify the task audit chain and cache a bounded operator-review count."""
+        if self._closed:
+            raise RuntimeError("task_execution_runtime_closed")
+        candidates = self.recovery.scan(limit=1000)
+        self._recovery_candidate_count = len(candidates)
+        return self._recovery_candidate_count
 
     @property
     def health(self) -> dict[str, Any]:
@@ -106,6 +115,13 @@ class TaskExecutionRuntime:
             "status": "closed" if self._closed else "ready",
             "worker_mode": "host_supervised_run_once",
             "agent_task_type": self.agent_task_type,
+            "recovery": {
+                "status": (
+                    "not_checked" if self._recovery_candidate_count is None
+                    else "review_required" if self._recovery_candidate_count else "clear"
+                ),
+                "candidate_count": self._recovery_candidate_count,
+            },
         }
 
     def close(self) -> None:
