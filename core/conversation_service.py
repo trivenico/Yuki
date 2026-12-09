@@ -36,6 +36,22 @@ from core.task_result_context_provider import TaskResultContextError
 
 def _format_recalled_memory_entries(entries: list[dict[str, Any]]) -> str:
     """Render explicit recall results without presenting superseded facts as current."""
+    def valid_id(value: Any) -> bool:
+        return (
+            isinstance(value, str) and bool(value) and value == value.strip()
+            and len(value) <= 128
+            and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+        )
+
+    successors: dict[str, set[str]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        record_id = entry.get("id")
+        predecessor_id = entry.get("supersedes")
+        if valid_id(record_id) and valid_id(predecessor_id) and record_id != predecessor_id:
+            successors.setdefault(predecessor_id, set()).add(record_id)
+
     lines = []
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
@@ -44,19 +60,19 @@ def _format_recalled_memory_entries(entries: list[dict[str, Any]]) -> str:
         if not isinstance(category, str) or category not in {"note", "preference", "lesson"}:
             continue
         memory_id = entry.get("id", "unknown")
-        if (
-            not isinstance(memory_id, str) or not memory_id
-            or memory_id != memory_id.strip()
-            or any(ord(char) < 32 or ord(char) == 127 for char in memory_id)
-        ):
+        if not valid_id(memory_id):
             memory_id = "unknown"
-        superseded_by = entry.get("superseded_by")
-        if (
-            isinstance(superseded_by, str) and superseded_by
-            and superseded_by == superseded_by.strip()
-            and not any(ord(char) < 32 or ord(char) == 127 for char in superseded_by)
-        ):
-            category = f"{category}; historical, superseded by {superseded_by}"
+
+        direct_successor = entry.get("superseded_by")
+        reverse_successors = successors.get(memory_id, set()) if memory_id != "unknown" else set()
+        successor_ids = set(reverse_successors)
+        if valid_id(direct_successor):
+            successor_ids.add(direct_successor)
+        if len(successor_ids) == 1:
+            category = f"{category}; historical, superseded by {next(iter(successor_ids))}"
+        elif len(successor_ids) > 1:
+            ordered_ids = ", ".join(sorted(successor_ids))
+            category = f"{category}; historical, conflicting successors: {ordered_ids}"
         lines.append(f"- [{category}] (ID: {memory_id}) {entry['text'].strip()[:1000]}")
     return "\n".join(lines)
 
