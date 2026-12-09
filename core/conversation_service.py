@@ -3,6 +3,7 @@
 The service accepts an authenticated owner_id from its caller. It never derives
 identity from request payloads and never constructs an unguarded tool runtime.
 """
+from contextlib import contextmanager
 from __future__ import annotations
 
 import threading
@@ -718,12 +719,16 @@ class ConversationService:
                     raise MemoryContextError(
                         "Persistent-memory synchronized consent guard is unavailable; no model request was sent."
                     )
-                try:
-                    return guard_factory(memory_context_revision)
-                except Exception as exc:
-                    raise MemoryContextError(
-                        "Persistent-memory consent could not be guarded; no model request was sent."
-                    ) from exc
+                @contextmanager
+                def synchronized_guard():
+                    try:
+                        with guard_factory(memory_context_revision):
+                            yield
+                    except Exception as exc:
+                        raise MemoryContextError(
+                            "Persistent-memory consent changed or could not be guarded; no model request was sent."
+                        ) from exc
+                return synchronized_guard()
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
             self.store.update_generation_checkpoint(
