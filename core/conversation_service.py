@@ -394,7 +394,13 @@ class ConversationService:
             # Resolve memory only after ownership and replay checks. The
             # application must supply an owner-scoped facade; never share a
             # process-global memory store across authenticated owners.
+            agent_loop = self.agent_loop
+            if self.agent_loop_for_owner is not None:
+                agent_loop = self.agent_loop_for_owner(owner_id)
+                if not isinstance(agent_loop, AgentExecutionLoop):
+                    raise TypeError("agent_loop_for_owner must return an AgentExecutionLoop.")
             context_budget = allocate_context_budget(
+                total_chars=agent_loop.max_transcript_chars,
                 system_text=system_text or "", user_text=user_text,
             )
             memory = None
@@ -437,11 +443,6 @@ class ConversationService:
                 system_text = (system_text or "") + "\n\n" + working_text
                 if len(system_text) > 10_000:
                     raise ValueError("combined system and working-memory context exceeds the agent-loop limit.")
-            agent_loop = self.agent_loop
-            if self.agent_loop_for_owner is not None:
-                agent_loop = self.agent_loop_for_owner(owner_id)
-                if not isinstance(agent_loop, AgentExecutionLoop):
-                    raise TypeError("agent_loop_for_owner must return an AgentExecutionLoop.")
 
             user_result = self.store.append_message(
                 owner_id=owner_id, conversation_id=conversation_id,
