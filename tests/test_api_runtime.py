@@ -130,6 +130,29 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertTrue((root / "tool-executions.sqlite").exists())
             runtime.close()
 
+    def test_runtime_rejects_recovery_scanner_with_different_audit_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            primary = _loop()
+            service = StructuredToolApprovalService(
+                pending_store=SQLitePendingApprovalStore(str(root / "pending.sqlite")),
+                tool_protocol=primary.tool_protocol,
+                audit_log=SQLiteApprovalAuditLog(str(root / "approval-audit.sqlite")),
+            )
+            primary.approval_service = service
+            scanner = ApprovalRecoveryScanner(
+                SQLiteApprovalAuditLog(str(root / "different-approval-audit.sqlite"))
+            )
+            ledger = SQLiteToolExecutionLedger(str(root / "tool-executions.sqlite"))
+            with self.assertRaisesRegex(ValueError, "must share the same audit log"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=primary,
+                    approval_recovery_scanner=scanner,
+                    tool_execution_ledger=ledger,
+                )
+
     def test_runtime_rejects_approval_loop_without_execution_ledger(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
