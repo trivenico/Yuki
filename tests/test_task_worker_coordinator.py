@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -82,6 +83,24 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(stored["attempts"], 1)
         self.assertNotIn("do not persist", stored["error"])
+
+
+    def test_background_heartbeat_keeps_long_handler_lease_alive(self):
+        task = self._task()
+
+        def handler(claimed, *, cancel_check, on_event):
+            time.sleep(1.2)
+            self.assertFalse(cancel_check())
+            return {"alive": True}
+
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": handler}, lease_seconds=1,
+        )
+        result = worker.run_once()
+        self.assertEqual(result["status"], "succeeded")
+        names = [event["event"] for event in self.store.events(task["id"])]
+        self.assertIn("heartbeat", names)
 
     def test_empty_queue_returns_none(self):
         worker = TaskWorkerCoordinator(
