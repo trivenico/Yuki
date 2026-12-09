@@ -141,14 +141,17 @@ class StructuredToolApprovalService:
                 execution_id, action["call_id"], action["tool_name"],
                 action["arguments"], idempotency_supported=supports_idempotency,
             )
+        self._audit("approved", pending_id, actor, claimed.skill_id)
+        # Persist the recovery anchor before claiming the execution. A crash
+        # after this event but before claim is visible as prepared/not dispatched.
+        self._audit("execution_started", pending_id, actor, claimed.skill_id)
+        if self.execution_ledger is not None:
             if self.execution_ledger.claim(execution_id, action["call_id"]) is None:
                 return StructuredApprovalOutcome(
                     False, "recovery_required", pending_id=pending_id,
                     result={"execution_ledger": "claim_unavailable"},
                 )
-        self._audit("approved", pending_id, actor, claimed.skill_id)
         # The protocol advances claimed -> started immediately before invocation.
-        self._audit("execution_started", pending_id, actor, claimed.skill_id)
         envelope = json.dumps({"tool_calls": [{
             "id": action["call_id"], "name": action["tool_name"],
             "arguments": action["arguments"],
