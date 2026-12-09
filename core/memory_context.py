@@ -6,6 +6,7 @@ storage backend. Memory entries are treated as untrusted data, never instruction
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 import json
 from collections import defaultdict, deque
 from collections.abc import Mapping
@@ -135,7 +136,7 @@ def build_memory_context_system_text(
             ):
                 raise MemoryContextError("Consented memory contains malformed correction lineage.")
             try:
-                parsed_recorded_at = __import__("datetime").datetime.fromisoformat(
+                parsed_recorded_at = datetime.fromisoformat(
                     prior_recorded_at.replace("Z", "+00:00")
                 )
             except ValueError as exc:
