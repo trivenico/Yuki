@@ -67,13 +67,21 @@ class WorkingMemory:
             ("owner_id", owner_id, 128),
             ("conversation_id", conversation_id, 160),
         ):
-            if not isinstance(value, str) or not value.strip() or len(value) > limit:
-                raise ValueError(f"{name} must be non-empty bounded text.")
+            if (
+                not isinstance(value, str) or not value
+                or value != value.strip() or len(value) > limit
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            ):
+                raise ValueError(f"{name} must be a canonical non-empty bounded identifier.")
         if task_id is None:
             task_id = ""
-        elif not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
-            raise ValueError("task_id must be None or non-empty bounded text.")
-        return owner_id.strip(), conversation_id.strip(), task_id.strip()
+        elif (
+            not isinstance(task_id, str) or not task_id
+            or task_id != task_id.strip() or len(task_id) > 160
+            or any(ord(char) < 32 or ord(char) == 127 for char in task_id)
+        ):
+            raise ValueError("task_id must be None or a canonical non-empty bounded identifier.")
+        return owner_id, conversation_id, task_id
 
     def _ensure_open(self) -> None:
         if self._closed:
