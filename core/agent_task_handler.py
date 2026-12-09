@@ -14,6 +14,7 @@ from core.structured_tool_protocol import StructuredToolCall
 from core.working_memory import WorkingMemory
 from core.context_budget import allocate_context_budget
 from core.context_assembler import assemble_recent_history
+from core.context_continuity import build_continuity_context
 from yuki_agent_runtime import TaskStore
 
 
@@ -102,6 +103,7 @@ class AgentTaskHandler:
         history = payload.get("history", ())
         if not isinstance(history, (list, tuple)):
             raise ValueError("agent task history must be a list")
+        all_history = list(history)
 
         context_budget = allocate_context_budget(
             system_text=self._system_text, user_text=user_text,
@@ -138,6 +140,19 @@ class AgentTaskHandler:
             )
             if working_context:
                 task_system_text += "\n\n" + working_context
+
+        recent_count = len(history)
+        older_history = all_history[:-recent_count] if recent_count else all_history
+        continuity_text = (
+            build_continuity_context(
+                older_history, max_chars=context_budget.continuity_chars,
+            )
+            if context_budget.continuity_chars >= 256 else None
+        )
+        if continuity_text:
+            task_system_text += "\n\n" + continuity_text
+            if len(task_system_text) > 10_000:
+                raise ValueError("combined task continuity context exceeds the agent-loop limit.")
 
         result = self._loop.run(
             user_text,
