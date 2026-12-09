@@ -212,6 +212,7 @@ class TaskStoreTests(unittest.TestCase):
         self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
         self.store.claim_next('worker-b', lease_seconds=30)
         self.assertIsNotNone(self.store.get_approved_tool_action(task['id'], 'worker-b'))
+        self.store.cancel(task['id'], requested_by='owner')
         with self.store._session() as db:
             db.execute("UPDATE agent_tasks SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?", (task['id'],))
         self.assertIsNone(self.store.claim_next('worker-c'))
