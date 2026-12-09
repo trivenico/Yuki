@@ -108,8 +108,9 @@ class AgentTaskHandler:
             total_chars=self._loop.max_transcript_chars,
             owner_memory_chars=0,
         )
-        history = assemble_recent_history(
-            history, max_chars=context_budget.history_chars,
+        history = (
+            assemble_recent_history(history, max_chars=context_budget.history_chars)
+            if context_budget.history_chars >= 256 else []
         )
 
         def request_approval(calls: tuple[StructuredToolCall, ...]) -> Mapping[str, Any]:
