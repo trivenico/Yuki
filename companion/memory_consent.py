@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from typing import Any
 
 from companion.memory import MemoryStore
 
@@ -20,7 +21,7 @@ class MemoryConsentError(RuntimeError):
 class CompanionMemory:
     """Explicit user-controlled access to Yuki's local companion memory."""
 
-    def __init__(self, store: MemoryStore | None = None) -> None:
+    def __init__(self, store: MemoryStore | None = None, *, retriever: Any | None = None) -> None:
         if store is not None and not isinstance(store, MemoryStore):
             raise TypeError("store must be a MemoryStore instance.")
         if store is not None:
@@ -30,6 +31,9 @@ class CompanionMemory:
             self._store = EncryptedMemoryStore(os.environ.get("YUKI_MEMORY_PATH", "yuki_memory.enc.json"))
         else:
             self._store = MemoryStore(os.environ.get("YUKI_MEMORY_PATH", "yuki_memory.json"))
+        if retriever is not None and not callable(getattr(retriever, "search", None)):
+            raise TypeError("retriever must expose search().")
+        self._retriever = retriever
         self._enabled = False
         self._context_enabled = False
 
@@ -76,6 +80,16 @@ class CompanionMemory:
             if self._store._parse_expiry(entry.get("expires_at")) is None
             or self._store._parse_expiry(entry.get("expires_at")) > current
         ]
+        if not query.strip():
+            return entries[-limit:]
+        if self._retriever is not None:
+            try:
+                rows = self._retriever.search(query, entries=entries, limit=limit)
+                if isinstance(rows, list) and len(rows) <= limit:
+                    return rows
+            except Exception:
+                # Keep the existing lexical path as a bounded local fallback.
+                pass
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             return entries[-limit:]
