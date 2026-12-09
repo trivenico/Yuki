@@ -986,5 +986,59 @@ class ConversationServiceTests(unittest.TestCase):
 
 
 
+    def test_unified_context_assembly_orders_memory_working_and_selected_task_data(self):
+        observed = []
+
+        def model(*, messages, tools, tool_choice):
+            observed.append(messages)
+            return {"text": "Context assembled", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+
+        class Memory:
+            context_enabled = True
+            context_revision = 1
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "preference", "text": "MEMORY_SOURCE_MARKER"}]
+
+            def context_consent_is_current(self, revision):
+                return revision == 1
+
+        class TaskProvider:
+            def get_context(self, task_id, *, owner_id, session_id, max_chars):
+                return "TASK_RESULT_SOURCE_MARKER (untrusted reference data)"
+
+        service = ConversationService(
+            self.store, loop,
+            memory_for_owner=lambda owner_id: Memory(),
+            task_result_context_for_owner=lambda owner_id: TaskProvider(),
+        )
+        conversation_id = self.conversation["conversation_id"]
+        service.add_working_note(
+            owner_id="owner-a", conversation_id=conversation_id,
+            content="WORKING_MEMORY_SOURCE_MARKER",
+        )
+        result = service.reply(
+            owner_id="owner-a", conversation_id=conversation_id,
+            user_text="Use the selected task result",
+            request_id="unified-context-order",
+            expected_version=0, tools=[], task_result_id="task-123",
+        )
+        self.assertEqual(result["answer"], "Context assembled")
+        system_message = next(message for message in observed[0] if message["role"] == "system")
+        prompt = system_message["content"]
+        positions = [
+            prompt.index("MEMORY_SOURCE_MARKER"),
+            prompt.index("WORKING_MEMORY_SOURCE_MARKER"),
+            prompt.index("TASK_RESULT_SOURCE_MARKER"),
+        ]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("untrusted reference data", prompt)
+
+
+
 if __name__ == "__main__":
     unittest.main()
