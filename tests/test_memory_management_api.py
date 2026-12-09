@@ -277,3 +277,28 @@ class MemoryManagementAPITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_memory_crud_rejects_noncanonical_identifiers(self):
+        saved = self.memory._store.add("canonical identifier test")
+        invalid_ids = (" " + saved["id"], saved["id"] + " ", saved["id"] + "\n", "")
+        operations = (
+            lambda value: self.memory._store.get(value),
+            lambda value: self.memory._store.update(value, "changed"),
+            lambda value: self.memory._store.confirm(value),
+            lambda value: self.memory._store.delete(value),
+            lambda value: self.memory._store.set_retention_pinned(value, True),
+        )
+        for invalid in invalid_ids:
+            for operation in operations:
+                with self.subTest(identifier=repr(invalid)):
+                    with self.assertRaises(ValueError):
+                        operation(invalid)
+        self.assertEqual(self.memory._store.get(saved["id"])["text"], "canonical identifier test")
+
+    def test_expired_cleanup_rejects_noncanonical_and_control_character_ids(self):
+        saved = self.memory._store.add("cleanup identifier test")
+        for invalid in (" " + saved["id"], saved["id"] + "\t", saved["id"] + "\x7f"):
+            with self.subTest(identifier=repr(invalid)):
+                with self.assertRaises(ValueError):
+                    self.memory._store.delete_expired([invalid])
+        self.assertIsNotNone(self.memory._store.get(saved["id"]))

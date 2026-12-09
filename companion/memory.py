@@ -107,6 +107,17 @@ class MemoryStore:
         atomic_write_json(self.path, entries[-self.MAX_ENTRIES:])
 
     @staticmethod
+    def _validate_memory_id(memory_id: str) -> str:
+        """Require one exact canonical opaque memory identifier."""
+        if (
+            not isinstance(memory_id, str) or not memory_id
+            or memory_id != memory_id.strip() or len(memory_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in memory_id)
+        ):
+            raise ValueError("memory_id must be canonical non-empty bounded text.")
+        return memory_id
+
+    @staticmethod
     def _parse_expiry(value: str | None) -> datetime | None:
         if value is None:
             return None
@@ -190,8 +201,7 @@ class MemoryStore:
 
     def set_retention_pinned(self, memory_id: str, pinned: bool) -> dict | None:
         """Set an owner-controlled retention pin without changing memory content."""
-        if not isinstance(memory_id, str) or not memory_id or len(memory_id) > 128:
-            raise ValueError("memory_id must be non-empty bounded text.")
+        self._validate_memory_id(memory_id)
         if type(pinned) is not bool:
             raise ValueError("pinned must be a boolean.")
         with self._lock, file_lock(self.path):
@@ -207,9 +217,10 @@ class MemoryStore:
     def delete_expired(self, memory_ids: list[str], *, now: datetime | None = None) -> dict:
         """Delete only explicitly selected entries that are still expired at commit time."""
         if (not isinstance(memory_ids, list) or not 1 <= len(memory_ids) <= 200
-                or any(not isinstance(item, str) or not item or len(item) > 128 for item in memory_ids)
                 or len(set(memory_ids)) != len(memory_ids)):
-            raise ValueError("Select between 1 and 200 unique bounded memory IDs.")
+            raise ValueError("Select between 1 and 200 unique canonical memory IDs.")
+        for memory_id in memory_ids:
+            self._validate_memory_id(memory_id)
         current = now or datetime.now(timezone.utc)
         if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
             raise ValueError("now must be a timezone-aware datetime.")
@@ -322,8 +333,7 @@ class MemoryStore:
 
     def get(self, memory_id: str) -> dict | None:
         """Read one bounded entry by opaque ID for an authenticated owner review."""
-        if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
-            raise ValueError("memory_id must be non-empty bounded text.")
+        self._validate_memory_id(memory_id)
         with self._lock, file_lock(self.path):
             for item in self._load():
                 if item["id"] == memory_id:
@@ -332,8 +342,7 @@ class MemoryStore:
 
     def update(self, memory_id: str, text: str, *, category: str = "note") -> dict | None:
         """Correct one existing entry without changing its stable ID or creation time."""
-        if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
-            raise ValueError("memory_id must be non-empty bounded text.")
+        self._validate_memory_id(memory_id)
         if not isinstance(text, str) or not text.strip() or len(text) > self.MAX_TEXT:
             raise ValueError(f"Memory text must be 1-{self.MAX_TEXT} characters.")
         if category not in {"note", "preference", "lesson"}:
@@ -407,8 +416,7 @@ class MemoryStore:
 
     def confirm(self, memory_id: str) -> dict | None:
         """Record an explicit owner confirmation without changing memory text."""
-        if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
-            raise ValueError("memory_id must be non-empty bounded text.")
+        self._validate_memory_id(memory_id)
         with self._lock, file_lock(self.path):
             entries = self._load()
             for item in entries:
@@ -422,9 +430,7 @@ class MemoryStore:
 
     def delete(self, memory_id: str) -> bool:
         """Delete one exact opaque ID; reject malformed or unbounded identifiers."""
-        if (not isinstance(memory_id, str) or not memory_id.strip()
-                or len(memory_id) > 128):
-            raise ValueError("memory_id must be non-empty bounded text.")
+        self._validate_memory_id(memory_id)
         with self._lock, file_lock(self.path):
             entries = self._load()
             remaining = [item for item in entries if item["id"] != memory_id]
