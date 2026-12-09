@@ -1,0 +1,73 @@
+import tempfile
+import unittest
+from pathlib import Path
+from core.task_orchestrator import TaskOrchestrator
+from yuki_agent_runtime import TaskStore
+
+class TaskOrchestratorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = TaskStore(Path(self.temp.name) / "tasks.sqlite3")
+        self.task = self.store.submit("agent", {}, approval_required=False)
+        self.calls = []
+    def tearDown(self):
+        self.temp.cleanup()
+    def claim(self, worker):
+        return self.store.claim_next(worker)
+    def test_dependency_order_and_results_are_persisted(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "research", "title": "Research", "depends_on": []},
+            {"id": "draft", "title": "Draft", "depends_on": ["research"]}]}
+        def research(**kwargs):
+            self.calls.append("research")
+            return {"status": "completed", "evidence": "source-1"}
+        def draft(**kwargs):
+            self.calls.append("draft")
+            self.assertEqual(kwargs["prior_results"]["research"]["evidence"], "source-1")
+            return {"status": "completed", "artifact": "draft-1"}
+        runner = TaskOrchestrator(task_store=self.store,
+                                  handlers={"research": research, "draft": draft})
+        self.claim("worker-a")
+        result = runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(self.calls, ["research", "draft"])
+        saved = self.store.get_checkpoint(self.task["id"], "worker-a")
+        self.assertEqual(saved["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
+                         ["research", "draft"])
+    def test_resume_after_step_budget_yield(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []},
+            {"id": "b", "title": "B", "depends_on": ["a"]}]}
+        handlers = {
+            "a": lambda **_: self.calls.append("a") or {"status": "completed"},
+            "b": lambda **_: self.calls.append("b") or {"status": "completed"}}
+        runner = TaskOrchestrator(task_store=self.store, handlers=handlers,
+                                  max_steps_per_run=1)
+        self.claim("worker-a")
+        first = runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(first["status"], "yielded")
+        self.store.fail(self.task["id"], "worker-a", "restart", retryable=True)
+        self.claim("worker-b")
+        second = runner.run(self.task["id"], "worker-b", plan)
+        self.assertEqual(second["status"], "completed")
+        self.assertEqual(self.calls, ["a", "b"])
+    def test_unknown_step_handler_fails_closed(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "unknown", "title": "Unknown", "depends_on": []}]}
+        self.claim("worker-a")
+        runner = TaskOrchestrator(task_store=self.store, handlers={"other": lambda **_: {}})
+        result = runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(result["status"], "handler_unavailable")
+        self.assertEqual(self.calls, [])
+    def test_cancellation_prevents_dispatch(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []}]}
+        self.claim("worker-a")
+        runner = TaskOrchestrator(task_store=self.store,
+            handlers={"a": lambda **_: self.calls.append("a") or {"status": "completed"}})
+        result = runner.run(self.task["id"], "worker-a", plan, cancel_check=lambda: True)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.calls, [])
+
+if __name__ == "__main__":
+    unittest.main()
