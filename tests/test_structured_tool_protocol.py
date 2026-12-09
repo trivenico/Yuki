@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from core.guarded_tool_runtime import GuardedToolRuntime
+from core.guarded_tool_runtime import GuardedToolRuntime, IdempotentToolHandler
 from core.structured_tool_protocol import (
     StructuredToolProtocol,
     ToolProtocolError,
@@ -113,6 +113,29 @@ class StructuredToolProtocolTests(unittest.TestCase):
         )[0]
         self.assertEqual(result.status, "failed")
         self.assertIn("tool failed", result.output.lower())
+
+    def test_execution_id_produces_stable_per_call_idempotency_key(self):
+        received = []
+        runtime = GuardedToolRuntime(
+            {"write": IdempotentToolHandler(
+                lambda argument, key: received.append(key) or "stored"
+            )},
+            self.policy,
+        )
+        protocol = StructuredToolProtocol(runtime)
+        envelope = self.envelope([self.call("call-A", name="write")])
+        execution_id = "b" * 64
+        first = protocol.dispatch(envelope, execution_id=execution_id)
+        second = protocol.dispatch(envelope, execution_id=execution_id)
+        self.assertEqual(first[0].status, "completed")
+        self.assertEqual(second[0].status, "completed")
+        self.assertEqual(received[0], received[1])
+        self.assertEqual(len(received[0]), 64)
+
+    def test_invalid_execution_id_is_rejected_before_dispatch(self):
+        with self.assertRaises(ToolProtocolError):
+            self.protocol.dispatch(self.envelope([self.call()]), execution_id="not-a-key")
+        self.assertEqual(self.calls, [])
 
     def test_runtime_type_is_required(self):
         with self.assertRaises(TypeError):
