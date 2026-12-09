@@ -9,11 +9,11 @@ import re
 from datetime import datetime, timezone
 
 _HISTORICAL = re.compile(
-    r"\\b(?:used to|formerly|previously|no longer|in the past|back then|was my|were my|used by me)\\b",
+    r"\b(?:used to|formerly|previously|no longer|in the past|back then|was my|were my|used by me)\b",
     re.IGNORECASE,
 )
 _FUTURE_INTENT = re.compile(
-    r"\\b(?:i plan to|i intend to|i am going to|my goal is to|i hope to|i want to)\\b",
+    r"\b(?:i plan to|i intend to|i am going to|my goal is to|i hope to|i want to)\b",
     re.IGNORECASE,
 )
 
