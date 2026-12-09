@@ -41,6 +41,7 @@ def select_context_entries(
     if type(max_entries) is not int or not 1 <= max_entries <= 50:
         raise ValueError("max_entries must be between 1 and 50")
     if type(max_chars) is not int or not 256 <= max_chars <= 32_000:
+        raise ValueError("max_chars must be between 256 and 32000")
     if type(record_overhead_chars) is not int or not 0 <= record_overhead_chars <= 512:
         raise ValueError("record_overhead_chars must be between 0 and 512")
         raise ValueError("max_chars must be between 256 and 32000")
