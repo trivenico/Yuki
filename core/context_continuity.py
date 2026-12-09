@@ -41,8 +41,11 @@ def build_continuity_context(
         raise TypeError("messages must be a list or tuple")
     if type(max_chars) is not int or not 256 <= max_chars <= 12_000:
         raise ValueError("max_chars must be between 256 and 12000")
+    if len(messages) > 2_000:
+        raise ValueError("messages must contain no more than 2000 candidates")
     candidates: list[tuple[int, int, int, str, str]] = []
     seen_sequences: set[int] = set()
+    aggregate_chars = 0
     for index, message in enumerate(messages):
         if not isinstance(message, Mapping):
             raise ValueError("messages must contain mappings")
@@ -51,6 +54,11 @@ def build_continuity_context(
             raise ValueError("messages require user/assistant roles and text content")
         if not content.strip():
             continue
+        if len(content) > 32_000:
+            raise ValueError("message content exceeds the 32000-character continuity limit")
+        aggregate_chars += len(content)
+        if aggregate_chars > 256_000:
+            raise ValueError("aggregate continuity input exceeds the 256000-character limit")
         sequence = message.get("sequence", index + 1)
         if type(sequence) is not int or sequence < 1:
             raise ValueError("message sequence must be a positive integer")
