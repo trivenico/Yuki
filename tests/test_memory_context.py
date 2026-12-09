@@ -480,3 +480,41 @@ if __name__ == "__main__":
             build_memory_context_system_text(
                 memory, "saved fact", now=datetime(2026, 12, 9, 10, 0),
             )
+
+    def test_forward_supersession_pointer_retires_predecessor_without_reciprocal_field(self):
+        memory = self.Memory([
+            {"id": "mem-old", "category": "note", "text": "Office is in London"},
+            {"id": "mem-new", "category": "note", "text": "Office is in Manchester",
+             "supersedes": "mem-old"},
+        ])
+        result = build_memory_context_system_text(memory, "office location", max_chars=2400)
+        self.assertNotIn('"text":"Office is in London"', result)
+        self.assertIn('"text":"Office is in Manchester"', result)
+
+    def test_unresolved_superseded_by_reference_never_revives_predecessor(self):
+        memory = self.Memory([{
+            "id": "mem-old", "category": "note", "text": "Office is in London",
+            "superseded_by": "mem-not-retrieved",
+        }])
+        result = build_memory_context_system_text(memory, "office location", max_chars=1800)
+        self.assertIsNone(result)
+
+    def test_conflicting_successors_retire_predecessor_and_mark_ambiguity(self):
+        memory = self.Memory([
+            {"id": "mem-old", "category": "note", "text": "Office is in London"},
+            {"id": "mem-new-a", "category": "note", "text": "Office is in Manchester",
+             "supersedes": "mem-old"},
+            {"id": "mem-new-b", "category": "note", "text": "Office is in Bristol",
+             "supersedes": "mem-old"},
+        ])
+        result = build_memory_context_system_text(memory, "office location", max_chars=2400)
+        self.assertNotIn('"text":"Office is in London"', result)
+        self.assertIn('"supersession_successor_count":2', result)
+
+    def test_supersession_cycle_excludes_all_cyclic_records(self):
+        memory = self.Memory([
+            {"id": "mem-a", "category": "note", "text": "Fact A", "supersedes": "mem-b"},
+            {"id": "mem-b", "category": "note", "text": "Fact B", "supersedes": "mem-a"},
+        ])
+        result = build_memory_context_system_text(memory, "fact", max_chars=1800)
+        self.assertIsNone(result)
