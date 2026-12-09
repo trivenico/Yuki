@@ -1,0 +1,49 @@
+import pytest
+from core.evidence_reconciliation import reconcile_evidence
+
+def test_same_claim_with_different_values_is_preserved_and_flagged():
+    result = reconcile_evidence([
+        {"claim_key":"deployment.region","claim_value":"London","source":"owner_memory","text":"Region preference is London."},
+        {"claim_key":"deployment.region","claim_value":"Paris","source":"task_result","text":"Deployment target is Paris."},
+    ])
+    assert [item["claim_value"] for item in result] == ["London", "Paris"]
+    assert [item["conflict_status"] for item in result] == ["conflicting", "conflicting"]
+    assert all(item["conflict_resolution"] == "none_selected" for item in result)
+    assert all(item["conflict_alternative_count"] == 1 for item in result)
+
+def test_identical_claim_values_from_multiple_sources_are_not_conflicts():
+    result = reconcile_evidence([
+        {"claim_key":"deployment.region","claim_value":"London","source":"owner_memory","text":"Saved region."},
+        {"claim_key":"deployment.region","claim_value":" london ","source":"conversation_continuity","text":"Earlier region statement."},
+    ])
+    assert len(result) == 2
+    assert all(item["conflict_status"] == "consistent_with_supplied_evidence" for item in result)
+
+def test_conflict_comparison_is_scoped_to_explicit_claim_key():
+    result = reconcile_evidence([
+        {"claim_key":"billing.region","claim_value":"London","source":"owner_memory","text":"Billing."},
+        {"claim_key":"deployment.region","claim_value":"Paris","source":"task_result","text":"Deployment."},
+    ])
+    assert [item["conflict_status"] for item in result] == ["consistent_with_supplied_evidence"] * 2
+
+def test_reconciliation_never_drops_records_or_uses_recency_to_choose_winner():
+    result = reconcile_evidence([
+        {"claim_key":"service.status","claim_value":"healthy","source":"owner_memory","text":"Old status."},
+        {"claim_key":"service.status","claim_value":"degraded","source":"task_result","text":"New status."},
+    ])
+    assert len(result) == 2
+    assert {item["claim_value"] for item in result} == {"healthy", "degraded"}
+    assert {item["conflict_resolution"] for item in result} == {"none_selected"}
+
+@pytest.mark.parametrize("record", [
+    {"claim_key":"Bad Key","claim_value":"x","source":"owner_memory","text":"x"},
+    {"claim_key":"valid.key","claim_value":"x","source":"Owner-Memory","text":"x"},
+    {"claim_key":"valid.key","claim_value":"","source":"owner_memory","text":"x"},
+    {"claim_key":"valid.key","claim_value":"x","source":"owner_memory","text":""},
+])
+def test_malformed_evidence_fails_closed(record):
+    with pytest.raises(ValueError): reconcile_evidence([record])
+
+def test_reconciliation_bounds_input_cardinality():
+    records = [{"claim_key":"a","claim_value":"x","source":"memory","text":"x"}] * 2
+    with pytest.raises(ValueError, match="configured limit"): reconcile_evidence(records, max_records=1)
