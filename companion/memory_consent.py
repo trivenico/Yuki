@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from typing import Any
 
 from companion.memory import MemoryStore
@@ -36,6 +37,8 @@ class CompanionMemory:
         self._retriever = retriever
         self._enabled = False
         self._context_enabled = False
+        self._context_revision = 0
+        self._consent_lock = threading.RLock()
 
     @property
     def enabled(self) -> bool:
@@ -47,27 +50,48 @@ class CompanionMemory:
         """Whether saved entries may be included in this session's model context."""
         return self._context_enabled
 
+    @property
+    def context_revision(self) -> int:
+        """Monotonic consent revision used to detect revocation during prompt assembly."""
+        with self._consent_lock:
+            return self._context_revision
+
+    def context_consent_is_current(self, revision: int) -> bool:
+        """Return false when context consent changed after a caller captured it."""
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            return False
+        with self._consent_lock:
+            return self._context_enabled and self._context_revision == revision
+
     def enable(self) -> None:
         """Enable explicit remember operations for this running application session."""
-        self._enabled = True
+        with self._consent_lock:
+            self._enabled = True
 
     def disable(self) -> None:
         """Stop future writes and context use without deleting existing saved memories."""
-        self._enabled = False
-        self._context_enabled = False
+        with self._consent_lock:
+            self._enabled = False
+            self._context_enabled = False
+            self._context_revision += 1
 
     def enable_context(self) -> None:
         """Explicitly allow saved notes to be considered in this session's chat context."""
-        self._context_enabled = True
+        with self._consent_lock:
+            self._context_enabled = True
+            self._context_revision += 1
 
     def disable_context(self) -> None:
         """Stop adding saved notes to chat context for this session."""
-        self._context_enabled = False
+        with self._consent_lock:
+            self._context_enabled = False
+            self._context_revision += 1
 
     def context_entries(self, *, query: str = "", limit: int = 10) -> list[dict]:
         """Return bounded, relevance-ranked notes only after session-scoped consent."""
-        if not self._context_enabled:
-            return []
+        with self._consent_lock:
+            if not self._context_enabled:
+                return []
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
             raise ValueError("context limit must be between 1 and 10.")
         if not isinstance(query, str) or len(query) > 4000:
