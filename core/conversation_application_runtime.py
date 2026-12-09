@@ -21,6 +21,7 @@ class ConversationApplicationRuntime:
     store: Any
     owner_id: str | None = None
     memory_provider: Any = None
+    owner_loop_lifecycle: Any = None
     _closed: bool = False
 
     @property
@@ -39,6 +40,14 @@ class ConversationApplicationRuntime:
         if callable(memory_close):
             try:
                 memory_close()
+            except Exception as exc:
+                errors.append(exc)
+        # Owner-loop providers may own per-owner approval stores, audit logs,
+        # model clients, and other cached resources. Their lifecycle is explicit.
+        owner_close = getattr(self.owner_loop_lifecycle, "close", None)
+        if callable(owner_close):
+            try:
+                owner_close()
             except Exception as exc:
                 errors.append(exc)
         store_close = getattr(self.store, "close", None)
