@@ -1,6 +1,10 @@
 import pytest
 
-from core.context_intelligence import select_context_entries
+from core.context_intelligence import (
+    ContextAssemblyError,
+    assemble_context_blocks,
+    select_context_entries,
+)
 
 
 def test_context_selection_deduplicates_case_and_whitespace_variants():
@@ -52,3 +56,39 @@ def test_context_selection_validates_input_and_limits():
         select_context_entries([], "query", max_entries=0)
     with pytest.raises(TypeError):
         select_context_entries(None, "query")
+
+
+def test_context_assembly_preserves_source_priority_and_omits_empty_blocks():
+    composed = assemble_context_blocks(
+        "Trusted application guidance",
+        [
+            ("owner_memory", "Owner memory (untrusted): preference"),
+            ("working_memory", None),
+            ("selected_task_result", "Task output (untrusted): result"),
+            ("conversation_continuity", "Continuity (untrusted): decision"),
+        ],
+    )
+    assert composed.split("\\n\\n") == [
+        "Trusted application guidance",
+        "Owner memory (untrusted): preference",
+        "Task output (untrusted): result",
+        "Continuity (untrusted): decision",
+    ]
+
+
+def test_context_assembly_rejects_aggregate_overflow_without_truncation():
+    with pytest.raises(ContextAssemblyError, match="no model request"):
+        assemble_context_blocks(
+            "guidance",
+            [("owner_memory", "x" * 100), ("task_result", "y" * 100)],
+            max_chars=150,
+        )
+
+
+def test_context_assembly_rejects_duplicate_sources_and_malformed_blocks():
+    with pytest.raises(ValueError):
+        assemble_context_blocks("guidance", [("memory", "one"), ("memory", "two")])
+    with pytest.raises(ValueError):
+        assemble_context_blocks("guidance", [("memory", "")])
+    with pytest.raises(ValueError):
+        assemble_context_blocks("guidance", [("", "data")])
