@@ -62,6 +62,8 @@ def select_context_entries(
     """
     if not isinstance(entries, (list, tuple)):
         raise TypeError("entries must be a list or tuple")
+    if len(entries) > 2000:
+        raise ValueError("entries must contain no more than 2000 candidates")
     if not isinstance(query, str) or len(query) > 20_000:
         raise ValueError("query must be bounded text")
     if not isinstance(text_key, str) or not text_key:
@@ -84,6 +86,8 @@ def select_context_entries(
         content = entry.get(text_key)
         if not isinstance(content, str) or not content.strip():
             raise ValueError("context entry text must be non-empty")
+        if len(content) > 32_000:
+            raise ValueError("context entry text exceeds the 32000-character limit")
         content = content.strip()
         identity = " ".join(content.casefold().split())
         if deduplicate and identity in seen:
