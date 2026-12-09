@@ -88,6 +88,22 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
         self.assertIn("reason_hash", audit_events[0]["metadata"])
         self.assertTrue(self.audit.verify_chain())
 
+    def test_resolution_rejects_conflicting_execution_ledger_records(self):
+        self._record("completed")
+        self.ledger.prepare(
+            self.execution_id, "unexpected-call", "safe.read",
+            {"value": "different"},
+        )
+        candidate = self.service.scan()[0]
+        self.assertEqual(candidate["ledger_state"], "conflicting")
+        with self.assertRaisesRegex(
+            TaskToolRecoveryError, "ledger_does_not_confirm_execution"
+        ):
+            self.service.resolve(
+                candidate, operator_id="admin-1", decision="executed",
+                reason="Conflicting ledger records prevent exact attribution.",
+            )
+
     def test_claimed_action_without_any_audit_anchor_is_visible(self):
         self._record("claimed", write_audit=False)
         candidates = self.service.scan()
