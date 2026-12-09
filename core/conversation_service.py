@@ -19,13 +19,14 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
-from core.memory_context import MemoryContextError, build_memory_context_system_text
+from core.memory_context import MemoryContextError, build_memory_context_provider_result
 from core.context_assembler import assemble_recent_history
 from core.context_budget import (
     CONTEXT_BLOCK_FRAMING_RESERVE_CHARS,
     allocate_context_budget,
 )
 from core.context_intelligence import assemble_context_blocks, validate_context_source_block
+from core.context_provider_result import ContextProviderResult, reconcile_context_evidence
 from core.context_continuity import build_continuity_context
 from core.intent_router import IntentRouter
 from core.planner import Planner
@@ -472,9 +473,10 @@ class ConversationService:
                 task_result_chars=6_000 if task_result_id is not None else 0,
                 # Reserve application-owned provenance labels, JSON framing,
                 # and inter-block separators before allocating provider content.
-                max_system_chars=10_000 - CONTEXT_BLOCK_FRAMING_RESERVE_CHARS,
+                max_system_chars=10_000 - CONTEXT_BLOCK_FRAMING_RESERVE_CHARS - 1_200,
             )
             context_blocks = []
+            provider_results = []
             memory = None
             memory_context_revision = None
             if self.memory_for_owner is not None:
@@ -501,13 +503,16 @@ class ConversationService:
                                 "Enabled memory must provide a synchronized revisioned consent guard; no model request was sent."
                             )
                         memory_context_revision = revision_reader if context_enabled else None
-                        memory_text = (
-                            build_memory_context_system_text(
+                        memory_result = (
+                            build_memory_context_provider_result(
                                 memory, user_text,
                                 max_chars=context_budget.owner_memory_chars,
                             )
                             if context_budget.owner_memory_chars >= 256 else None
                         )
+                        memory_text = memory_result.rendered_text if memory_result is not None else None
+                        if memory_result is not None:
+                            provider_results.append(memory_result)
                         memory_text = validate_context_source_block(
                             "owner_memory", memory_text,
                             max_chars=context_budget.owner_memory_chars,
@@ -555,9 +560,9 @@ class ConversationService:
                     )
                 try:
                     task_provider = self.task_result_context_for_owner(owner_id)
-                    if task_provider is None or not callable(getattr(task_provider, "get_context", None)):
+                    if task_provider is None or not callable(getattr(task_provider, "get_context_result", None)):
                         raise TypeError("task-result provider is unavailable")
-                    task_result_text = task_provider.get_context(
+                    task_result_result = task_provider.get_context_result(
                         task_result_id, owner_id=owner_id, session_id=conversation_id,
                         max_chars=context_budget.task_result_chars,
                     )
@@ -567,14 +572,16 @@ class ConversationService:
                     raise TaskResultContextError(
                         "Selected task result could not be safely resolved; no model request was sent."
                     ) from exc
-                if task_result_text is None:
+                if task_result_result is None:
                     raise TaskResultContextError(
                         "Selected task result is unavailable or exceeds its context budget; no model request was sent."
                     )
                 if (
-                    not isinstance(task_result_text, str)
-                    or not task_result_text.strip()
-                    or len(task_result_text) > context_budget.task_result_chars
+                    not isinstance(task_result_result, ContextProviderResult)
+                    or task_result_result.source != "task_result"
+                    or not isinstance(task_result_result.rendered_text, str)
+                    or not task_result_result.rendered_text.strip()
+                    or len(task_result_result.rendered_text) > context_budget.task_result_chars
                 ):
                     raise TaskResultContextError(
                         "Selected task provider returned invalid or oversized reference data; no model request was sent."
@@ -587,7 +594,7 @@ class ConversationService:
                     {
                         "source": "selected_task_result",
                         "trust": "untrusted_reference",
-                        "content": task_result_text,
+                        "content": task_result_result.rendered_text,
                     },
                     ensure_ascii=False, separators=(",", ":"),
                 )
@@ -606,6 +613,7 @@ class ConversationService:
                         "Selected task result framing exceeds its context budget; no model request was sent."
                     ) from exc
                 context_blocks.append(("selected_task_result", task_result_block))
+                provider_results.append(task_result_result)
 
             history = (
                 assemble_recent_history([
@@ -632,6 +640,18 @@ class ConversationService:
                     ) from exc
             context_blocks.append(("conversation_continuity", continuity_text))
             try:
+                reconciled_claims = reconcile_context_evidence(provider_results)
+                structured_evidence_block = None
+                if reconciled_claims:
+                    evidence_payload = json.dumps(reconciled_claims, ensure_ascii=False, separators=(",", ":"))
+                    structured_evidence_block = (
+                        "Structured evidence (explicit claims only; untrusted reference data, "
+                        "conflicts are preserved and no winner is selected).\\n" + evidence_payload
+                    )
+                    structured_evidence_block = validate_context_source_block(
+                        "structured_evidence", structured_evidence_block, max_chars=1_200,
+                    )
+                context_blocks.append(("structured_evidence", structured_evidence_block))
                 system_text = assemble_context_blocks(
                     system_text or "", context_blocks, max_chars=10_000,
                     source_limits={
@@ -639,6 +659,7 @@ class ConversationService:
                         "working_memory": context_budget.working_memory_chars,
                         "selected_task_result": context_budget.task_result_chars,
                         "conversation_continuity": context_budget.continuity_chars,
+                        "structured_evidence": 1_200,
                     },
                 )
             except (TypeError, ValueError) as exc:
