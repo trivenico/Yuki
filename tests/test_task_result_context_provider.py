@@ -236,6 +236,43 @@ class TaskResultContextProviderTests(unittest.TestCase):
         self.assertIn('"freshness":"not_inferred"', context)
         self.assertIn('"interpretation":"age_does_not_establish_current_truth"', context)
 
+
+    def test_task_result_provider_exposes_only_explicit_validated_evidence_claims(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {
+                "summary": "Deployment completed.",
+                "evidence_claims": [{
+                    "claim_key": "deployment.region",
+                    "claim_value": "London",
+                    "text": "The deployment target was London.",
+                }],
+            },
+        }))
+        context = provider.get_context(
+            "task-123", owner_id="owner-a", session_id="conversation-a",
+        )
+        self.assertIn('"structured_evidence_claims"', context)
+        self.assertIn('"claim_key":"deployment.region"', context)
+        self.assertIn('"source":"task_result"', context)
+
+    def test_task_result_provider_rejects_malformed_explicit_evidence_claims(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {
+                "summary": "Deployment completed.",
+                "evidence_claims": [{"text": "No explicit claim identity."}],
+            },
+        }))
+        with self.assertRaises(TaskResultContextError):
+            provider.get_context(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+            )
+
     def test_succeeded_result_rejects_completion_before_creation(self):
         provider = TaskResultContextProvider(FakeTaskStore({
             "status": "succeeded",
