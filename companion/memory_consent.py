@@ -44,6 +44,50 @@ def _canonical_retrieval_rows(rows: Any, entries: list[dict], limit: int) -> lis
     return selected
 
 
+def _active_context_snapshot(entries: list[dict], *, now) -> list[dict]:
+    """Exclude expired, archived, and superseded records before ranking.
+
+    The returned records are copied from the canonical store snapshot; retrieval
+    plugins can rank these records but cannot reintroduce excluded IDs.
+    """
+    from datetime import datetime, timezone
+
+    if not isinstance(entries, list):
+        raise ValueError("memory store returned an invalid snapshot.")
+    current = now.astimezone(timezone.utc)
+    ids = {entry.get("id") for entry in entries if isinstance(entry, Mapping)}
+    predecessors = {
+        entry.get("supersedes") for entry in entries
+        if isinstance(entry, Mapping) and entry.get("supersedes") in ids
+    }
+    active = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ValueError("memory store returned a malformed record.")
+        archived = entry.get("archived", False)
+        if type(archived) is not bool:
+            raise ValueError("memory archive metadata must be boolean.")
+        archived_at = entry.get("archived_at")
+        if archived_at is not None:
+            if not isinstance(archived_at, str) or not archived_at.strip() or len(archived_at) > 64:
+                raise ValueError("memory archive timestamp is invalid.")
+            try:
+                parsed_archive = datetime.fromisoformat(archived_at.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("memory archive timestamp is invalid.") from exc
+            if parsed_archive.tzinfo is None or parsed_archive.utcoffset() is None:
+                raise ValueError("memory archive timestamp must include a timezone.")
+        if archived or archived_at is not None:
+            continue
+        if entry.get("id") in predecessors or entry.get("superseded_by") is not None:
+            continue
+        expiry = MemoryStore._parse_expiry(entry.get("expires_at"))
+        if expiry is not None and expiry <= current:
+            continue
+        active.append(dict(entry))
+    return active
+
+
 class CompanionMemory:
     """Explicit user-controlled access to Yuki's local companion memory."""
 
@@ -146,14 +190,10 @@ class CompanionMemory:
             raise ValueError("context limit must be between 1 and 10.")
         if not isinstance(query, str) or len(query) > 4000:
             raise ValueError("memory retrieval query must be a string up to 4000 characters.")
-        entries = self._store.list(limit=200)
         from datetime import datetime, timezone
-        current = datetime.now(timezone.utc)
-        entries = [
-            entry for entry in entries
-            if self._store._parse_expiry(entry.get("expires_at")) is None
-            or self._store._parse_expiry(entry.get("expires_at")) > current
-        ]
+        entries = _active_context_snapshot(
+            self._store.list(limit=200), now=datetime.now(timezone.utc),
+        )
         if not query.strip():
             return entries[-limit:]
         if self._retriever is not None:
@@ -186,14 +226,10 @@ class CompanionMemory:
             raise ValueError("retrieval limit must be between 1 and 10.")
         if not isinstance(query, str) or len(query) > 4000:
             raise ValueError("memory retrieval query must be a string up to 4000 characters.")
-        entries = self._store.list(limit=200)
         from datetime import datetime, timezone
-        current = datetime.now(timezone.utc)
-        entries = [
-            entry for entry in entries
-            if self._store._parse_expiry(entry.get("expires_at")) is None
-            or self._store._parse_expiry(entry.get("expires_at")) > current
-        ]
+        entries = _active_context_snapshot(
+            self._store.list(limit=200), now=datetime.now(timezone.utc),
+        )
         if not query.strip():
             return entries[-limit:]
         if self._retriever is not None:
