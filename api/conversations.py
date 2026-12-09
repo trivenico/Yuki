@@ -421,9 +421,20 @@ class YukiConversationAPI:
                 raise ValueError("request body too large")
             if not event.get("more_body", False):
                 break
+        def reject_duplicate_keys(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError("duplicate JSON object key")
+                value[key] = item
+            return value
+
         try:
-            value = json.loads(chunks.decode("utf-8") or "{}")
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            value = json.loads(
+                chunks.decode("utf-8") or "{}",
+                object_pairs_hook=reject_duplicate_keys,
+            )
+        except (UnicodeDecodeError, ValueError):
             raise ValueError("invalid JSON") from None
         if not isinstance(value, dict):
             raise ValueError("JSON body must be an object")
