@@ -511,5 +511,87 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
 
+    def test_message_endpoint_accepts_and_forwards_explicit_task_result_id(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        observed = {}
+
+        def reply(**kwargs):
+            observed.update(kwargs)
+            return {"status": "completed", "answer": "ok"}
+
+        self.app.conversations.reply = reply
+        status, data, _ = self.request(
+            "POST", f"/v1/conversations/{cid}/messages",
+            {"content": "Use this result", "request_id": "task-result-api",
+             "expected_version": 0, "task_result_id": "task-123"},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["answer"], "ok")
+        self.assertEqual(observed["task_result_id"], "task-123")
+        self.assertEqual(observed["owner_id"], self.user.user_id)
+        self.assertEqual(observed["conversation_id"], cid)
+
+    def test_message_endpoints_reject_invalid_task_result_ids(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        for path in (
+            f"/v1/conversations/{cid}/messages",
+            f"/v1/conversations/{cid}/messages/stream",
+        ):
+            for invalid in ("", "x" * 129, 42, False, [], {}):
+                with self.subTest(path=path, invalid=invalid):
+                    status, data, _ = self.request(
+                        "POST", path,
+                        {"content": "Do not accept invalid context",
+                         "request_id": "invalid-task-result-" + str(len(str(invalid))),
+                         "expected_version": 0, "task_result_id": invalid},
+                        self.issued.token,
+                    )
+                    self.assertEqual(status, 400)
+                    self.assertEqual(data, {"error": "invalid_request"})
+
+    def test_stream_endpoint_forwards_explicit_task_result_id(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        observed = {}
+
+        def reply(**kwargs):
+            observed.update(kwargs)
+            return {"status": "completed", "answer": "streamed", "version": 2}
+
+        self.app.conversations.reply = reply
+
+        async def run():
+            body = json.dumps({
+                "content": "Use selected task", "request_id": "stream-task-result",
+                "expected_version": 0, "task_result_id": "task-stream-123",
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 200)
+        self.assertEqual(observed["task_result_id"], "task-stream-123")
+        self.assertEqual(observed["owner_id"], self.user.user_id)
+        self.assertEqual(observed["conversation_id"], cid)
+
+
+
 if __name__ == "__main__":
     unittest.main()
