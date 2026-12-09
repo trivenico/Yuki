@@ -86,6 +86,29 @@ class StructuredToolProtocolTests(unittest.TestCase):
         with self.assertRaises(ToolProtocolError):
             parse_tool_calls(self.envelope([self.call(str(i)) for i in range(6)]))
 
+    def test_strict_json_rejects_duplicate_keys_and_non_finite_numbers(self):
+        invalid = (
+            '{"tool_calls":[],"tool_calls":[{"id":"x","name":"echo","arguments":{}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"value":1,"value":2}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"value":NaN}}]}',
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"value":Infinity}}]}',
+        )
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ToolProtocolError):
+                parse_tool_calls(value)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.policy.requests, [])
+
+    def test_deeply_nested_tool_json_fails_closed(self):
+        nested = "[" * 2_000 + "0" + "]" * 2_000
+        response = (
+            '{"tool_calls":[{"id":"x","name":"echo","arguments":{"value":'
+            + nested + '}}]}'
+        )
+        with self.assertRaises(ToolProtocolError):
+            parse_tool_calls(response)
+        self.assertEqual(self.calls, [])
+
     def test_policy_denial_does_not_execute(self):
         self.policy.allowed = False
         results = self.protocol.dispatch(self.envelope([self.call()]))
