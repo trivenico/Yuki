@@ -122,7 +122,7 @@ class TaskResultContextProviderTests(unittest.TestCase):
         self.assertIn('"source":"task_store_lifecycle"', context)
         self.assertIn('"completed_at":"2026-12-08T11:30:00+00:00"', context)
         self.assertIn('"freshness":"not_inferred"', context)
-        self.assertIn("age does not establish that result claims remain current", context)
+        self.assertIn('"interpretation":"age_does_not_establish_current_truth"', context)
 
     def test_succeeded_result_rejects_missing_or_naive_lifecycle_timestamps(self):
         for task in (
