@@ -474,21 +474,52 @@ class TaskStore:
         with self._session() as db:
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
-    def get_for_owner(self, task_id: str, *, owner_id: str, session_id: str) -> dict[str, Any] | None:
-        """Fetch a task only for the owner and conversation session bound at submission.
+    def get_for_owner(
+        self, task_id: str, *, owner_id: str, session_id: str,
+        max_result_bytes: int = 16_384,
+    ) -> dict[str, Any] | None:
+        """Fetch a task in its exact owner/session scope with a bounded result read.
 
         Missing, unbound, or mismatched identities all return None so callers
         cannot distinguish another owner's task ID from a nonexistent one.
+        Oversized result JSON is measured in SQLite and is not materialized.
         """
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
             raise ValueError("task_id must be non-empty bounded text")
+        if type(max_result_bytes) is not int or not 256 <= max_result_bytes <= 16_384:
+            raise ValueError("max_result_bytes must be between 256 and 16384")
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
         with self._session() as db:
             row = db.execute(
-                "SELECT * FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?",
-                (task_id, owner_hash, session_hash),
+                """
+                SELECT agent_tasks.*,
+                       length(CAST(result_json AS BLOB)) AS result_bytes,
+                       CASE WHEN result_json IS NULL OR length(CAST(result_json AS BLOB)) <= ?
+                            THEN result_json ELSE NULL END AS bounded_result_json
+                FROM agent_tasks
+                WHERE id=? AND owner_hash=? AND session_hash=?
+                """,
+                (max_result_bytes, task_id, owner_hash, session_hash),
             ).fetchone()
-            record = self._decode(row)
+            if row is not None:
+                row = dict(row)
+                row["result_json"] = row.pop("bounded_result_json")
+                row = type("ScopedTaskRow", (), row)() if False else row
+                # _decode consumes a sqlite Row; keep the selected record as a
+                # plain mapping and decode the bounded JSON field explicitly.
+                record = dict(row)
+                result_json = record.pop("result_json")
+                record.pop("result_bytes", None)
+                record["result"] = json.loads(result_json) if result_json is not None else None
+                record["approval_required"] = bool(record["approval_required"])
+                record["approved"] = bool(record["approved"])
+                record["cancel_requested"] = bool(record.get("cancel_requested", 0))
+                record["awaiting_tool_approval"] = bool(record.get("awaiting_tool_approval", 0))
+                record.pop("owner_hash", None)
+                record.pop("session_hash", None)
+                record["result_bytes"] = row.get("result_bytes")
+            else:
+                record = None
             if record is None:
                 return None
             # The SQL predicate above is the authority for these identity
