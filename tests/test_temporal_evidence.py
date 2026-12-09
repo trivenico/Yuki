@@ -53,4 +53,11 @@ class TemporalEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_temporal_evidence("Task-Result")
 
+    def test_builder_rejects_unsupported_and_oversized_timestamp_inputs(self):
+        for invalid in (123, True, object()):
+            with self.assertRaises(ValueError):
+                build_temporal_evidence("memory", event_at=invalid)
+        with self.assertRaises(ValueError):
+            build_temporal_evidence("memory", event_at="2" * 65)
+
 if __name__ == "__main__": unittest.main()
