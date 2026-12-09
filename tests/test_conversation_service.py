@@ -186,6 +186,43 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn("Owner A prefers concise answers.", system_prompt)
         self.assertNotIn("Owner B prefers detailed answers.", system_prompt)
 
+    def test_memory_enabled_after_disabled_consent_snapshot_is_not_retrieved(self):
+        retrieval_calls = []
+
+        class Memory:
+            _context_enabled = False
+            context_revision = 1
+
+            @property
+            def context_enabled(self):
+                # Model a concurrent enable immediately after the request reads
+                # its initial consent state.
+                self._context_enabled = True
+                return False
+
+            def context_entries(self, *, query, limit):
+                retrieval_calls.append(True)
+                return [{"category": "note", "text": "must not reach provider"}]
+
+            def context_consent_is_current(self, revision):
+                return self._context_enabled and revision == self.context_revision
+
+            def context_consent_guard(self, revision):
+                from contextlib import nullcontext
+                return nullcontext()
+
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=lambda owner_id: Memory(),
+        )
+        result = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Ordinary conversation", request_id="memory-enable-race",
+            expected_version=0, tools=[],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(retrieval_calls, [])
+        self.assertNotIn("must not reach provider", self.observed[0][0]["content"])
+
     def test_enabled_memory_without_revisioned_consent_guard_fails_closed(self):
         from core.memory_context import MemoryContextError
 
