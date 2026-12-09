@@ -81,13 +81,13 @@ def test_context_selection_uses_metadata_priority_only_after_relevance():
         [
             {"text": "Deployment region is London", "_selection_priority": 30},
             {"text": "Deployment region is Paris", "_selection_priority": 0},
-            {"text": "A highly relevant rollout plan", "_selection_priority": 0},
+            {"text": "Deployment rollout plan is ready", "_selection_priority": 0},
         ],
         "deployment rollout",
     )
     # Relevance remains primary; metadata only breaks equal lexical scores.
     assert [item["text"] for item in selected] == [
-        "A highly relevant rollout plan",
+        "Deployment rollout plan is ready",
         "Deployment region is London",
         "Deployment region is Paris",
     ]
