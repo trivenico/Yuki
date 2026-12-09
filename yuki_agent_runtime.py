@@ -151,7 +151,7 @@ class TaskStore:
         )
 
     @staticmethod
-    def _decode(row):
+    def _decode(row, *, include_memory_scope: bool = False):
         if row is None:
             return None
         item = dict(row)
@@ -164,10 +164,10 @@ class TaskStore:
         item["awaiting_tool_approval"] = bool(item.get("awaiting_tool_approval", 0))
         owner_hash = item.pop("owner_hash", None)
         session_hash = item.pop("session_hash", None)
-        # Opaque, one-way identity scopes are safe for internal ephemeral-memory
-        # partitioning; raw owner/session identifiers are never returned.
-        item["memory_owner_scope"] = owner_hash
-        item["memory_conversation_scope"] = session_hash
+        if include_memory_scope:
+            # Opaque, one-way identity scopes are returned only to claimed workers.
+            item["memory_owner_scope"] = owner_hash
+            item["memory_conversation_scope"] = session_hash
         return item
 
     def submit(
@@ -322,7 +322,10 @@ class TaskStore:
                     lease_expires_at=?,updated_at=?,error=NULL WHERE id=?
             """, (worker_id.strip(), lease, now_text, row["id"]))
             self._event(db, row["id"], "claimed", {"worker_id": worker_id.strip(), "attempt": row["attempts"] + 1})
-            return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (row["id"],)).fetchone())
+            return self._decode(
+                db.execute("SELECT * FROM agent_tasks WHERE id=?", (row["id"],)).fetchone(),
+                include_memory_scope=True,
+            )
 
     def heartbeat(self, task_id: str, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any]:
         lease_seconds = _positive_int(lease_seconds, "lease_seconds", maximum=3600)
