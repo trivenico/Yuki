@@ -83,6 +83,14 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
                 worker_id="task-worker-test",
             )
 
+    def test_recovery_refresh_verifies_audit_and_reports_clear_state(self):
+        runtime = self._runtime()
+        self.assertEqual(runtime.health["recovery"]["status"], "not_checked")
+        self.assertEqual(runtime.refresh_recovery(), 0)
+        self.assertEqual(runtime.health["recovery"], {
+            "status": "clear", "candidate_count": 0,
+        })
+
     def test_close_prevents_further_task_claims(self):
         task = self.store.submit(
             "agent", {"user_text": "hello"}, approval_required=False
