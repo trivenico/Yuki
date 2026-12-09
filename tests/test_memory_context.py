@@ -95,6 +95,44 @@ class MemoryContextTests(unittest.TestCase):
         with self.assertRaisesRegex(MemoryContextError, "predates creation"):
             build_memory_context_system_text(memory, "saved fact")
 
+    def test_correction_history_timestamps_must_fit_record_lifecycle(self):
+        cases = (
+            ("2026-11-30T10:00:00+00:00", "2026-12-08T10:00:00+00:00",
+             "2026-11-30T12:00:00+00:00", "predates creation"),
+            ("2026-12-01T10:00:00+00:00", "2026-12-08T10:00:00+00:00",
+             "2026-12-09T12:00:00+00:00", "postdates last update"),
+        )
+        for created_at, updated_at, recorded_at, message in cases:
+            memory = self.Memory([{
+                "id": "mem-lineage-time", "category": "note",
+                "created_at": created_at, "updated_at": updated_at,
+                "correction_history": [{
+                    "text": "Previous fact", "category": "note",
+                    "recorded_at": recorded_at,
+                }],
+                "text": "Current fact",
+            }])
+            with self.subTest(message=message), self.assertRaisesRegex(
+                MemoryContextError, message,
+            ):
+                build_memory_context_system_text(memory, "current fact")
+
+    def test_correction_history_timestamps_must_be_chronological(self):
+        memory = self.Memory([{
+            "id": "mem-lineage-order", "category": "note",
+            "created_at": "2026-12-01T00:00:00+00:00",
+            "updated_at": "2026-12-08T00:00:00+00:00",
+            "correction_history": [
+                {"text": "First fact", "category": "note",
+                 "recorded_at": "2026-12-05T00:00:00+00:00"},
+                {"text": "Second fact", "category": "note",
+                 "recorded_at": "2026-12-04T00:00:00+00:00"},
+            ],
+            "text": "Current fact",
+        }])
+        with self.assertRaisesRegex(MemoryContextError, "not chronological"):
+            build_memory_context_system_text(memory, "current fact")
+
     def test_invalid_correction_lineage_metadata_fails_closed(self):
         entry = {
             "id": "mem-invalid-lineage", "category": "note",
