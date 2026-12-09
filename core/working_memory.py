@@ -256,12 +256,16 @@ class WorkingMemory:
             return count
 
     def clear_owner(self, *, owner_id: str) -> int:
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
-            raise ValueError("owner_id must be non-empty bounded text.")
+        if (
+            not isinstance(owner_id, str) or not owner_id
+            or owner_id != owner_id.strip() or len(owner_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)
+        ):
+            raise ValueError("owner_id must be a canonical non-empty bounded identifier.")
         with self._lock:
             self._ensure_open()
             self._prune_all(self._clock())
-            keys = [key for key in self._scopes if key[0] == owner_id.strip()]
+            keys = [key for key in self._scopes if key[0] == owner_id]
             count = sum(len(self._scopes[key]) for key in keys)
             for key in keys:
                 self._scopes.pop(key, None)
