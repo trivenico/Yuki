@@ -117,6 +117,12 @@ class CompanionMemory:
     """Explicit user-controlled access to Yuki's local companion memory."""
 
     def __init__(self, store: MemoryStore | None = None, *, retriever: Any | None = None) -> None:
+        """Inject an optional synchronous retriever; its lifecycle remains caller-owned.
+
+        Providers must enforce their own network/compute deadlines. This facade does
+        not create worker threads to time out arbitrary synchronous plugin code:
+        abandoned threads could continue reading memory after consent revocation.
+        """
         if store is not None and not isinstance(store, MemoryStore):
             raise TypeError("store must be a MemoryStore instance.")
         if store is not None:
