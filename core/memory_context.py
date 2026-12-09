@@ -192,7 +192,7 @@ def build_memory_context_system_text(
 
     # Conflict detection is advisory only: it marks selected records for
     # cautious interpretation but never chooses a winner or rewrites facts.
-    conflict_lookup: dict[str, set[str]] = {}
+    conflict_lookup: dict[str, set[str]] = {}\n    conflict_peer_lookup: dict[str, set[str]] = {}
     detect_conflicts = getattr(memory, "contradiction_candidates", None)
     if callable(detect_conflicts):
         try:
@@ -209,9 +209,16 @@ def build_memory_context_system_text(
                 raise MemoryContextError("Consented memory returned an invalid conflict record.")
             left_id, right_id = conflict.get("left_id"), conflict.get("right_id")
             signals = conflict.get("signals")
+            def canonical_conflict_id(value: Any) -> bool:
+                return (
+                    isinstance(value, str) and bool(value)
+                    and value == value.strip() and len(value) <= 128
+                    and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+                )
+
             if (
-                not isinstance(left_id, str) or not left_id.strip() or len(left_id) > 128
-                or not isinstance(right_id, str) or not right_id.strip() or len(right_id) > 128
+                not canonical_conflict_id(left_id)
+                or not canonical_conflict_id(right_id)
                 or left_id == right_id
                 or not isinstance(signals, (list, tuple)) or not signals
                 or len(signals) > 8
@@ -222,8 +229,10 @@ def build_memory_context_system_text(
                 raise MemoryContextError("Consented memory returned malformed conflict metadata.")
             if left_id in valid_ids:
                 conflict_lookup.setdefault(left_id, set()).update(signals)
+                conflict_peer_lookup.setdefault(left_id, set()).add(right_id)
             if right_id in valid_ids:
                 conflict_lookup.setdefault(right_id, set()).update(signals)
+                conflict_peer_lookup.setdefault(right_id, set()).add(left_id)
 
     # Keep only deduplicated, relevant whole records within the context budget.
     # The retrieval order remains the tie-breaker for equal lexical relevance.
@@ -275,6 +284,14 @@ def build_memory_context_system_text(
             ),
             "conflict_signals": sorted(
                 conflict_lookup.get(record["id"], set())
+            ),
+            # A conflict detector can return a peer outside the relevance-limited
+            # retrieval. Do not imply that both sides were supplied to the model.
+            "conflict_peer_context_status": (
+                "no_detected_conflict" if record["id"] not in conflict_peer_lookup
+                else "linked_record_in_context"
+                if conflict_peer_lookup[record["id"]] & retrieved_ids
+                else "reference_not_in_retrieved_context"
             ),
         })
     payload = json.dumps(selected_records, ensure_ascii=False, separators=(",", ":"))
