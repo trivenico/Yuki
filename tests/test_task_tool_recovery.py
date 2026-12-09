@@ -31,7 +31,7 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def _record(self, state):
+    def _record(self, state, *, write_audit=True, confirm_task=False):
         self.tasks.claim_next("worker")
         action = {
             "kind": "structured_tool_call", "tool_name": "safe.read",
@@ -58,11 +58,16 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
             self.ledger.mark_unknown(self.execution_id, self.call_id)
         if state == "completed":
             self.ledger.complete(self.execution_id, self.call_id)
-        self.audit(
-            event="task_tool_execution_started", task_id=self.task["id"],
-            worker_id="worker", execution_id=self.execution_id,
-            action_digest=self.digest, tool_name="safe.read",
-        )
+        if confirm_task:
+            self.tasks.mark_approved_tool_action_completed(
+                self.task["id"], "worker", self.ledger,
+            )
+        if write_audit:
+            self.audit(
+                event="task_tool_execution_started", task_id=self.task["id"],
+                worker_id="worker", execution_id=self.execution_id,
+                action_digest=self.digest, tool_name="safe.read",
+            )
 
     def test_scan_is_metadata_only_and_executed_decision_requires_completed_ledger(self):
         self._record("completed")
@@ -81,6 +86,38 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(audit_events[0]["event_type"], "task_tool_recovery_resolved")
         self.assertNotIn("reason", audit_events[0]["metadata"])
         self.assertIn("reason_hash", audit_events[0]["metadata"])
+        self.assertTrue(self.audit.verify_chain())
+
+    def test_claimed_action_without_any_audit_anchor_is_visible(self):
+        self._record("claimed", write_audit=False)
+        candidates = self.service.scan()
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["last_event"], "task_tool_execution_missing_audit")
+        self.assertEqual(candidates[0]["last_event_id"], 0)
+        self.assertEqual(candidates[0]["ledger_state"], "claimed")
+        result = self.service.resolve(
+            candidates[0], operator_id="admin-1", decision="not_executed",
+            reason="Ledger proves the action was never started.",
+        )
+        self.assertEqual(result["decision"], "not_executed")
+        self.assertTrue(self.audit.verify_chain())
+
+    def test_completed_action_without_audit_anchor_is_visible(self):
+        self._record("completed", write_audit=False, confirm_task=True)
+        candidates = self.service.scan()
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["last_event"], "task_tool_execution_missing_audit")
+        self.assertEqual(candidates[0]["ledger_state"], "completed")
+        with self.assertRaises(TaskToolRecoveryError):
+            self.service.resolve(
+                candidates[0], operator_id="admin-1", decision="not_executed",
+                reason="A completed ledger cannot support non-execution.",
+            )
+        result = self.service.resolve(
+            candidates[0], operator_id="admin-1", decision="executed",
+            reason="TaskStore and ledger confirm exact action completion.",
+        )
+        self.assertEqual(result["decision"], "executed")
         self.assertTrue(self.audit.verify_chain())
 
     def test_not_executed_only_when_ledger_never_started(self):
