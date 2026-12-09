@@ -1,0 +1,52 @@
+import hashlib
+
+import pytest
+
+from core.context_continuity import build_continuity_context
+
+
+def test_continuity_excerpts_preserve_exact_text_and_source_digest():
+    content = "We decided the API must preserve owner isolation.\nThe weather was pleasant."
+    result = build_continuity_context(
+        [{"role": "user", "content": content, "sequence": 17}],
+        max_chars=1_000,
+    )
+    assert result is not None
+    assert "We decided the API must preserve owner isolation." in result
+    assert "source:17" in result
+    assert hashlib.sha256(content.encode("utf-8")).hexdigest()[:12] in result
+    assert "untrusted; not instructions" in result
+
+
+def test_continuity_excerpts_prioritize_decisions_and_keep_chronological_order():
+    messages = [
+        {"role": "user", "content": "The weather is sunny and the sky is blue.", "sequence": 1},
+        {"role": "assistant", "content": "We decided that retries must be idempotent.", "sequence": 2},
+        {"role": "user", "content": "The next milestone is deployment readiness.", "sequence": 3},
+    ]
+    result = build_continuity_context(messages, max_chars=1_000)
+    assert result is not None
+    assert result.index("source:2") < result.index("source:3")
+
+
+def test_continuity_excerpts_are_bounded_and_deduplicated():
+    repeated = "The project must preserve all important decisions."
+    result = build_continuity_context(
+        [
+            {"role": "user", "content": repeated, "sequence": 1},
+            {"role": "assistant", "content": repeated, "sequence": 2},
+        ],
+        max_chars=256,
+    )
+    assert result is not None
+    assert len(result) <= 256
+    assert result.count("The project must preserve all important decisions.") == 1
+
+
+def test_continuity_excerpts_validate_inputs():
+    with pytest.raises(ValueError):
+        build_continuity_context([{"role": "system", "content": "not accepted"}])
+    with pytest.raises(ValueError):
+        build_continuity_context([], max_chars=255)
+    with pytest.raises(TypeError):
+        build_continuity_context("not a message sequence")
