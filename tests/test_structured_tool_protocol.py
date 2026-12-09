@@ -1,7 +1,10 @@
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from core.guarded_tool_runtime import GuardedToolRuntime, IdempotentToolHandler
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.structured_tool_protocol import (
     StructuredToolProtocol,
     StructuredToolResult,
@@ -169,6 +172,53 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual(second[0].status, "completed")
         self.assertEqual(received[0], received[1])
         self.assertEqual(len(received[0]), 64)
+
+    def test_execution_ledger_claims_completes_and_prevents_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "c" * 64
+            envelope = self.envelope([self.call("once", arguments={"value": "persist"})])
+            first = self.protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            second = self.protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            self.assertEqual(first[0].status, "completed")
+            self.assertEqual(second[0].status, "ledger_conflict")
+            self.assertEqual(len(self.calls), 1)
+            record = ledger.get(execution_id, "once")
+            self.assertEqual(record["state"], "completed")
+            self.assertEqual(record["tool_name"], "echo")
+
+    def test_execution_ledger_unknown_outcome_is_not_replayed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "d" * 64
+            runtime = GuardedToolRuntime(
+                {"write": IdempotentToolHandler(
+                    lambda argument, key: (_ for _ in ()).throw(RuntimeError("uncertain"))
+                )},
+                self.policy,
+            )
+            protocol = StructuredToolProtocol(runtime)
+            envelope = self.envelope([self.call("uncertain", name="write")])
+            first = protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            second = protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            self.assertEqual(first[0].status, "failed")
+            self.assertEqual(second[0].status, "ledger_conflict")
+            self.assertEqual(ledger.get(execution_id, "uncertain")["state"], "unknown")
+
+    def test_execution_ledger_requires_execution_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            with self.assertRaises(ToolProtocolError):
+                self.protocol.dispatch(self.envelope([self.call()]), execution_ledger=ledger)
+            self.assertEqual(self.calls, [])
 
     def test_invalid_execution_id_is_rejected_before_dispatch(self):
         with self.assertRaises(ToolProtocolError):
