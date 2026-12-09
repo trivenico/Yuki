@@ -205,6 +205,7 @@ class AgentTaskHandler:
             raise RuntimeError("agent execution limit reached")
         if result.status != "completed":
             raise RuntimeError("agent execution did not complete")
+        response_text = result.text[:20000]
         self._store.save_checkpoint(
             task_id, worker_id,
             {
@@ -213,7 +214,7 @@ class AgentTaskHandler:
                 "pending_step_id": None,
                 "working_state": {
                     "agent_response": {
-                        "text": result.text[:20000],
+                        "text": response_text,
                         "model_turns": result.model_turns,
                         "tool_calls": result.tool_calls,
                     }
@@ -228,7 +229,7 @@ class AgentTaskHandler:
         })
         return {
             "status": "completed",
-            "text": result.text,
+            "text": response_text,
             "model_turns": result.model_turns,
             "tool_calls": result.tool_calls,
         }
