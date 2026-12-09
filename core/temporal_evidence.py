@@ -7,9 +7,21 @@ import re
 from typing import Any
 
 def _utc(value: str | datetime | None, field: str) -> str | None:
-    if value is None: return None
-    parsed = value if isinstance(value, datetime) else datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None or parsed.utcoffset() is None: raise ValueError(f"{field} must include a timezone")
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        if not value or len(value) > 64:
+            raise ValueError(f"{field} must be a bounded ISO-8601 timestamp")
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"{field} must be a valid ISO-8601 timestamp") from exc
+    else:
+        raise ValueError(f"{field} must be a datetime, ISO-8601 string, or None")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{field} must include a timezone")
     return parsed.astimezone(timezone.utc).isoformat()
 
 def build_temporal_evidence(source: str, *, as_of: str | datetime | None = None, event_at: str | datetime | None = None, created_at: str | datetime | None = None, updated_at: str | datetime | None = None, elapsed_age_seconds: int | None = None) -> dict[str, Any]:
