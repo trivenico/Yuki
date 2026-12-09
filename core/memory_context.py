@@ -71,7 +71,33 @@ def build_memory_context_system_text(
         if identity in seen_text:
             continue
         seen_text.add(identity)
-        normalized.append({"category": category, "text": text})
+        memory_id = entry.get("id")
+        if memory_id is not None and (
+            not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128
+        ):
+            raise MemoryContextError("Consented memory contains an invalid source identifier.")
+        provenance = entry.get("provenance", "legacy_unknown")
+        if provenance not in {"owner_explicit", "owner_confirmed", "imported", "legacy_unknown"}:
+            raise MemoryContextError("Consented memory contains invalid provenance metadata.")
+        confidence = entry.get("confidence")
+        if confidence is not None and (
+            isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not 0.0 <= confidence <= 1.0
+        ):
+            raise MemoryContextError("Consented memory contains invalid confidence metadata.")
+        created_at = entry.get("created_at")
+        if created_at is not None and (
+            not isinstance(created_at, str) or not created_at.strip() or len(created_at) > 64
+        ):
+            raise MemoryContextError("Consented memory contains invalid creation metadata.")
+        normalized.append({
+            "id": memory_id,
+            "category": category,
+            "provenance": provenance,
+            "confidence": confidence,
+            "created_at": created_at,
+            "text": text,
+        })
 
     if not normalized:
         return None
@@ -95,7 +121,13 @@ def build_memory_context_system_text(
     if not selected:
         return None
     records_by_text = {item["text"]: item for item in normalized}
-    selected_records = [records_by_text[item["text"]] for item in selected]
+    selected_records = [
+        {
+            key: records_by_text[item["text"]][key]
+            for key in ("id", "category", "provenance", "confidence", "created_at", "text")
+        }
+        for item in selected
+    ]
     payload = json.dumps(selected_records, ensure_ascii=False, separators=(",", ":"))
     block = block_prefix + payload
     if len(block) > max_chars:
