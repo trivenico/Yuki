@@ -364,6 +364,62 @@ class TaskStoreTests(unittest.TestCase):
             [event["event"] for event in self.store.events(task["id"])].count("checkpoint_saved"), 2
         )
 
+    def test_task_plan_step_completion_is_atomic_and_dependency_aware(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        plan = {
+            "schema_version": 1,
+            "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+                {"id": "draft", "title": "Draft", "depends_on": ["research"]},
+            ],
+        }
+        first = self.store.complete_task_plan_step(
+            task["id"], "worker-a", plan, "research", expected_version=0,
+        )
+        self.assertEqual(first["version"], 1)
+        self.assertEqual(
+            first["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
+            ["research"],
+        )
+        second = self.store.complete_task_plan_step(
+            task["id"], "worker-a", plan, "draft", expected_version=1,
+        )
+        self.assertEqual(second["version"], 2)
+        self.assertEqual(
+            second["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
+            ["research", "draft"],
+        )
+        self.assertEqual(
+            [event["event"] for event in self.store.events(task["id"])].count(
+                "task_plan_step_completed"
+            ),
+            2,
+        )
+
+    def test_task_plan_step_completion_rejects_out_of_order_and_stale_updates(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        plan = {
+            "schema_version": 1,
+            "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+                {"id": "draft", "title": "Draft", "depends_on": ["research"]},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "not currently ready"):
+            self.store.complete_task_plan_step(
+                task["id"], "worker-a", plan, "draft", expected_version=0,
+            )
+        self.assertIsNone(self.store.get_checkpoint(task["id"], "worker-a"))
+        self.store.complete_task_plan_step(
+            task["id"], "worker-a", plan, "research", expected_version=0,
+        )
+        with self.assertRaisesRegex(ValueError, "version conflict"):
+            self.store.complete_task_plan_step(
+                task["id"], "worker-a", plan, "draft", expected_version=0,
+            )
+
     def test_checkpoint_compare_and_swap_rejects_stale_writer(self):
         task = self.store.submit("agent", {}, approval_required=False)
         self.store.claim_next("worker-a")
