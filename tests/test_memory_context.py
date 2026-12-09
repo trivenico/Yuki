@@ -188,5 +188,24 @@ class MemoryContextTests(unittest.TestCase):
         with self.assertRaisesRegex(MemoryContextError, "temporal metadata"):
             build_memory_context_system_text(memory, "saved fact")
 
+    def test_context_preserves_explicit_supersession_relationship(self):
+        memory = self.Memory([
+            {"id": "mem-old", "category": "note", "text": "Office is in London", "superseded_by": "mem-new"},
+            {"id": "mem-new", "category": "note", "text": "Office is in Manchester", "supersedes": "mem-old"},
+        ])
+        result = build_memory_context_system_text(memory, "office location", max_chars=2400)
+        self.assertIn('"superseded_by":"mem-new"', result)
+        self.assertIn('"supersedes":"mem-old"', result)
+        self.assertIn('"text":"Office is in London"', result)
+        self.assertIn('"text":"Office is in Manchester"', result)
+
+    def test_self_referential_supersession_fails_closed(self):
+        memory = self.Memory([{
+            "id": "mem-self", "category": "note", "text": "A fact",
+            "superseded_by": "mem-self",
+        }])
+        with self.assertRaisesRegex(MemoryContextError, "supersession metadata"):
+            build_memory_context_system_text(memory, "fact")
+
 if __name__ == "__main__":
     unittest.main()
