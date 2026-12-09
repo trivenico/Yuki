@@ -91,12 +91,12 @@ class TaskResultContextProvider:
             )
             if result_context is None:
                 return None
-            header, _, records = result_context.partition("\\n")
+            header, _, records = result_context.partition("\n")
             lifecycle_line = (
                 "Task lifecycle metadata (authoritative timestamps; age does not "
                 "establish that result claims remain current): " + lifecycle
             )
-            combined = header + "\\n" + lifecycle_line + "\\n" + records
+            combined = header + "\n" + lifecycle_line + "\n" + records
             if len(combined) > max_chars:
                 raise ValueError("task lifecycle metadata exceeds the context budget")
             return combined
