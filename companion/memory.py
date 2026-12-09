@@ -54,16 +54,31 @@ class MemoryStore:
             if not isinstance(history, list) or len(history) > 20:
                 raise RuntimeError("Memory file contains invalid correction history.")
             for revision in history:
+                if not isinstance(revision, dict):
+                    raise RuntimeError("Memory file contains malformed correction history.")
+                revision_text = revision.get("text")
+                revision_category = revision.get("category")
+                recorded_at = revision.get("recorded_at")
+                revision_provenance = revision.get("provenance", "legacy_unknown")
+                try:
+                    revision_confidence = self._validate_confidence(revision.get("confidence"))
+                    self._validate_provenance(revision_provenance)
+                    parsed_recorded_at = (
+                        datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))
+                        if isinstance(recorded_at, str) and len(recorded_at) <= 64
+                        else None
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise RuntimeError("Memory file contains malformed correction history.") from exc
                 if (
-                    not isinstance(revision, dict)
-                    or not isinstance(revision.get("text"), str)
-                    or not revision["text"].strip() or len(revision["text"]) > self.MAX_TEXT
-                    or revision.get("category") not in {"note", "preference", "lesson"}
-                    or not isinstance(revision.get("recorded_at"), str)
-                    or not revision["recorded_at"].strip() or len(revision["recorded_at"]) > 64
-                    or revision.get("provenance", "legacy_unknown") not in {
-                        "owner_explicit", "owner_confirmed", "imported", "legacy_unknown"
-                    }
+                    not isinstance(revision_text, str)
+                    or not revision_text.strip() or len(revision_text) > self.MAX_TEXT
+                    or revision_text != revision_text.strip()
+                    or not isinstance(revision_category, str)
+                    or revision_category not in {"note", "preference", "lesson"}
+                    or parsed_recorded_at is None
+                    or parsed_recorded_at.tzinfo is None
+                    or parsed_recorded_at.utcoffset() is None
                 ):
                     raise RuntimeError("Memory file contains malformed correction history.")
         ids = [item["id"] for item in raw]
