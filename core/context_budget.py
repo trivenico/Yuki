@@ -13,13 +13,14 @@ class ContextBudget:
     total_chars: int
     mandatory_chars: int
     history_chars: int
+    continuity_chars: int
     owner_memory_chars: int
     working_memory_chars: int
     reserved_chars: int
 
     @property
     def optional_context_chars(self) -> int:
-        return self.history_chars + self.owner_memory_chars + self.working_memory_chars
+        return self.history_chars + self.continuity_chars + self.owner_memory_chars + self.working_memory_chars
 
 
 def estimate_token_count(text: str) -> int:
@@ -38,9 +39,10 @@ def allocate_context_budget(
     system_text: str,
     user_text: str,
     total_chars: int = 80_000,
-    history_chars: int = 24_000,
-    owner_memory_chars: int = 6_000,
-    working_memory_chars: int = 6_000,
+    history_chars: int = 18_000,
+    continuity_chars: int = 3_000,
+    owner_memory_chars: int = 3_000,
+    working_memory_chars: int = 2_000,
     reserve_chars: int = 8_000,
     max_system_chars: int = 10_000,
 ) -> ContextBudget:
@@ -59,6 +61,7 @@ def allocate_context_budget(
     limits = (
         (total_chars, "total_chars", 1, 1_000_000),
         (history_chars, "history_chars", 0, 100_000),
+        (continuity_chars, "continuity_chars", 0, 12_000),
         (owner_memory_chars, "owner_memory_chars", 0, 32_000),
         (working_memory_chars, "working_memory_chars", 0, 32_000),
         (reserve_chars, "reserve_chars", 0, 100_000),
@@ -79,11 +82,15 @@ def allocate_context_budget(
     available -= owner_memory
     system_optional -= owner_memory
     working = min(working_memory_chars, available, system_optional)
+    available -= working
+    system_optional -= working
+    continuity = min(continuity_chars, available, system_optional)
     return ContextBudget(
         total_chars=total_chars,
         mandatory_chars=mandatory,
         history_chars=history,
+        continuity_chars=continuity,
         owner_memory_chars=owner_memory,
         working_memory_chars=working,
-        reserved_chars=total_chars - mandatory - history - owner_memory - working,
+        reserved_chars=total_chars - mandatory - history - continuity - owner_memory - working,
     )
