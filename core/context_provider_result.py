@@ -45,14 +45,28 @@ def _freeze_json(value: Any) -> Any:
     return value
 
 
-def _validate_json_shape(value: Any, *, depth: int = 0, budget: list[int] | None = None) -> None:
+def _validate_json_shape(
+    value: Any, *, depth: int = 0, budget: list[int] | None = None,
+    text_budget: list[int] | None = None,
+) -> None:
     """Reject non-JSON keys, unsupported objects, and pathological nesting."""
     if budget is None:
         budget = [2_048]
+    if text_budget is None:
+        text_budget = [8_192]
     budget[0] -= 1
     if budget[0] < 0 or depth > 16:
         raise ValueError("provider metadata exceeds its structural limits")
-    if value is None or isinstance(value, (str, bool, int)):
+    if isinstance(value, str):
+        text_budget[0] -= len(value)
+        if text_budget[0] < 0:
+            raise ValueError("provider metadata exceeds its text budget")
+        return
+    if value is None or isinstance(value, bool):
+        return
+    if isinstance(value, int):
+        if value.bit_length() > 32_768:
+            raise ValueError("provider metadata integer exceeds its size limit")
         return
     if isinstance(value, float):
         if not math.isfinite(value):
@@ -62,11 +76,18 @@ def _validate_json_shape(value: Any, *, depth: int = 0, budget: list[int] | None
         for key, item in value.items():
             if not isinstance(key, str):
                 raise ValueError("provider metadata object keys must be strings")
-            _validate_json_shape(item, depth=depth + 1, budget=budget)
+            text_budget[0] -= len(key)
+            if text_budget[0] < 0:
+                raise ValueError("provider metadata exceeds its text budget")
+            _validate_json_shape(
+                item, depth=depth + 1, budget=budget, text_budget=text_budget,
+            )
         return
     if isinstance(value, (list, tuple)):
         for item in value:
-            _validate_json_shape(item, depth=depth + 1, budget=budget)
+            _validate_json_shape(
+                item, depth=depth + 1, budget=budget, text_budget=text_budget,
+            )
         return
     raise ValueError("provider metadata must contain only JSON values")
 
