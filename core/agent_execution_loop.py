@@ -114,6 +114,7 @@ class AgentExecutionLoop:
         approval_actor: str | None = None,
         approval_session_id: str | None = None,
         tool_approval_requester: Callable[[tuple[Any, ...]], Mapping[str, Any]] | None = None,
+        before_model_request: Callable[[], None] | None = None,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
@@ -121,6 +122,8 @@ class AgentExecutionLoop:
             raise TypeError("allow_tool_calls must be a boolean.")
         if tool_approval_requester is not None and not callable(tool_approval_requester):
             raise TypeError("tool_approval_requester must be callable when provided.")
+        if before_model_request is not None and not callable(before_model_request):
+            raise TypeError("before_model_request must be callable when provided.")
         if tool_approval_requester is not None and allow_tool_calls:
             raise ValueError("task approval handoff requires allow_tool_calls=False.")
         if approval_actor is not None and (not isinstance(approval_actor, str) or not approval_actor.strip()):
@@ -173,6 +176,10 @@ class AgentExecutionLoop:
                 return AgentExecutionResult("limit_reached", "", turns, calls_total,
                                             max(0.0, self.clock() - started))
 
+            # Invoke the caller's final policy/consent fence immediately before
+            # opening a provider request, once for every model turn.
+            if before_model_request is not None:
+                before_model_request()
             try:
                 if self.stream_model is not None and on_text_delta is not None:
                     response = None
