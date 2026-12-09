@@ -44,7 +44,7 @@ def allocate_context_budget(
     continuity_chars: int = 3_000,
     owner_memory_chars: int = 3_000,
     working_memory_chars: int = 2_000,
-    task_result_chars: int = 6_000,
+    task_result_chars: int = 0,
     reserve_chars: int = 8_000,
     max_system_chars: int = 10_000,
 ) -> ContextBudget:
