@@ -48,8 +48,8 @@ def allocate_context_budget(
 ) -> ContextBudget:
     """Allocate optional context only after reserving system, user and overhead.
 
-    Priority is recent history, then consented owner memory, then ephemeral
-    working notes. Mandatory system guidance and the current user request are
+    Priority is recent history, then consented owner memory, ephemeral working
+    notes, and finally older-history continuity excerpts. Mandatory system guidance and the current user request are
     never truncated by this allocator.
     """
     for value, name in (
