@@ -1,0 +1,167 @@
+"""Durable state ledger for approved structured tool executions.
+
+The ledger coordinates local execution state; it cannot make an external side
+effect transactional. Unknown executions are never automatically reclaimed.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import re
+import sqlite3
+from typing import Any
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+
+_EXECUTION_ID = re.compile(r"^[a-f0-9]{64}$")
+_CALL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
+_STATES = frozenset({"prepared", "claimed", "started", "completed", "unknown"})
+
+
+class ExecutionLedgerConflict(RuntimeError):
+    """Raised when an execution identity is reused with different content."""
+
+
+class SQLiteToolExecutionLedger:
+    """Transactional per-call execution ledger with fail-closed recovery semantics."""
+
+    def __init__(self, database_path: str):
+        if not isinstance(database_path, str) or not database_path.strip():
+            raise ValueError("database_path must be a non-empty path.")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        with self._connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS tool_execution_ledger (
+                execution_id TEXT NOT NULL,
+                call_id TEXT NOT NULL,
+                tool_name TEXT NOT NULL,
+                payload_hash TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN
+                    ('prepared','claimed','started','completed','unknown')),
+                idempotency_supported INTEGER NOT NULL CHECK(idempotency_supported IN (0,1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (execution_id, call_id)
+            )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_tool_execution_state
+                ON tool_execution_ledger(state, updated_at)""")
+
+    @contextmanager
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=5.0, isolation_level=None)
+        try:
+            db.execute("PRAGMA busy_timeout=5000")
+            yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _validate(execution_id: str, call_id: str, tool_name: str) -> None:
+        if not isinstance(execution_id, str) or not _EXECUTION_ID.fullmatch(execution_id):
+            raise ValueError("execution_id must be a lowercase SHA-256 identifier.")
+        if not isinstance(call_id, str) or not _CALL_ID.fullmatch(call_id):
+            raise ValueError("call_id must be a bounded identifier.")
+        if not isinstance(tool_name, str) or not _TOOL_NAME.fullmatch(tool_name):
+            raise ValueError("tool_name must be a valid registered tool name.")
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(timezone.utc).isoformat()
+
+    @staticmethod
+    def _payload_hash(arguments: Any) -> str:
+        try:
+            encoded = json.dumps(arguments, sort_keys=True, ensure_ascii=False,
+                                 separators=(",", ":"), allow_nan=False)
+            return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError, UnicodeEncodeError) as exc:
+            raise ValueError("arguments must be finite JSON-compatible data.") from exc
+
+    @staticmethod
+    def _record(row) -> dict[str, Any]:
+        keys = ("execution_id", "call_id", "tool_name", "payload_hash", "state",
+                "idempotency_supported", "created_at", "updated_at")
+        record = dict(zip(keys, row))
+        record["idempotency_supported"] = bool(record["idempotency_supported"])
+        return record
+
+    def prepare(self, execution_id: str, call_id: str, tool_name: str,
+                arguments: Any, *, idempotency_supported: bool = False) -> dict[str, Any]:
+        self._validate(execution_id, call_id, tool_name)
+        if type(idempotency_supported) is not bool:
+            raise ValueError("idempotency_supported must be a boolean.")
+        digest, now = self._payload_hash(arguments), self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute("""INSERT OR IGNORE INTO tool_execution_ledger
+                    (execution_id,call_id,tool_name,payload_hash,state,
+                     idempotency_supported,created_at,updated_at)
+                    VALUES (?,?,?,?, 'prepared',?,?,?)""",
+                    (execution_id, call_id, tool_name, digest,
+                     int(idempotency_supported), now, now))
+                row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
+                    idempotency_supported,created_at,updated_at
+                    FROM tool_execution_ledger WHERE execution_id=? AND call_id=?""",
+                    (execution_id, call_id)).fetchone()
+                if row[2] != tool_name or row[3] != digest or bool(row[5]) != idempotency_supported:
+                    raise ExecutionLedgerConflict("execution identity already exists with different content.")
+                db.execute("COMMIT")
+                return self._record(row)
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def _transition(self, execution_id: str, call_id: str, expected: str,
+                    target: str) -> dict[str, Any] | None:
+        self._validate(execution_id, call_id, "ledger.placeholder")
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                changed = db.execute("""UPDATE tool_execution_ledger SET state=?,updated_at=?
+                    WHERE execution_id=? AND call_id=? AND state=?""",
+                    (target, now, execution_id, call_id, expected)).rowcount
+                row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
+                    idempotency_supported,created_at,updated_at FROM tool_execution_ledger
+                    WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
+                db.execute("COMMIT")
+                if not changed:
+                    return None
+                return self._record(row)
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def claim(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
+        """Atomically claim a prepared record; claimed/started/unknown never replay."""
+        return self._transition(execution_id, call_id, "prepared", "claimed")
+
+    def mark_started(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
+        return self._transition(execution_id, call_id, "claimed", "started")
+
+    def complete(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
+        return self._transition(execution_id, call_id, "started", "completed")
+
+    def mark_unknown(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
+        return self._transition(execution_id, call_id, "started", "unknown")
+
+    def get(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
+        self._validate(execution_id, call_id, "ledger.placeholder")
+        with self._connect() as db:
+            row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
+                idempotency_supported,created_at,updated_at FROM tool_execution_ledger
+                WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
+        return self._record(row) if row else None
+
+    def list_recoverable(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000.")
+        with self._connect() as db:
+            rows = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
+                idempotency_supported,created_at,updated_at FROM tool_execution_ledger
+                WHERE state IN ('claimed','started','unknown')
+                ORDER BY created_at,execution_id,call_id LIMIT ?""", (limit,)).fetchall()
+        return [self._record(row) for row in rows]
