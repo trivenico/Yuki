@@ -12,6 +12,7 @@ import hmac
 import json
 from typing import Any, Callable
 
+from core.pending_approvals import SQLitePendingApprovalStore
 from core.structured_tool_protocol import StructuredToolCall, StructuredToolProtocol
 
 
@@ -25,10 +26,12 @@ class StructuredApprovalOutcome:
 
 class StructuredToolApprovalService:
     def __init__(self, *, pending_store, tool_protocol: StructuredToolProtocol, audit_log=None):
-        if pending_store is None:
-            raise TypeError("pending_store is required.")
+        if not isinstance(pending_store, SQLitePendingApprovalStore):
+            raise TypeError("pending_store must be a durable SQLitePendingApprovalStore.")
         if not isinstance(tool_protocol, StructuredToolProtocol):
             raise TypeError("tool_protocol must be a StructuredToolProtocol.")
+        if audit_log is None or not callable(getattr(audit_log, "append", None)):
+            raise TypeError("a durable audit_log with append() is required.")
         self.pending_store = pending_store
         self.tool_protocol = tool_protocol
         self.audit_log = audit_log
