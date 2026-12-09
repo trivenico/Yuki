@@ -1,0 +1,108 @@
+"""Regression tests for the typed Brain context-provider contract."""
+import pytest
+
+from core.context_provider_result import (
+    ContextProviderResult,
+    reconcile_context_evidence,
+)
+
+
+def test_provider_result_keeps_rendered_text_separate_from_claims():
+    result = ContextProviderResult(
+        "owner_memory",
+        '{"text":"I prefer concise answers."}',
+        claims=[{
+            "claim_key": "response.style",
+            "claim_value": "concise",
+            "text": "Owner explicitly prefers concise answers.",
+        }],
+        metadata={"temporal_status": "current_or_unspecified"},
+    )
+
+    assert result.rendered_text.startswith("{")
+    assert result.claims[0]["source"] == "owner_memory"
+    assert result.claims[0]["claim_key"] == "response.style"
+    assert result.metadata == {"temporal_status": "current_or_unspecified"}
+
+
+def test_provider_result_rejects_noncanonical_source():
+    with pytest.raises(ValueError):
+        ContextProviderResult("Owner Memory", "reference text")
+
+
+@pytest.mark.parametrize("rendered_text", ["", "   ", 42])
+def test_provider_result_rejects_invalid_rendered_text(rendered_text):
+    with pytest.raises(ValueError):
+        ContextProviderResult("owner_memory", rendered_text)
+
+
+def test_provider_metadata_is_copied_and_must_be_finite_json():
+    metadata = {"nested": {"status": "ok"}}
+    result = ContextProviderResult("owner_memory", "reference", metadata=metadata)
+    metadata["nested"]["status"] = "mutated"
+    assert result.metadata == {"nested": {"status": "ok"}}
+
+    with pytest.raises(ValueError):
+        ContextProviderResult("owner_memory", "reference", metadata={"bad": float("nan")})
+
+
+def test_cross_provider_claim_conflict_is_detected_without_selecting_winner():
+    memory = ContextProviderResult(
+        "owner_memory", "memory reference",
+        claims=[{
+            "claim_key": "project.deadline",
+            "claim_value": "Friday",
+            "text": "Saved memory says Friday.",
+        }],
+    )
+    task = ContextProviderResult(
+        "task_result", "task reference",
+        claims=[{
+            "claim_key": "project.deadline",
+            "claim_value": "Monday",
+            "text": "Selected task says Monday.",
+        }],
+    )
+
+    reconciled = reconcile_context_evidence([memory, task])
+
+    assert len(reconciled) == 2
+    assert {item["source"] for item in reconciled} == {"owner_memory", "task_result"}
+    assert {item["conflict_status"] for item in reconciled} == {"conflicting"}
+    assert {item["conflict_resolution"] for item in reconciled} == {"none_selected"}
+
+
+def test_unstructured_provider_results_do_not_create_claims():
+    result = ContextProviderResult("conversation_continuity", "Earlier discussion text.")
+    assert reconcile_context_evidence([result]) == []
+
+
+def test_provider_identity_must_be_unique():
+    results = [
+        ContextProviderResult("owner_memory", "first"),
+        ContextProviderResult("owner_memory", "second"),
+    ]
+    with pytest.raises(ValueError, match="unique"):
+        reconcile_context_evidence(results)
+
+
+def test_combined_claim_count_is_bounded_before_reconciliation():
+    claims = [
+        {"claim_key": f"fact.{index}", "claim_value": "yes", "text": "Explicit fact"}
+        for index in range(32)
+    ]
+    results = [
+        ContextProviderResult("owner_memory", "memory", claims=claims),
+        ContextProviderResult("task_result", "task", claims=claims),
+    ]
+    with pytest.raises(ValueError, match="configured limit"):
+        reconcile_context_evidence(results, max_claims=32)
+
+
+def test_provider_count_is_bounded():
+    results = [
+        ContextProviderResult(f"provider_{index}", "reference")
+        for index in range(17)
+    ]
+    with pytest.raises(ValueError, match="configured limit"):
+        reconcile_context_evidence(results)
