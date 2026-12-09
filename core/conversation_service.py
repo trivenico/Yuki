@@ -430,6 +430,9 @@ class ConversationService:
                 total_chars=agent_loop.max_transcript_chars,
                 system_text=system_text or "", user_text=user_text,
                 task_result_chars=6_000 if task_result_id is not None else 0,
+                # Four optional source blocks can add at most four join separators.
+                # Reserve this framing overhead inside the hard 10k system limit.
+                max_system_chars=9_992,
             )
             context_blocks = []
             memory = None
