@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from core.guarded_tool_runtime import GuardedToolRuntime
 
@@ -112,7 +112,9 @@ class StructuredToolProtocol:
         return self._runtime.tool_supports_idempotency(name)
 
     def dispatch(self, response: str, *, execution_id: str | None = None,
-                 execution_ledger=None) -> tuple[StructuredToolResult, ...]:
+                 execution_ledger=None,
+                 on_call_started: Callable[[StructuredToolCall], None] | None = None
+                 ) -> tuple[StructuredToolResult, ...]:
         # Parse the entire envelope before dispatching to avoid partial execution
         # when a later call in the same batch is malformed.
         calls = parse_tool_calls(response)
@@ -121,6 +123,8 @@ class StructuredToolProtocol:
             raise ToolProtocolError("execution_id must be a lowercase SHA-256 identifier.")
         if execution_ledger is not None and execution_id is None:
             raise ToolProtocolError("execution_id is required when an execution ledger is supplied.")
+        if on_call_started is not None and not callable(on_call_started):
+            raise ToolProtocolError("on_call_started must be callable.")
         if execution_ledger is not None and not all(callable(getattr(execution_ledger, method, None))
                 for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown")):
             raise ToolProtocolError("execution ledger does not implement the required lifecycle.")
@@ -152,6 +156,8 @@ class StructuredToolProtocol:
                     ))
                     continue
             try:
+                if on_call_started is not None:
+                    on_call_started(call)
                 output, status = self._runtime.invoke_with_status(
                     call.name, argument, idempotency_key=call_key,
                 )
