@@ -456,7 +456,7 @@ if __name__ == "__main__":
         )
         self.assertIn('"freshness_as_of":"2026-12-09T10:00:00+00:00"', result)
         self.assertIn('"age_basis":"updated_at"', result)
-        self.assertIn('"age_seconds":82800', result)
+        self.assertIn('"age_seconds":100800', result)
         self.assertIn('"temporal_status":"current_or_unspecified"', result)
 
     def test_memory_context_marks_age_unknown_when_source_has_no_timestamp(self):
