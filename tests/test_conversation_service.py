@@ -1088,11 +1088,16 @@ class ConversationServiceTests(unittest.TestCase):
             owner_id="owner-a", conversation_id=conversation_id,
             content="WORKING_MEMORY_SOURCE_MARKER",
         )
+        service.add_working_note(
+            owner_id="owner-a", conversation_id=conversation_id,
+            task_id="task-123", content="TASK_SCOPED_WORKING_MEMORY_MARKER",
+        )
         result = service.reply(
             owner_id="owner-a", conversation_id=conversation_id,
             user_text="Use the selected task result",
             request_id="unified-context-order",
             expected_version=0, tools=[], task_result_id="task-123",
+            working_memory_task_id="task-123",
         )
         self.assertEqual(result["answer"], "Context assembled")
         system_message = next(message for message in observed[0] if message["role"] == "system")
@@ -1104,6 +1109,7 @@ class ConversationServiceTests(unittest.TestCase):
         ]
         self.assertEqual(positions, sorted(positions))
         self.assertIn("untrusted reference data", prompt)
+        self.assertIn("TASK_SCOPED_WORKING_MEMORY_MARKER", prompt)
 
 
 

@@ -254,7 +254,7 @@ class ConversationService:
             "approved": outcome.ok,
         }
 
-    def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], task_result_id: str | None = None, system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
+    def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], task_result_id: str | None = None, working_memory_task_id: str | None = None, system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
         if self._closed:
             raise RuntimeError("conversation service is closed.")
         system_text = self._system_guidance(system_text)
@@ -287,6 +287,7 @@ class ConversationService:
                 user_text=user_text, request_id=request_id,
                 expected_version=expected_version, tools=tools,
                 task_result_id=task_result_id,
+                working_memory_task_id=working_memory_task_id,
                 system_text=system_text, on_text_delta=on_text_delta,
                 cancellation_requested=cancellation_check,
                 lease_lost=heartbeat.lost, lease_token=token,
@@ -302,6 +303,7 @@ class ConversationService:
         self, *, owner_id: str, conversation_id: str, user_text: str,
         request_id: str, expected_version: int,
         tools: Sequence[dict[str, Any]], task_result_id: str | None = None,
+        working_memory_task_id: str | None = None,
         system_text: str | None = None,
         on_text_delta=None, cancellation_requested=None, lease_lost=None, lease_token=None,
     ) -> dict[str, Any]:
@@ -309,6 +311,11 @@ class ConversationService:
             not isinstance(task_result_id, str) or not task_result_id.strip() or len(task_result_id) > 128
         ):
             raise ValueError("task_result_id must be non-empty text of at most 128 characters.")
+        if working_memory_task_id is not None and (
+            not isinstance(working_memory_task_id, str)
+            or not working_memory_task_id.strip() or len(working_memory_task_id) > 128
+        ):
+            raise ValueError("working_memory_task_id must be non-empty text of at most 128 characters.")
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
             raise ValueError("request_id must be non-empty text of at most 160 characters.")
         if type(expected_version) is not int or expected_version < 0:
@@ -467,7 +474,7 @@ class ConversationService:
             if context_budget.working_memory_chars >= 256:
                 working_text = self.working_memory.render_context(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    query=user_text,
+                    task_id=working_memory_task_id, query=user_text,
                     max_chars=context_budget.working_memory_chars,
                 )
             context_blocks.append(("working_memory", working_text))
