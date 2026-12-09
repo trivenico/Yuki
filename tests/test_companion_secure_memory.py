@@ -555,5 +555,28 @@ class EncryptedMemoryTests(unittest.TestCase):
             _read_bounded_regular_file(sidecar, 16_384)
 
 
+    def test_explicit_supersession_links_records_without_deleting_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            old = store.add("My office is in London")
+            new = store.add("My office is in Manchester")
+            relation = store.supersede(old["id"], new["id"])
+            self.assertEqual(relation["superseded_id"], old["id"])
+            self.assertEqual(relation["superseding_id"], new["id"])
+            self.assertEqual(store.get(old["id"])["superseded_by"], new["id"])
+            self.assertEqual(store.get(new["id"])["supersedes"], old["id"])
+            self.assertEqual(store.get(old["id"])["text"], "My office is in London")
+
+    def test_supersession_rejects_conflicting_existing_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            old = store.add("Old fact")
+            first = store.add("First replacement")
+            second = store.add("Second replacement")
+            store.supersede(old["id"], first["id"])
+            with self.assertRaisesRegex(ValueError, "different superseding record"):
+                store.supersede(old["id"], second["id"])
+            self.assertEqual(store.get(old["id"])["superseded_by"], first["id"])
+
 if __name__ == "__main__":
     unittest.main()
