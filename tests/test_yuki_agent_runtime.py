@@ -86,14 +86,44 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.claim_next("worker-c"))
         self.assertEqual(self.store.get(task["id"])["status"], "failed")
 
+    def test_expired_cancel_requested_task_is_never_requeued(self):
+        task = self.store.submit("agent", {}, approval_required=False, max_attempts=3)
+        self.store.claim_next("worker-a", lease_seconds=1)
+        self.store.cancel(task["id"], requested_by="owner")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",
+                (task["id"],),
+            )
+        self.assertIsNone(self.store.claim_next("worker-b"))
+        finished = self.store.get(task["id"])
+        self.assertEqual(finished["status"], "cancelled")
+        self.assertEqual(finished["attempts"], 1)
+        self.assertIsNone(finished["worker_id"])
+
+    def test_cancellation_acknowledgement_requires_current_worker_and_request(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        with self.assertRaisesRegex(ValueError, "not owned"):
+            self.store.finish_cancelled(task["id"], "worker-b")
+        with self.assertRaisesRegex(ValueError, "has not been requested"):
+            self.store.finish_cancelled(task["id"], "worker-a")
+
     def test_worker_stop_signal_tracks_cancel_and_ownership_loss(self):
         task = self.store.submit("agent", {}, approval_required=False)
-        self.assertIsNone(self.store.claim_next("worker-a"))
         claimed = self.store.claim_next("worker-a")
         self.assertFalse(self.store.worker_should_stop(task["id"], "worker-a"))
-        self.store.cancel(task["id"], requested_by="owner")
+        cancelled = self.store.cancel(task["id"], requested_by="owner")
+        self.assertEqual(cancelled["status"], "running")
+        self.assertTrue(cancelled["cancel_requested"])
+        self.assertEqual(cancelled["worker_id"], "worker-a")
         self.assertTrue(self.store.worker_should_stop(task["id"], "worker-a"))
         self.assertTrue(self.store.worker_should_stop("missing-task", "worker-a"))
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+        finished = self.store.finish_cancelled(task["id"], "worker-a")
+        self.assertEqual(finished["status"], "cancelled")
+        self.assertIsNone(finished["worker_id"])
+        self.assertEqual(self.store.events(task["id"])[-1]["event"], "cancellation_acknowledged")
 
     def test_worker_stop_signal_rejects_invalid_identity(self):
         with self.assertRaisesRegex(ValueError, "worker_id"):
