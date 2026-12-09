@@ -87,6 +87,8 @@ class ConversationRuntime:
             if message["type"] == "lifespan.startup":
                 try:
                     self.application.refresh_approval_recovery()
+                    if self.task_execution_runtime is not None:
+                        self.task_execution_runtime.refresh_recovery()
                     if self.incident_scheduler_deployment is not None:
                         self.incident_scheduler_deployment.start()
                     await send({"type": "lifespan.startup.complete"})
@@ -127,13 +129,15 @@ class ConversationRuntime:
         try:
             if self.incident_scheduler_deployment is not None:
                 self.incident_scheduler_deployment.stop()
-            if self.task_execution_runtime is not None:
-                self.task_execution_runtime.close()
         except Exception:
             self._incident_scheduler_shutdown_error = "incident_scheduler_shutdown_failed"
         finally:
-            self.application.close()
-            self._closed = True
+            try:
+                if self.task_execution_runtime is not None:
+                    self.task_execution_runtime.close()
+            finally:
+                self.application.close()
+                self._closed = True
 
 
 def build_conversation_runtime(
