@@ -295,6 +295,8 @@ def build_memory_context_system_text(
             )
         elif claimed_successors:
             lineage_status = "superseded_reverse_reference"
+        elif item["supersedes"] is not None:
+            lineage_status = "successor_record"
         else:
             lineage_status = "no_supersession_recorded"
         item["supersession_status"] = lineage_status
