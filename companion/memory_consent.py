@@ -131,12 +131,12 @@ class CompanionMemory:
             except Exception:
                 # Bounded lexical matching remains available if semantic search fails.
                 pass
-        tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", query, flags=re.UNICODE)}
+        tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             return entries[-limit:]
         ranked = []
         for index, entry in enumerate(entries):
-            text_tokens = {token.casefold() for token in re.findall(r"[^\\W_]{2,}", entry.get("text", ""), flags=re.UNICODE)}
+            text_tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", entry.get("text", ""), flags=re.UNICODE)}
             overlap = len(tokens.intersection(text_tokens))
             if overlap:
                 ranked.append((overlap, index, entry))
