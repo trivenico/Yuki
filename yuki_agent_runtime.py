@@ -857,7 +857,7 @@ class TaskStore:
 
     def complete_task_plan_step(
         self, task_id: str, worker_id: str, plan: dict[str, Any], step_id: str,
-        *, expected_version: int,
+        *, expected_version: int, step_result: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Atomically record a trusted executor's confirmed plan-step outcome.
 
@@ -873,6 +873,17 @@ class TaskStore:
         canonical_plan = validate_task_plan(plan)
         if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 64:
             raise ValueError("step_id must be bounded non-empty text")
+        if step_result is not None:
+            if not isinstance(step_result, dict):
+                raise TypeError("step_result must be a JSON object")
+            try:
+                result_json = json.dumps(step_result, ensure_ascii=False, sort_keys=True,
+                                         separators=(",", ":"), allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("step_result must contain finite JSON values") from exc
+            if len(result_json.encode("utf-8")) > 16384:
+                raise ValueError("step_result exceeds the configured size limit")
+            step_result = json.loads(result_json)
         now = _stamp()
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -915,9 +926,18 @@ class TaskStore:
                 current = json.loads(encoded)
                 self._validate_checkpoint(current)
                 stored_plan_digest = current["working_state"].get("task_plan_digest")
-                if stored_plan_digest != plan_digest:
+                if stored_plan_digest is None:
+                    if current["working_state"].get("task_plan_completed_step_ids"):
+                        raise ValueError("task checkpoint is missing its immutable plan identity")
+                    current["working_state"]["task_plan_digest"] = plan_digest
+                elif stored_plan_digest != plan_digest:
                     raise ValueError("task plan changed after progress was recorded")
             updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
+            if step_result is not None:
+                results = updated["working_state"].setdefault("task_plan_step_results", {})
+                if not isinstance(results, dict) or step_id in results:
+                    raise ValueError("task step result already exists or is malformed")
+                results[step_id] = step_result
             encoded, digest = self._validate_checkpoint(updated)
             next_version = version + 1
             db.execute("""
