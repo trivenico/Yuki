@@ -177,6 +177,34 @@ class TaskResultContextProviderTests(unittest.TestCase):
                 max_chars=256,
             )
 
+    def test_adapter_payload_is_rebounded_even_when_reported_size_is_understated(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result_bytes": 1,
+            "result": {"summary": "x" * 2_000},
+        }))
+        with self.assertRaises(TaskResultContextError):
+            provider.get_context(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+                max_chars=512,
+            )
+
+    def test_adapter_payload_rejects_non_string_json_object_keys(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result_bytes": 1,
+            "result": {1: "invalid adapter object key"},
+        }))
+        with self.assertRaises(TaskResultContextError):
+            provider.get_context(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+                max_chars=512,
+            )
+
     def test_non_finite_result_fails_closed(self):
         provider = TaskResultContextProvider(FakeTaskStore({
             "status": "succeeded",
