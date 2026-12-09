@@ -113,6 +113,33 @@ def select_context_entries(
     return selected
 
 
+def validate_context_source_block(
+    source: str,
+    content: str | None,
+    *,
+    max_chars: int,
+) -> str | None:
+    """Validate one provider's output before it enters aggregate context.
+
+    A source cannot smuggle an unbounded payload into the shared assembler or
+    turn an absent block into an ambiguous empty instruction section.
+    """
+    if (
+        not isinstance(source, str)
+        or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", source) is None
+    ):
+        raise ValueError("context block source must be a canonical lowercase identifier")
+    if type(max_chars) is not int or max_chars < 0:
+        raise ValueError("context block limit must be a non-negative integer")
+    if content is None:
+        return None
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("context block content must be non-empty text or None")
+    if len(content) > max_chars:
+        raise ValueError("context block exceeds its source-specific character limit")
+    return content
+
+
 class ContextAssemblyError(ValueError):
     """Raised when composed context cannot fit the model's hard system limit."""
 
@@ -163,4 +190,4 @@ def assemble_context_blocks(
     return composed
 
 
-__all__ = ["ContextAssemblyError", "assemble_context_blocks", "select_context_entries"]
+__all__ = ["ContextAssemblyError", "assemble_context_blocks", "select_context_entries", "validate_context_source_block"]
