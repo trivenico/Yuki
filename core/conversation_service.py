@@ -339,13 +339,21 @@ class ConversationService:
                 kwargs = {"tools": list(tools), "history": history}
                 if system_text is not None:
                     kwargs["system_text"] = system_text
-                result = agent_loop.run(user_text, on_text_delta=on_text_delta, cancellation_requested=cancellation_requested, **kwargs)
+                result = agent_loop.run(
+                    user_text, on_text_delta=on_text_delta,
+                    cancellation_requested=cancellation_requested,
+                    allow_tool_calls=not intent.requires_approval,
+                    **kwargs,
+                )
                 if lease_lost is not None and lease_lost.is_set():
                     raise _GenerationLeaseLost("conversation generation lease was lost; result was not persisted.")
                 status = result.status
                 model_turns = result.model_turns
                 tool_calls = result.tool_calls
                 if result.status == "completed":
+                    answer = result.text
+                elif result.status == "approval_required":
+                    status = "completed"
                     answer = result.text
                 elif result.status == "cancelled":
                     answer = "Generation was stopped at your request."
