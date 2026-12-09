@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.pending_approvals import SQLitePendingApprovalStore
+from core.approval_audit import SQLiteApprovalAuditLog
 from core.structured_tool_approvals import StructuredToolApprovalService
 from core.structured_tool_protocol import StructuredToolCall, StructuredToolProtocol
 
@@ -61,7 +62,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertIn('"message":"review me"', self.invocations[0])
         self.assertEqual(
             [event["event_type"] for event in self.audit.events],
-            ["requested", "approved", "dispatch_started", "executed"],
+            ["requested", "approved", "execution_started", "executed"],
         )
         replay = self.service.approve(
             pending.pending_id, actor="owner-1", session_id="conversation-1",
@@ -186,7 +187,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
         ).status, "pending_not_found")
 
     def test_dispatch_start_audit_failure_prevents_tool_execution(self):
-        audit = AuditLog(fail_on="dispatch_started")
+        audit = AuditLog(fail_on="execution_started")
         service = StructuredToolApprovalService(
             pending_store=self.store, tool_protocol=self.protocol, audit_log=audit
         )
@@ -221,13 +222,33 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertEqual(outcome.status, "recovery_required")
         self.assertEqual(
             [event["event_type"] for event in self.audit.events],
-            ["requested", "approved", "dispatch_started", "execution_outcome_unknown"],
+            ["requested", "approved", "execution_started", "outcome_unknown"],
         )
         replay = service.approve(
             pending.pending_id, actor="owner-1", session_id="conversation-1",
             confirm=lambda action: True,
         )
         self.assertEqual(replay.status, "pending_not_found")
+
+    def test_sqlite_audit_accepts_complete_approval_lifecycle(self):
+        audit_path = str(Path(self.tmp.name) / "lifecycle-audit.sqlite3")
+        durable_audit = SQLiteApprovalAuditLog(audit_path)
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=self.protocol, audit_log=durable_audit
+        )
+        pending = service.request(
+            (self.call,), actor="owner-1", session_id="conversation-1"
+        )[0]
+        outcome = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        self.assertEqual(outcome.status, "completed")
+        self.assertTrue(durable_audit.verify_chain())
+        self.assertEqual(
+            [event["event_type"] for event in reversed(durable_audit.list_events())],
+            ["requested", "approved", "execution_started", "executed"],
+        )
 
     def test_request_batch_is_cleaned_up_if_audit_fails(self):
         audit = AuditLog(fail_on="requested")
