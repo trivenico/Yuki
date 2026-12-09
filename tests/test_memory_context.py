@@ -440,3 +440,43 @@ class MemoryContextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_memory_context_exposes_deterministic_age_without_claiming_current_truth(self):
+        from datetime import datetime, timezone
+
+        memory = self.Memory([{
+            "id": "mem-aged", "category": "note",
+            "created_at": "2026-12-01T10:00:00+04:00",
+            "updated_at": "2026-12-08T10:00:00+04:00",
+            "text": "The office is in London",
+        }])
+        result = build_memory_context_system_text(
+            memory, "office location", max_chars=1800,
+            now=datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc),
+        )
+        self.assertIn('"freshness_as_of":"2026-12-09T10:00:00+00:00"', result)
+        self.assertIn('"age_basis":"updated_at"', result)
+        self.assertIn('"age_seconds":82800', result)
+        self.assertIn('"temporal_status":"current_or_unspecified"', result)
+
+    def test_memory_context_marks_age_unknown_when_source_has_no_timestamp(self):
+        from datetime import datetime, timezone
+
+        memory = self.Memory([{
+            "id": "mem-undated", "category": "note", "text": "An undated saved fact",
+        }])
+        result = build_memory_context_system_text(
+            memory, "saved fact", max_chars=1800,
+            now=datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc),
+        )
+        self.assertIn('"age_basis":"unknown"', result)
+        self.assertIn('"age_seconds":null', result)
+
+    def test_memory_context_rejects_naive_freshness_reference_time(self):
+        from datetime import datetime
+
+        memory = self.Memory([{"category": "note", "text": "A saved fact"}])
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            build_memory_context_system_text(
+                memory, "saved fact", now=datetime(2026, 12, 9, 10, 0),
+            )
