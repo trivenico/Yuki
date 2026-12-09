@@ -19,6 +19,7 @@ from core.memory_context import MemoryContextError, build_memory_context_system_
 from core.context_assembler import assemble_recent_history
 from core.intent_router import IntentRouter
 from core.planner import Planner
+from core.working_memory import WorkingMemory
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -70,7 +71,7 @@ class ConversationService:
     lease additionally coordinates independent service instances sharing storage.
     """
 
-    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0):
+    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None):
         if not isinstance(store, ConversationStore):
             raise TypeError("store must be a ConversationStore.")
         if not isinstance(agent_loop, AgentExecutionLoop):
@@ -87,6 +88,10 @@ class ConversationService:
         self.agent_loop = agent_loop
         self.agent_loop_for_owner = agent_loop_for_owner
         self.memory_for_owner = memory_for_owner
+        if working_memory is not None and not isinstance(working_memory, WorkingMemory):
+            raise TypeError("working_memory must be a WorkingMemory instance.")
+        self.working_memory = working_memory or WorkingMemory()
+        self._closed = False
         if intent_router is not None and not isinstance(intent_router, IntentRouter):
             raise TypeError("intent_router must be an IntentRouter instance.")
         if planner is not None and not isinstance(planner, Planner):
@@ -105,6 +110,38 @@ class ConversationService:
         self.lease_renew_interval_seconds = float(lease_renew_interval_seconds)
         self._lock = threading.RLock()
 
+    def add_working_note(self, *, owner_id: str, conversation_id: str, content: str, task_id: str | None = None) -> dict[str, Any]:
+        """Add an explicit, ephemeral note after proving conversation ownership."""
+        if self._closed:
+            raise RuntimeError("conversation service is closed.")
+        self.store.get_conversation(owner_id=owner_id, conversation_id=conversation_id)
+        return self.working_memory.add(
+            owner_id=owner_id, conversation_id=conversation_id, content=content, task_id=task_id,
+        )
+
+    def working_notes(self, *, owner_id: str, conversation_id: str, task_id: str | None = None) -> list[dict[str, str]]:
+        """Read only the authenticated owner's exact conversation/task scope."""
+        if self._closed:
+            raise RuntimeError("conversation service is closed.")
+        self.store.get_conversation(owner_id=owner_id, conversation_id=conversation_id)
+        return self.working_memory.read(
+            owner_id=owner_id, conversation_id=conversation_id, task_id=task_id,
+        )
+
+    def clear_working_memory(self, *, owner_id: str, conversation_id: str, task_id: str | None = None) -> int:
+        """Clear only the authenticated owner's exact conversation/task scope."""
+        if self._closed:
+            raise RuntimeError("conversation service is closed.")
+        self.store.get_conversation(owner_id=owner_id, conversation_id=conversation_id)
+        return self.working_memory.clear(
+            owner_id=owner_id, conversation_id=conversation_id, task_id=task_id,
+        )
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self.working_memory.close()
+        self._closed = True
     def set_role(self, name: str) -> dict[str, Any]:
         """Select response guidance only; permissions are unchanged."""
         return self.role_engine.set_role(name)
@@ -382,6 +419,16 @@ class ConversationService:
                     system_text = (system_text or "") + "\n\n" + memory_text
                     if len(system_text) > 10_000:
                         raise ValueError("combined system and memory context exceeds the agent-loop limit.")
+            # Working memory is process-local and conversation/task scoped.
+            # It is populated only through explicit application calls.
+            working_text = self.working_memory.render_context(
+                owner_id=owner_id, conversation_id=conversation_id,
+                max_chars=min(6000, max(256, 10_000 - len(system_text or "") - 2)),
+            )
+            if working_text is not None:
+                system_text = (system_text or "") + "\n\n" + working_text
+                if len(system_text) > 10_000:
+                    raise ValueError("combined system and working-memory context exceeds the agent-loop limit.")
             agent_loop = self.agent_loop
             if self.agent_loop_for_owner is not None:
                 agent_loop = self.agent_loop_for_owner(owner_id)
