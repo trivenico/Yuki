@@ -7,6 +7,7 @@ on:
       - "core/agent_task_handler.py"
       - "core/task_tool_approval_dispatcher.py"
       - "core/task_tool_audit.py"
+      - "core/task_tool_recovery.py"
       - "core/task_worker_coordinator.py"
       - "core/structured_tool_protocol.py"
       - "yuki_agent_runtime.py"
@@ -14,6 +15,7 @@ on:
       - "tests/test_agent_task_handler.py"
       - "tests/test_task_tool_approval_dispatcher.py"
       - "tests/test_task_tool_audit.py"
+      - "tests/test_task_tool_recovery.py"
       - "tests/test_task_worker_coordinator.py"
       - ".github/workflows/agent-task-approval-audit.yml"
   workflow_dispatch:
@@ -39,7 +41,7 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
       - name: Compile agent task execution boundary
-        run: python -m compileall -q core/agent_execution_loop.py core/agent_task_handler.py core/task_tool_approval_dispatcher.py core/task_tool_audit.py core/task_worker_coordinator.py core/structured_tool_protocol.py yuki_agent_runtime.py
+        run: python -m compileall -q core/agent_execution_loop.py core/agent_task_handler.py core/task_tool_approval_dispatcher.py core/task_tool_audit.py core/task_tool_recovery.py core/task_worker_coordinator.py core/structured_tool_protocol.py yuki_agent_runtime.py
       - name: Test agent execution loop
         run: python -m unittest discover -s tests -p 'test_agent_execution_loop.py' -v
       - name: Test task worker coordinator
@@ -48,5 +50,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_task_tool_approval_dispatcher.py' -v
       - name: Test task audit integrity
         run: python -m unittest discover -s tests -p 'test_task_tool_audit.py' -v
+      - name: Test task tool recovery
+        run: python -m unittest discover -s tests -p 'test_task_tool_recovery.py' -v
       - name: Test end-to-end agent task approval
         run: python -m unittest discover -s tests -p 'test_agent_task_handler.py' -v
