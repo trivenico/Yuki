@@ -70,6 +70,59 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertEqual(replay.status, "pending_not_found")
         self.assertEqual(len(self.invocations), 1)
 
+    def test_consumed_snapshot_must_match_the_confirmed_preview(self):
+        import hashlib
+        import json
+        import sqlite3
+
+        pending = self.request_one()
+
+        def confirm_and_mutate(reviewed):
+            # Simulate a concurrent database rewrite after preview but before
+            # atomic consume. Recompute the unkeyed digest to model a writer
+            # capable of changing both stored data and its checksum.
+            changed_arguments = {"message": "different action"}
+            changed_action = {
+                "kind": "structured_tool_call",
+                "tool_name": "echo",
+                "call_id": "call_1",
+                "arguments": changed_arguments,
+            }
+            args_json = json.dumps(
+                changed_arguments, ensure_ascii=False, allow_nan=False,
+                sort_keys=True, separators=(",", ":"),
+            )
+            action_json = json.dumps(
+                changed_action, ensure_ascii=False, allow_nan=False,
+                sort_keys=True, separators=(",", ":"),
+            )
+            with sqlite3.connect(self.store.database_path) as db:
+                row = db.execute(
+                    "SELECT skill_id, expires_at, actor_hash, session_hash "
+                    "FROM pending_approvals WHERE pending_id = ?",
+                    (pending.pending_id,),
+                ).fetchone()
+                digest = self.store._action_digest(
+                    row[0], args_json, action_json, row[1], row[2], row[3],
+                )
+                db.execute(
+                    "UPDATE pending_approvals SET arguments_json = ?, "
+                    "action_json = ?, action_digest = ? WHERE pending_id = ?",
+                    (args_json, action_json, digest, pending.pending_id),
+                )
+            return True
+
+        outcome = self.service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=confirm_and_mutate,
+        )
+        self.assertEqual(outcome.status, "invalid_approval_snapshot")
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(
+            [event["event_type"] for event in self.audit.events],
+            ["requested", "invalid_snapshot"],
+        )
+
     def test_wrong_owner_cannot_preview_or_consume_approval(self):
         pending = self.request_one()
         confirm_calls = []
