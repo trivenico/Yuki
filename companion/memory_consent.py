@@ -6,6 +6,7 @@ Disabling memory prevents future writes but does not silently erase existing dat
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -20,16 +21,20 @@ class MemoryConsentError(RuntimeError):
     """Raised when a caller tries to write without explicit memory consent."""
 
 
+class MemoryRetrievalIntegrityError(ValueError):
+    """Raised when a retrieval provider returns malformed or non-canonical results."""
+
+
 def _canonical_retrieval_rows(rows: Any, entries: list[dict], limit: int) -> list[dict]:
     """Accept ranking metadata only; return canonical records from the store snapshot."""
     if not isinstance(rows, list) or len(rows) > limit:
-        raise ValueError("retriever returned an invalid result collection.")
+        raise MemoryRetrievalIntegrityError("retriever returned an invalid result collection.")
     canonical = {entry["id"]: entry for entry in entries}
     seen: set[str] = set()
     selected: list[dict] = []
     for row in rows:
         if not isinstance(row, Mapping):
-            raise ValueError("retriever returned a malformed result.")
+            raise MemoryRetrievalIntegrityError("retriever returned a malformed result.")
         memory_id = row.get("id")
         if (
             not isinstance(memory_id, str) or not memory_id
@@ -37,7 +42,7 @@ def _canonical_retrieval_rows(rows: Any, entries: list[dict], limit: int) -> lis
             or any(ord(char) < 32 or ord(char) == 127 for char in memory_id)
             or memory_id not in canonical or memory_id in seen
         ):
-            raise ValueError("retriever returned an unknown or ambiguous memory identifier.")
+            raise MemoryRetrievalIntegrityError("retriever returned an unknown or ambiguous memory identifier.")
         seen.add(memory_id)
         # Never trust retriever-supplied text or metadata, even when its ID is valid.
         selected.append(dict(canonical[memory_id]))
@@ -198,11 +203,17 @@ class CompanionMemory:
             return entries[-limit:]
         if self._retriever is not None:
             try:
-                rows = self._retriever.search(query, entries=entries, limit=limit)
-                return _canonical_retrieval_rows(rows, entries, limit)
+                # Plugins receive an isolated snapshot: even nested mutations cannot
+                # corrupt the canonical records used for validation or lexical fallback.
+                provider_entries = copy.deepcopy(entries)
+                rows = self._retriever.search(query, entries=provider_entries, limit=limit)
             except Exception:
-                # Keep the existing lexical path as a bounded local fallback.
-                pass
+                # Provider availability failures may use the bounded local fallback.
+                rows = None
+            else:
+                # Invalid provider output is an integrity failure, not an availability
+                # failure; surface it rather than silently changing retrieval semantics.
+                return _canonical_retrieval_rows(rows, entries, limit)
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             return entries[-limit:]
@@ -234,11 +245,15 @@ class CompanionMemory:
             return entries[-limit:]
         if self._retriever is not None:
             try:
-                rows = self._retriever.search(query, entries=entries, limit=limit)
-                return _canonical_retrieval_rows(rows, entries, limit)
+                # Keep provider mutation isolated from the canonical retrieval snapshot.
+                provider_entries = copy.deepcopy(entries)
+                rows = self._retriever.search(query, entries=provider_entries, limit=limit)
             except Exception:
-                # Bounded lexical matching remains available if semantic search fails.
-                pass
+                # Transport/provider failures may fall back to deterministic lexical search.
+                rows = None
+            else:
+                # Malformed IDs, duplicates, and invalid result shapes fail closed.
+                return _canonical_retrieval_rows(rows, entries, limit)
         tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
         if not tokens:
             return entries[-limit:]
