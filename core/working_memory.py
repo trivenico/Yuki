@@ -123,7 +123,14 @@ class WorkingMemory:
             entries = self._prune(key, now)
             # Repeated identical notes refresh their TTL and recency instead
             # of occupying multiple slots or appearing repeatedly in context.
-            entries = deque(item for item in entries if item.content != entry.content)
+            # Match the selector's identity semantics: case and repeated
+            # whitespace do not create duplicate scratchpad records. Keep the
+            # newest submitted spelling/content and refresh its TTL.
+            identity = " ".join(entry.content.casefold().split())
+            entries = deque(
+                item for item in entries
+                if " ".join(item.content.casefold().split()) != identity
+            )
             entries.append(entry)
             while len(entries) > self.max_entries:
                 entries.popleft()
