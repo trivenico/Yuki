@@ -38,6 +38,19 @@ class SpecialistIncidentSchedulerTests(unittest.TestCase):
         self.assertEqual(self.worker.health["completed_cycles"], 1)
         self.assertEqual(self.worker.run_once(now=self.now).state, "not_due")
 
+    def test_worker_passes_its_clock_to_incident_evaluation(self):
+        original = self.store.evaluate_reliability_incidents
+        observed = {}
+
+        def capture(*, now=None):
+            observed["now"] = now
+            return original(now=now)
+
+        self.store.evaluate_reliability_incidents = capture
+        result = self.worker.run_once(now=self.now)
+        self.assertEqual(result.state, "completed")
+        self.assertEqual(observed["now"], self.now)
+
     def test_worker_records_failure_and_schedules_retry(self):
         def fail(*, now=None):
             raise RuntimeError("provider payload must not escape")
