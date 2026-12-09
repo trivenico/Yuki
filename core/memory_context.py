@@ -90,12 +90,22 @@ def build_memory_context_system_text(
             not isinstance(created_at, str) or not created_at.strip() or len(created_at) > 64
         ):
             raise MemoryContextError("Consented memory contains invalid creation metadata.")
+        updated_at = entry.get("updated_at")
+        if updated_at is not None and (
+            not isinstance(updated_at, str) or not updated_at.strip() or len(updated_at) > 64
+        ):
+            raise MemoryContextError("Consented memory contains invalid update metadata.")
+        correction_history = entry.get("correction_history", [])
+        if not isinstance(correction_history, list) or len(correction_history) > 20:
+            raise MemoryContextError("Consented memory contains invalid correction lineage.")
         normalized.append({
             "id": memory_id,
             "category": category,
             "provenance": provenance,
             "confidence": confidence,
             "created_at": created_at,
+            "updated_at": updated_at,
+            "correction_count": len(correction_history),
             "text": text,
         })
 
@@ -161,7 +171,7 @@ def build_memory_context_system_text(
         {
             **{
                 key: records_by_text[item["text"]][key]
-                for key in ("id", "category", "provenance", "confidence", "created_at", "text")
+                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "text")
             },
             "conflict_status": (
                 "possible_conflict" if records_by_text[item["text"]]["id"] in conflict_lookup
