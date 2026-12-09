@@ -15,6 +15,43 @@ from uuid import uuid4
 from core.json_file_store import atomic_write_json, file_lock
 
 
+def _remove_entries_preserving_lineage(entries: list[dict], removed_ids: set[str]) -> list[dict]:
+    """Remove selected records and splice surviving supersession chains across them."""
+    if not removed_ids:
+        return entries
+    by_id = {entry["id"]: entry for entry in entries}
+    surviving = [entry for entry in entries if entry["id"] not in removed_ids]
+    surviving_ids = {entry["id"] for entry in surviving}
+    successors = {
+        entry["id"]: entry.get("superseded_by")
+        for entry in entries
+        if entry.get("superseded_by") in by_id
+    }
+    links: list[tuple[str, str]] = []
+    for entry in surviving:
+        source = entry["id"]
+        target = successors.get(source)
+        visited = {source}
+        while target in removed_ids and target not in visited:
+            visited.add(target)
+            target = successors.get(target)
+        if target in surviving_ids and target not in visited:
+            links.append((source, target))
+    for entry in surviving:
+        entry.pop("supersedes", None)
+        entry.pop("superseded_by", None)
+    for source, target in links:
+        by_id[source].pop("supersedes", None)
+        by_id[source]["superseded_by"] = target
+        by_id[target]["supersedes"] = source
+    if links:
+        linked_at = datetime.now(timezone.utc).isoformat()
+        for source, target in links:
+            by_id[source]["supersession_updated_at"] = linked_at
+            by_id[target]["supersession_updated_at"] = linked_at
+    return surviving
+
+
 class MemoryStore:
     MAX_ENTRIES = 2000
     MAX_TEXT = 4000
@@ -244,18 +281,17 @@ class MemoryStore:
         selected = set(memory_ids)
         with self._lock, file_lock(self.path):
             entries = self._load()
-            retained, deleted, skipped = [], [], []
+            deleted, skipped = [], []
             for item in entries:
                 if item["id"] not in selected:
-                    retained.append(item)
                     continue
                 expiry = self._parse_expiry(item.get("expires_at"))
                 if expiry is not None and expiry <= current and not item.get("retention_pinned", False):
                     deleted.append(item["id"])
                 else:
-                    retained.append(item)
                     skipped.append(item["id"])
             if deleted:
+                retained = _remove_entries_preserving_lineage(entries, set(deleted))
                 self._save(retained)
         return {"deleted_ids": deleted, "skipped_ids": skipped}
 
@@ -449,9 +485,9 @@ class MemoryStore:
         self._validate_memory_id(memory_id)
         with self._lock, file_lock(self.path):
             entries = self._load()
-            remaining = [item for item in entries if item["id"] != memory_id]
-            if len(remaining) == len(entries):
+            if not any(item["id"] == memory_id for item in entries):
                 return False
+            remaining = _remove_entries_preserving_lineage(entries, {memory_id})
             self._save(remaining)
             return True
 
