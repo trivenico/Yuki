@@ -195,6 +195,8 @@ def build_conversation_runtime(
         approval_recovery_scanner, ApprovalRecoveryScanner
     ):
         raise TypeError("approval_recovery_scanner must be an ApprovalRecoveryScanner.")
+    if approval_recovery_scanner is not None and tool_execution_ledger is not None:
+        approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
 
     # An approval-enabled primary loop must always have a recovery authority.
     # Construct it from the exact audit store used by the service when the host
@@ -211,8 +213,6 @@ def build_conversation_runtime(
             approval_recovery_scanner = ApprovalRecoveryScanner(
                 primary_approval_service.audit_log, tool_execution_ledger
             )
-        else:
-            approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
 
     def wire_execution_ledger(loop: AgentExecutionLoop) -> AgentExecutionLoop:
         if not isinstance(loop, AgentExecutionLoop):
