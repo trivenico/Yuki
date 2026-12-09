@@ -275,9 +275,6 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertNotIn("I prefer tea each morning", serialized)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_memory_crud_rejects_noncanonical_identifiers(self):
         saved = self.memory._store.add("canonical identifier test")
         invalid_ids = (" " + saved["id"], saved["id"] + " ", saved["id"] + "\n", "")
@@ -308,3 +305,7 @@ if __name__ == "__main__":
             with self.subTest(identifier=repr(invalid)):
                 with self.assertRaises(ValueError):
                     self.memory._store.delete_expired([invalid])
+
+
+if __name__ == "__main__":
+    unittest.main()
