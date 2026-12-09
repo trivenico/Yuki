@@ -493,6 +493,34 @@ class ConversationService:
                     )
                 context_blocks.append(("selected_task_result", task_result_text))
 
+            history = (
+                assemble_recent_history([
+                    {"role": item["role"], "content": item["content"]}
+                    for item in existing_messages[-126:]
+                ], max_chars=context_budget.history_chars)
+                if context_budget.history_chars >= 256 else []
+            )
+            recent_count = len(history)
+            older_messages = existing_messages[:-recent_count] if recent_count else existing_messages
+            continuity_text = (
+                build_continuity_context(
+                    older_messages, max_chars=context_budget.continuity_chars,
+                )
+                if context_budget.continuity_chars >= 256 else None
+            )
+            context_blocks.append(("conversation_continuity", continuity_text))
+            try:
+                system_text = assemble_context_blocks(
+                    system_text or "", context_blocks, max_chars=10_000,
+                )
+            except (TypeError, ValueError) as exc:
+                if task_result_id is not None:
+                    raise TaskResultContextError(
+                        "Selected context could not be safely composed; no model request was sent."
+                    ) from exc
+                raise MemoryContextError(
+                    "Conversation context could not be safely composed; no model request was sent."
+                ) from exc
             user_result = self.store.append_message(
                 owner_id=owner_id, conversation_id=conversation_id,
                 role="user", content=user_text, idempotency_key=request_id,
@@ -670,34 +698,6 @@ class ConversationService:
                     "memory_status": memory_status,
                     "proposed_tasks": [],
                 }
-            history = (
-                assemble_recent_history([
-                    {"role": item["role"], "content": item["content"]}
-                    for item in existing_messages[-126:]
-                ], max_chars=context_budget.history_chars)
-                if context_budget.history_chars >= 256 else []
-            )
-            recent_count = len(history)
-            older_messages = existing_messages[:-recent_count] if recent_count else existing_messages
-            continuity_text = (
-                build_continuity_context(
-                    older_messages, max_chars=context_budget.continuity_chars,
-                )
-                if context_budget.continuity_chars >= 256 else None
-            )
-            context_blocks.append(("conversation_continuity", continuity_text))
-            try:
-                system_text = assemble_context_blocks(
-                    system_text or "", context_blocks, max_chars=10_000,
-                )
-            except (TypeError, ValueError) as exc:
-                if task_result_id is not None:
-                    raise TaskResultContextError(
-                        "Selected context could not be safely composed; no model request was sent."
-                    ) from exc
-                raise MemoryContextError(
-                    "Conversation context could not be safely composed; no model request was sent."
-                ) from exc
             # Consent may be revoked while history and other context are assembled.
             # Recheck immediately before model dispatch so stale saved notes never
             # cross the provider boundary after an observed revocation.
