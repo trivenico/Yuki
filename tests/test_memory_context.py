@@ -302,10 +302,30 @@ class MemoryContextTests(unittest.TestCase):
         )
         self.assertIn('"conflict_status":"possible_conflict"', result)
         self.assertIn(
-            '"conflict_peer_context_status":"reference_not_in_retrieved_context"',
+            '"conflict_peer_context_status":"reference_not_in_model_context"',
             result,
         )
         self.assertNotIn("mem-not-retrieved", result)
+
+    def test_conflict_peer_is_labelled_when_both_records_reach_model_context(self):
+        class ConflictMemory(self.Memory):
+            def contradiction_candidates(self, *, min_overlap, limit):
+                return [{
+                    "left_id": "mem-east", "right_id": "mem-west",
+                    "signals": ["opposing_terms"],
+                }]
+
+        memory = ConflictMemory([
+            {"id": "mem-east", "category": "note", "text": "Deployment region is east."},
+            {"id": "mem-west", "category": "note", "text": "Deployment region is west."},
+        ])
+        result = build_memory_context_system_text(
+            memory, "deployment region", max_chars=2400,
+        )
+        self.assertEqual(
+            result.count('"conflict_peer_context_status":"linked_record_in_model_context"'),
+            2,
+        )
 
     def test_conflict_metadata_rejects_noncanonical_peer_identifiers(self):
         for invalid_id in (" mem-peer", "mem-peer ", "mem-peer\n"):
