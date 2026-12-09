@@ -143,3 +143,8 @@ def test_context_selection_can_preserve_identical_records_when_provenance_matter
         deduplicate=False,
     )
     assert selected == [{"text": "same fact"}, {"text": "same fact"}]
+
+def test_context_assembly_rejects_noncanonical_source_identifiers():
+    for source in ("Owner_memory", "owner-memory", " owner_memory", "owner_memory "):
+        with pytest.raises(ValueError, match="canonical lowercase identifier"):
+            assemble_context_blocks("guidance", [(source, "reference")])
