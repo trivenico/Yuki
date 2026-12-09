@@ -77,7 +77,7 @@ class ConversationAPITests(unittest.TestCase):
 
         def resolve(*, owner_id, conversation_id, pending_id, action_digest, decision):
             observed["resolve"] = (owner_id, conversation_id, pending_id, action_digest, decision)
-            return {"pending_id": pending_id, "status": "approval_denied", "approved": False}
+            return {"pending_id": pending_id, "status": "approval_denied", "approved": False, "result": {"private": "must-not-leak"}}
 
         self.app.conversations.preview_approval = preview
         self.app.conversations.resolve_approval = resolve
@@ -98,6 +98,7 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(data["status"], "approval_denied")
+        self.assertNotIn("result", data)
         self.assertEqual(
             observed["resolve"],
             (self.user.user_id, cid, pending_id, "a" * 64, "deny"),
