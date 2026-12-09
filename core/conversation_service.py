@@ -358,18 +358,20 @@ class ConversationService:
             if self.memory_for_owner is not None:
                 try:
                     memory = self.memory_for_owner(owner_id)
-                    if memory is None:
-                        raise MemoryContextError(
-                            "Owner-scoped memory provider returned no memory facade."
+                    # A configured factory may deliberately return None
+                    # when memory is disabled. That is a normal degraded mode,
+                    # not a reason to block ordinary conversation.
+                    if memory is not None:
+                        remaining_chars = 10_000 - len(system_text or "") - 2
+                        if remaining_chars < 256:
+                            raise MemoryContextError(
+                                "No safe system-context budget remains for opted-in memory."
+                            )
+                        memory_text = build_memory_context_system_text(
+                            memory, user_text, max_chars=min(6000, remaining_chars),
                         )
-                    remaining_chars = 10_000 - len(system_text or "") - 2
-                    if remaining_chars < 256:
-                        raise MemoryContextError(
-                            "No safe system-context budget remains for opted-in memory."
-                        )
-                    memory_text = build_memory_context_system_text(
-                        memory, user_text, max_chars=min(6000, remaining_chars),
-                    )
+                    else:
+                        memory_text = None
                 except MemoryContextError:
                     raise
                 except Exception as exc:
