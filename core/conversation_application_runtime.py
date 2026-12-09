@@ -84,6 +84,7 @@ def build_conversation_application_runtime(
     store_factory: Callable[[dict[str, Any]], Any] = create_conversation_store,
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
+    task_result_context_for_owner: Callable[[str], Any] | None = None,
     owner_loop_lifecycle: Any = None,
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
 ) -> ConversationApplicationRuntime:
@@ -101,6 +102,8 @@ def build_conversation_application_runtime(
         raise TypeError("store_factory must be callable.")
     if memory_for_owner is not None and not callable(memory_for_owner):
         raise TypeError("memory_for_owner must be callable.")
+    if task_result_context_for_owner is not None and not callable(task_result_context_for_owner):
+        raise TypeError("task_result_context_for_owner must be callable.")
     if approval_recovery_scanner is not None and not isinstance(approval_recovery_scanner, ApprovalRecoveryScanner):
         raise TypeError("approval_recovery_scanner must be an ApprovalRecoveryScanner.")
     if owner_loop_lifecycle is not None and not callable(getattr(owner_loop_lifecycle, "close", None)):
@@ -111,7 +114,11 @@ def build_conversation_application_runtime(
         raise ValueError("owner_id must be non-empty text of at most 128 characters.")
     store = store_factory(config)
     try:
-        conversations = ConversationService(store, agent_loop, agent_loop_for_owner=agent_loop_for_owner, memory_for_owner=memory_for_owner)
+        conversations = ConversationService(
+            store, agent_loop, agent_loop_for_owner=agent_loop_for_owner,
+            memory_for_owner=memory_for_owner,
+            task_result_context_for_owner=task_result_context_for_owner,
+        )
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
             memory_provider=memory_for_owner, owner_loop_lifecycle=owner_loop_lifecycle,
