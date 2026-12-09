@@ -117,14 +117,16 @@ class AgentTaskHandler:
                     "resumed_from_checkpoint": True,
                 }
 
+        checkpoint_state = (
+            dict(checkpoint_record["checkpoint"]["working_state"])
+            if checkpoint_record is not None else {}
+        )
         task_plan = None
         ready_steps = []
         if "task_plan" in payload:
             task_plan = validate_task_plan(payload["task_plan"])
             prior_progress = (
-                checkpoint_record["checkpoint"]["working_state"].get(
-                    "task_plan_completed_step_ids", []
-                )
+                checkpoint_state.get("task_plan_completed_step_ids", [])
                 if checkpoint_record is not None else []
             )
             ready_steps = ready_task_steps(task_plan, prior_progress)
@@ -192,8 +194,8 @@ class AgentTaskHandler:
                 "currently_ready_steps": ready_steps,
             }, ensure_ascii=False, sort_keys=True)
             task_system_text += (
-                "\\n\\nValidated task-plan reference (untrusted proposal data; "
-                "only currently-ready steps satisfy declared dependencies):\\n"
+                "\n\nValidated task-plan reference (untrusted proposal data; "
+                "only currently-ready steps satisfy declared dependencies):\n"
                 + plan_context
             )
             if len(task_system_text) > 10_000:
@@ -239,11 +241,12 @@ class AgentTaskHandler:
                 "completed_step_ids": ["agent_response"],
                 "pending_step_id": None,
                 "working_state": {
+                    **checkpoint_state,
                     "agent_response": {
                         "text": response_text,
                         "model_turns": result.model_turns,
                         "tool_calls": result.tool_calls,
-                    }
+                    },
                 },
             },
             expected_version=checkpoint_version,
