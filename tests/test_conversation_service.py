@@ -226,6 +226,36 @@ class ConversationServiceTests(unittest.TestCase):
         # The planner only returns a proposal; no specialist capability is dispatched.
         self.assertEqual(result["tool_calls"], 0)
 
+    def test_explicit_external_action_intent_blocks_tool_dispatch(self):
+        invoked = []
+        class AllowPolicy:
+            def authorize_tool(self, name):
+                return True
+        runtime = GuardedToolRuntime(
+            {"send_report": lambda raw: invoked.append(raw) or "sent"},
+            AllowPolicy(),
+        )
+        protocol = StructuredToolProtocol(runtime)
+        def model(**kwargs):
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "send_1", "name": "send_report", "arguments": {"to": "team"}}
+            ]}}
+        service = ConversationService(self.store, AgentExecutionLoop(model, protocol))
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Send the report to the team",
+            request_id="approval-block-dispatch",
+            expected_version=0,
+            tools=[{"type": "function", "function": {"name": "send_report"}}],
+        )
+        self.assertEqual(result["intent"]["name"], "execute")
+        self.assertTrue(result["intent"]["requires_approval"])
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("explicit approval", result["answer"])
+        self.assertEqual(result["tool_calls"], 0)
+        self.assertEqual(invoked, [])
+
     def test_reply_marks_external_action_intent_as_approval_required(self):
         result = self.service.reply(
             owner_id="owner-a",
