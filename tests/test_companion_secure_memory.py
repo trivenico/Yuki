@@ -623,11 +623,7 @@ class EncryptedMemoryTests(unittest.TestCase):
 
     def test_retriever_cannot_mutate_canonical_snapshot_or_nested_metadata(self):
         saved = self.store.add("canonical provider note")
-        # Store APIs preserve nested metadata; this guards against plugin mutation
-        # of the exact snapshot later used for canonical result materialization.
-        raw = self.store.export_all()
-        raw[0]["correction_history"] = [{"text": "original history", "provenance": "owner_confirmed"}]
-        self.store._save(raw)
+        saved = self.store.update(saved["id"], "canonical provider note revised")
 
         class MutatingRetriever:
             def search(self, query, *, entries, limit):
@@ -639,10 +635,10 @@ class EncryptedMemoryTests(unittest.TestCase):
         memory = CompanionMemory(store=self.store, retriever=MutatingRetriever())
         memory.enable_context()
         result = memory.context_entries(query="canonical provider")
-        self.assertEqual(result[0]["text"], "canonical provider note")
-        self.assertEqual(result[0]["correction_history"][0]["text"], "original history")
+        self.assertEqual(result[0]["text"], "canonical provider note revised")
+        self.assertEqual(result[0]["correction_history"][0]["text"], "canonical provider note")
         self.assertNotIn("metadata", result[0])
-        self.assertEqual(self.store.get(saved["id"])["text"], "canonical provider note")
+        self.assertEqual(self.store.get(saved["id"])["text"], "canonical provider note revised")
 
     def test_retriever_integrity_errors_are_not_hidden_by_lexical_fallback(self):
         saved = self.store.add("canonical provider note")
