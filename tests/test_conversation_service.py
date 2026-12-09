@@ -133,6 +133,10 @@ class ConversationServiceTests(unittest.TestCase):
             def context_consent_is_current(self, revision):
                 return revision == 1
 
+            def context_consent_guard(self, revision):
+                from contextlib import nullcontext
+                return nullcontext()
+
             def context_entries(self, *, query, limit):
                 return [{"category": "preference", "text": self.note}]
 
@@ -171,7 +175,7 @@ class ConversationServiceTests(unittest.TestCase):
         service = ConversationService(
             self.store, self.loop, memory_for_owner=lambda owner_id: UnguardedMemory(),
         )
-        with self.assertRaisesRegex(MemoryContextError, "revisioned consent guard"):
+        with self.assertRaisesRegex(MemoryContextError, "synchronized revisioned consent guard"):
             service.reply(
                 owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
                 user_text="Use saved memory", request_id="unguarded-memory-consent",
@@ -196,10 +200,13 @@ class ConversationServiceTests(unittest.TestCase):
             def context_consent_is_current(self, revision):
                 raise OSError("private consent backend failure")
 
+            def context_consent_guard(self, revision):
+                raise OSError("private consent backend failure")
+
         service = ConversationService(
             self.store, self.loop, memory_for_owner=lambda owner_id: RevocationCheckFailure(),
         )
-        with self.assertRaisesRegex(MemoryContextError, "could not be revalidated"):
+        with self.assertRaisesRegex(MemoryContextError, "could not be guarded"):
             service.reply(
                 owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
                 user_text="Use saved memory", request_id="consent-check-exception",
