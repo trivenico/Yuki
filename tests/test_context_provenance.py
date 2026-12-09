@@ -9,7 +9,7 @@ def test_task_result_context_exposes_stable_integrity_provenance():
     result_data = {"finding": "Preserve owner isolation", "score": 0.9}
     rendered = build_task_result_context("task-42", {"research": result_data})
     assert rendered is not None
-    record = json.loads(rendered.split("\\n", 1)[1])
+    record = json.loads(rendered.splitlines()[1])
     canonical = json.dumps(
         result_data, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,
@@ -32,7 +32,7 @@ def test_working_memory_context_identifies_ephemeral_source_scope_and_digest():
         task_id="task-42", query="preserve owner isolation", max_chars=2000,
     )
     assert rendered is not None
-    payload = rendered.split("\\n", 1)[1]
+    payload = rendered.splitlines()[1]
     record = json.loads(payload)[0]
     expected = hashlib.sha256(
         "The task must preserve owner isolation.".encode("utf-8")
@@ -55,5 +55,5 @@ def test_working_memory_context_marks_conversation_scope_without_task_id():
         query="context integration", max_chars=2000,
     )
     assert rendered is not None
-    record = json.loads(rendered.split("\\n", 1)[1])[0]
+    record = json.loads(rendered.splitlines()[1])[0]
     assert record["scope"] == "conversation"
