@@ -86,6 +86,19 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.claim_next("worker-c"))
         self.assertEqual(self.store.get(task["id"])["status"], "failed")
 
+    def test_worker_stop_signal_tracks_cancel_and_ownership_loss(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.assertIsNone(self.store.claim_next("worker-a"))
+        claimed = self.store.claim_next("worker-a")
+        self.assertFalse(self.store.worker_should_stop(task["id"], "worker-a"))
+        self.store.cancel(task["id"], requested_by="owner")
+        self.assertTrue(self.store.worker_should_stop(task["id"], "worker-a"))
+        self.assertTrue(self.store.worker_should_stop("missing-task", "worker-a"))
+
+    def test_worker_stop_signal_rejects_invalid_identity(self):
+        with self.assertRaisesRegex(ValueError, "worker_id"):
+            self.store.worker_should_stop("task", " ")
+
     def test_execution_events_are_correlated_and_sanitized(self):
         task = self.store.submit("agent", {}, approval_required=False)
         self.store.claim_next("worker-a")
