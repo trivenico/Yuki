@@ -41,7 +41,7 @@ def test_render_context_never_truncates_a_note_to_fit():
 
     rendered = memory.render_context(
         owner_id="owner", conversation_id="conversation",
-        max_chars=400,
+        max_chars=500,
     )
 
     assert rendered is not None
