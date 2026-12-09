@@ -621,12 +621,13 @@ class ConversationService:
                     "memory_status": memory_status,
                     "proposed_tasks": [],
                 }
-            history = assemble_recent_history([
-                {"role": item["role"], "content": item["content"]}
-                for item in existing_messages[-126:]
-            ],
-                max_chars=context_budget.history_chars,
-            ])
+            history = (
+                assemble_recent_history([
+                    {"role": item["role"], "content": item["content"]}
+                    for item in existing_messages[-126:]
+                ], max_chars=context_budget.history_chars)
+                if context_budget.history_chars >= 256 else []
+            )
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
             self.store.update_generation_checkpoint(
