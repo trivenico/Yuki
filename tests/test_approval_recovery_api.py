@@ -63,6 +63,14 @@ class ApprovalRecoveryAPITests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/v1/approval-recovery", token="member")[0], 403)
         self.assertEqual(self.request("GET", "/v1/approval-recovery", token="missing")[0], 401)
 
+    def test_duplicate_json_keys_are_rejected(self):
+        candidate = self.scanner.scan()[0]
+        path = f"/v1/approval-recovery/{candidate.pending_id_hash}/{candidate.started_event_id}"
+        body = (b'{"decision":"executed","decision":"not_executed",'
+                b'"reason":"Verified provider execution receipt"}')
+        self.assertEqual(self.request("POST", path, body=body)[0], 400)
+        self.assertEqual(len(self.scanner.scan()), 1)
+
     def test_invalid_payload_and_repeated_resolution_are_rejected(self):
         candidate = self.scanner.scan()[0]
         path = f"/v1/approval-recovery/{candidate.pending_id_hash}/{candidate.started_event_id}"
