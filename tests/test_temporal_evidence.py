@@ -60,4 +60,15 @@ class TemporalEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_temporal_evidence("memory", event_at="2" * 65)
 
+    def test_builder_rejects_timestamps_that_overflow_utc_range(self):
+        with self.assertRaises(ValueError):
+            build_temporal_evidence("memory", event_at="0001-01-01T00:00:00+23:59")
+
+    def test_validator_rejects_timestamps_that_overflow_utc_range(self):
+        evidence = build_temporal_evidence("memory")
+        evidence["source_event_at"] = "0001-01-01T00:00:00+23:59"
+        evidence["age_basis"] = "source_event_time"
+        with self.assertRaises(ValueError):
+            validate_temporal_evidence(evidence)
+
 if __name__ == "__main__": unittest.main()
