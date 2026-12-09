@@ -623,6 +623,7 @@ class ConversationService:
             history = assemble_recent_history([
                 {"role": item["role"], "content": item["content"]}
                 for item in existing_messages[-126:]
+            ],
                 max_chars=context_budget.history_chars,
             ])
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
