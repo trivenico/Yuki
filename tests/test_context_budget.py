@@ -51,3 +51,17 @@ def test_token_estimator_is_conservative_for_non_ascii_text():
     assert estimate_token_count("你好") == 2
     with pytest.raises(TypeError):
         estimate_token_count(None)
+
+def test_context_budget_enforces_combined_system_memory_ceiling():
+    budget = allocate_context_budget(
+        system_text="s" * 9_500,
+        user_text="request",
+        total_chars=80_000,
+        history_chars=24_000,
+        owner_memory_chars=6_000,
+        working_memory_chars=6_000,
+        reserve_chars=8_000,
+        max_system_chars=10_000,
+    )
+    assert budget.owner_memory_chars == 500
+    assert budget.working_memory_chars == 0
