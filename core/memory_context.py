@@ -197,9 +197,17 @@ def build_memory_context_provider_result(
         claim_value = entry.get("claim_value")
         if claim_key is not None or claim_value is not None:
             try:
-                normalized_claim = normalize_source_claims(
+                validated_claim = normalize_source_claims(
                     "owner_memory", [{"claim_key": claim_key, "claim_value": claim_value, "text": text}],
                 )[0]
+                # Keep the provider boundary input to the canonical claim
+                # schema; reconciliation metadata is recomputed across all
+                # providers at the conversation boundary.
+                normalized_claim = {
+                    "claim_key": validated_claim["claim_key"],
+                    "claim_value": validated_claim["claim_value"],
+                    "text": validated_claim["text"],
+                }
             except (TypeError, ValueError) as exc:
                 raise MemoryContextError("Consented memory contains malformed structured evidence claims.") from exc
         else:
