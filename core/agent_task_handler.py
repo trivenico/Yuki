@@ -11,6 +11,7 @@ from typing import Any, Mapping, Sequence
 from core.agent_execution_loop import AgentExecutionLoop
 from core.task_tool_approval_dispatcher import TaskToolApprovalDispatcher
 from core.structured_tool_protocol import StructuredToolCall
+from core.working_memory import WorkingMemory
 from yuki_agent_runtime import TaskStore
 
 
@@ -24,6 +25,7 @@ class AgentTaskHandler:
         agent_loop: AgentExecutionLoop,
         tool_definitions: Sequence[dict[str, Any]],
         dispatcher: TaskToolApprovalDispatcher | None = None,
+        working_memory: WorkingMemory | None = None,
         system_text: str = "You are Yuki. Propose tools only when needed.",
     ) -> None:
         if not isinstance(task_store, TaskStore):
@@ -32,6 +34,8 @@ class AgentTaskHandler:
             raise TypeError("agent_loop must be an AgentExecutionLoop")
         if dispatcher is not None and not isinstance(dispatcher, TaskToolApprovalDispatcher):
             raise TypeError("dispatcher must be a TaskToolApprovalDispatcher")
+        if working_memory is not None and not isinstance(working_memory, WorkingMemory):
+            raise TypeError("working_memory must be a WorkingMemory")
         if not isinstance(tool_definitions, (list, tuple)) or len(tool_definitions) > 32:
             raise ValueError("tool_definitions must contain at most 32 trusted definitions")
         if any(not isinstance(item, dict) for item in tool_definitions):
@@ -42,6 +46,7 @@ class AgentTaskHandler:
         self._loop = agent_loop
         self._tools = tuple(dict(item) for item in tool_definitions)
         self._dispatcher = dispatcher
+        self._working_memory = working_memory
         self._system_text = system_text
 
     def __call__(
@@ -59,6 +64,21 @@ class AgentTaskHandler:
         if not isinstance(payload, Mapping):
             raise ValueError("agent task payload must be an object")
 
+        working_owner = payload.get("owner_id")
+        working_conversation = payload.get("conversation_id")
+        if self._working_memory is not None:
+            if (not isinstance(working_owner, str) or not working_owner.strip()
+                    or not isinstance(working_conversation, str) or not working_conversation.strip()):
+                raise ValueError("working-memory tasks require trusted owner_id and conversation_id")
+
+        def clear_task_memory() -> None:
+            if self._working_memory is not None:
+                self._working_memory.clear(
+                    owner_id=working_owner,
+                    conversation_id=working_conversation,
+                    task_id=task_id,
+                )
+
         # Approved actions are dispatched before another model turn. The task
         # then completes this bounded unit; a later orchestration step can resume
         # conversation state without silently repeating the side effect.
@@ -68,6 +88,7 @@ class AgentTaskHandler:
                 on_event("agent.tools_dispatched", {
                     "count": 1, "total": 1,
                 })
+                clear_task_memory()
                 return {"status": "tool_action_completed",
                         "action_digest": dispatched["action_digest"]}
             if dispatched["status"] not in {"no_claimable_action"}:
@@ -94,10 +115,20 @@ class AgentTaskHandler:
                 task_id, worker_id, action,
             )
 
+        task_system_text = self._system_text
+        if self._working_memory is not None:
+            working_context = self._working_memory.render_context(
+                owner_id=working_owner,
+                conversation_id=working_conversation,
+                task_id=task_id,
+            )
+            if working_context:
+                task_system_text += "\\n\\n" + working_context
+
         result = self._loop.run(
             user_text,
             tools=list(self._tools),
-            system_text=self._system_text,
+            system_text=task_system_text,
             history=history,
             cancellation_requested=cancel_check,
             allow_tool_calls=False,
@@ -109,10 +140,12 @@ class AgentTaskHandler:
             return {"status": "approval_pending"}
         if result.status in {"cancelled", "limit_reached"}:
             if result.status == "cancelled":
+                clear_task_memory()
                 return {"status": "cancelled"}
             raise RuntimeError("agent execution limit reached")
         if result.status != "completed":
             raise RuntimeError("agent execution did not complete")
+        clear_task_memory()
         on_event("agent.completed", {
             "model_turns": result.model_turns,
             "tool_calls": result.tool_calls,
