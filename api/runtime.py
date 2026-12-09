@@ -100,7 +100,7 @@ class ConversationRuntime:
             if self.incident_scheduler_deployment is not None else {"status": "not_configured"}
         )
         return {
-            "status": "degraded" if self._incident_scheduler_shutdown_error else "ready",
+            "status": "degraded" if (self._incident_scheduler_shutdown_error or self.application.recovery_candidates) else "ready",
             "incident_scheduler": scheduler,
             "approval_recovery": {
                 "status": "review_required" if self.application.recovery_candidates else "clear",
