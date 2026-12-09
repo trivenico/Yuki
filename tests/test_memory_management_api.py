@@ -307,6 +307,35 @@ class MemoryManagementAPITests(unittest.TestCase):
                     self.memory._store.delete_expired([invalid])
 
 
+    def test_deleting_middle_memory_splices_supersession_lineage(self):
+        first = self.memory._store.add("first revision")
+        middle = self.memory._store.add("middle revision")
+        last = self.memory._store.add("last revision")
+        self.memory._store.supersede(first["id"], middle["id"])
+        self.memory._store.supersede(middle["id"], last["id"])
+
+        self.assertTrue(self.memory._store.delete(middle["id"]))
+        records = {entry["id"]: entry for entry in self.memory._store.list()}
+        self.assertEqual(records[first["id"]]["superseded_by"], last["id"])
+        self.assertEqual(records[last["id"]]["supersedes"], first["id"])
+        self.assertNotIn(middle["id"], records)
+
+    def test_expired_cleanup_splices_supersession_lineage(self):
+        now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        first = self.memory._store.add("first retained revision")
+        expired = self.memory._store.add(
+            "expired middle revision", expires_at=(now - timedelta(days=1)).isoformat()
+        )
+        last = self.memory._store.add("last retained revision")
+        self.memory._store.supersede(first["id"], expired["id"])
+        self.memory._store.supersede(expired["id"], last["id"])
+
+        result = self.memory._store.delete_expired([expired["id"]], now=now)
+        self.assertEqual(result["deleted_ids"], [expired["id"]])
+        records = {entry["id"]: entry for entry in self.memory._store.list()}
+        self.assertEqual(records[first["id"]]["superseded_by"], last["id"])
+        self.assertEqual(records[last["id"]]["supersedes"], first["id"])
+
     def test_supersession_graph_rejects_nonreciprocal_persisted_links(self):
         older = self.memory._store.add("older preference")
         newer = self.memory._store.add("newer preference")
