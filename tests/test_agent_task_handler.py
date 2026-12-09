@@ -7,6 +7,7 @@ from core.agent_task_handler import AgentTaskHandler
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.task_tool_approval_dispatcher import TaskToolApprovalDispatcher
+from core.task_orchestrator import TaskOrchestrator
 from core.task_worker_coordinator import TaskWorkerCoordinator
 from core.task_tool_audit import SQLiteTaskToolAuditLog
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
@@ -139,23 +140,28 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(resumed["text"], "The durable answer.")
         self.assertEqual(calls["count"], 1)
 
-    def test_handler_supplies_only_dependency_ready_steps_from_validated_plan(self):
-        observed = {}
-
-        def text_model(**kwargs):
-            observed["system"] = kwargs["messages"][0]["content"]
-            return {"text": "I will begin with research.", "tool_calls": None}
-
-        loop = AgentExecutionLoop(text_model, self.protocol)
+    def test_handler_executes_validated_plan_through_trusted_orchestrator(self):
+        calls = []
+        def research(**kwargs):
+            calls.append("research")
+            return {"status": "completed", "evidence": "source-a"}
+        def draft(**kwargs):
+            calls.append("draft")
+            self.assertEqual(kwargs["prior_results"]["research"]["evidence"], "source-a")
+            return {"status": "completed", "artifact_id": "draft-a"}
+        orchestrator = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"research": research, "draft": draft},
+        )
         handler = AgentTaskHandler(
             task_store=self.store,
-            agent_loop=loop,
+            agent_loop=self.loop,
             tool_definitions=[],
+            task_orchestrator=orchestrator,
         )
         task = self.store.submit(
             "agent",
             {
-                "user_text": "Work through this plan.",
                 "task_plan": {
                     "schema_version": 1,
                     "steps": [
@@ -163,16 +169,35 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
                         {"id": "draft", "title": "Prepare a draft", "depends_on": ["research"]},
                     ],
                 },
+                "task_context": {"request": "Prepare a grounded draft"},
             },
             approval_required=False, owner_id="owner-a", session_id="session-a",
         )
-        claimed = self.store.claim_next("worker-a")
+        claimed = self.store.claim_next("worker-plan")
         result = handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
         self.assertEqual(result["status"], "completed")
-        self.assertIn(
-            '"currently_ready_steps": [{"id": "research", "title": "Gather evidence"}]',
-            observed["system"],
+        self.assertEqual(calls, ["research", "draft"])
+        self.assertEqual(self.model_calls, 0)
+        saved = self.store.get_checkpoint(task["id"], "worker-plan")
+        self.assertEqual(
+            saved["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
+            ["research", "draft"],
         )
+
+    def test_task_plan_fails_closed_without_trusted_orchestrator(self):
+        handler = AgentTaskHandler(
+            task_store=self.store, agent_loop=self.loop, tool_definitions=[],
+        )
+        task = self.store.submit(
+            "agent",
+            {"task_plan": {"schema_version": 1, "steps": [
+                {"id": "research", "title": "Research", "depends_on": []}]}},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+        claimed = self.store.claim_next("worker-plan")
+        with self.assertRaisesRegex(RuntimeError, "no trusted orchestrator"):
+            handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(self.model_calls, 0)
 
     def test_worker_rejects_task_without_authenticated_owner_binding(self):
         task = self.store.submit(
