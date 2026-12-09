@@ -100,7 +100,7 @@ class SQLiteTaskToolAuditLog:
                 raise ValueError("recovery_reason_required")
             metadata["resolution"] = resolution
             metadata["reason_hash"] = self._digest(reason.strip())
-            if type(expected_last_event_id) is not int or expected_last_event_id < 1:
+            if type(expected_last_event_id) is not int or expected_last_event_id < 0:
                 raise ValueError("expected_last_event_id_required")
         elif resolution is not None or reason is not None or expected_last_event_id is not None:
             raise ValueError("resolution_fields_require_recovery_event")
@@ -114,7 +114,12 @@ class SQLiteTaskToolAuditLog:
                         "SELECT event_id FROM task_tool_audit_events WHERE task_id=? AND execution_id=? ORDER BY event_id DESC LIMIT 1",
                         (task_id, execution_id),
                     ).fetchone()
-                    if latest is None or latest[0] != expected_last_event_id:
+                    if (
+                        (expected_last_event_id == 0 and latest is not None)
+                        or (expected_last_event_id > 0 and (
+                            latest is None or latest[0] != expected_last_event_id
+                        ))
+                    ):
                         raise ValueError("recovery_candidate_stale")
                 previous = db.execute(
                     "SELECT event_hash FROM task_tool_audit_events ORDER BY event_id DESC LIMIT 1"
