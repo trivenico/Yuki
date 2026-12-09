@@ -223,7 +223,21 @@ def build_conversation_runtime(
     if task_execution_runtime is not None and task_tool_recovery_service is not None:
         raise ValueError("provide task_execution_runtime or task_tool_recovery_service, not both.")
     if task_execution_runtime is not None:
+        # Conversation dispatch, task dispatch, and operator recovery must
+        # observe the same durable execution ledger. Never compose two
+        # independent ledgers under one API surface.
+        if tool_execution_ledger is None:
+            tool_execution_ledger = task_execution_runtime.execution_ledger
+        elif tool_execution_ledger is not task_execution_runtime.execution_ledger:
+            raise ValueError(
+                "task execution runtime and conversation runtime must share one execution ledger."
+            )
         task_tool_recovery_service = task_execution_runtime.recovery
+    if task_tool_recovery_service is not None and tool_execution_ledger is not None:
+        if task_tool_recovery_service._ledger is not tool_execution_ledger:
+            raise ValueError(
+                "task tool recovery service must use the configured execution ledger."
+            )
     if approval_recovery_scanner is not None and tool_execution_ledger is not None:
         approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
 
