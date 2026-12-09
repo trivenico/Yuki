@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.context_intelligence import select_context_entries
+from core.temporal_evidence import build_temporal_evidence
 
 
 @dataclass(frozen=True)
@@ -197,6 +198,7 @@ class WorkingMemory:
                         "expires_in_seconds": max(0, int(item.expires_at - now + 0.999999)),
                         "freshness": "not_inferred",
                         "interpretation": "age_and_remaining_ttl_describe_retention_not_truth",
+                        "temporal_evidence": build_temporal_evidence("working_memory", elapsed_age_seconds=max(0, int(now - item.created_at))),
                     },
                 }
                 for item in stored_entries

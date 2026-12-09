@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from core.temporal_evidence import build_temporal_evidence
+
 
 _SENTENCE = re.compile(r"[^.!?\n]+(?:[.!?]+|$)")
 _SIGNAL_TERMS = frozenset({
@@ -58,7 +60,7 @@ def build_continuity_context(
         # Full digests correlate excerpts to their exact source without short-hash collisions.
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         created_at = message.get("created_at")
-        timestamp_label = ""
+        timestamp_label = ";recorded_at:unknown;temporal_contract:yuki.temporal-evidence.v1"
         if created_at is not None:
             if not isinstance(created_at, str) or not created_at.strip():
                 raise ValueError("message created_at must be an ISO-8601 timestamp")
@@ -69,7 +71,7 @@ def build_continuity_context(
             if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
                 raise ValueError("message created_at must include a timezone")
             normalized_timestamp = parsed_timestamp.astimezone(timezone.utc).isoformat()
-            timestamp_label = f";recorded_at:{normalized_timestamp}"
+            timestamp_label = f";recorded_at:{normalized_timestamp};temporal_contract:{build_temporal_evidence('conversation_message', event_at=parsed_timestamp)['contract']}"
         for sentence in _SENTENCE.findall(content):
             excerpt = " ".join(sentence.split()).strip()
             if len(excerpt) < 12:

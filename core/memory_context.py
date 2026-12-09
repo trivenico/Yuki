@@ -14,6 +14,7 @@ from typing import Any
 
 from core.context_intelligence import select_context_entries
 from core.temporal_context import classify_temporal_status
+from core.temporal_evidence import build_temporal_evidence
 
 
 class MemoryContextError(RuntimeError):
@@ -200,6 +201,7 @@ def build_memory_context_system_text(
             "freshness_as_of": as_of.isoformat(),
             "age_basis": age_source,
             "age_seconds": age_seconds,
+            "temporal_evidence": build_temporal_evidence("persistent_memory", as_of=as_of, created_at=parsed_recorded_times.get("created_at"), updated_at=parsed_recorded_times.get("updated_at")),
             "correction_count": len(correction_history),
             "supersedes": supersedes,
             "superseded_by": superseded_by,
