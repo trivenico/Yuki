@@ -5,6 +5,7 @@ GuardedToolRuntime remain the only execution and authorization boundary.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from contextlib import nullcontext
 import time
@@ -117,6 +118,8 @@ class AgentExecutionLoop:
         approval_session_id: str | None = None,
         tool_approval_requester: Callable[[tuple[Any, ...]], Mapping[str, Any]] | None = None,
         before_model_request: Callable[[], None] | None = None,
+        tool_execution_id: str | None = None,
+        tool_execution_ledger=None,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
@@ -126,6 +129,16 @@ class AgentExecutionLoop:
             raise TypeError("tool_approval_requester must be callable when provided.")
         if before_model_request is not None and not callable(before_model_request):
             raise TypeError("before_model_request must be callable when provided.")
+        if tool_execution_id is not None and (
+                not isinstance(tool_execution_id, str) or len(tool_execution_id) != 64
+                or any(ch not in "0123456789abcdef" for ch in tool_execution_id)):
+            raise ValueError("tool_execution_id must be a lowercase SHA-256 identifier.")
+        if tool_execution_ledger is not None and tool_execution_id is None:
+            raise ValueError("tool_execution_id is required when a tool execution ledger is supplied.")
+        if tool_execution_ledger is not None and not all(
+                callable(getattr(tool_execution_ledger, method, None))
+                for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown")):
+            raise TypeError("tool_execution_ledger does not implement the required lifecycle.")
         if tool_approval_requester is not None and allow_tool_calls:
             raise ValueError("task approval handoff requires allow_tool_calls=False.")
         if approval_actor is not None and (not isinstance(approval_actor, str) or not approval_actor.strip()):
@@ -366,7 +379,17 @@ class AgentExecutionLoop:
 
             messages.append({"role": "assistant", "content": text or encoded_envelope})
             try:
-                results = self.tool_protocol.dispatch(encoded_envelope)
+                batch_execution_id = (
+                    hashlib.sha256(
+                        ("yuki-agent-tool-batch:v1:" + tool_execution_id + ":" + str(turns)).encode("utf-8")
+                    ).hexdigest()
+                    if tool_execution_id is not None else None
+                )
+                results = self.tool_protocol.dispatch(
+                    encoded_envelope,
+                    execution_id=batch_execution_id,
+                    execution_ledger=tool_execution_ledger,
+                )
                 formatted = self.tool_protocol.format_results(results)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
