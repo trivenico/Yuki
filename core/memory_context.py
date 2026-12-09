@@ -152,7 +152,7 @@ def build_memory_context_system_text(
         query,
         max_entries=max_entries,
         max_chars=min(32_000, available_chars),
-        record_overhead_chars=32,
+        record_overhead_chars=160,
     )
     if not selected:
         return None
