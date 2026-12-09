@@ -48,6 +48,32 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(len(model_calls), 2)
         self.assertEqual(guard_calls, [0, 1])
 
+    def test_synchronous_provider_call_runs_inside_dispatch_guard(self):
+        from contextlib import contextmanager
+
+        state = {"held": False, "calls": 0}
+
+        @contextmanager
+        def guard():
+            state["held"] = True
+            try:
+                yield
+            finally:
+                state["held"] = False
+
+        def model(**kwargs):
+            self.assertTrue(state["held"])
+            state["calls"] += 1
+            return {"text": "guarded response", "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(model, self.protocol).run(
+            "Use consented context", tools=[], before_model_request=guard,
+        )
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(state["calls"], 1)
+        self.assertFalse(state["held"])
+
     def test_lazy_stream_request_starts_inside_consent_guard(self):
         from contextlib import contextmanager
 
