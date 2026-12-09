@@ -4,6 +4,8 @@ import unittest
 from core.agent_execution_loop import AgentExecutionError, AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.pending_approvals import SQLitePendingApprovalStore
+from core.structured_tool_approvals import StructuredToolApprovalService
 
 
 class AllowPolicy:
@@ -38,6 +40,55 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertIn("explicit approval", result.text)
         self.assertEqual(result.tool_calls, 0)
         self.assertEqual(self.invocations, [])
+
+
+    def test_approval_gate_persists_exact_tool_proposal_and_dispatches_after_confirmation(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SQLitePendingApprovalStore(str(Path(tmp) / "pending.sqlite3"))
+            approvals = StructuredToolApprovalService(
+                pending_store=store, tool_protocol=self.protocol,
+            )
+            def model(**kwargs):
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "approved_call", "name": "echo",
+                     "arguments": {"value": "reviewed-value"}}
+                ]}}
+            loop = AgentExecutionLoop(model, self.protocol, approval_service=approvals)
+            result = loop.run(
+                "Send this", tools=self.tools, allow_tool_calls=False,
+                approval_actor="owner-1", approval_session_id="conversation-1",
+            )
+            self.assertEqual(result.status, "approval_pending")
+            self.assertEqual(len(result.pending_approval_ids), 1)
+            self.assertEqual(self.invocations, [])
+            approved = approvals.approve(
+                result.pending_approval_ids[0], actor="owner-1",
+                session_id="conversation-1", confirm=lambda action: True,
+            )
+            self.assertTrue(approved.ok)
+            self.assertEqual(self.invocations, [{"value": "reviewed-value"}])
+
+    def test_approval_gate_without_trusted_identity_fails_closed_without_record(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SQLitePendingApprovalStore(str(Path(tmp) / "pending.sqlite3"))
+            approvals = StructuredToolApprovalService(
+                pending_store=store, tool_protocol=self.protocol,
+            )
+            model = lambda **kwargs: {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "call_no_identity", "name": "echo", "arguments": {"value": "x"}}
+            ]}}
+            result = AgentExecutionLoop(
+                model, self.protocol, approval_service=approvals,
+            ).run("Do it", tools=self.tools, allow_tool_calls=False)
+            self.assertEqual(result.status, "approval_required")
+            self.assertEqual(result.pending_approval_ids, ())
+            self.assertEqual(self.invocations, [])
 
     def test_tool_gate_requires_boolean(self):
         with self.assertRaises(TypeError):
