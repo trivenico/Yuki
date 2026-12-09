@@ -209,6 +209,10 @@ def build_conversation_runtime(
             raise ValueError(
                 "approval-enabled agent loops require tool_execution_ledger or tool_execution_ledger_path."
             )
+        if approval_recovery_scanner is not None and service.audit_log is not approval_recovery_scanner.audit_log:
+            raise ValueError(
+                "approval recovery scanner and approval service must share the same audit log instance."
+            )
         if service.execution_ledger not in (None, tool_execution_ledger):
             raise ValueError("approval service is already bound to a different execution ledger.")
         service.execution_ledger = tool_execution_ledger
