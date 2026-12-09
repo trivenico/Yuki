@@ -39,7 +39,7 @@ class SpecialistIncidentSchedulerTests(unittest.TestCase):
         self.assertEqual(self.worker.run_once(now=self.now).state, "not_due")
 
     def test_worker_records_failure_and_schedules_retry(self):
-        def fail():
+        def fail(*, now=None):
             raise RuntimeError("provider payload must not escape")
         self.store.evaluate_reliability_incidents = fail
         result = self.worker.run_once(now=self.now)
