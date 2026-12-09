@@ -102,6 +102,37 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         names = [event["event"] for event in self.store.events(task["id"])]
         self.assertIn("heartbeat", names)
 
+    def test_typed_agent_result_preserves_durable_approval_handoff(self):
+        from types import SimpleNamespace
+
+        task = self.store.submit(
+            "read_only", {"value": "payload"}, approval_required=False,
+            owner_id="owner-a", session_id="session-a",
+        )
+
+        def handler(claimed, *, cancel_check, on_event):
+            self.store.request_tool_approval(
+                claimed["id"], "worker-a",
+                {
+                    "kind": "structured_tool_call",
+                    "tool_name": "read_only_tool",
+                    "call_id": "call_1",
+                    "arguments": {"item": "value"},
+                },
+            )
+            return SimpleNamespace(status="approval_pending")
+
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": handler},
+        )
+        result = worker.run_once()
+        stored = self.store.get(task["id"])
+        self.assertEqual(result["status"], "approval_pending")
+        self.assertEqual(stored["status"], "queued")
+        self.assertTrue(stored["awaiting_tool_approval"])
+        self.assertIsNone(stored["worker_id"])
+
     def test_empty_queue_returns_none(self):
         worker = TaskWorkerCoordinator(
             task_store=self.store, worker_id="worker-a",
