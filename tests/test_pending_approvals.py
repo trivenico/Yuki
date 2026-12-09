@@ -53,27 +53,58 @@ class SQLitePendingApprovalStoreTests(unittest.TestCase):
             self.assertEqual(outcomes.count(True), 1)
             self.assertEqual(outcomes.count(False), 1)
 
-    def test_tampered_action_snapshot_is_rejected_and_consumed(self):
+    def test_tampering_any_approval_snapshot_field_is_rejected(self):
         import sqlite3
+        mutations = (
+            ("skill_id", "notes.delete"),
+            ("arguments_json", '{"text":"tampered"}'),
+            ("action_json", '{"arguments":{"text":"tampered"},"skill_id":"notes.write"}'),
+        )
+        for column, value in mutations:
+            with self.subTest(column=column), tempfile.TemporaryDirectory() as tmp:
+                store = self.make_store(tmp)
+                item = store.put(
+                    "notes.write", {"text": "original"},
+                    {"skill_id": "notes.write", "arguments": {"text": "original"}},
+                    actor="owner", session_id="session-a",
+                )
+                self.assertEqual(len(item.action_digest), 64)
+                db = sqlite3.connect(store.database_path)
+                try:
+                    db.execute(
+                        f"UPDATE pending_approvals SET {column} = ? WHERE pending_id = ?",
+                        (value, item.pending_id),
+                    )
+                    db.commit()
+                finally:
+                    db.close()
+                self.assertIsNone(store.get(item.pending_id))
+                self.assertIsNone(store.consume(item.pending_id, actor="owner", session_id="session-a"))
+
+    def test_legacy_schema_rows_without_integrity_binding_are_rejected(self):
+        import sqlite3
+        from datetime import datetime, timedelta, timezone
         with tempfile.TemporaryDirectory() as tmp:
-            store = self.make_store(tmp)
-            item = store.put(
-                "notes.write", {"text": "original"},
-                {"skill_id": "notes.write", "arguments": {"text": "original"}},
-                actor="owner", session_id="session-a",
-            )
-            self.assertEqual(len(item.action_digest), 64)
-            db = sqlite3.connect(store.database_path)
+            path = Path(tmp) / "pending.sqlite3"
+            db = sqlite3.connect(path)
             try:
+                db.execute("""CREATE TABLE pending_approvals (
+                    pending_id TEXT PRIMARY KEY, skill_id TEXT NOT NULL,
+                    arguments_json TEXT NOT NULL, action_json TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                )""")
                 db.execute(
-                    "UPDATE pending_approvals SET action_json = ? WHERE pending_id = ?",
-                    ('{"arguments":{"text":"tampered"},"skill_id":"notes.write"}', item.pending_id),
+                    "INSERT INTO pending_approvals VALUES (?, ?, ?, ?, ?)",
+                    ("legacy-id", "notes.write", '{"text":"old"}',
+                     '{"skill_id":"notes.write","arguments":{"text":"old"}}',
+                     (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()),
                 )
                 db.commit()
             finally:
                 db.close()
-            self.assertIsNone(store.get(item.pending_id))
-            self.assertIsNone(store.consume(item.pending_id, actor="owner", session_id="session-a"))
+            store = SQLitePendingApprovalStore(str(path))
+            self.assertIsNone(store.get("legacy-id"))
+            self.assertIsNone(store.consume("legacy-id", actor="owner", session_id="session-a"))
 
     def test_rejects_oversized_or_non_json_snapshots(self):
         with tempfile.TemporaryDirectory() as tmp:
