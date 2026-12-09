@@ -6,6 +6,7 @@ and untrusted reference data in separate prompt sections.
 """
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -67,7 +68,7 @@ def select_context_entries(
     for _, _, item in candidates:
         if len(selected) >= max_entries:
             break
-        encoded_cost = len(__import__("json").dumps(item["text"], ensure_ascii=False)) + record_overhead_chars
+        encoded_cost = len(json.dumps(item["text"], ensure_ascii=False)) + record_overhead_chars + (1 if selected else 0)
         if encoded_cost > max_chars - used:
             continue
         selected.append(item)
