@@ -52,7 +52,7 @@ def _format_recalled_memory_entries(entries: list[dict[str, Any]]) -> str:
         ):
             category = f"{category}; historical, superseded by {superseded_by}"
         lines.append(f"- [{category}] (ID: {memory_id}) {entry['text'].strip()[:1000]}")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 class _GenerationLeaseLost(ConversationConflict):
