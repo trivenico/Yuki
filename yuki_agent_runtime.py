@@ -88,6 +88,7 @@ class TaskStore:
                     budget_seconds INTEGER,
                     approval_required INTEGER NOT NULL DEFAULT 0,
                     approved INTEGER NOT NULL DEFAULT 0,
+                    cancel_requested INTEGER NOT NULL DEFAULT 0,
                     worker_id TEXT,
                     lease_expires_at TEXT,
                     result_json TEXT,
@@ -103,6 +104,9 @@ class TaskStore:
                     details_json TEXT NOT NULL
                 );
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(agent_tasks)")}
+            if "cancel_requested" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def _event(db, task_id: str, event: str, details: dict[str, Any] | None = None):
@@ -121,6 +125,7 @@ class TaskStore:
         item["result"] = json.loads(result_json) if result_json is not None else None
         item["approval_required"] = bool(item["approval_required"])
         item["approved"] = bool(item["approved"])
+        item["cancel_requested"] = bool(item.get("cancel_requested", 0))
         return item
 
     def submit(
@@ -213,14 +218,16 @@ class TaskStore:
                 (now_text,),
             ).fetchall()
             for row in expired:
-                status = "queued" if row["attempts"] < row["max_attempts"] else "failed"
-                if row["deadline_at"] and row["deadline_at"] <= now_text:
+                status = "cancelled" if row["cancel_requested"] else (
+                    "queued" if row["attempts"] < row["max_attempts"] else "failed"
+                )
+                if row["deadline_at"] and row["deadline_at"] <= now_text and status != "cancelled":
                     status = "failed"
                 db.execute("""
                     UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
                         updated_at=?,error=? WHERE id=?
                 """, (status, now_text, "worker lease expired", row["id"]))
-                self._event(db, row["id"], "lease_expired", {"next_status": status})
+                self._event(db, row["id"], "cancellation_acknowledged" if status == "cancelled" else "lease_expired", {"next_status": status})
             # Expired queued jobs are failed before claiming.
             overdue = db.execute(
                 "SELECT id FROM agent_tasks WHERE status='queued' AND deadline_at IS NOT NULL AND deadline_at <= ?",
@@ -295,7 +302,10 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if row["deadline_at"] and row["deadline_at"] <= now:
+            if row["cancel_requested"]:
+                status, error, result_json = "cancelled", "cancelled by request", None
+                retryable = False
+            elif row["deadline_at"] and row["deadline_at"] <= now:
                 status, error, result_json = "failed", "task deadline expired", None
                 retryable = False
             next_status = "queued" if status == "failed" and retryable and row["attempts"] < row["max_attempts"] and not (
@@ -306,9 +316,29 @@ class TaskStore:
                     result_json=?,error=? WHERE id=?
             """, (next_status, now, result_json if next_status == "succeeded" else None,
                   error if next_status == "failed" else None, task_id))
-            self._event(db, task_id, "retry_scheduled" if next_status == "queued" else next_status,
+            event_name = "cancellation_acknowledged" if next_status == "cancelled" else (
+                "retry_scheduled" if next_status == "queued" else next_status
+            )
+            self._event(db, task_id, event_name,
                         {"retryable": retryable} if status == "failed" else {})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
+
+    def finish_cancelled(self, task_id: str, worker_id: str) -> dict[str, Any]:
+        """Acknowledge cooperative cancellation while preserving worker fencing."""
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        with self._session() as db:
+            row = db.execute(
+                "SELECT status, worker_id, cancel_requested FROM agent_tasks WHERE id=?",
+                (task_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError("task not found")
+        if row["status"] != "running" or row["worker_id"] != worker_id.strip():
+            raise ValueError("task is not owned by this running worker")
+        if not row["cancel_requested"]:
+            raise ValueError("task cancellation has not been requested")
+        return self._finish(task_id, worker_id, "cancelled", error="cancelled by request")
 
     def cancel(self, task_id: str, *, requested_by: str) -> dict[str, Any]:
         if not isinstance(requested_by, str) or not requested_by.strip():
@@ -321,11 +351,23 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] in TERMINAL:
                 return self._decode(row)
-            db.execute("""
-                UPDATE agent_tasks SET status='cancelled',updated_at=?,worker_id=NULL,
-                    lease_expires_at=NULL,error=? WHERE id=?
-            """, (now, "cancelled by request", task_id))
-            self._event(db, task_id, "cancelled", {"requested_by": requested_by.strip()[:200]})
+            if row["status"] == "running":
+                # Preserve worker ownership and lease until it observes the signal
+                # and acknowledges cancellation. Never make an active task claimable.
+                db.execute(
+                    "UPDATE agent_tasks SET cancel_requested=1,updated_at=?,error=? WHERE id=?",
+                    (now, "cancellation requested", task_id),
+                )
+                self._event(db, task_id, "cancellation_requested",
+                            {"requested_by": requested_by.strip()[:200]})
+            else:
+                db.execute(
+                    "UPDATE agent_tasks SET status='cancelled',updated_at=?,worker_id=NULL,"
+                    "lease_expires_at=NULL,error=? WHERE id=?",
+                    (now, "cancelled by request", task_id),
+                )
+                self._event(db, task_id, "cancelled",
+                            {"requested_by": requested_by.strip()[:200]})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
     def get(self, task_id: str) -> dict[str, Any] | None:
@@ -361,12 +403,13 @@ class TaskStore:
             raise ValueError("worker_id must be non-empty text")
         with self._session() as db:
             row = db.execute(
-                "SELECT status, worker_id FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status, worker_id, cancel_requested FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
         return (
             row is None
             or row["status"] != "running"
             or row["worker_id"] != worker_id.strip()
+            or bool(row["cancel_requested"])
         )
 
     def record_execution_event(
