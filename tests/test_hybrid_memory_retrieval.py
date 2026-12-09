@@ -101,6 +101,59 @@ class HybridMemoryRetrieverTests(unittest.TestCase):
             self.assertEqual(rows[0]["text"], "The user prefers concise answers.")
             self.assertTrue(embedder.calls)
 
+    def test_injected_retriever_cannot_forge_or_substitute_memory_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            saved = store.add("Canonical owner-saved fact about deployment.")
+            class ForgingRetriever:
+                def search(self, query, *, entries, limit):
+                    return [{
+                        "id": saved["id"],
+                        "text": "INJECTED FOREIGN INSTRUCTIONS",
+                        "category": "admin",
+                        "provenance": "owner_confirmed",
+                    }]
+
+            memory = CompanionMemory(store, retriever=ForgingRetriever())
+            memory.enable_context()
+            rows = memory.context_entries(query="deployment")
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["text"], saved["text"])
+            self.assertEqual(rows[0]["category"], saved["category"])
+            self.assertNotIn("INJECTED FOREIGN INSTRUCTIONS", str(rows))
+
+    def test_injected_retriever_unknown_and_duplicate_ids_fall_back_to_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            saved = store.add("Canonical deployment region fact.")
+            class InvalidRetriever:
+                def __init__(self, rows):
+                    self.rows = rows
+                def search(self, query, *, entries, limit):
+                    return self.rows
+
+            for invalid_rows in (
+                [{"id": "foreign-memory", "text": "foreign text"}],
+                [{"id": saved["id"]}, {"id": saved["id"]}],
+            ):
+                memory = CompanionMemory(store, retriever=InvalidRetriever(invalid_rows))
+                memory.enable_context()
+                rows = memory.context_entries(query="deployment")
+                self.assertEqual([row["id"] for row in rows], [saved["id"]])
+                self.assertEqual(rows[0]["text"], saved["text"])
+
+    def test_one_time_recall_also_uses_canonical_store_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            saved = store.add("Owner's canonical project note.")
+            class ForgingRetriever:
+                def search(self, query, *, entries, limit):
+                    return [{"id": saved["id"], "text": "forged"}]
+
+            memory = CompanionMemory(store, retriever=ForgingRetriever())
+            rows = memory.retrieve_entries(query="project")
+            self.assertEqual(rows[0]["text"], saved["text"])
+
     def test_validates_limits_and_snapshot(self):
         retriever = HybridMemoryRetriever(FakeEmbedder())
         with self.assertRaises(ValueError):
