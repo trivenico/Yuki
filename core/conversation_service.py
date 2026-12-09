@@ -347,6 +347,14 @@ class ConversationService:
             or any(ord(char) < 32 or ord(char) == 127 for char in working_memory_task_id)
         ):
             raise ValueError("working_memory_task_id must be canonical non-empty text of at most 128 characters.")
+        if (
+            task_result_id is not None
+            and working_memory_task_id is not None
+            and task_result_id != working_memory_task_id
+        ):
+            raise ValueError(
+                "working_memory_task_id must match the explicitly selected task_result_id."
+            )
         if (not isinstance(request_id, str) or not request_id.strip()
                 or request_id != request_id.strip() or len(request_id) > 160
                 or any(ord(char) < 32 or ord(char) == 127 for char in request_id)):
