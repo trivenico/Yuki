@@ -405,13 +405,12 @@ class ConversationService:
                     # when memory is disabled. That is a normal degraded mode,
                     # not a reason to block ordinary conversation.
                     if memory is not None:
-                        remaining_chars = 10_000 - len(system_text or "") - 2
-                        if remaining_chars < 256:
-                            raise MemoryContextError(
-                                "No safe system-context budget remains for opted-in memory."
+                        memory_text = (
+                            build_memory_context_system_text(
+                                memory, user_text,
+                                max_chars=context_budget.owner_memory_chars,
                             )
-                        memory_text = build_memory_context_system_text(
-                            memory, user_text, max_chars=context_budget.owner_memory_chars,
+                            if context_budget.owner_memory_chars >= 256 else None
                         )
                     else:
                         memory_text = None
@@ -427,12 +426,13 @@ class ConversationService:
                         raise ValueError("combined system and memory context exceeds the agent-loop limit.")
             # Working memory is process-local and conversation/task scoped.
             # It is populated only through explicit application calls.
-            working_text = self.working_memory.render_context(
-                owner_id=owner_id, conversation_id=conversation_id,
-                max_chars=min(6000, max(256, 10_000 - len(system_text or "") - 2)),
-                query=user_text,
-                max_chars=max(256, context_budget.working_memory_chars),
-            )
+            working_text = None
+            if context_budget.working_memory_chars >= 256:
+                working_text = self.working_memory.render_context(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    query=user_text,
+                    max_chars=context_budget.working_memory_chars,
+                )
             if working_text is not None:
                 system_text = (system_text or "") + "\n\n" + working_text
                 if len(system_text) > 10_000:
@@ -624,6 +624,7 @@ class ConversationService:
                 {"role": item["role"], "content": item["content"]}
                 for item in existing_messages[-126:]
             ])
+                max_chars=context_budget.history_chars,
                 max_chars=max(256, context_budget.history_chars),
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
