@@ -101,6 +101,18 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
                 reason="Attempted resolution without sufficient evidence.",
             )
 
+    def test_unresolved_decision_remains_visible_for_later_operator_review(self):
+        self._record("unknown")
+        candidate = self.service.scan()[0]
+        result = self.service.resolve(
+            candidate, operator_id="admin-1", decision="unresolved",
+            reason="External outcome cannot yet be independently verified.",
+        )
+        self.assertEqual(result["decision"], "unresolved")
+        refreshed = self.service.scan()
+        self.assertEqual(len(refreshed), 1)
+        self.assertEqual(refreshed[0]["last_event"], "task_tool_recovery_resolved")
+
     def test_stale_candidate_is_rejected_after_new_audit_event(self):
         self._record("completed")
         candidate = self.service.scan()[0]
