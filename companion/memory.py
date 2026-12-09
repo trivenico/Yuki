@@ -73,10 +73,36 @@ class MemoryStore:
         for item in raw:
             if not isinstance(item, dict) or not all(k in item for k in ("id", "created_at", "text")):
                 raise RuntimeError("Memory file contains an invalid entry.")
-            self._validate_importance(item.get("importance", 0.5))
-            self._validate_confidence(item.get("confidence"))
-            self._validate_provenance(item.get("provenance", "legacy_unknown"))
-            self._parse_expiry(item.get("expires_at"))
+            try:
+                created_at_value = item.get("created_at")
+                created_at = (
+                    datetime.fromisoformat(created_at_value.replace("Z", "+00:00"))
+                    if isinstance(created_at_value, str) and len(created_at_value) <= 64
+                    else None
+                )
+                updated_at_value = item.get("updated_at")
+                updated_at = (
+                    datetime.fromisoformat(updated_at_value.replace("Z", "+00:00"))
+                    if isinstance(updated_at_value, str) and len(updated_at_value) <= 64
+                    else None
+                ) if updated_at_value is not None else None
+                if (
+                    created_at is None or created_at.tzinfo is None or created_at.utcoffset() is None
+                    or (updated_at_value is not None and (
+                        updated_at is None or updated_at.tzinfo is None or updated_at.utcoffset() is None
+                    ))
+                ):
+                    raise ValueError("Memory lifecycle timestamps must include a timezone.")
+                created_at = created_at.astimezone(timezone.utc)
+                updated_at = updated_at.astimezone(timezone.utc) if updated_at is not None else None
+                if updated_at is not None and updated_at < created_at:
+                    raise ValueError("Memory update predates creation.")
+                self._validate_importance(item.get("importance", 0.5))
+                self._validate_confidence(item.get("confidence"))
+                self._validate_provenance(item.get("provenance", "legacy_unknown"))
+                self._parse_expiry(item.get("expires_at"))
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("Memory file contains invalid lifecycle metadata.") from exc
             for relation in ("supersedes", "superseded_by"):
                 related_id = item.get(relation)
                 if related_id is not None and (
@@ -91,6 +117,7 @@ class MemoryStore:
             history = item.get("correction_history", [])
             if not isinstance(history, list) or len(history) > 20:
                 raise RuntimeError("Memory file contains invalid correction history.")
+            previous_revision_time = None
             for revision in history:
                 if not isinstance(revision, dict):
                     raise RuntimeError("Memory file contains malformed correction history.")
@@ -119,6 +146,14 @@ class MemoryStore:
                     or parsed_recorded_at.utcoffset() is None
                 ):
                     raise RuntimeError("Memory file contains malformed correction history.")
+                revision_time = parsed_recorded_at.astimezone(timezone.utc)
+                if (
+                    (previous_revision_time is not None and revision_time < previous_revision_time)
+                    or revision_time < created_at
+                    or (updated_at is not None and revision_time > updated_at)
+                ):
+                    raise RuntimeError("Memory file contains correction history outside its lifecycle.")
+                previous_revision_time = revision_time
         ids = [item["id"] for item in raw]
         if any(
             not isinstance(value, str) or not value
