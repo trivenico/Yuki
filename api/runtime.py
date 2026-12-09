@@ -191,10 +191,27 @@ def build_conversation_runtime(
     ):
         raise TypeError("tool_execution_ledger must be a SQLiteToolExecutionLedger.")
 
-    if approval_recovery_scanner is not None:
-        if not isinstance(approval_recovery_scanner, ApprovalRecoveryScanner):
-            raise TypeError("approval_recovery_scanner must be an ApprovalRecoveryScanner.")
-        if tool_execution_ledger is not None:
+    if approval_recovery_scanner is not None and not isinstance(
+        approval_recovery_scanner, ApprovalRecoveryScanner
+    ):
+        raise TypeError("approval_recovery_scanner must be an ApprovalRecoveryScanner.")
+
+    # An approval-enabled primary loop must always have a recovery authority.
+    # Construct it from the exact audit store used by the service when the host
+    # has not supplied one; never leave durable approvals without restart scans.
+    primary_approval_service = agent_loop.approval_service
+    if primary_approval_service is not None:
+        if not isinstance(primary_approval_service, StructuredToolApprovalService):
+            raise TypeError("agent loop approval_service must be a StructuredToolApprovalService.")
+        if tool_execution_ledger is None:
+            raise ValueError(
+                "approval-enabled agent loops require tool_execution_ledger or tool_execution_ledger_path."
+            )
+        if approval_recovery_scanner is None:
+            approval_recovery_scanner = ApprovalRecoveryScanner(
+                primary_approval_service.audit_log, tool_execution_ledger
+            )
+        else:
             approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
 
     def wire_execution_ledger(loop: AgentExecutionLoop) -> AgentExecutionLoop:
@@ -209,7 +226,11 @@ def build_conversation_runtime(
             raise ValueError(
                 "approval-enabled agent loops require tool_execution_ledger or tool_execution_ledger_path."
             )
-        if approval_recovery_scanner is not None and service.audit_log is not approval_recovery_scanner.audit_log:
+        if approval_recovery_scanner is None:
+            raise ValueError(
+                "approval-enabled owner loops require a shared approval recovery scanner."
+            )
+        if service.audit_log is not approval_recovery_scanner.audit_log:
             raise ValueError(
                 "approval recovery scanner and approval service must share the same audit log instance."
             )
