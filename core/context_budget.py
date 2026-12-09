@@ -1,0 +1,81 @@
+"""Shared context budgeting for Yuki model requests.
+
+Character limits are conservative transport guards, not tokenizer counts.
+The estimator intentionally overestimates token usage for mixed Unicode text.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ContextBudget:
+    total_chars: int
+    mandatory_chars: int
+    history_chars: int
+    owner_memory_chars: int
+    working_memory_chars: int
+    reserved_chars: int
+
+    @property
+    def optional_context_chars(self) -> int:
+        return self.history_chars + self.owner_memory_chars + self.working_memory_chars
+
+
+def estimate_token_count(text: str) -> int:
+    """Conservative, dependency-free token estimate (never a provider tokenizer)."""
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    # Four characters/token is a common rough estimate; 3 adds safety margin
+    # for code, punctuation, and non-Latin scripts without external dependencies.
+    return (len(text) + 2) // 3
+
+
+def allocate_context_budget(
+    *,
+    system_text: str,
+    user_text: str,
+    total_chars: int = 80_000,
+    history_chars: int = 24_000,
+    owner_memory_chars: int = 6_000,
+    working_memory_chars: int = 6_000,
+    reserve_chars: int = 8_000,
+) -> ContextBudget:
+    """Allocate optional context only after reserving system, user and overhead.
+
+    Priority is recent history, then consented owner memory, then ephemeral
+    working notes. Mandatory system guidance and the current user request are
+    never truncated by this allocator.
+    """
+    for value, name in (
+        (system_text, "system_text"),
+        (user_text, "user_text"),
+    ):
+        if not isinstance(value, str):
+            raise TypeError(f"{name} must be a string")
+    limits = (
+        (total_chars, "total_chars", 1, 1_000_000),
+        (history_chars, "history_chars", 0, 100_000),
+        (owner_memory_chars, "owner_memory_chars", 0, 32_000),
+        (working_memory_chars, "working_memory_chars", 0, 32_000),
+        (reserve_chars, "reserve_chars", 0, 100_000),
+    )
+    for value, name, minimum, maximum in limits:
+        if type(value) is not int or not minimum <= value <= maximum:
+            raise ValueError(f"{name} must be between {minimum} and {maximum}")
+
+    mandatory = len(system_text) + len(user_text)
+    available = max(0, total_chars - mandatory - reserve_chars)
+    history = min(history_chars, available)
+    available -= history
+    owner_memory = min(owner_memory_chars, available)
+    available -= owner_memory
+    working = min(working_memory_chars, available)
+    return ContextBudget(
+        total_chars=total_chars,
+        mandatory_chars=mandatory,
+        history_chars=history,
+        owner_memory_chars=owner_memory,
+        working_memory_chars=working,
+        reserved_chars=total_chars - mandatory - history - owner_memory - working,
+    )
