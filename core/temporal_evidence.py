@@ -77,6 +77,8 @@ def validate_temporal_evidence(value: Any) -> dict[str, Any]:
     age = value["age_seconds"]
     if age is not None and (type(age) is not int or age < 0):
         raise ValueError("temporal_evidence age_seconds must be a non-negative integer or null")
+    if (age is not None) != (basis == "process_monotonic_elapsed"):
+        raise ValueError("temporal_evidence age_seconds must exist only for monotonic elapsed age")
     if value["freshness"] != "not_inferred" or value["interpretation"] != _INTERPRETATION:
         raise ValueError("temporal_evidence cannot assert factual freshness or unsupported interpretation")
     canonical = {field: value[field] for field in (
