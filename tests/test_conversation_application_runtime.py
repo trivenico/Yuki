@@ -57,6 +57,36 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             runtime.close()
             self.assertEqual(resources.close_calls, 1)
 
+    def test_partial_shutdown_retries_only_resources_that_failed(self):
+        class CloseOnce:
+            def __init__(self, fail_first=False):
+                self.calls = 0
+                self.fail_first = fail_first
+            def close(self):
+                self.calls += 1
+                if self.fail_first and self.calls == 1:
+                    raise OSError("temporary close failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            memory = CloseOnce(fail_first=True)
+            owner = CloseOnce()
+            store = ConversationStore(Path(directory) / "partial-close.sqlite3")
+            runtime = build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), store_factory=lambda config: store,
+                memory_for_owner=memory, owner_loop_lifecycle=owner,
+            )
+            with self.assertRaisesRegex(RuntimeError, "shutdown was incomplete"):
+                runtime.close()
+            self.assertEqual(memory.calls, 1)
+            self.assertEqual(owner.calls, 1)
+            # Retry must not close successful resources twice.
+            runtime.close()
+            self.assertEqual(memory.calls, 2)
+            self.assertEqual(owner.calls, 1)
+            runtime.close()
+            self.assertEqual(memory.calls, 2)
+            self.assertEqual(owner.calls, 1)
+
     def test_rejects_owner_loop_lifecycle_without_close_before_opening_store(self):
         opened = []
         with self.assertRaisesRegex(TypeError, "owner_loop_lifecycle"):
