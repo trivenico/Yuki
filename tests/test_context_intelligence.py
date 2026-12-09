@@ -255,3 +255,15 @@ def test_context_assembler_rejects_malformed_source_budget_mapping():
         assemble_context_blocks(
             "guidance", [], source_limits={"Owner-Memory": 100},
         )
+
+
+
+def test_context_assembler_rejects_non_mapping_source_limits_before_size_inspection():
+    with pytest.raises(TypeError, match="source_limits must be a mapping"):
+        assemble_context_blocks("guidance", [], source_limits=[("owner_memory", 100)])
+
+
+def test_context_assembler_bounds_source_limit_mapping_cardinality():
+    oversized = {f"source_{index}": index for index in range(17)}
+    with pytest.raises(ValueError, match="no more than 16 sources"):
+        assemble_context_blocks("guidance", [], source_limits=oversized)
