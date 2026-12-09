@@ -99,3 +99,10 @@ def test_continuity_signal_matching_counts_distinct_terms_not_repetitions():
 
     assert _continuity_signal_count("Must must MUST preserve this.") == 1
     assert _continuity_signal_count("Must preserve this important constraint.") == 3
+
+def test_continuity_rejects_ambiguous_duplicate_source_sequences():
+    with pytest.raises(ValueError, match="sequences must be unique"):
+        build_continuity_context([
+            {"role": "user", "content": "The deployment must wait for approval.", "sequence": 7},
+            {"role": "assistant", "content": "The deployment must wait for approval.", "sequence": 7},
+        ])
