@@ -246,6 +246,8 @@ class ConversationService:
         }
 
     def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
+        if self._closed:
+            raise RuntimeError("conversation service is closed.")
         system_text = self._system_guidance(system_text)
         token = str(uuid.uuid4())
         self.store.acquire_generation_lease(
