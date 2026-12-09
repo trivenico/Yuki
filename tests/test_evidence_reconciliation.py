@@ -56,3 +56,16 @@ def test_reconciliation_bounds_input_cardinality():
     records = [{"claim_key": "a", "claim_value": "x", "source": "memory", "text": "x"}] * 2
     with pytest.raises(ValueError, match="configured limit"):
         reconcile_evidence(records, max_records=1)
+
+
+def test_reconciliation_rejects_temporal_provenance_from_another_source():
+    from core.temporal_evidence import build_temporal_evidence
+
+    with pytest.raises(ValueError, match="evidence source"):
+        reconcile_evidence([{
+            "claim_key": "deployment.region",
+            "claim_value": "east",
+            "source": "owner_memory",
+            "text": "Owner supplied east.",
+            "temporal_evidence": build_temporal_evidence("task_result"),
+        }])
