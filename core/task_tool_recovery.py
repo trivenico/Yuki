@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from core.task_tool_audit import SQLiteTaskToolAuditLog
-from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from core.tool_execution_ledger import ExecutionLedgerConflict, SQLiteToolExecutionLedger
 from yuki_agent_runtime import TaskStore
 
 
@@ -207,6 +207,16 @@ class TaskToolRecoveryService:
 
         if candidate["last_event_id"] == 0 and candidate["last_event"] != "task_tool_execution_missing_audit":
             raise TaskToolRecoveryError("invalid_missing_audit_candidate")
+        if decision == "not_executed":
+            try:
+                fenced_record = self._ledger.fence_not_executed(
+                    candidate["execution_id"], candidate["call_id"]
+                )
+            except ExecutionLedgerConflict as exc:
+                raise TaskToolRecoveryError("ledger_cannot_prove_non_execution") from exc
+            if fenced_record["state"] != state:
+                raise TaskToolRecoveryError("recovery_candidate_stale")
+
         event_id = self._audit(
             event="task_tool_recovery_resolved",
             task_id=candidate["task_id"],
