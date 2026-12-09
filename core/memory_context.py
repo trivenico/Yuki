@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from core.context_intelligence import select_context_entries
+from core.temporal_context import classify_temporal_status
 
 
 class MemoryContextError(RuntimeError):
@@ -95,6 +96,11 @@ def build_memory_context_system_text(
             not isinstance(updated_at, str) or not updated_at.strip() or len(updated_at) > 64
         ):
             raise MemoryContextError("Consented memory contains invalid update metadata.")
+        expires_at = entry.get("expires_at")
+        try:
+            temporal_status = classify_temporal_status(content, expires_at=expires_at)
+        except (TypeError, ValueError) as exc:
+            raise MemoryContextError("Consented memory contains invalid temporal metadata.") from exc
         correction_history = entry.get("correction_history", [])
         if not isinstance(correction_history, list) or len(correction_history) > 20:
             raise MemoryContextError("Consented memory contains invalid correction lineage.")
@@ -125,6 +131,8 @@ def build_memory_context_system_text(
             "created_at": created_at,
             "updated_at": updated_at,
             "correction_count": len(correction_history),
+            "temporal_status": temporal_status["status"],
+            "temporal_reason": temporal_status["reason"],
             "text": text,
         })
 
@@ -190,7 +198,7 @@ def build_memory_context_system_text(
         {
             **{
                 key: records_by_text[item["text"]][key]
-                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "text")
+                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "temporal_status", "temporal_reason", "text")
             },
             "conflict_status": (
                 "possible_conflict" if records_by_text[item["text"]]["id"] in conflict_lookup
