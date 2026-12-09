@@ -75,7 +75,8 @@ class TaskOrchestrator:
                 raise ValueError("stored step results are malformed")
             on_step_event("step_started", {"step_id": step["id"]})
             outcome = handler(step=dict(step), context=dict(context),
-                              prior_results=dict(prior_results), cancel_check=cancel_check)
+                              prior_results=dict(prior_results), cancel_check=cancel_check,
+                              task_id=task_id, idempotency_key=task_id + ":" + step["id"])
             if not isinstance(outcome, Mapping) or outcome.get("status") != "completed":
                 return {"status": "step_not_completed", "step_id": step["id"],
                         "completed_step_ids": list(completed),
@@ -91,18 +92,9 @@ class TaskOrchestrator:
                 return {"status": "cancelled", "completed_step_ids": list(completed),
                         "executed_this_run": executed, "checkpoint_version": version}
 
-            updated_state = dict(state)
-            results = dict(prior_results)
-            results[step["id"]] = json.loads(encoded)
-            updated_state["task_plan_step_results"] = results
-            interim = {"schema_version": 1,
-                       "completed_step_ids": list(checkpoint["completed_step_ids"]),
-                       "pending_step_id": step["id"], "working_state": updated_state}
-            saved = self._store.save_checkpoint(task_id, worker_id, interim,
-                                                 expected_version=version)
-            version = saved["version"]
             advanced = self._store.complete_task_plan_step(
-                task_id, worker_id, canonical, step["id"], expected_version=version)
+                task_id, worker_id, canonical, step["id"],
+                expected_version=version, step_result=json.loads(encoded))
             version, checkpoint = advanced["version"], advanced["checkpoint"]
             state = checkpoint["working_state"]
             completed = state["task_plan_completed_step_ids"]
