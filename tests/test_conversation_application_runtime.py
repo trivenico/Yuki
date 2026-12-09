@@ -6,6 +6,8 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_application_runtime import build_conversation_application_runtime
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
+from core.approval_audit import SQLiteApprovalAuditLog
+from core.approval_recovery import ApprovalRecoveryScanner
 from core.structured_tool_protocol import StructuredToolProtocol
 
 
@@ -37,6 +39,34 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             # application runtime must not invalidate subsequent store objects.
             reopened = ConversationStore(Path(directory) / "conversations.sqlite3")
             self.assertEqual(reopened.list_conversations(owner_id="local-owner-123"), [])
+
+    def test_runtime_refreshes_approval_recovery_candidates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteApprovalAuditLog(str(Path(directory) / "approval-audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-1",
+                         actor="owner", skill_id="email.send")
+            scanner = ApprovalRecoveryScanner(audit)
+            store = ConversationStore(Path(directory) / "conversations.sqlite3")
+            runtime = build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), store_factory=lambda config: store,
+                approval_recovery_scanner=scanner,
+            )
+            candidates = runtime.refresh_approval_recovery()
+            self.assertEqual(len(candidates), 1)
+            self.assertEqual(candidates[0].status, "interrupted")
+            self.assertEqual(runtime.recovery_candidates, candidates)
+            runtime.close()
+            with self.assertRaisesRegex(RuntimeError, "runtime is closed"):
+                runtime.refresh_approval_recovery()
+
+    def test_runtime_rejects_invalid_recovery_scanner_before_opening_store(self):
+        opened = []
+        with self.assertRaisesRegex(TypeError, "ApprovalRecoveryScanner"):
+            build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), approval_recovery_scanner=object(),
+                store_factory=lambda config: opened.append(True),
+            )
+        self.assertEqual(opened, [])
 
     def test_owner_loop_lifecycle_is_closed_once_with_application(self):
         class OwnerResources:
