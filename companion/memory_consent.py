@@ -130,10 +130,18 @@ class CompanionMemory:
             self._context_revision += 1
 
     def context_entries(self, *, query: str = "", limit: int = 10) -> list[dict]:
-        """Return bounded, relevance-ranked notes only after session-scoped consent."""
+        """Return notes while holding the consent lock through retrieval.
+
+        Revocation cannot complete while an in-flight retrieval can still return
+        consented content to its caller.
+        """
         with self._consent_lock:
             if not self._context_enabled:
                 return []
+            return self._context_entries_locked(query=query, limit=limit)
+
+    def _context_entries_locked(self, *, query: str, limit: int) -> list[dict]:
+        """Retrieve a bounded snapshot; caller must hold _consent_lock."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
             raise ValueError("context limit must be between 1 and 10.")
         if not isinstance(query, str) or len(query) > 4000:
