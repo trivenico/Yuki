@@ -80,3 +80,12 @@ def test_reconciliation_rejects_unrecognized_record_fields():
             "text": "Owner supplied east.",
             "verified": True,
         }])
+
+
+def test_unicode_canonical_equivalents_are_not_false_conflicts():
+    result = reconcile_evidence([
+        {"claim_key": "person.name", "claim_value": "Café", "source": "owner_memory", "text": "Saved spelling."},
+        {"claim_key": "person.name", "claim_value": "Cafe\\u0301", "source": "task_result", "text": "Task spelling."},
+    ])
+    assert len(result) == 2
+    assert all(item["conflict_status"] == "consistent_with_supplied_evidence" for item in result)
