@@ -243,7 +243,7 @@ class YukiConversationAPI:
                             and (not isinstance(payload["task_result_id"], str)
                                  or not payload["task_result_id"].strip()
                                  or len(payload["task_result_id"]) > 128))
-                        or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int:
+                        or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 tools = self.tools_for_user(user)
                 if not isinstance(tools, list) or len(tools) > 32:
