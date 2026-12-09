@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from core.pending_approvals import SQLitePendingApprovalStore
 from core.structured_tool_protocol import StructuredToolCall, StructuredToolProtocol
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,7 @@ class StructuredApprovalOutcome:
 
 
 class StructuredToolApprovalService:
-    def __init__(self, *, pending_store, tool_protocol: StructuredToolProtocol, audit_log=None):
+    def __init__(self, *, pending_store, tool_protocol: StructuredToolProtocol, audit_log=None, execution_ledger=None):
         if not isinstance(pending_store, SQLitePendingApprovalStore):
             raise TypeError("pending_store must be a durable SQLitePendingApprovalStore.")
         if not isinstance(tool_protocol, StructuredToolProtocol):
@@ -34,7 +35,10 @@ class StructuredToolApprovalService:
             raise TypeError("a durable audit_log with append() is required.")
         self.pending_store = pending_store
         self.tool_protocol = tool_protocol
+        if execution_ledger is not None and not isinstance(execution_ledger, SQLiteToolExecutionLedger):
+            raise TypeError("execution_ledger must be a durable SQLiteToolExecutionLedger.")
         self.audit_log = audit_log
+        self.execution_ledger = execution_ledger
 
     @staticmethod
     def _identity(actor: str, session_id: str) -> None:
@@ -120,17 +124,6 @@ class StructuredToolApprovalService:
             self._audit("invalid_snapshot", pending_id, actor, claimed.skill_id)
             return StructuredApprovalOutcome(False, "invalid_approval_snapshot", pending_id=pending_id)
 
-        # Audit must succeed before any side effect. The one-time claim has already
-        # been consumed, so audit or dispatch failures cannot be replayed.
-        self._audit("approved", pending_id, actor, claimed.skill_id)
-        # This durable marker is written immediately before crossing the external
-        # side-effect boundary. If the process dies after this point, recovery
-        # must treat execution as ambiguous and must never auto-replay it.
-        self._audit("execution_started", pending_id, actor, claimed.skill_id)
-        envelope = json.dumps({"tool_calls": [{
-            "id": action["call_id"], "name": action["tool_name"],
-            "arguments": action["arguments"],
-        }]}, ensure_ascii=False, separators=(",", ":"))
         # Derive a stable opaque execution identity from the pending-token hash.
         # Recovery can recompute it from the audit candidate without exposing
         # or storing the original bearer token.
@@ -138,8 +131,36 @@ class StructuredToolApprovalService:
         execution_id = hashlib.sha256(
             ("yuki-approved-execution:v1:" + pending_hash).encode("utf-8")
         ).hexdigest()
+        # Record and atomically claim the exact call before the audit start marker.
+        # Capability is read from the trusted handler registry, never caller input.
+        if self.execution_ledger is not None:
+            supports_idempotency = self.tool_protocol.tool_supports_idempotency(
+                action["tool_name"]
+            )
+            self.execution_ledger.prepare(
+                execution_id, action["call_id"], action["tool_name"],
+                action["arguments"], idempotency_supported=supports_idempotency,
+            )
+            if self.execution_ledger.claim(execution_id, action["call_id"]) is None:
+                return StructuredApprovalOutcome(
+                    False, "recovery_required", pending_id=pending_id,
+                    result={"execution_ledger": "claim_unavailable"},
+                )
+        self._audit("approved", pending_id, actor, claimed.skill_id)
+        # The protocol advances claimed -> started immediately before invocation.
+        self._audit("execution_started", pending_id, actor, claimed.skill_id)
+        envelope = json.dumps({"tool_calls": [{
+            "id": action["call_id"], "name": action["tool_name"],
+            "arguments": action["arguments"],
+        }]}, ensure_ascii=False, separators=(",", ":"))
         try:
-            result = self.tool_protocol.dispatch(envelope, execution_id=execution_id)
+            if self.execution_ledger is None:
+                result = self.tool_protocol.dispatch(envelope, execution_id=execution_id)
+            else:
+                result = self.tool_protocol.dispatch(
+                    envelope, execution_id=execution_id,
+                    execution_ledger=self.execution_ledger,
+                )
         except Exception as exc:
             try:
                 self._audit("outcome_unknown", pending_id, actor, claimed.skill_id)

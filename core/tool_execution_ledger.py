@@ -18,7 +18,6 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 _EXECUTION_ID = re.compile(r"^[a-f0-9]{64}$")
 _CALL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
-_STATES = frozenset({"prepared", "claimed", "started", "completed", "unknown"})
 
 
 class ExecutionLedgerConflict(RuntimeError):

@@ -1,6 +1,7 @@
 """Tests for the durable structured tool execution ledger."""
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from core.tool_execution_ledger import ExecutionLedgerConflict, SQLiteToolExecutionLedger
@@ -44,6 +45,16 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         second = self.ledger.claim(self.execution_id, "call_1")
         self.assertEqual(first["state"], "claimed")
         self.assertIsNone(second)
+
+    def test_concurrent_claimers_have_exactly_one_winner(self):
+        self.prepare()
+        ledgers = [SQLiteToolExecutionLedger(self.path) for _ in range(8)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            claims = list(pool.map(
+                lambda ledger: ledger.claim(self.execution_id, "call_1"), ledgers
+            ))
+        self.assertEqual(sum(claim is not None for claim in claims), 1)
+        self.assertEqual(self.ledger.get(self.execution_id, "call_1")["state"], "claimed")
 
     def test_lifecycle_transitions_are_ordered_and_terminal(self):
         self.prepare()

@@ -7,6 +7,7 @@ from core.pending_approvals import SQLitePendingApprovalStore
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.structured_tool_approvals import StructuredToolApprovalService
 from core.structured_tool_protocol import StructuredToolCall, StructuredToolProtocol
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 
 class AllowEcho:
@@ -39,8 +40,10 @@ class StructuredToolApprovalTests(unittest.TestCase):
             str(Path(self.tmp.name) / "pending.sqlite3")
         )
         self.audit = AuditLog()
+        self.ledger = SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "execution.sqlite3"))
         self.service = StructuredToolApprovalService(
-            pending_store=self.store, tool_protocol=self.protocol, audit_log=self.audit
+            pending_store=self.store, tool_protocol=self.protocol, audit_log=self.audit,
+            execution_ledger=self.ledger,
         )
         self.call = StructuredToolCall("call_1", "echo", {"message": "review me"})
 
@@ -291,6 +294,46 @@ class StructuredToolApprovalTests(unittest.TestCase):
             [event["event_type"] for event in self.audit.events],
             ["requested", "approved", "execution_started", "outcome_unknown"],
         )
+
+    def test_approval_dispatch_records_completed_execution_in_ledger(self):
+        pending = self.request_one()
+        outcome = self.service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        pending_hash = __import__("hashlib").sha256(pending.pending_id.encode()).hexdigest()
+        execution_id = __import__("hashlib").sha256(
+            ("yuki-approved-execution:v1:" + pending_hash).encode()
+        ).hexdigest()
+        record = self.ledger.get(execution_id, "call_1")
+        self.assertEqual(outcome.status, "completed")
+        self.assertEqual(record["state"], "completed")
+        self.assertEqual(record["tool_name"], "echo")
+        self.assertNotIn("review me", repr(record))
+
+    def test_failed_dispatch_is_marked_unknown_and_never_reclaimed(self):
+        class FailingHandler:
+            def __call__(self, raw):
+                raise TimeoutError("remote outcome ambiguous")
+
+        runtime = GuardedToolRuntime({"echo": FailingHandler()}, AllowEcho())
+        protocol = StructuredToolProtocol(runtime)
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=protocol, audit_log=self.audit,
+            execution_ledger=self.ledger,
+        )
+        pending = service.request((self.call,), actor="owner-1", session_id="conversation-1")[0]
+        outcome = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        pending_hash = __import__("hashlib").sha256(pending.pending_id.encode()).hexdigest()
+        execution_id = __import__("hashlib").sha256(
+            ("yuki-approved-execution:v1:" + pending_hash).encode()
+        ).hexdigest()
+        self.assertEqual(outcome.status, "recovery_required")
+        self.assertEqual(self.ledger.get(execution_id, "call_1")["state"], "unknown")
+        self.assertIsNone(self.ledger.claim(execution_id, "call_1"))
 
     def test_sqlite_audit_accepts_complete_approval_lifecycle(self):
         audit_path = str(Path(self.tmp.name) / "lifecycle-audit.sqlite3")

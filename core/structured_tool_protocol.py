@@ -89,7 +89,11 @@ class StructuredToolProtocol:
             raise TypeError("runtime must be a GuardedToolRuntime.")
         self._runtime = runtime
 
-    def dispatch(self, response: str, *, execution_id: str | None = None) -> tuple[StructuredToolResult, ...]:
+    def tool_supports_idempotency(self, name: str) -> bool:
+        return self._runtime.tool_supports_idempotency(name)
+
+    def dispatch(self, response: str, *, execution_id: str | None = None,
+                 execution_ledger=None) -> tuple[StructuredToolResult, ...]:
         # Parse the entire envelope before dispatching to avoid partial execution
         # when a later call in the same batch is malformed.
         calls = parse_tool_calls(response)
@@ -101,9 +105,28 @@ class StructuredToolProtocol:
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
             call_key = (hashlib.sha256(("yuki-tool-call:v1:" + execution_id + ":" + call.call_id).encode("utf-8")).hexdigest()
                         if execution_id is not None else None)
-            output, status = self._runtime.invoke_with_status(
-                call.name, argument, idempotency_key=call_key,
-            )
+            if execution_ledger is not None:
+                started = execution_ledger.mark_started(execution_id, call.call_id)
+                if started is None:
+                    results.append(StructuredToolResult(
+                        call.call_id, call.name, "Execution ledger refused dispatch.",
+                        "ledger_conflict",
+                    ))
+                    continue
+            try:
+                output, status = self._runtime.invoke_with_status(
+                    call.name, argument, idempotency_key=call_key,
+                )
+            except Exception:
+                if execution_ledger is not None:
+                    execution_ledger.mark_unknown(execution_id, call.call_id)
+                raise
+            if execution_ledger is not None:
+                if status == "completed":
+                    if execution_ledger.complete(execution_id, call.call_id) is None:
+                        raise RuntimeError("tool execution completed but ledger completion was not committed")
+                else:
+                    execution_ledger.mark_unknown(execution_id, call.call_id)
             results.append(StructuredToolResult(call.call_id, call.name, output, status))
         return tuple(results)
 

@@ -53,6 +53,14 @@ class GuardedToolRuntime:
         self._max_argument_chars = max_argument_chars
         self._max_result_chars = max_result_chars
 
+    def tool_supports_idempotency(self, name: str) -> bool:
+        """Return capability from the trusted registration, never caller input."""
+        handler = self._tools.get(name)
+        if handler is None:
+            return False
+        return (getattr(handler, "supports_idempotency", False) is True
+                or callable(getattr(handler, "invoke_idempotent", None)))
+
     def _record(self, name: str, outcome: str) -> None:
         if self._audit is not None:
             try:
