@@ -39,7 +39,10 @@ class TaskToolRecoveryService:
         for task in self._tasks.list_tasks(limit=1000):
             events = self._audit.list_events(task_id=task["id"], limit=1000)
             approval = self._tasks.tool_action_recovery_metadata(task["id"])
-            if not events:
+            if not events or (
+                approval is not None and approval["claimed"] and not approval["completed"]
+                and not any(item["execution_id"] == approval["execution_id"] for item in events)
+            ):
                 # TaskStore and the audit journal commit independently. A worker
                 # can crash after claiming an approved action but before writing
                 # its first audit anchor; do not silently hide that side effect.
@@ -67,7 +70,8 @@ class TaskToolRecoveryService:
                     })
                     if len(candidates) >= limit:
                         return tuple(candidates)
-                continue
+                if not events:
+                    continue
             by_execution: dict[str, list[dict[str, Any]]] = {}
             for event in events:
                 by_execution.setdefault(event["execution_id"], []).append(event)
