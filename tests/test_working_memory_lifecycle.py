@@ -25,8 +25,12 @@ def test_working_memory_context_exposes_remaining_ttl_and_lifecycle():
     )
     assert rendered is not None
     record = json.loads(rendered.splitlines()[1])[0]
-    assert record["lifecycle"] == "ephemeral_ttl"
-    assert record["expires_in_seconds"] == 258
+    assert record["lifecycle"] == {
+        "kind": "ephemeral_ttl",
+        "expires_in_seconds": 258,
+        "freshness": "not_inferred",
+        "interpretation": "remaining_ttl_is_retention_not_truth",
+    }
     assert record["source"] == "working_memory"
 
 
@@ -58,8 +62,9 @@ def test_working_memory_lifecycle_metadata_respects_task_scope():
     assert rendered is not None
     record = json.loads(rendered.splitlines()[1])[0]
     assert record["scope"] == "task"
-    assert record["lifecycle"] == "ephemeral_ttl"
-    assert record["expires_in_seconds"] > 0
+    assert record["lifecycle"]["kind"] == "ephemeral_ttl"
+    assert record["lifecycle"]["expires_in_seconds"] > 0
+    assert record["lifecycle"]["freshness"] == "not_inferred"
     assert memory.read(owner_id="owner-1", conversation_id="conversation-1") == []
 
 def test_clear_owner_rejects_noncanonical_owner_identifiers():
