@@ -1359,5 +1359,47 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn('"conflict_resolution":"none_selected"', prompt)
 
 
+    def test_conversation_request_propagates_stable_execution_identity_and_ledger(self):
+        import hashlib
+        import json
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        ledger = SQLiteToolExecutionLedger(
+            str(Path(self.tempdir.name) / "tool-execution-ledger.sqlite3")
+        )
+        service = ConversationService(self.store, self.loop, tool_execution_ledger=ledger)
+        captured = {}
+
+        def run(*args, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(
+                status="completed", text="Ledger wired", model_turns=1,
+                tool_calls=0, pending_approval_ids=(),
+            )
+
+        request_id = "ledger-propagation-request"
+        with patch.object(self.loop, "run", side_effect=run):
+            result = service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Confirm ledger wiring",
+                request_id=request_id,
+                expected_version=0,
+                tools=[],
+            )
+
+        expected_identity = json.dumps(
+            ["yuki-conversation-tool-execution:v1", "owner-a",
+             self.conversation["conversation_id"], request_id],
+            ensure_ascii=False, separators=(",", ":"),
+        )
+        expected_id = hashlib.sha256(expected_identity.encode("utf-8")).hexdigest()
+        self.assertEqual(result["answer"], "Ledger wired")
+        self.assertIs(captured["tool_execution_ledger"], ledger)
+        self.assertEqual(captured["tool_execution_id"], expected_id)
+
+
 if __name__ == "__main__":
     unittest.main()
