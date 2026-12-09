@@ -103,7 +103,7 @@ class AgentTaskHandler:
         history = payload.get("history", ())
         if not isinstance(history, (list, tuple)):
             raise ValueError("agent task history must be a list")
-        all_history = list(history)
+        all_history = list(history[-126:])
 
         context_budget = allocate_context_budget(
             system_text=self._system_text, user_text=user_text,
