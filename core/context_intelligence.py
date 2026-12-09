@@ -150,11 +150,11 @@ def assemble_context_blocks(
     *,
     max_chars: int = 10_000,
 ) -> str:
-    """Compose trusted guidance and ordered, already-labelled reference blocks.
+    """Compose trusted guidance and application-labelled untrusted references.
 
-    Source builders own trust framing and per-source budgets. This final
-    boundary preserves deterministic priority order and enforces the hard
-    aggregate system-context limit without truncating records.
+    The assembler owns provenance labels and JSON framing; providers supply
+    content only. Deterministic source order and the aggregate hard limit are
+    enforced without truncating any reference block.
     """
     if not isinstance(system_text, str):
         raise TypeError("system_text must be a string")
