@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from core.agent_execution_loop import AgentExecutionLoop
-from core.conversation_service import ConversationService
+from core.conversation_service import ConversationService, _format_recalled_memory_entries
 from core.conversation_store import ConversationConflict, ConversationNotFound, ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
@@ -12,6 +12,28 @@ from core.structured_tool_protocol import StructuredToolProtocol
 class AllowNothing:
     def authorize_tool(self, name):
         return False
+
+
+def test_explicit_recall_marks_superseded_memories_as_historical():
+    rendered = _format_recalled_memory_entries([
+        {
+            "id": "old-fact",
+            "category": "preference",
+            "text": "I prefer the old deployment region.",
+            "superseded_by": "new-fact",
+        },
+        {
+            "id": "new-fact",
+            "category": "preference",
+            "text": "I prefer the new deployment region.",
+            "superseded_by": None,
+        },
+    ])
+
+    assert "[preference; historical, superseded by new-fact] (ID: old-fact)" in rendered
+    assert "[preference] (ID: new-fact)" in rendered
+    assert "old deployment region" in rendered
+    assert "new deployment region" in rendered
 
 
 class ConversationServiceTests(unittest.TestCase):
