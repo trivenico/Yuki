@@ -43,6 +43,8 @@ class AuthenticatedSpecialistToolAuditAPI:
                 query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
                 if set(query) - {"after_sequence", "limit", "agent_id", "correlation_id"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
+                if any(len(values) != 1 for values in query.values()):
+                    return await self._respond(send, 400, {"error": "duplicate_query_parameter"})
                 after = int(query.get("after_sequence", ["0"])[0])
                 limit = int(query.get("limit", ["100"])[0])
                 agent_id = query.get("agent_id", [None])[0]
@@ -74,6 +76,8 @@ class AuthenticatedSpecialistToolAuditAPI:
                 query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
                 if set(query) - {"after_sequence", "limit"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
+                if any(len(values) != 1 for values in query.values()):
+                    return await self._respond(send, 400, {"error": "duplicate_query_parameter"})
                 after = int(query.get("after_sequence", ["0"])[0])
                 limit = int(query.get("limit", ["200"])[0])
                 events = await asyncio.to_thread(
