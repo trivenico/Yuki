@@ -478,6 +478,8 @@ class TaskStore:
             raise ValueError('action_digest must be a SHA-256 hex digest') from exc
         if not isinstance(approved_by, str) or not approved_by.strip() or len(approved_by) > 256:
             raise ValueError('approved_by must be non-empty text of at most 256 characters')
+        if not hmac.compare_digest(approved_by.strip(), owner_id.strip()):
+            raise ValueError('approved_by must match the authenticated owner identity')
         now = _stamp()
         with self._session() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -495,7 +497,7 @@ class TaskStore:
                 db.execute("UPDATE agent_task_tool_approvals SET status='expired',updated_at=? WHERE task_id=?", (now, task_id))
                 db.execute("UPDATE agent_tasks SET awaiting_tool_approval=0,status='failed',updated_at=?,error=? WHERE id=?", (now, 'tool approval expired', task_id))
                 self._event(db, task_id, 'tool_approval_expired')
-                raise ValueError('tool approval has expired')
+                return {'task_id': task_id, 'status': 'expired', 'action_digest': pending['action_digest']}
             if task['status'] != 'queued' or not task['awaiting_tool_approval'] or task['cancel_requested']:
                 raise ValueError('task is no longer waiting for tool approval')
             db.execute("UPDATE agent_task_tool_approvals SET status='approved',updated_at=? WHERE task_id=?", (now, task_id))
@@ -505,6 +507,8 @@ class TaskStore:
 
     def get_approved_tool_action(self, task_id: str, worker_id: str) -> dict[str, Any] | None:
         '''Read the approved immutable action for its active worker; dispatch remains external.'''
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError('worker_id must be non-empty text')
         with self._session() as db:
             task = db.execute('SELECT status,worker_id,cancel_requested FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
