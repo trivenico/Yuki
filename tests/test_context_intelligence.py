@@ -73,6 +73,12 @@ def test_context_selection_rejects_excessive_candidate_count_before_scoring():
         select_context_entries([{"text": "valid"}] * 2001, "valid")
 
 
+def test_context_selection_rejects_aggregate_candidate_input_before_scoring():
+    entries = [{"text": "deployment " + ("x" * 31_990)} for _ in range(9)]
+    with pytest.raises(ValueError, match="aggregate context candidate input"):
+        select_context_entries(entries, "deployment", max_chars=256)
+
+
 def test_context_selection_rejects_oversized_individual_candidate():
     with pytest.raises(ValueError, match="32000-character limit"):
         select_context_entries([{"text": "x" * 32001}], "x")
