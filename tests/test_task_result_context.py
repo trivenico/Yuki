@@ -27,8 +27,9 @@ def test_task_result_context_rejects_partial_results_when_budget_is_insufficient
         )
 
 
-def test_task_result_context_returns_none_when_no_complete_record_fits():
-    assert build_task_result_context("task-123", {"large": "x" * 1000}, max_chars=256) is None
+def test_task_result_context_rejects_when_no_complete_record_fits():
+    with pytest.raises(ValueError, match="represented completely"):
+        build_task_result_context("task-123", {"large": "x" * 1000}, max_chars=256)
     assert build_task_result_context("task-123", {}) is None
 
 
