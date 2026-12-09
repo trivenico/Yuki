@@ -148,3 +148,42 @@ def test_provider_count_is_bounded():
     ]
     with pytest.raises(ValueError, match="configured limit"):
         reconcile_context_evidence(results)
+
+
+def test_provider_result_deeply_freezes_claims_and_temporal_provenance():
+    temporal = {
+        "contract": "yuki.temporal-evidence.v1",
+        "source": "owner_memory",
+        "source_event_at": None,
+        "record_created_at": None,
+        "record_updated_at": None,
+        "as_of": None,
+        "age_basis": "unknown",
+        "age_seconds": None,
+        "freshness": "not_inferred",
+        "interpretation": "timestamps_and_elapsed_age_describe_provenance_or_retention_not_truth",
+    }
+    claims = [{
+        "claim_key": "deployment.region",
+        "claim_value": "east",
+        "text": "Owner supplied east.",
+        "temporal_evidence": temporal,
+    }]
+    result = ContextProviderResult("owner_memory", "reference", claims=claims)
+    temporal["freshness"] = "current"
+    claims[0]["claim_value"] = "west"
+    assert result.claims[0]["claim_value"] == "east"
+    assert result.claims[0]["temporal_evidence"]["freshness"] == "not_inferred"
+    with pytest.raises(TypeError):
+        result.claims[0]["claim_value"] = "west"
+    with pytest.raises(TypeError):
+        result.claims[0]["temporal_evidence"]["freshness"] = "current"
+
+
+def test_provider_result_deeply_freezes_nested_metadata():
+    metadata = {"nested": {"labels": ["safe", "bounded"]}}
+    result = ContextProviderResult("owner_memory", "reference", metadata=metadata)
+    metadata["nested"]["labels"].append("mutated")
+    assert result.metadata["nested"]["labels"] == ("safe", "bounded")
+    with pytest.raises(TypeError):
+        result.metadata["nested"]["status"] = "changed"
