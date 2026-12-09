@@ -42,6 +42,28 @@ class EncryptedMemoryTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_context_consent_revision_invalidates_previously_captured_prompt_context(self):
+        memory = CompanionMemory(store=self.store)
+        self.assertFalse(memory.context_enabled)
+        memory.enable_context()
+        captured = memory.context_revision
+        self.assertTrue(memory.context_consent_is_current(captured))
+        memory.disable_context()
+        self.assertFalse(memory.context_consent_is_current(captured))
+        self.assertEqual(memory.context_entries(query="anything"), [])
+
+    def test_full_memory_disable_revokes_context_revision_without_deleting_data(self):
+        memory = CompanionMemory(store=self.store)
+        saved = self.store.add("owner-approved persistent note")
+        memory.enable()
+        memory.enable_context()
+        captured = memory.context_revision
+        memory.disable()
+        self.assertFalse(memory.context_consent_is_current(captured))
+        self.assertEqual(self.store.get(saved["id"])["text"], "owner-approved persistent note")
+        self.assertFalse(memory.enabled)
+        self.assertFalse(memory.context_enabled)
+
     def test_memory_store_correction_preserves_identity_and_creation_time(self):
         with tempfile.TemporaryDirectory() as directory:
             store = MemoryStore(Path(directory) / "memory.json")
