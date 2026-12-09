@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,7 +17,7 @@ class FakeTaskStore:
         if self.task is None or not isinstance(self.task, dict):
             return self.task
         record = dict(self.task)
-        record.setdefault("result_bytes", len(__import__("json").dumps(record.get("result")).encode("utf-8")) if record.get("result") is not None else 0)
+        record.setdefault("result_bytes", len(json.dumps(record.get("result")).encode("utf-8")) if record.get("result") is not None else 0)
         record.setdefault("task_id", task_id)
         record.setdefault("owner_id", owner_id)
         record.setdefault("session_id", session_id)
