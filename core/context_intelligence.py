@@ -167,7 +167,13 @@ def assemble_context_blocks(
         raise ValueError("max_chars must be between 1 and 100000")
     if not isinstance(blocks, (list, tuple)):
         raise TypeError("blocks must be a list or tuple")
+    # The application has a small, explicit set of context sources. Bound the
+    # collection itself before validating or serializing any provider content.
+    if len(blocks) > 16:
+        raise ValueError("context blocks must contain no more than 16 sources")
     if source_limits is not None:
+        if len(source_limits) > 16:
+            raise ValueError("source limits must contain no more than 16 sources")
         if not isinstance(source_limits, Mapping):
             raise TypeError("source_limits must be a mapping")
         for source, limit in source_limits.items():
