@@ -266,7 +266,6 @@ class TaskStoreTests(unittest.TestCase):
                                                    owner_id='owner', session_id='session')
         self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session',
                                        action_digest=pending['action_digest'], approved_by='owner')
-        self.store.get_approved_tool_action(task['id'], 'worker-a')
         ledger = SQLiteToolExecutionLedger(str(Path(self.temp.name) / 'expired-tool-ledger.sqlite3'))
         claimed = self.store.get_approved_tool_action(task['id'], 'worker-a')
         ledger.prepare(claimed['execution_id'], action['call_id'], action['tool_name'], action['arguments'])
