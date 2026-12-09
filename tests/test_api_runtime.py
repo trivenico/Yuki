@@ -134,6 +134,10 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(primary.approval_service.execution_ledger, SQLiteToolExecutionLedger)
             self.assertTrue((root / "tool-executions.sqlite").exists())
+            scanner = runtime.application.approval_recovery_scanner
+            self.assertIsInstance(scanner, ApprovalRecoveryScanner)
+            self.assertIs(scanner.audit_log, primary.approval_service.audit_log)
+            self.assertIs(scanner.execution_ledger, primary.approval_service.execution_ledger)
             runtime.close()
 
     def test_runtime_rejects_recovery_scanner_with_different_audit_log(self):
@@ -174,6 +178,28 @@ class ConversationRuntimeTests(unittest.TestCase):
                     {"storage_backend": "sqlite", "workspace": directory},
                     auth_service=auth, agent_loop=primary,
                 )
+
+
+    def test_runtime_rejects_owner_approval_loop_without_shared_recovery_scanner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            ledger = SQLiteToolExecutionLedger(str(root / "tool-executions.sqlite"))
+            owner_loop = _loop()
+            owner_loop.approval_service = StructuredToolApprovalService(
+                pending_store=SQLitePendingApprovalStore(str(root / "owner-pending.sqlite")),
+                tool_protocol=owner_loop.tool_protocol,
+                audit_log=SQLiteApprovalAuditLog(str(root / "owner-audit.sqlite")),
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_loop_for_owner=lambda owner_id: owner_loop,
+                tool_execution_ledger=ledger,
+            )
+            with self.assertRaisesRegex(ValueError, "shared approval recovery scanner"):
+                runtime.application.conversations.agent_loop_for_owner("owner-1")
+            runtime.close()
 
     def test_runtime_rejects_invalid_execution_ledger_before_opening_store(self):
         with tempfile.TemporaryDirectory() as directory:
