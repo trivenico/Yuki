@@ -314,6 +314,35 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertIsNone(self.ledger.get(execution_id, "call_1"))
         self.assertEqual(self.invocations, [])
 
+    def test_ledger_prepare_failure_leaves_recoverable_missing_record(self):
+        from core.approval_recovery import ApprovalRecoveryScanner
+
+        audit = SQLiteApprovalAuditLog(str(Path(self.tmp.name) / "prepare-failure-audit.sqlite3"))
+        ledger = SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "prepare-failure-ledger.sqlite3"))
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=self.protocol,
+            audit_log=audit, execution_ledger=ledger,
+        )
+        pending = service.request(
+            (self.call,), actor="owner-1", session_id="conversation-1"
+        )[0]
+
+        def fail_prepare(*args, **kwargs):
+            raise OSError("simulated ledger prepare failure")
+
+        ledger.prepare = fail_prepare
+        with self.assertRaisesRegex(OSError, "simulated ledger prepare failure"):
+            service.approve(
+                pending.pending_id, actor="owner-1", session_id="conversation-1",
+                confirm=lambda action: True,
+            )
+
+        candidate = ApprovalRecoveryScanner(audit, ledger).scan()[0]
+        self.assertEqual(candidate.ledger_status, "missing")
+        self.assertEqual(candidate.ledger_records, ())
+        self.assertEqual(self.invocations, [])
+        self.assertTrue(audit.verify_chain())
+
     def test_approval_dispatch_records_completed_execution_in_ledger(self):
         pending = self.request_one()
         outcome = self.service.approve(
