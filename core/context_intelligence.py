@@ -74,3 +74,52 @@ def select_context_entries(
         selected.append(item)
         used += encoded_cost
     return selected
+
+
+class ContextAssemblyError(ValueError):
+    """Raised when composed context cannot fit the model's hard system limit."""
+
+
+def assemble_context_blocks(
+    system_text: str,
+    blocks: Sequence[tuple[str, str | None]],
+    *,
+    max_chars: int = 10_000,
+) -> str:
+    """Compose trusted guidance and ordered, already-labelled reference blocks.
+
+    Source builders own trust framing and per-source budgets. This final
+    boundary preserves deterministic priority order and enforces the hard
+    aggregate system-context limit without truncating records.
+    """
+    if not isinstance(system_text, str):
+        raise TypeError("system_text must be a string")
+    if type(max_chars) is not int or not 1 <= max_chars <= 100_000:
+        raise ValueError("max_chars must be between 1 and 100000")
+    if not isinstance(blocks, (list, tuple)):
+        raise TypeError("blocks must be a list or tuple")
+    parts = [system_text] if system_text else []
+    seen_sources: set[str] = set()
+    for item in blocks:
+        if not isinstance(item, tuple) or len(item) != 2:
+            raise ValueError("context blocks must be (source, text) pairs")
+        source, content = item
+        if not isinstance(source, str) or not source.strip() or len(source) > 64:
+            raise ValueError("context block source must be bounded non-empty text")
+        if source in seen_sources:
+            raise ValueError("context block sources must be unique")
+        seen_sources.add(source)
+        if content is None:
+            continue
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("context block content must be non-empty text or None")
+        parts.append(content)
+    composed = "\\n\\n".join(parts)
+    if len(composed) > max_chars:
+        raise ContextAssemblyError(
+            "Composed context exceeds the system limit; no model request should be sent."
+        )
+    return composed
+
+
+__all__ = ["ContextAssemblyError", "assemble_context_blocks", "select_context_entries"]
