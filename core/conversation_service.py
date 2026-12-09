@@ -412,6 +412,36 @@ class ConversationService:
                         request_id=generation["request_id"], status="completed",
                     )
                 elif user_message is not None:
+                    recovery_checkpoint = dict(generation.get("checkpoint") or {})
+                    execution_id = recovery_checkpoint.get("tool_execution_id")
+                    if self.tool_execution_ledger is not None and isinstance(execution_id, str):
+                        records = self.tool_execution_ledger.list_for_execution(execution_id)
+                        states = [item.get("state") for item in records]
+                        if any(state in {"started", "unknown"} for state in states):
+                            recovery_state = "operator_review_required"
+                        elif records and all(state == "completed" for state in states):
+                            recovery_state = "all_tool_calls_completed"
+                        elif records and all(state in {"prepared", "claimed"} for state in states):
+                            recovery_state = "no_tool_call_started"
+                        elif records:
+                            recovery_state = "partially_completed_or_unresolved"
+                        else:
+                            recovery_state = "no_tool_calls_recorded"
+                        recovery_checkpoint["tool_recovery"] = {
+                            "state": recovery_state,
+                            "call_count": len(records),
+                            "completed_count": states.count("completed"),
+                            "prepared_count": states.count("prepared"),
+                            "claimed_count": states.count("claimed"),
+                            "started_count": states.count("started"),
+                            "unknown_count": states.count("unknown"),
+                            "automatic_replay": False,
+                        }
+                        self.store.update_generation_checkpoint(
+                            owner_id=owner_id, conversation_id=conversation_id,
+                            request_id=generation["request_id"],
+                            checkpoint=recovery_checkpoint,
+                        )
                     self.store.append_message(
                         owner_id=owner_id, conversation_id=conversation_id,
                         role="assistant",
