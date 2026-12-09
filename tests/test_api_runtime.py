@@ -109,6 +109,43 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(resolved.approval_service.execution_ledger, ledger)
             runtime.close()
 
+    def test_runtime_creates_ledger_from_configured_private_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            primary = _loop()
+            primary.approval_service = StructuredToolApprovalService(
+                pending_store=SQLitePendingApprovalStore(str(root / "pending.sqlite")),
+                tool_protocol=primary.tool_protocol,
+                audit_log=SQLiteApprovalAuditLog(str(root / "audit.sqlite")),
+            )
+            runtime = build_conversation_runtime(
+                {
+                    "storage_backend": "sqlite", "workspace": directory,
+                    "tool_execution_ledger_path": str(root / "tool-executions.sqlite"),
+                },
+                auth_service=auth, agent_loop=primary,
+            )
+            self.assertIsInstance(primary.approval_service.execution_ledger, SQLiteToolExecutionLedger)
+            self.assertTrue((root / "tool-executions.sqlite").exists())
+            runtime.close()
+
+    def test_runtime_rejects_approval_loop_without_execution_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            primary = _loop()
+            primary.approval_service = StructuredToolApprovalService(
+                pending_store=SQLitePendingApprovalStore(str(root / "pending.sqlite")),
+                tool_protocol=primary.tool_protocol,
+                audit_log=SQLiteApprovalAuditLog(str(root / "audit.sqlite")),
+            )
+            with self.assertRaisesRegex(ValueError, "require tool_execution_ledger"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=primary,
+                )
+
     def test_runtime_rejects_invalid_execution_ledger_before_opening_store(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)

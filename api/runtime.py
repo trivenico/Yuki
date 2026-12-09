@@ -182,6 +182,10 @@ def build_conversation_runtime(
         raise TypeError("auth_service must be a BuiltInAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
+    if tool_execution_ledger is None and config.get("tool_execution_ledger_path"):
+        tool_execution_ledger = SQLiteToolExecutionLedger(
+            str(config["tool_execution_ledger_path"])
+        )
     if tool_execution_ledger is not None and not isinstance(
         tool_execution_ledger, SQLiteToolExecutionLedger
     ):
@@ -195,10 +199,13 @@ def build_conversation_runtime(
             return loop
         if not isinstance(service, StructuredToolApprovalService):
             raise TypeError("agent loop approval_service must be a StructuredToolApprovalService.")
-        if tool_execution_ledger is not None:
-            if service.execution_ledger not in (None, tool_execution_ledger):
-                raise ValueError("approval service is already bound to a different execution ledger.")
-            service.execution_ledger = tool_execution_ledger
+        if tool_execution_ledger is None:
+            raise ValueError(
+                "approval-enabled agent loops require tool_execution_ledger or tool_execution_ledger_path."
+            )
+        if service.execution_ledger not in (None, tool_execution_ledger):
+            raise ValueError("approval service is already bound to a different execution ledger.")
+        service.execution_ledger = tool_execution_ledger
         return loop
 
     wire_execution_ledger(agent_loop)
