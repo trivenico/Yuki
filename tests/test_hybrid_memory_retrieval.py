@@ -1,5 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 
+from companion.memory import MemoryStore
+from companion.memory_consent import CompanionMemory
 from companion.hybrid_memory_retrieval import HybridMemoryRetriever
 
 
@@ -60,6 +64,28 @@ class HybridMemoryRetrieverTests(unittest.TestCase):
         # Invalid semantic output safely falls back to lexical retrieval.
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row["semantic_score"] == 0.0 for row in rows))
+
+
+    def test_consent_gated_memory_uses_injected_hybrid_retriever(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            store.add("The user prefers concise answers.", category="preference")
+            store.add("Favourite colour is blue.", category="note")
+            embedder = FakeEmbedder({
+                "brief response": [1.0, 0.0],
+                "The user prefers concise answers.": [0.99, 0.01],
+                "Favourite colour is blue.": [0.0, 1.0],
+            })
+            memory = CompanionMemory(
+                store,
+                retriever=HybridMemoryRetriever(embedder),
+            )
+            self.assertEqual(memory.context_entries(query="brief response"), [])
+            self.assertEqual(embedder.calls, [])
+            memory.enable_context()
+            rows = memory.context_entries(query="brief response", limit=2)
+            self.assertEqual(rows[0]["text"], "The user prefers concise answers.")
+            self.assertTrue(embedder.calls)
 
     def test_validates_limits_and_snapshot(self):
         retriever = HybridMemoryRetriever(FakeEmbedder())
