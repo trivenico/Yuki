@@ -102,6 +102,16 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(finished["worker_id"])
         self.assertEqual(self.store.events(task["id"])[-1]["event"], "cancellation_finalized_after_lease_expiry")
 
+    def test_heartbeat_preserves_pending_cancellation_until_worker_acknowledges(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a", lease_seconds=30)
+        self.store.cancel(task["id"], requested_by="owner")
+        heartbeat = self.store.heartbeat(task["id"], "worker-a", lease_seconds=30)
+        self.assertEqual(heartbeat["status"], "running")
+        self.assertTrue(heartbeat["cancel_requested"])
+        self.assertEqual(heartbeat["worker_id"], "worker-a")
+        self.assertTrue(self.store.worker_should_stop(task["id"], "worker-a"))
+
     def test_repeated_running_cancellation_is_idempotent(self):
         task = self.store.submit("agent", {}, approval_required=False)
         self.store.claim_next("worker-a")
