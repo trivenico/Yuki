@@ -157,7 +157,7 @@ def test_context_assembly_accounts_for_every_nonempty_block_separator():
         ("selected_task_result", "c"),
         ("conversation_continuity", "d"),
     ]
-    composed = assemble_context_blocks("guidance", blocks, max_chars=24)
-    assert len(composed) == 24
+    composed = assemble_context_blocks("guidance", blocks, max_chars=20)
+    assert len(composed) == 20
     with pytest.raises(ContextAssemblyError, match="no model request"):
-        assemble_context_blocks("guidance", blocks, max_chars=23)
+        assemble_context_blocks("guidance", blocks, max_chars=19)
