@@ -41,6 +41,22 @@ class MemoryStore:
             self._parse_expiry(item.get("expires_at"))
             if type(item.get("retention_pinned", False)) is not bool:
                 raise RuntimeError("Memory file contains invalid retention pin metadata.")
+            history = item.get("correction_history", [])
+            if not isinstance(history, list) or len(history) > 20:
+                raise RuntimeError("Memory file contains invalid correction history.")
+            for revision in history:
+                if (
+                    not isinstance(revision, dict)
+                    or not isinstance(revision.get("text"), str)
+                    or not revision["text"].strip() or len(revision["text"]) > self.MAX_TEXT
+                    or revision.get("category") not in {"note", "preference", "lesson"}
+                    or not isinstance(revision.get("recorded_at"), str)
+                    or not revision["recorded_at"].strip() or len(revision["recorded_at"]) > 64
+                    or revision.get("provenance", "legacy_unknown") not in {
+                        "owner_explicit", "owner_confirmed", "imported", "legacy_unknown"
+                    }
+                ):
+                    raise RuntimeError("Memory file contains malformed correction history.")
         return raw
 
     def _save(self, entries: list[dict]) -> None:
@@ -282,9 +298,19 @@ class MemoryStore:
             entries = self._load()
             for item in entries:
                 if item["id"] == memory_id:
+                    recorded_at = datetime.now(timezone.utc).isoformat()
+                    history = item.setdefault("correction_history", [])
+                    history.append({
+                        "text": item["text"],
+                        "category": item.get("category", "note"),
+                        "provenance": item.get("provenance", "legacy_unknown"),
+                        "confidence": item.get("confidence"),
+                        "recorded_at": recorded_at,
+                    })
+                    del history[:-20]
                     item["text"] = text.strip()
                     item["category"] = category
-                    item["updated_at"] = datetime.now(timezone.utc).isoformat()
+                    item["updated_at"] = recorded_at
                     item["provenance"] = "owner_confirmed"
                     item["confidence"] = 1.0
                     self._save(entries)
