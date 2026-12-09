@@ -483,12 +483,19 @@ class TaskStore:
                 hashlib.sha256(session_id.strip().encode()).hexdigest())
 
     def request_tool_approval(self, task_id: str, worker_id: str, action: dict[str, Any], *,
-                              owner_id: str, session_id: str, expires_in_seconds: int = 900) -> dict[str, Any]:
-        '''Persist one exact action for owner review; never dispatches a tool.'''
+                              owner_id: str | None = None, session_id: str | None = None,
+                              expires_in_seconds: int = 900) -> dict[str, Any]:
+        '''Persist one exact action for owner review; never dispatches a tool.
+
+        Workers may omit raw owner/session identifiers: in that case the approval
+        is bound to the opaque hashes already stored on the authenticated task.
+        '''
         expires_in_seconds = _positive_int(expires_in_seconds, 'expires_in_seconds', maximum=86400)
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError('worker_id must be non-empty text of at most 200 characters')
-        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        if (owner_id is None) != (session_id is None):
+            raise ValueError('owner_id and session_id must be supplied together')
+        identity = self._approval_identity(owner_id, session_id) if owner_id is not None else None
         required = {'kind', 'tool_name', 'call_id', 'arguments'}
         if not isinstance(action, dict) or set(action) != required:
             raise ValueError('action must be an exact structured tool-call snapshot')
@@ -519,10 +526,14 @@ class TaskStore:
                 raise ValueError('task is not owned by this running worker')
             if task['cancel_requested']:
                 raise ValueError('task cancellation has been requested')
-            if (task['owner_hash'] is None or task['session_hash'] is None
-                    or not hmac.compare_digest(task['owner_hash'], owner_hash)
-                    or not hmac.compare_digest(task['session_hash'], session_hash)):
+            if task['owner_hash'] is None or task['session_hash'] is None:
+                raise ValueError('task has no authenticated owner/session binding')
+            if identity is not None and (
+                not hmac.compare_digest(task['owner_hash'], identity[0])
+                or not hmac.compare_digest(task['session_hash'], identity[1])
+            ):
                 raise ValueError('task owner/session identity mismatch')
+            owner_hash, session_hash = task['owner_hash'], task['session_hash']
             existing = db.execute('SELECT status FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
             if existing and existing['status'] in {'pending', 'approved'}:
                 raise ValueError('task already has an unresolved tool approval')
