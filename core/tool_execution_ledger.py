@@ -57,11 +57,15 @@ class SQLiteToolExecutionLedger:
             db.close()
 
     @staticmethod
-    def _validate(execution_id: str, call_id: str, tool_name: str) -> None:
+    def _validate_identity(execution_id: str, call_id: str) -> None:
         if not isinstance(execution_id, str) or not _EXECUTION_ID.fullmatch(execution_id):
             raise ValueError("execution_id must be a lowercase SHA-256 identifier.")
         if not isinstance(call_id, str) or not _CALL_ID.fullmatch(call_id):
             raise ValueError("call_id must be a bounded identifier.")
+
+    @classmethod
+    def _validate(cls, execution_id: str, call_id: str, tool_name: str) -> None:
+        cls._validate_identity(execution_id, call_id)
         if not isinstance(tool_name, str) or not _TOOL_NAME.fullmatch(tool_name):
             raise ValueError("tool_name must be a valid registered tool name.")
 
@@ -115,7 +119,7 @@ class SQLiteToolExecutionLedger:
 
     def _transition(self, execution_id: str, call_id: str, expected: str,
                     target: str) -> dict[str, Any] | None:
-        self._validate(execution_id, call_id, "ledger.placeholder")
+        self._validate_identity(execution_id, call_id)
         now = self._now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -148,7 +152,7 @@ class SQLiteToolExecutionLedger:
         return self._transition(execution_id, call_id, "started", "unknown")
 
     def get(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
-        self._validate(execution_id, call_id, "ledger.placeholder")
+        self._validate_identity(execution_id, call_id)
         with self._connect() as db:
             row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
                 idempotency_supported,created_at,updated_at FROM tool_execution_ledger
@@ -157,7 +161,8 @@ class SQLiteToolExecutionLedger:
 
     def list_for_execution(self, execution_id: str) -> list[dict[str, Any]]:
         """Return metadata for every call in one opaque execution, including completed calls."""
-        self._validate(execution_id, "call_1", "ledger.placeholder")
+        if not isinstance(execution_id, str) or not _EXECUTION_ID.fullmatch(execution_id):
+            raise ValueError("execution_id must be a lowercase SHA-256 identifier.")
         with self._connect() as db:
             rows = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
                 idempotency_supported,created_at,updated_at FROM tool_execution_ledger
