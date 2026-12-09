@@ -655,5 +655,91 @@ class ConversationServiceTests(unittest.TestCase):
                 lease_renew_interval_seconds=30,
             )
 
+
+    def test_snapshot_bound_approval_preview_and_resolution_use_owner_loop(self):
+        from core.pending_approvals import SQLitePendingApprovalStore
+        from core.structured_tool_approvals import StructuredToolApprovalService
+        from core.structured_tool_protocol import StructuredToolCall
+
+        class Audit:
+            def __init__(self):
+                self.events = []
+            def append(self, **event):
+                self.events.append(event)
+
+        invoked = []
+        protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {"echo": lambda raw: invoked.append(raw) or {"ok": True}},
+            type("AllowEcho", (), {"authorize_tool": lambda self, name: name == "echo"})(),
+        ))
+        approval = StructuredToolApprovalService(
+            pending_store=SQLitePendingApprovalStore(str(Path(self.tempdir.name) / "pending.sqlite3")),
+            tool_protocol=protocol, audit_log=Audit(),
+        )
+        owner_loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "Review action", "tool_calls": {"tool_calls": []}},
+            protocol, approval_service=approval,
+        )
+        selected = []
+        service = ConversationService(
+            self.store, self.loop,
+            agent_loop_for_owner=lambda owner: selected.append(owner) or owner_loop,
+        )
+        pending = approval.request(
+            (StructuredToolCall("call-1", "echo", {"message": "hello"}),),
+            actor="owner-a", session_id=self.conversation["conversation_id"],
+        )[0]
+        preview = service.preview_approval(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            pending_id=pending.pending_id,
+        )
+        self.assertEqual(preview["action"]["arguments"], {"message": "hello"})
+        wrong_digest = service.resolve_approval(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            pending_id=pending.pending_id, action_digest="0" * 64, decision="approve",
+        )
+        self.assertEqual(wrong_digest["status"], "pending_not_found")
+        self.assertEqual(invoked, [])
+        resolved = service.resolve_approval(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            pending_id=pending.pending_id, action_digest=preview["action_digest"],
+            decision="approve",
+        )
+        self.assertEqual(resolved["status"], "completed")
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(selected, ["owner-a", "owner-a", "owner-a"])
+
+    def test_approval_preview_is_conversation_and_owner_scoped(self):
+        from core.pending_approvals import SQLitePendingApprovalStore
+        from core.structured_tool_approvals import StructuredToolApprovalService
+        from core.structured_tool_protocol import StructuredToolCall
+
+        class Audit:
+            def append(self, **event):
+                pass
+
+        protocol = StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        approval = StructuredToolApprovalService(
+            pending_store=SQLitePendingApprovalStore(str(Path(self.tempdir.name) / "pending-scope.sqlite3")),
+            tool_protocol=protocol, audit_log=Audit(),
+        )
+        owner_loop = AgentExecutionLoop(lambda **kwargs: {"text": "unused"}, protocol, approval_service=approval)
+        service = ConversationService(self.store, self.loop, agent_loop_for_owner=lambda owner: owner_loop)
+        pending = approval.request(
+            (StructuredToolCall("call-2", "echo", {"message": "private"}),),
+            actor="owner-a", session_id=self.conversation["conversation_id"],
+        )[0]
+        with self.assertRaises(ConversationNotFound):
+            service.preview_approval(
+                owner_id="owner-b", conversation_id=self.conversation["conversation_id"],
+                pending_id=pending.pending_id,
+            )
+        other_conversation = service.create(owner_id="owner-a")["conversation_id"]
+        with self.assertRaises(ConversationConflict):
+            service.preview_approval(
+                owner_id="owner-a", conversation_id=other_conversation,
+                pending_id=pending.pending_id,
+            )
+
 if __name__ == "__main__":
     unittest.main()
