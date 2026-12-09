@@ -474,6 +474,22 @@ class TaskStore:
         with self._session() as db:
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
+    def get_for_owner(self, task_id: str, *, owner_id: str, session_id: str) -> dict[str, Any] | None:
+        """Fetch a task only for the owner and conversation session bound at submission.
+
+        Missing, unbound, or mismatched identities all return None so callers
+        cannot distinguish another owner's task ID from a nonexistent one.
+        """
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
+            raise ValueError("task_id must be non-empty bounded text")
+        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        with self._session() as db:
+            row = db.execute(
+                "SELECT * FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?",
+                (task_id, owner_hash, session_hash),
+            ).fetchone()
+            return self._decode(row)
+
     def list_tasks(self, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         limit = _positive_int(limit, "limit", maximum=1000)
         if status is not None and status not in STATUSES:
