@@ -178,8 +178,6 @@ def build_conversation_runtime(
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
     """
-    if approval_recovery_scanner is not None and tool_execution_ledger is not None:
-        approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
     if not isinstance(auth_service, BuiltInAuthService):
         raise TypeError("auth_service must be a BuiltInAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
@@ -192,6 +190,12 @@ def build_conversation_runtime(
         tool_execution_ledger, SQLiteToolExecutionLedger
     ):
         raise TypeError("tool_execution_ledger must be a SQLiteToolExecutionLedger.")
+
+    if approval_recovery_scanner is not None:
+        if not isinstance(approval_recovery_scanner, ApprovalRecoveryScanner):
+            raise TypeError("approval_recovery_scanner must be an ApprovalRecoveryScanner.")
+        if tool_execution_ledger is not None:
+            approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
 
     def wire_execution_ledger(loop: AgentExecutionLoop) -> AgentExecutionLoop:
         if not isinstance(loop, AgentExecutionLoop):
