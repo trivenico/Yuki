@@ -404,11 +404,7 @@ class ConversationService:
             # The write is allowed only when the owner separately enabled
             # session-scoped memory-write consent.
             if intent.name == "remember":
-                candidate = user_text.strip()
-                for prefix in self.intent_router._REMEMBER:
-                    if candidate.casefold().startswith(prefix):
-                        candidate = candidate[len(prefix):].lstrip(" :,-")
-                        break
+                candidate = self.intent_router.extract_memory_candidate(user_text) or ""
                 memory_status = "not_saved"
                 if not candidate:
                     answer = "What would you like me to remember? Please include the detail after your request."
