@@ -182,3 +182,20 @@ def test_continuity_keeps_timestamp_optional_for_legacy_messages():
     }])
     assert result is not None
     assert "recorded_at:" not in result
+
+def test_continuity_rejects_oversized_timestamp_before_parsing():
+    with pytest.raises(ValueError, match="bounded ISO-8601"):
+        build_continuity_context([{
+            "role": "user",
+            "content": "The deployment must wait for security approval.",
+            "created_at": "2" * 65,
+        }])
+
+
+def test_continuity_rejects_timestamp_that_overflows_utc_normalization():
+    with pytest.raises(ValueError, match="supported timestamp range"):
+        build_continuity_context([{
+            "role": "user",
+            "content": "The deployment must wait for security approval.",
+            "created_at": "9999-12-31T23:59:59+23:59",
+        }])
