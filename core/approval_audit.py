@@ -160,7 +160,7 @@ class SQLiteApprovalAuditLog:
                   AND NOT EXISTS (
                     SELECT 1 FROM approval_audit_events resolution
                     WHERE resolution.event_type IN ('recovery_resolved_executed',
-                        'recovery_resolved_not_executed', 'recovery_unresolved')
+                        'recovery_resolved_not_executed')
                       AND resolution.pending_id_hash = lifecycle.pending_id_hash
                       AND resolution.skill_id = lifecycle.skill_id
                       AND resolution.subject_actor_hash = lifecycle.actor_hash
