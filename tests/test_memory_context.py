@@ -1,6 +1,6 @@
 import unittest
 
-from core.memory_context import MemoryContextError, build_memory_context_system_text
+from core.memory_context import MemoryContextError, build_memory_context_provider_result, build_memory_context_system_text
 
 
 class MemoryContextTests(unittest.TestCase):
@@ -508,6 +508,29 @@ class MemoryContextTests(unittest.TestCase):
         self.assertNotIn('"text":"Office is in London"', result)
         self.assertNotIn('"text":"Office is in Manchester"', result)
         self.assertNotIn('"text":"Office is in Bristol"', result)
+
+    def test_structured_memory_claim_carries_provider_bound_temporal_provenance(self):
+        from datetime import datetime, timezone
+
+        memory = self.Memory([{
+            "id": "mem-claim",
+            "category": "preference",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T10:00:00+00:00",
+            "claim_key": "response.style",
+            "claim_value": "concise",
+            "text": "The owner prefers concise answers.",
+        }])
+        result = build_memory_context_provider_result(
+            memory, "response style", max_chars=2400,
+            now=datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc),
+        )
+        self.assertEqual(result.source, "owner_memory")
+        self.assertEqual(len(result.claims), 1)
+        temporal = result.claims[0]["temporal_evidence"]
+        self.assertEqual(temporal["source"], result.source)
+        self.assertEqual(temporal["age_basis"], "recorded_update_time")
+        self.assertEqual(temporal["recorded_update_at"], "2026-12-08T10:00:00+00:00")
 
     def test_supersession_cycle_excludes_all_cyclic_records(self):
         memory = self.Memory([
