@@ -393,6 +393,10 @@ class ConversationService:
             # Resolve memory only after ownership and replay checks. The
             # application must supply an owner-scoped facade; never share a
             # process-global memory store across authenticated owners.
+            from core.context_budget import allocate_context_budget
+            context_budget = allocate_context_budget(
+                system_text=system_text or "", user_text=user_text,
+            )
             memory = None
             if self.memory_for_owner is not None:
                 try:
@@ -407,7 +411,7 @@ class ConversationService:
                                 "No safe system-context budget remains for opted-in memory."
                             )
                         memory_text = build_memory_context_system_text(
-                            memory, user_text, max_chars=min(6000, remaining_chars),
+                            memory, user_text, max_chars=context_budget.owner_memory_chars,
                         )
                     else:
                         memory_text = None
@@ -426,6 +430,8 @@ class ConversationService:
             working_text = self.working_memory.render_context(
                 owner_id=owner_id, conversation_id=conversation_id,
                 max_chars=min(6000, max(256, 10_000 - len(system_text or "") - 2)),
+                query=user_text,
+                max_chars=max(256, context_budget.working_memory_chars),
             )
             if working_text is not None:
                 system_text = (system_text or "") + "\n\n" + working_text
@@ -618,6 +624,7 @@ class ConversationService:
                 {"role": item["role"], "content": item["content"]}
                 for item in existing_messages[-126:]
             ])
+                max_chars=max(256, context_budget.history_chars),
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
             self.store.update_generation_checkpoint(
