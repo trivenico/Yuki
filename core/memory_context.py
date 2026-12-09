@@ -77,7 +77,7 @@ def build_memory_context_system_text(
         ):
             raise MemoryContextError("Consented memory contains an invalid source identifier.")
         provenance = entry.get("provenance", "legacy_unknown")
-        if provenance not in {"owner_explicit", "owner_confirmed", "imported", "legacy_unknown"}:
+        if not isinstance(provenance, str) or provenance not in {"owner_explicit", "owner_confirmed", "imported", "legacy_unknown"}:
             raise MemoryContextError("Consented memory contains invalid provenance metadata.")
         confidence = entry.get("confidence")
         if confidence is not None and (
