@@ -45,7 +45,10 @@ class TaskToolRecoveryService:
                 by_execution.setdefault(event["execution_id"], []).append(event)
             for execution_id, lifecycle in by_execution.items():
                 latest = lifecycle[0]  # list_events is newest-first
-                if latest["event_type"] not in {
+                if latest["event_type"] == "task_tool_recovery_resolved":
+                    if latest["metadata"].get("resolution") != "unresolved":
+                        continue
+                elif latest["event_type"] not in {
                     "task_tool_execution_started",
                     "task_tool_execution_unknown",
                     "task_tool_execution_completed",
