@@ -34,6 +34,7 @@ def test_explicit_recall_marks_superseded_memories_as_historical():
     assert "[preference] (ID: new-fact)" in rendered
     assert "old deployment region" in rendered
     assert "new deployment region" in rendered
+    assert len(rendered.splitlines()) == 2
 
 
 class ConversationServiceTests(unittest.TestCase):
