@@ -17,6 +17,7 @@ from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
 from core.memory_context import MemoryContextError, build_memory_context_system_text
 from core.context_assembler import assemble_recent_history
+from core.context_budget import allocate_context_budget
 from core.intent_router import IntentRouter
 from core.planner import Planner
 from core.working_memory import WorkingMemory
@@ -393,7 +394,6 @@ class ConversationService:
             # Resolve memory only after ownership and replay checks. The
             # application must supply an owner-scoped facade; never share a
             # process-global memory store across authenticated owners.
-            from core.context_budget import allocate_context_budget
             context_budget = allocate_context_budget(
                 system_text=system_text or "", user_text=user_text,
             )
