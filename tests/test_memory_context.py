@@ -314,9 +314,9 @@ class MemoryContextTests(unittest.TestCase):
             {"id": "mem-new", "category": "note", "text": "Office is in Manchester", "supersedes": "mem-old"},
         ])
         result = build_memory_context_system_text(memory, "office location", max_chars=2400)
-        self.assertIn('"superseded_by":"mem-new"', result)
+        self.assertNotIn('"text":"Office is in London"', result)
         self.assertIn('"supersedes":"mem-old"', result)
-        self.assertIn('"text":"Office is in London"', result)
+        self.assertIn('"supersession_status":"successor_record"', result)
         self.assertIn('"text":"Office is in Manchester"', result)
 
     def test_unretrieved_supersession_target_is_labelled_uncertain_not_deleted(self):
