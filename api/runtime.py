@@ -386,6 +386,7 @@ def build_conversation_runtime(
         if task_result_provider is not None else None,
         owner_loop_lifecycle=owner_loop_lifecycle,
         approval_recovery_scanner=approval_recovery_scanner,
+        tool_execution_ledger=tool_execution_ledger,
     )
     try:
         app = YukiConversationAPI(
