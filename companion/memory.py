@@ -64,6 +64,41 @@ class MemoryStore:
                     }
                 ):
                     raise RuntimeError("Memory file contains malformed correction history.")
+        ids = [item["id"] for item in raw]
+        if any(not isinstance(value, str) or not value.strip() or len(value) > 128 for value in ids):
+            raise RuntimeError("Memory file contains an invalid memory identifier.")
+        if len(set(ids)) != len(ids):
+            raise RuntimeError("Memory file contains duplicate memory identifiers.")
+        by_id = {item["id"]: item for item in raw}
+        edges: dict[str, str] = {}
+        for item in raw:
+            old_id = item.get("supersedes")
+            new_id = item.get("superseded_by")
+            if old_id is not None and old_id in by_id:
+                if by_id[old_id].get("superseded_by") != item["id"]:
+                    raise RuntimeError("Memory file contains non-reciprocal supersession metadata.")
+                edges[old_id] = item["id"]
+            if new_id is not None and new_id in by_id:
+                if by_id[new_id].get("supersedes") != item["id"]:
+                    raise RuntimeError("Memory file contains non-reciprocal supersession metadata.")
+                edges[item["id"]] = new_id
+        visited: set[str] = set()
+        active: set[str] = set()
+
+        def visit(memory_id: str) -> None:
+            if memory_id in active:
+                raise RuntimeError("Memory file contains a circular supersession chain.")
+            if memory_id in visited:
+                return
+            active.add(memory_id)
+            next_id = edges.get(memory_id)
+            if next_id is not None:
+                visit(next_id)
+            active.remove(memory_id)
+            visited.add(memory_id)
+
+        for memory_id in ids:
+            visit(memory_id)
         return raw
 
     def _save(self, entries: list[dict]) -> None:
