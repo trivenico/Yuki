@@ -23,8 +23,8 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
             "handler", {"safe": True}, approval_required=False,
             owner_id="owner", session_id="session",
         )
-        self.execution_id = "a" * 64
-        self.digest = "b" * 64
+        self.execution_id = None
+        self.digest = None
         self.call_id = "call-1"
         self.args = {"value": "x"}
 
@@ -32,6 +32,23 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _record(self, state):
+        self.tasks.claim_next("worker")
+        action = {
+            "kind": "structured_tool_call", "tool_name": "safe.read",
+            "call_id": self.call_id, "arguments": self.args,
+        }
+        pending = self.tasks.request_tool_approval(
+            self.task["id"], "worker", action,
+            owner_id="owner", session_id="session",
+        )
+        self.tasks.approve_tool_action(
+            self.task["id"], owner_id="owner", session_id="session",
+            action_digest=pending["action_digest"], approved_by="owner",
+        )
+        self.tasks.claim_next("worker")
+        claimed = self.tasks.get_approved_tool_action(self.task["id"], "worker")
+        self.execution_id = claimed["execution_id"]
+        self.digest = claimed["action_digest"]
         self.ledger.prepare(self.execution_id, self.call_id, "safe.read", self.args)
         if state in {"claimed", "started", "unknown", "completed"}:
             self.ledger.claim(self.execution_id, self.call_id)
