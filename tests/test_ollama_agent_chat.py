@@ -82,6 +82,17 @@ class OllamaAgentChatTests(unittest.TestCase):
         self.assertEqual(self.requests[0][0].full_url, "http://127.0.0.1:11434/api/tags")
         self.assertEqual(self.requests[0][1], 5)
 
+    def test_availability_requires_separate_embedding_model(self):
+        provider = OllamaProvider(model="qwen3:8b", embedding_model="nomic-embed-text")
+        missing = FakeOpener({"models": [{"name": "qwen3:8b"}]}, self.requests)
+        with patch("providers.ollama.urllib.request.build_opener", return_value=missing):
+            self.assertFalse(provider.is_available())
+        present = FakeOpener({"models": [
+            {"name": "qwen3:8b"}, {"name": "nomic-embed-text:latest"}
+        ]}, self.requests)
+        with patch("providers.ollama.urllib.request.build_opener", return_value=present):
+            self.assertTrue(provider.is_available())
+
     def test_generate_rejects_redirects(self):
         fake = FakeOpener({"response": "Hello"}, self.requests)
         with patch("providers.ollama.urllib.request.urlopen") as legacy_urlopen, \
