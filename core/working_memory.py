@@ -11,11 +11,11 @@ from __future__ import annotations
 import json
 import threading
 import time
-
-from core.context_intelligence import select_context_entries
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
+
+from core.context_intelligence import select_context_entries
 
 
 @dataclass(frozen=True)
