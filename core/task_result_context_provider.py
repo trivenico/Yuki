@@ -13,6 +13,7 @@ from typing import Any
 from core.task_result_context import build_task_result_context
 from core.temporal_evidence import build_temporal_evidence
 from core.structured_evidence import normalize_source_claims
+from core.context_provider_result import ContextProviderResult
 
 
 class TaskResultContextError(RuntimeError):
@@ -36,6 +37,20 @@ class TaskResultContextProvider:
         session_id: str,
         max_chars: int = 6_000,
     ) -> str | None:
+        """Backward-compatible rendered-text interface."""
+        result = self.get_context_result(
+            task_id, owner_id=owner_id, session_id=session_id, max_chars=max_chars
+        )
+        return result.rendered_text if result is not None else None
+
+    def get_context_result(
+        self,
+        task_id: str,
+        *,
+        owner_id: str,
+        session_id: str,
+        max_chars: int = 6_000,
+    ) -> ContextProviderResult | None:
         """Return context only for the exact authenticated owner/session.
 
         No task discovery, cross-session lookup, or automatic conversation
@@ -122,18 +137,28 @@ class TaskResultContextProvider:
         }
         result_payload = task["result"]
         step_results = {"task_result": result_payload}
+        raw_claims = []
         if isinstance(result_payload, Mapping) and "evidence_claims" in result_payload:
+            raw_claims = result_payload["evidence_claims"]
             try:
-                claims = normalize_source_claims("task_result", result_payload["evidence_claims"])
+                claims = normalize_source_claims("task_result", raw_claims)
             except (TypeError, ValueError) as exc:
                 raise TaskResultContextError(
                     "Selected task returned malformed structured evidence claims; no model request should be sent."
                 ) from exc
             step_results["structured_evidence_claims"] = claims
         try:
-            return build_task_result_context(
+            rendered_text = build_task_result_context(
                 task_id, step_results, max_chars=max_chars,
                 lifecycle_metadata=lifecycle,
+            )
+            if rendered_text is None:
+                return None
+            return ContextProviderResult(
+                source="task_result",
+                rendered_text=rendered_text,
+                claims=raw_claims,
+                metadata={"task_id": task_id, "temporal_evidence": lifecycle["temporal_evidence"]},
             )
         except (TypeError, ValueError) as exc:
             raise TaskResultContextError(
