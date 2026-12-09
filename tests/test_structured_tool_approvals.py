@@ -61,7 +61,7 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertIn('"message":"review me"', self.invocations[0])
         self.assertEqual(
             [event["event_type"] for event in self.audit.events],
-            ["requested", "approved", "executed"],
+            ["requested", "approved", "dispatch_started", "executed"],
         )
         replay = self.service.approve(
             pending.pending_id, actor="owner-1", session_id="conversation-1",
@@ -184,6 +184,53 @@ class StructuredToolApprovalTests(unittest.TestCase):
             pending.pending_id, actor="owner-1", session_id="conversation-1",
             confirm=lambda action: True,
         ).status, "pending_not_found")
+
+    def test_dispatch_start_audit_failure_prevents_tool_execution(self):
+        pending = self.request_one()
+        audit = AuditLog(fail_on="dispatch_started")
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=self.protocol, audit_log=audit
+        )
+        # Request the pending action through the service with the same durable store.
+        # A fresh request is needed because the prior pending item was already issued.
+        pending = service.request(
+            (self.call,), actor="owner-1", session_id="conversation-1"
+        )[0]
+        with self.assertRaisesRegex(OSError, "audit unavailable"):
+            service.approve(
+                pending.pending_id, actor="owner-1", session_id="conversation-1",
+                confirm=lambda action: True,
+            )
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(
+            [event["event_type"] for event in audit.events],
+            ["requested", "approved"],
+        )
+
+    def test_dispatch_exception_is_recovery_required_not_retryable(self):
+        class RaisingProtocol:
+            def dispatch(self, envelope):
+                raise TimeoutError("remote side effect outcome unknown")
+
+        pending = self.request_one()
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=RaisingProtocol(),
+            audit_log=self.audit,
+        )
+        outcome = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        self.assertEqual(outcome.status, "recovery_required")
+        self.assertEqual(
+            [event["event_type"] for event in self.audit.events],
+            ["requested", "approved", "dispatch_started", "execution_outcome_unknown"],
+        )
+        replay = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        self.assertEqual(replay.status, "pending_not_found")
 
     def test_request_batch_is_cleaned_up_if_audit_fails(self):
         audit = AuditLog(fail_on="requested")
