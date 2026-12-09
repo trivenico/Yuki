@@ -151,17 +151,58 @@ class StructuredToolProtocol:
 
     @staticmethod
     def format_results(results: tuple[StructuredToolResult, ...]) -> str:
-        """Serialize bounded tool outputs as untrusted evidence for the next model turn."""
+        """Serialize bounded tool outputs as untrusted evidence for the next model turn.
+
+        Bound each JSON-encoded output independently before building the envelope.
+        This prevents a successful external side effect from being followed by a
+        formatting-size exception merely because the returned text was large.
+        Truncation is explicit in both the output marker and status field.
+        """
         if not isinstance(results, tuple) or len(results) > _MAX_CALLS:
             raise ValueError("results must be a bounded tuple of structured tool results.")
-        payload = {
-            "tool_results": [
-                {"id": item.call_id, "name": item.name, "output": item.output,
-                 "trust": "untrusted_tool_output"}
-                for item in results
-            ]
-        }
+
+        max_encoded_output_bytes = 3_600
+        formatted = []
+        for item in results:
+            if not isinstance(item, StructuredToolResult):
+                raise ValueError("every result must be a StructuredToolResult.")
+            if not all(isinstance(value, str) for value in
+                       (item.call_id, item.name, item.output, item.status)):
+                raise ValueError("tool result fields must be strings.")
+            output = item.output
+            status = item.status
+            encoded_output = json.dumps(output, ensure_ascii=False, separators=(",", ":"))
+            if len(encoded_output.encode("utf-8")) > max_encoded_output_bytes:
+                marker = "… [output truncated by Yuki]"
+                marker_bytes = len(json.dumps(marker, ensure_ascii=False).encode("utf-8"))
+                raw = output.encode("utf-8")
+                low, high = 0, len(raw)
+                best = marker
+                while low <= high:
+                    middle = (low + high) // 2
+                    prefix = raw[:middle].decode("utf-8", errors="ignore")
+                    candidate = prefix + marker
+                    candidate_size = len(json.dumps(
+                        candidate, ensure_ascii=False, separators=(",", ":")
+                    ).encode("utf-8"))
+                    if candidate_size <= max_encoded_output_bytes:
+                        best = candidate
+                        low = middle + 1
+                    else:
+                        high = middle - 1
+                output = best
+                status = status + "_output_truncated"
+
+            formatted.append({
+                "id": item.call_id,
+                "name": item.name,
+                "output": output,
+                "status": status,
+                "trust": "untrusted_tool_output",
+            })
+
+        payload = {"tool_results": formatted}
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > _MAX_RESPONSE_CHARS:
-            raise ValueError("formatted tool results exceed the protocol size limit.")
+            raise ValueError("formatted tool result metadata exceeds the protocol size limit.")
         return encoded
