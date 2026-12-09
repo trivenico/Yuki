@@ -234,6 +234,52 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.recovery, recovery)
             runtime.close()
 
+    def test_task_execution_runtime_shares_ledger_and_mounts_its_recovery_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = TaskStore(root / "tasks.sqlite")
+            ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite"))
+            audit = SQLiteTaskToolAuditLog(str(root / "task-audit.sqlite"))
+            loop = _loop()
+            task_runtime = TaskExecutionRuntime(
+                task_store=tasks, execution_ledger=ledger, audit_log=audit,
+                tool_protocol=loop.tool_protocol, agent_loop=loop,
+                tool_definitions=[], worker_id="runtime-worker",
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                task_execution_runtime=task_runtime,
+            )
+            self.assertIs(runtime.app.recovery, task_runtime.recovery)
+            self.assertIs(runtime.app.recovery._ledger, ledger)
+            self.assertIs(runtime.application.conversations.tool_execution_ledger, ledger)
+            self.assertIs(runtime.task_execution_runtime, task_runtime)
+            runtime.close()
+
+    def test_runtime_rejects_task_runtime_with_a_different_conversation_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = TaskStore(root / "tasks.sqlite")
+            task_ledger = SQLiteToolExecutionLedger(str(root / "task-ledger.sqlite"))
+            conversation_ledger = SQLiteToolExecutionLedger(str(root / "conversation-ledger.sqlite"))
+            audit = SQLiteTaskToolAuditLog(str(root / "task-audit.sqlite"))
+            loop = _loop()
+            task_runtime = TaskExecutionRuntime(
+                task_store=tasks, execution_ledger=task_ledger, audit_log=audit,
+                tool_protocol=loop.tool_protocol, agent_loop=loop,
+                tool_definitions=[], worker_id="runtime-worker",
+            )
+            with self.assertRaisesRegex(ValueError, "must share one execution ledger"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    tool_execution_ledger=conversation_ledger,
+                    task_execution_runtime=task_runtime,
+                )
+
     def test_runtime_mounts_authenticated_workflow_api_when_store_is_configured(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
