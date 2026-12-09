@@ -72,13 +72,16 @@ class OllamaProvider:
         models = body.get("models") if isinstance(body, dict) else None
         if not isinstance(models, list):
             return False
-        for item in models:
-            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-                continue
-            installed = item["name"]
-            if installed == self.model or installed.startswith(self.model + ":"):
-                return True
-        return False
+        installed_names = {
+            item["name"] for item in models
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        }
+        required_models = {self.model, self.embedding_model}
+        return all(
+            any(name == required or name.startswith(required + ":")
+                for name in installed_names)
+            for required in required_models
+        )
 
 
     def generate_chat(self, *, messages, tools, tool_choice="auto"):
