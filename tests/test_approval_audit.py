@@ -67,6 +67,16 @@ class SQLiteApprovalAuditLogTests(unittest.TestCase):
             with open(path, "rb") as handle:
                 self.assertNotIn(b"secret-actor-123", handle.read())
 
+    def test_invalid_snapshot_is_a_supported_audit_event(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(
+                event_type="invalid_snapshot", pending_id="pending-1",
+                actor="owner", skill_id="notes.write",
+            )
+            self.assertEqual(audit.list_events()[0]["event_type"], "invalid_snapshot")
+            self.assertTrue(audit.verify_chain())
+
     def test_list_limit_is_bounded(self):
         with tempfile.TemporaryDirectory() as tmp:
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
