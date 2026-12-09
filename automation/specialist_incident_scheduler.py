@@ -73,7 +73,7 @@ class SpecialistIncidentSchedulerWorker:
         if lease is None:
             return IncidentScanCycle("not_due")
         try:
-            result = self.store.evaluate_reliability_incidents()
+            result = self.store.evaluate_reliability_incidents(now=now)
             projected = self.notification_projector.run_once(now=now) if self.notification_projector else {}
             dispatched = self.notification_worker.run_once(now=now) if self.notification_worker else None
             self.store.complete_incident_scan(lease_token=lease["lease_token"], now=now)
