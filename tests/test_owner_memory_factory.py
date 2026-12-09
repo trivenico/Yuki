@@ -1,0 +1,94 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from companion.owner_memory_factory import OwnerMemoryFactory
+from companion.memory_consent import MemoryConsentError
+
+
+class FakeEmbedder:
+    def __init__(self):
+        self.calls = []
+
+    def generate_embeddings(self, *, inputs):
+        self.calls.append(list(inputs))
+        return [[1.0, 0.0] for _ in inputs]
+
+
+class OwnerMemoryFactoryTests(unittest.TestCase):
+    def test_memory_is_disabled_by_default_and_factory_returns_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            factory = OwnerMemoryFactory({"memory_directory": directory})
+            self.assertIsNone(factory("owner-a"))
+            self.assertEqual(list(Path(directory).glob("*")), [])
+            factory.close()
+
+    def test_each_owner_gets_distinct_store_and_consent_stays_off(self):
+        with tempfile.TemporaryDirectory() as directory:
+            factory = OwnerMemoryFactory({
+                "memory_enabled": True,
+                "memory_directory": directory,
+            })
+            first = factory("owner-a")
+            second = factory("owner-b")
+            self.assertIsNot(first, second)
+            with self.assertRaises(MemoryConsentError):
+                first.remember("private owner A note")
+            first.enable()
+            first.remember("private owner A note")
+            self.assertEqual(second.list_memories(), [])
+            paths = list(Path(directory).glob("*.json"))
+            self.assertEqual(len(paths), 2)
+            self.assertNotEqual(paths[0].name, paths[1].name)
+            factory.close()
+            self.assertFalse(first.context_enabled)
+
+    def test_semantic_retrieval_is_injected_but_still_requires_context_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            embedder = FakeEmbedder()
+            factory = OwnerMemoryFactory({
+                "memory_enabled": True,
+                "memory_semantic_retrieval": True,
+                "memory_directory": directory,
+            }, embedding_provider=embedder)
+            memory = factory("owner-a")
+            memory.enable()
+            memory.remember("The user prefers concise answers.", category="preference")
+            self.assertEqual(memory.context_entries(query="brief response"), [])
+            self.assertEqual(embedder.calls, [])
+            memory.enable_context()
+            rows = memory.context_entries(query="brief response")
+            self.assertEqual(rows[0]["text"], "The user prefers concise answers.")
+            self.assertTrue(embedder.calls)
+            factory.close()
+
+    def test_semantic_mode_rejects_missing_embedding_provider(self):
+        with self.assertRaisesRegex(ValueError, "local embedding provider"):
+            OwnerMemoryFactory({
+                "memory_enabled": True,
+                "memory_semantic_retrieval": True,
+            })
+
+    def test_owner_identifiers_are_validated_and_storage_names_are_opaque(self):
+        with tempfile.TemporaryDirectory() as directory:
+            factory = OwnerMemoryFactory({
+                "memory_enabled": True,
+                "memory_directory": directory,
+            })
+            with self.assertRaises(ValueError):
+                factory(" ")
+            factory("sensitive-owner-id")
+            names = [path.name for path in Path(directory).glob("*.json")]
+            self.assertEqual(len(names), 1)
+            self.assertNotIn("sensitive-owner-id", names[0])
+            factory.close()
+
+    def test_closed_factory_rejects_new_memory_sessions(self):
+        factory = OwnerMemoryFactory({"memory_enabled": True})
+        factory.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            factory("owner-a")
+
+
+if __name__ == "__main__":
+    unittest.main()
