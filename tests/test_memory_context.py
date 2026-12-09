@@ -1,0 +1,190 @@
+import unittest
+
+from core.memory_context import MemoryContextError, build_memory_context_system_text
+
+
+class MemoryContextTests(unittest.TestCase):
+    class Memory:
+        context_enabled = True
+
+        def __init__(self, entries):
+            self.entries = entries
+            self.calls = []
+
+        def context_entries(self, *, query, limit):
+            self.calls.append((query, limit))
+            return self.entries
+
+    def test_disabled_memory_is_noop(self):
+        memory = self.Memory([])
+        memory.context_enabled = False
+        self.assertIsNone(build_memory_context_system_text(memory, "query"))
+        self.assertEqual(memory.calls, [])
+
+    def test_enabled_memory_is_bounded_and_untrusted(self):
+        memory = self.Memory([{"category": "preference", "text": "Use concise answers"}])
+        result = build_memory_context_system_text(memory, "current task", max_chars=1000)
+        self.assertIn("\n\n", result)
+        self.assertIn("untrusted reference data", result)
+        self.assertIn("Use concise answers", result)
+        self.assertEqual(memory.calls, [("current task", 10)])
+
+    def test_drops_lowest_ranked_entries_to_respect_character_budget(self):
+        memory = self.Memory([
+            {"category": "note", "text": "A" * 1000},
+            {"category": "note", "text": "B" * 1000},
+        ])
+        result = build_memory_context_system_text(memory, "query", max_chars=1500)
+        self.assertLessEqual(len(result), 1500)
+        self.assertIn("A" * 100, result)
+        self.assertNotIn("B" * 100, result)
+
+    def test_memory_context_preserves_source_identity_and_owner_provenance(self):
+        memory = self.Memory([{
+            "id": "mem-123",
+            "category": "preference",
+            "provenance": "owner_confirmed",
+            "confidence": 1.0,
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "text": "Use concise technical answers",
+        }])
+        result = build_memory_context_system_text(memory, "concise technical answers", max_chars=1200)
+        self.assertIn('"id":"mem-123"', result)
+        self.assertIn('"provenance":"owner_confirmed"', result)
+        self.assertIn('"confidence":1.0', result)
+        self.assertIn('"created_at":"2026-12-01T10:00:00+00:00"', result)
+
+    def test_context_exposes_correction_lineage_without_old_text(self):
+        memory = self.Memory([{
+            "id": "mem-corrected",
+            "category": "preference",
+            "provenance": "owner_confirmed",
+            "confidence": 1.0,
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T10:00:00+00:00",
+            "correction_history": [
+                {"text": "I prefer tea", "category": "preference", "recorded_at": "2026-12-02T10:00:00+00:00"}
+            ],
+            "text": "I prefer coffee",
+        }])
+        result = build_memory_context_system_text(memory, "coffee preference", max_chars=1800)
+        self.assertIn('"correction_count":1', result)
+        self.assertIn('"updated_at":"2026-12-08T10:00:00+00:00"', result)
+        self.assertIn('"text":"I prefer coffee"', result)
+        self.assertNotIn("I prefer tea", result)
+
+    def test_invalid_correction_lineage_metadata_fails_closed(self):
+        entry = {
+            "id": "mem-invalid-lineage", "category": "note",
+            "text": "A valid current fact", "correction_history": [{"text": "x"}] * 21,
+        }
+        with self.assertRaises(MemoryContextError):
+            build_memory_context_system_text(self.Memory([entry]), "current fact")
+
+    def test_invalid_memory_provenance_metadata_fails_closed(self):
+        for metadata in (
+            {"provenance": "model_inferred"},
+            {"confidence": float("nan")},
+            {"id": "x" * 129},
+        ):
+            with self.subTest(metadata=metadata):
+                entry = {"category": "note", "text": "A valid saved note", **metadata}
+                with self.assertRaises(MemoryContextError):
+                    build_memory_context_system_text(self.Memory([entry]), "saved note")
+
+    def test_duplicate_text_keeps_first_retrieved_provenance_category(self):
+        memory = self.Memory([
+            {"category": "preference", "text": "Use concise answers"},
+            {"category": "lesson", "text": "  USE CONCISE ANSWERS  "},
+        ])
+        result = build_memory_context_system_text(memory, "concise answers", max_chars=1200)
+        self.assertIn('"category":"preference"', result)
+        self.assertNotIn('"category":"lesson"', result)
+
+    def test_memory_context_contains_data_not_duplicate_persona_instructions(self):
+        memory = self.Memory([{"category": "note", "text": "Project Yuki uses durable checkpoints."}])
+        result = build_memory_context_system_text(memory, "durable checkpoints", max_chars=1200)
+        self.assertTrue(result.startswith("The following JSON contains user-saved memory notes."))
+        self.assertNotIn("You are Yuki.", result)
+        self.assertIn('"category":"note"', result)
+
+    def test_invalid_entries_fail_closed(self):
+        for entries in ([{"category": "secret", "text": "x"}], [{"category": "note", "text": ""}], [None], [{"category": "note", "text": "x" * 32_001}]):
+            with self.subTest(entries=entries):
+                with self.assertRaises(MemoryContextError):
+                    build_memory_context_system_text(self.Memory(entries), "query")
+
+    def test_retrieval_failure_fails_closed(self):
+        class Broken:
+            context_enabled = True
+            def context_entries(self, *, query, limit):
+                raise RuntimeError("private data")
+        with self.assertRaisesRegex(MemoryContextError, "no model request was sent"):
+            build_memory_context_system_text(Broken(), "query")
+
+
+    def test_context_marks_possible_conflicts_without_choosing_a_winner(self):
+        class ConflictMemory(self.Memory):
+            def contradiction_candidates(self, *, min_overlap, limit):
+                self.conflict_args = (min_overlap, limit)
+                return [{
+                    "left_id": "mem-like", "right_id": "mem-avoid",
+                    "signals": ["opposing_terms"],
+                }]
+
+        memory = ConflictMemory([
+            {"id": "mem-like", "category": "preference", "provenance": "owner_explicit",
+             "text": "I prefer tea in the morning"},
+            {"id": "mem-avoid", "category": "preference", "provenance": "owner_confirmed",
+             "text": "I avoid tea in the morning"},
+        ])
+        result = build_memory_context_system_text(memory, "tea morning", max_chars=2400)
+        self.assertIn('"conflict_status":"possible_conflict"', result)
+        self.assertIn('"conflict_signals":["opposing_terms"]', result)
+        self.assertIn('"provenance":"owner_confirmed"', result)
+        self.assertIn('"provenance":"owner_explicit"', result)
+        self.assertEqual(memory.conflict_args, (0.5, 100))
+        self.assertNotIn("winner", result)
+
+    def test_conflict_metadata_failure_fails_closed(self):
+        class BrokenConflictMemory(self.Memory):
+            def contradiction_candidates(self, *, min_overlap, limit):
+                raise RuntimeError("private conflict details")
+
+        memory = BrokenConflictMemory([
+            {"id": "mem-1", "category": "note", "text": "The current deployment region is east."},
+        ])
+        with self.assertRaisesRegex(MemoryContextError, "no model request was sent"):
+            build_memory_context_system_text(memory, "deployment region")
+
+    def test_context_limits_are_validated(self):
+        memory = self.Memory([])
+        for kwargs in ({"max_entries": 0}, {"max_entries": 11}, {"max_chars": 255}, {"max_chars": 8001}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    build_memory_context_system_text(memory, "query", **kwargs)
+
+    def test_context_labels_historical_and_future_intent_without_rewriting_text(self):
+        memory = self.Memory([
+            {"id": "mem-old", "category": "note", "text": "I used to work in Berlin"},
+            {"id": "mem-plan", "category": "note", "text": "I plan to move to Berlin"},
+            {"id": "mem-ambiguous", "category": "note", "text": "I worked in Berlin"},
+        ])
+        result = build_memory_context_system_text(memory, "Berlin work move", max_chars=3000)
+        self.assertIn('"temporal_status":"historical"', result)
+        self.assertIn('"temporal_status":"future_intent"', result)
+        self.assertIn('"temporal_status":"current_or_unspecified"', result)
+        self.assertIn('"text":"I used to work in Berlin"', result)
+        self.assertIn('"text":"I plan to move to Berlin"', result)
+
+    def test_invalid_expiry_metadata_fails_closed(self):
+        memory = self.Memory([{
+            "id": "mem-expiry", "category": "note", "text": "A saved fact",
+            "expires_at": "2026-12-10T00:00:00",
+        }])
+        with self.assertRaisesRegex(MemoryContextError, "temporal metadata"):
+            build_memory_context_system_text(memory, "saved fact")
+
+
+if __name__ == "__main__":
+    unittest.main()
