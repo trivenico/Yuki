@@ -12,6 +12,15 @@ _PREFIX = "/v1/approval-recovery"
 _CANDIDATE = re.compile(r"^([a-f0-9]{64})/([1-9][0-9]{0,15})$")
 
 
+def _reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
 class AuthenticatedApprovalRecoveryAPI:
     """Expose opaque recovery candidates and append-only operator resolutions."""
 
@@ -56,14 +65,16 @@ class AuthenticatedApprovalRecoveryAPI:
                 body = bytearray()
                 while True:
                     message = await receive()
+                    if message.get("type") == "http.disconnect":
+                        return
                     if message.get("type") != "http.request":
-                        continue
+                        raise ValueError("invalid_request_body_stream")
                     body.extend(message.get("body", b""))
                     if len(body) > 4096:
                         return await self._respond(send, 413, {"error": "request_too_large"})
                     if not message.get("more_body", False):
                         break
-                payload = json.loads(body.decode("utf-8"))
+                payload = json.loads(body.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
                 if not isinstance(payload, dict) or set(payload) != {"decision", "reason"}:
                     return await self._respond(send, 400, {"error": "invalid_payload"})
                 if not isinstance(payload["decision"], str) or not isinstance(payload["reason"], str):
