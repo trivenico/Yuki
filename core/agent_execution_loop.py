@@ -67,6 +67,8 @@ class AgentExecutionLoop:
             raise ValueError("max_duration_seconds must be between 0.1 and 3600.")
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
+        if type(allow_tool_calls) is not bool:
+            raise TypeError("allow_tool_calls must be a boolean.")
         if on_event is not None and not callable(on_event):
             raise TypeError("on_event must be callable.")
         if not callable(clock):
@@ -107,6 +109,7 @@ class AgentExecutionLoop:
         history: Sequence[Mapping[str, str]] = (),
         on_text_delta: Callable[[str], None] | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
+        allow_tool_calls: bool = True,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
@@ -251,6 +254,15 @@ class AgentExecutionLoop:
                 self._event("agent.completed", model_turns=turns, tool_calls=calls_total)
                 return AgentExecutionResult("completed", text.strip(), turns, calls_total,
                                             max(0.0, self.clock() - started))
+
+            if not allow_tool_calls:
+                self._event("agent.tools_blocked", reason="approval_required",
+                            proposed_calls=len(parsed), model_turns=turns)
+                return AgentExecutionResult(
+                    "approval_required",
+                    "This request needs your explicit approval before Yuki can use tools or perform external actions.",
+                    turns, calls_total, max(0.0, self.clock() - started),
+                )
 
             if calls_total + len(parsed) > self.max_tool_calls:
                 self._event("agent.stopped", reason="limit_reached", limit="tool_calls",
