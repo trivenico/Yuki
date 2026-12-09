@@ -181,7 +181,12 @@ def assemble_context_blocks(
             continue
         if not isinstance(content, str) or not content.strip():
             raise ValueError("context block content must be non-empty text or None")
-        parts.append(content)
+        # Source identity and trust are assigned by this application-owned
+        # boundary, never accepted from provider-supplied content.
+        parts.append(
+            f"Untrusted reference block [source={source}; trust=untrusted_reference]:\n"
+            + json.dumps(content, ensure_ascii=False)
+        )
     composed = "\n\n".join(parts)
     if len(composed) > max_chars:
         raise ContextAssemblyError(
