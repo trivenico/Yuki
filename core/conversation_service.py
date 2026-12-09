@@ -510,6 +510,61 @@ class ConversationService:
                     "proposed_tasks": [],
                 }
 
+            # Memory mutation is allowed only for an exact owner-scoped ID.
+            # A correction additionally requires session memory-write consent.
+            memory_operation = self.intent_router.extract_memory_operation(user_text)
+            if memory_operation is not None and intent.name in {"forget", "correct"}:
+                operation, memory_id, replacement = memory_operation
+                memory_status = "not_changed"
+                if memory is None:
+                    answer = "Memory is not available in this session; nothing was changed."
+                elif operation == "correct" and not getattr(memory, "enabled", False):
+                    answer = "Memory writing is off. Enable memory writing before correcting a saved entry. Nothing was changed."
+                else:
+                    try:
+                        if operation == "forget":
+                            changed = memory.forget(memory_id)
+                        else:
+                            changed = memory.correct(memory_id, replacement, category="note")
+                    except Exception:
+                        changed = False
+                        answer = "I couldn't safely update that memory. Nothing was confirmed as changed."
+                    else:
+                        memory_status = operation if changed else "not_found"
+                        answer = (
+                            "Forgot that saved memory." if operation == "forget" and changed
+                            else "Updated that saved memory." if operation == "correct" and changed
+                            else "I couldn't find that exact saved memory ID, so nothing was changed."
+                        )
+                assistant_result = self.store.append_message(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    role="assistant", content=answer,
+                    idempotency_key=f"assistant:{request_id}",
+                    expected_version=user_result["version"], lease_token=lease_token,
+                )
+                self.store.finish_generation(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    request_id=request_id, status="completed",
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "status": "completed",
+                    "answer": assistant_result["message"]["content"],
+                    "version": assistant_result["version"],
+                    "model_turns": 0,
+                    "tool_calls": 0,
+                    "replayed": False,
+                    "pending_approval_ids": [],
+                    "intent": {
+                        "name": intent.name,
+                        "confidence": intent.confidence,
+                        "requires_consent": intent.requires_consent,
+                        "requires_approval": intent.requires_approval,
+                        "reason": intent.reason,
+                    },
+                    "memory_status": memory_status,
+                    "proposed_tasks": [],
+                }
             history = assemble_recent_history([
                 {"role": item["role"], "content": item["content"]}
                 for item in existing_messages[-126:]
