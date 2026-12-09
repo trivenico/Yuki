@@ -414,7 +414,9 @@ def build_memory_context_provider_result(
     eligible = [
         item for item in normalized
         if item["temporal_status"] != "expired"
-        and item["supersession_status"] == "no_supersession_recorded"
+        and item["supersession_status"] in {
+            "no_supersession_recorded", "successor_record",
+        }
     ]
     selected = select_context_entries(
         eligible,
