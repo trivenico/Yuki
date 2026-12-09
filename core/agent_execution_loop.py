@@ -141,6 +141,17 @@ class AgentExecutionLoop:
             raise ValueError("system_text must be text of at most 10000 characters.")
         if not isinstance(tools, (list, tuple)) or len(tools) > 32:
             raise ValueError("tools must contain at most 32 definitions.")
+        if any(not isinstance(tool, Mapping) for tool in tools):
+            raise ValueError("each tool definition must be an object.")
+        try:
+            serialized_tools = json.dumps(
+                list(tools), ensure_ascii=False, separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError, RecursionError, OverflowError) as exc:
+            raise ValueError("tool definitions must be bounded strict JSON.") from exc
+        if len(serialized_tools.encode("utf-8")) > 64_000:
+            raise ValueError("serialized tool definitions exceed the 64000-byte limit.")
         if not isinstance(history, (list, tuple)) or len(history) > 126:
             raise ValueError("history must contain at most 126 prior messages.")
         normalized_history: list[dict[str, str]] = []
