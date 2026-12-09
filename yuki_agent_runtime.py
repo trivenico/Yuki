@@ -620,6 +620,44 @@ class TaskStore:
             ).hexdigest()
             return {'action': action, 'action_digest': digest, 'execution_id': execution_id}
 
+    def tool_action_recovery_metadata(self, task_id: str) -> dict[str, Any] | None:
+        """Return opaque evidence needed to reconcile one claimed action.
+
+        Raw tool arguments and worker identity are never returned. The payload
+        hash is recomputed from the integrity-checked stored approval snapshot.
+        """
+        with self._session() as db:
+            row = db.execute(
+                "SELECT status,action_json,action_digest,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            action = json.loads(row["action_json"])
+            encoded = json.dumps(action, ensure_ascii=False, allow_nan=False,
+                                 sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(digest, row["action_digest"]):
+                raise ValueError("approved action snapshot integrity check failed")
+            if set(action) != {"kind", "tool_name", "call_id", "arguments"}:
+                raise ValueError("approved action snapshot is malformed")
+            execution_id = hashlib.sha256(
+                ("yuki-task-approved-execution:v1:" + task_id + ":" + digest).encode("utf-8")
+            ).hexdigest()
+            return {
+                "status": row["status"],
+                "action_digest": digest,
+                "execution_id": execution_id,
+                "tool_name": action["tool_name"],
+                "call_id": action["call_id"],
+                "payload_hash": SQLiteToolExecutionLedger._payload_hash(action["arguments"]),
+                "claimed": row["claimed_at"] is not None,
+                "completed": row["completed_at"] is not None,
+            }
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("approved action recovery metadata is invalid") from exc
+
     def mark_approved_tool_action_completed(self, task_id: str, worker_id: str,
                                             execution_ledger: SQLiteToolExecutionLedger) -> dict[str, Any]:
         '''Confirm completion only from the durable tool execution ledger.'''
