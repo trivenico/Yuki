@@ -26,6 +26,7 @@ class ConversationApplicationRuntime:
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None
     recovery_candidates: tuple[ApprovalRecoveryCandidate, ...] = ()
     _closed: bool = False
+    _conversations_closed: bool = False
     _memory_closed: bool = False
     _owner_loop_closed: bool = False
     _store_closed: bool = False
@@ -52,6 +53,7 @@ class ConversationApplicationRuntime:
         errors: list[Exception] = []
         # A partial shutdown must not re-close resources that already succeeded.
         resources = (
+            ("conversations", self.conversations, "_conversations_closed"),
             ("memory_provider", self.memory_provider, "_memory_closed"),
             ("owner_loop_lifecycle", self.owner_loop_lifecycle, "_owner_loop_closed"),
             ("store", self.store, "_store_closed"),
