@@ -169,9 +169,10 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         claimed = self.store.claim_next("worker-a")
         result = handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
         self.assertEqual(result["status"], "completed")
-        self.assertIn('"id": "research"', observed["system"])
-        self.assertIn('"currently_ready_steps"', observed["system"])
-        self.assertNotIn('"id": "draft", "title": "Prepare a draft"}]', observed["system"])
+        self.assertIn(
+            '"currently_ready_steps": [{"id": "research", "title": "Gather evidence"}]',
+            observed["system"],
+        )
 
     def test_worker_rejects_task_without_authenticated_owner_binding(self):
         task = self.store.submit(
