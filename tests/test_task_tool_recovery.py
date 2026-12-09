@@ -1,0 +1,103 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.task_tool_audit import SQLiteTaskToolAuditLog
+from core.task_tool_recovery import TaskToolRecoveryError, TaskToolRecoveryService
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from yuki_agent_runtime import TaskStore
+
+
+class TaskToolRecoveryServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.tasks = TaskStore(root / "tasks.sqlite3")
+        self.ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite3"))
+        self.audit = SQLiteTaskToolAuditLog(str(root / "audit.sqlite3"))
+        self.service = TaskToolRecoveryService(
+            task_store=self.tasks, execution_ledger=self.ledger,
+            audit_log=self.audit,
+        )
+        self.task = self.tasks.submit(
+            "handler", {"safe": True}, approval_required=False,
+            owner_id="owner", session_id="session",
+        )
+        self.execution_id = "a" * 64
+        self.digest = "b" * 64
+        self.call_id = "call-1"
+        self.args = {"value": "x"}
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _record(self, state):
+        self.ledger.prepare(self.execution_id, self.call_id, "safe.read", self.args)
+        if state in {"claimed", "started", "unknown", "completed"}:
+            self.ledger.claim(self.execution_id, self.call_id)
+        if state in {"started", "unknown", "completed"}:
+            self.ledger.mark_started(self.execution_id, self.call_id)
+        if state == "unknown":
+            self.ledger.mark_unknown(self.execution_id, self.call_id)
+        if state == "completed":
+            self.ledger.complete(self.execution_id, self.call_id)
+        self.audit(
+            event="task_tool_execution_started", task_id=self.task["id"],
+            worker_id="worker", execution_id=self.execution_id,
+            action_digest=self.digest, tool_name="safe.read",
+        )
+
+    def test_scan_is_metadata_only_and_executed_decision_requires_completed_ledger(self):
+        self._record("completed")
+        candidates = self.service.scan()
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate["ledger_state"], "completed")
+        result = self.service.resolve(
+            candidate, operator_id="admin-1", decision="executed",
+            reason="Ledger confirms the exact execution completed.",
+        )
+        self.assertEqual(result["status"], "recorded")
+        self.assertFalse(result["replay_performed"])
+        self.assertEqual(self.service.scan(), ())
+        audit_events = self.audit.list_events(task_id=self.task["id"])
+        self.assertEqual(audit_events[0]["event_type"], "task_tool_recovery_resolved")
+        self.assertNotIn("reason", audit_events[0]["metadata"])
+        self.assertIn("reason_hash", audit_events[0]["metadata"])
+        self.assertTrue(self.audit.verify_chain())
+
+    def test_not_executed_only_when_ledger_never_started(self):
+        self._record("claimed")
+        candidate = self.service.scan()[0]
+        result = self.service.resolve(
+            candidate, operator_id="admin-1", decision="not_executed",
+            reason="Ledger remained claimed and never started.",
+        )
+        self.assertEqual(result["ledger_state"], "claimed")
+
+    def test_unknown_outcome_cannot_be_resolved_as_not_executed(self):
+        self._record("unknown")
+        candidate = self.service.scan()[0]
+        with self.assertRaisesRegex(TaskToolRecoveryError, "cannot prove non-execution"):
+            self.service.resolve(
+                candidate, operator_id="admin-1", decision="not_executed",
+                reason="Attempted resolution without sufficient evidence.",
+            )
+
+    def test_stale_candidate_is_rejected_after_new_audit_event(self):
+        self._record("completed")
+        candidate = self.service.scan()[0]
+        self.audit(
+            event="task_tool_execution_unknown", task_id=self.task["id"],
+            worker_id="worker", execution_id=self.execution_id,
+            action_digest=self.digest, tool_name="safe.read",
+        )
+        with self.assertRaisesRegex(TaskToolRecoveryError, "stale"):
+            self.service.resolve(
+                candidate, operator_id="admin-1", decision="executed",
+                reason="Candidate changed since it was inspected.",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
