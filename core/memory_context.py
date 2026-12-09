@@ -71,7 +71,9 @@ def build_memory_context_system_text(
         text = content.strip()
         memory_id = entry.get("id")
         if memory_id is not None and (
-            not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128
+            not isinstance(memory_id, str) or not memory_id
+            or memory_id != memory_id.strip() or len(memory_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in memory_id)
         ):
             raise MemoryContextError("Consented memory contains an invalid source identifier.")
         provenance = entry.get("provenance", "legacy_unknown")
@@ -102,8 +104,10 @@ def build_memory_context_system_text(
         superseded_by = entry.get("superseded_by")
         for relation in (supersedes, superseded_by):
             if relation is not None and (
-                not isinstance(relation, str) or not relation.strip()
-                or len(relation) > 128 or relation == memory_id
+                not isinstance(relation, str) or not relation
+                or relation != relation.strip() or len(relation) > 128
+                or any(ord(char) < 32 or ord(char) == 127 for char in relation)
+                or relation == memory_id
             ):
                 raise MemoryContextError("Consented memory contains invalid supersession metadata.")
         correction_history = entry.get("correction_history", [])
@@ -155,6 +159,12 @@ def build_memory_context_system_text(
             ).hexdigest(),
             "text": text,
         })
+
+    # IDs are provenance keys. Duplicate IDs make lineage and conflict
+    # associations ambiguous, so reject the entire retrieval before selection.
+    memory_ids = [item["id"] for item in normalized if item["id"] is not None]
+    if len(memory_ids) != len(set(memory_ids)):
+        raise MemoryContextError("Consented memory contains duplicate source identifiers.")
 
     # Retrieval is relevance-limited, so an absent related ID is not proof
     # that the record was deleted. Label it as outside this retrieved context.
