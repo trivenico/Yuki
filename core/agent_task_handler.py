@@ -111,7 +111,7 @@ class AgentTaskHandler:
             owner_memory_chars=0,
         )
         history = (
-            assemble_recent_history(history, max_chars=context_budget.history_chars)
+            assemble_recent_history(all_history, max_chars=context_budget.history_chars)
             if context_budget.history_chars >= 256 else []
         )
 
