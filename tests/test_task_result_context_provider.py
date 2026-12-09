@@ -295,5 +295,44 @@ class TaskResultContextProviderTests(unittest.TestCase):
                 with self.assertRaises(TaskResultContextError):
                     provider.get_context("task-123", owner_id="owner-a", session_id="conversation-a")
 
+    def test_get_context_result_exposes_structured_claims_as_a_side_channel(self):
+        from core.context_provider_result import ContextProviderResult
+
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {
+                "summary": "Deployment completed.",
+                "evidence_claims": [{
+                    "claim_key": "deployment.region",
+                    "claim_value": "London",
+                    "text": "The deployment target was London.",
+                }],
+            },
+        }))
+
+        result = provider.get_context_result(
+            "task-123", owner_id="owner-a", session_id="conversation-a",
+        )
+
+        self.assertIsInstance(result, ContextProviderResult)
+        self.assertIn("Deployment completed.", result.rendered_text)
+        self.assertEqual(len(result.claims), 1)
+        self.assertEqual(result.claims[0]["source"], "task_result")
+        self.assertEqual(result.claims[0]["claim_key"], "deployment.region")
+        self.assertEqual(result.metadata["task_id"], "task-123")
+
+    def test_legacy_get_context_remains_rendered_text_only(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {"summary": "Legacy caller."},
+        }))
+        self.assertIsInstance(provider.get_context(
+            "task-123", owner_id="owner-a", session_id="conversation-a",
+        ), str)
+
 if __name__ == "__main__":
     unittest.main()
