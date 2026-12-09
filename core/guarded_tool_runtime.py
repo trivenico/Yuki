@@ -32,10 +32,11 @@ class GuardedToolRuntime:
         for name, handler in tools.items():
             if not isinstance(name, str) or not name or len(name) > 128:
                 raise ValueError("tool names must be non-empty strings of at most 128 characters")
-            if not callable(handler) and not callable(getattr(handler, "invoke_idempotent", None)):
-                raise TypeError("every registered tool must be callable or implement invoke_idempotent")
-            if getattr(handler, "supports_idempotency", False) is True and not callable(getattr(handler, "invoke_idempotent", None)):
+            idempotent_method = callable(getattr(handler, "invoke_idempotent", None))
+            if getattr(handler, "supports_idempotency", False) is True and not idempotent_method:
                 raise TypeError("idempotent tools must implement invoke_idempotent")
+            if not callable(handler) and not idempotent_method:
+                raise TypeError("every registered tool must be callable or implement invoke_idempotent")
         for value, label in (
             (max_argument_chars, "max_argument_chars"),
             (max_result_chars, "max_result_chars"),
@@ -79,14 +80,17 @@ class GuardedToolRuntime:
             self._record(name, "denied")
             return "Tool blocked by Yuki's local security policy.", "denied"
         handler = self._tools[name]
-        if getattr(handler, "supports_idempotency", False) is True:
+        idempotent_method = getattr(handler, "invoke_idempotent", None)
+        is_idempotent = (getattr(handler, "supports_idempotency", False) is True
+                         or callable(idempotent_method))
+        if is_idempotent:
             if (not isinstance(idempotency_key, str) or len(idempotency_key) != 64
                     or any(ch not in "0123456789abcdef" for ch in idempotency_key)):
                 self._record(name, "idempotency_key_required")
                 return "This tool requires a valid idempotency key.", "invalid"
         try:
-            if getattr(handler, "supports_idempotency", False) is True:
-                result = str(handler.invoke_idempotent(argument, idempotency_key=idempotency_key))
+            if is_idempotent:
+                result = str(idempotent_method(argument, idempotency_key=idempotency_key))
             else:
                 result = str(handler(argument))
         except Exception:
