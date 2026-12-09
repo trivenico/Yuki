@@ -113,5 +113,42 @@ class TaskToolApprovalDispatcherTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
 
+    def test_started_audit_failure_marks_unknown_without_invoking_handler(self):
+        task_id, worker = self._approved_task()
+        events = []
+
+        def audit(**event):
+            events.append(event["event"])
+            if event["event"] == "task_tool_execution_started":
+                raise OSError("audit store unavailable")
+
+        self.dispatcher = TaskToolApprovalDispatcher(
+            task_store=self.tasks,
+            tool_protocol=self.protocol,
+            execution_ledger=self.ledger,
+            audit=audit,
+        )
+        with self.assertRaisesRegex(TaskToolApprovalDispatchError, "ambiguous"):
+            self.dispatcher.dispatch_claimed_action(task_id, worker)
+
+        execution_id = next(
+            event["execution_id"]
+            for event in self.audit_events
+            if event["event"] == "task_tool_execution_started"
+        ) if self.audit_events else None
+        # The claimed action retains its stable execution identity even though
+        # the failed audit callback prevented handler invocation.
+        claimed = self.tasks.get_approved_tool_action(task_id, worker)
+        self.assertIsNone(claimed)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(events, [
+            "task_tool_execution_started",
+            "task_tool_execution_unknown",
+        ])
+        rows = self.ledger.list_recoverable()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["state"], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()
