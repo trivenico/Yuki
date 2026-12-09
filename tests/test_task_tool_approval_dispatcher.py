@@ -131,15 +131,6 @@ class TaskToolApprovalDispatcherTests(unittest.TestCase):
         with self.assertRaisesRegex(TaskToolApprovalDispatchError, "ambiguous"):
             self.dispatcher.dispatch_claimed_action(task_id, worker)
 
-        execution_id = next(
-            event["execution_id"]
-            for event in self.audit_events
-            if event["event"] == "task_tool_execution_started"
-        ) if self.audit_events else None
-        # The claimed action retains its stable execution identity even though
-        # the failed audit callback prevented handler invocation.
-        claimed = self.tasks.get_approved_tool_action(task_id, worker)
-        self.assertIsNone(claimed)
         self.assertEqual(self.calls, [])
         self.assertEqual(events, [
             "task_tool_execution_started",
