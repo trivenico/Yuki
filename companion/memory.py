@@ -216,11 +216,12 @@ class MemoryStore:
 
     def delete_expired(self, memory_ids: list[str], *, now: datetime | None = None) -> dict:
         """Delete only explicitly selected entries that are still expired at commit time."""
-        if (not isinstance(memory_ids, list) or not 1 <= len(memory_ids) <= 200
-                or len(set(memory_ids)) != len(memory_ids)):
+        if not isinstance(memory_ids, list) or not 1 <= len(memory_ids) <= 200:
             raise ValueError("Select between 1 and 200 unique canonical memory IDs.")
         for memory_id in memory_ids:
             self._validate_memory_id(memory_id)
+        if len(set(memory_ids)) != len(memory_ids):
+            raise ValueError("Select between 1 and 200 unique canonical memory IDs.")
         current = now or datetime.now(timezone.utc)
         if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
             raise ValueError("now must be a timezone-aware datetime.")

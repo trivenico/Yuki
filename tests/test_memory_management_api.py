@@ -302,3 +302,9 @@ if __name__ == "__main__":
                 with self.assertRaises(ValueError):
                     self.memory._store.delete_expired([invalid])
         self.assertIsNotNone(self.memory._store.get(saved["id"]))
+
+    def test_expired_cleanup_rejects_non_string_identifiers_as_value_errors(self):
+        for invalid in (["nested"], {"nested": "id"}, None, 7):
+            with self.subTest(identifier=repr(invalid)):
+                with self.assertRaises(ValueError):
+                    self.memory._store.delete_expired([invalid])
