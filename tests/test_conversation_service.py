@@ -1505,5 +1505,53 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(captured["tool_execution_id"], expected_id)
 
 
+    def test_oversized_structured_evidence_fails_before_model_dispatch(self):
+        from core.context_provider_result import ContextProviderResult
+        from core.task_result_context_provider import TaskResultContextError
+
+        observed = []
+
+        def model(*, messages, tools, tool_choice):
+            observed.append(messages)
+            return {"text": "must not run", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+
+        class TaskProvider:
+            def get_context_result(self, task_id, *, owner_id, session_id, max_chars):
+                return ContextProviderResult(
+                    source="task_result",
+                    rendered_text="Selected task result is available.",
+                    claims=[{
+                        "claim_key": "deployment.region",
+                        "claim_value": "east" * 300,
+                        "text": "Selected task evidence.",
+                    }],
+                )
+
+        service = ConversationService(
+            self.store, loop,
+            task_result_context_for_owner=lambda owner_id: TaskProvider(),
+        )
+        with self.assertRaisesRegex(TaskResultContextError, "safely composed"):
+            service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Use the selected task evidence",
+                request_id="oversized-structured-evidence",
+                expected_version=0,
+                tools=[],
+                task_result_id="task-oversized-evidence",
+            )
+
+        self.assertEqual(observed, [])
+        self.assertEqual(service.history(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+        ), [])
+
+
 if __name__ == "__main__":
     unittest.main()
