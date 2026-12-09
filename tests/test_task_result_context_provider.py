@@ -11,11 +11,12 @@ class FakeTaskStore:
         self.task = task
         self.calls = []
 
-    def get_for_owner(self, task_id, *, owner_id, session_id):
+    def get_for_owner(self, task_id, *, owner_id, session_id, max_result_bytes=16_384):
         self.calls.append((task_id, owner_id, session_id))
         if self.task is None or not isinstance(self.task, dict):
             return self.task
         record = dict(self.task)
+        record.setdefault("result_bytes", len(__import__("json").dumps(record.get("result")).encode("utf-8")) if record.get("result") is not None else 0)
         record.setdefault("task_id", task_id)
         record.setdefault("owner_id", owner_id)
         record.setdefault("session_id", session_id)
@@ -119,6 +120,49 @@ class TaskResultContextProviderTests(unittest.TestCase):
         ))
 
 
+    def test_oversized_result_is_rejected_before_result_json_is_materialized(self):
+        class BoundedStore:
+            def __init__(self):
+                self.requested_budget = None
+            def get_for_owner(self, task_id, *, owner_id, session_id, max_result_bytes):
+                self.requested_budget = max_result_bytes
+                return {
+                    "task_id": task_id, "owner_id": owner_id, "session_id": session_id,
+                    "status": "succeeded", "created_at": "2026-12-01T10:00:00+00:00",
+                    "updated_at": "2026-12-08T11:30:00+00:00",
+                    "result_bytes": max_result_bytes + 1, "result": None,
+                }
+        store = BoundedStore()
+        provider = TaskResultContextProvider(store)
+        with self.assertRaises(TaskResultContextError):
+            provider.get_context(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+                max_chars=512,
+            )
+        self.assertEqual(store.requested_budget, 512)
+
+    def test_real_task_store_bounds_result_materialization_and_keeps_lifecycle_truthful(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStore(Path(directory) / "tasks.sqlite3")
+            task = store.submit(
+                "read_only", {"request": "summarize"}, approval_required=False,
+                owner_id="owner-a", session_id="conversation-a",
+            )
+            store.claim_next("worker-a")
+            store.complete(task["id"], "worker-a", {"summary": "x" * 2_000})
+            provider = TaskResultContextProvider(store)
+            with self.assertRaises(TaskResultContextError):
+                provider.get_context(
+                    task["id"], owner_id="owner-a", session_id="conversation-a",
+                    max_chars=512,
+                )
+            context = provider.get_context(
+                task["id"], owner_id="owner-a", session_id="conversation-a",
+                max_chars=6_000,
+            )
+            self.assertIn('"freshness":"not_inferred"', context)
+            self.assertIn('"interpretation":"age_does_not_establish_current_truth"', context)
+
     def test_result_context_fails_closed_when_whole_record_exceeds_budget(self):
         provider = TaskResultContextProvider(FakeTaskStore({
             "status": "succeeded",
@@ -170,7 +214,7 @@ class TaskResultContextProviderTests(unittest.TestCase):
 
     def test_task_store_lookup_failure_fails_closed(self):
         class BrokenStore:
-            def get_for_owner(self, task_id, *, owner_id, session_id):
+            def get_for_owner(self, task_id, *, owner_id, session_id, max_result_bytes=16_384):
                 raise RuntimeError("database unavailable")
         provider = TaskResultContextProvider(BrokenStore())
         with self.assertRaises(TaskResultContextError):
