@@ -48,6 +48,17 @@ class TaskOrchestrator:
             context = {}
         if not isinstance(context, Mapping):
             raise TypeError("context must be an object")
+        # Handlers are extension points: give each one detached JSON snapshots
+        # so nested mutations cannot rewrite the canonical plan, caller context,
+        # or previously committed step results.
+        try:
+            context_json = json.dumps(dict(context), ensure_ascii=False, sort_keys=True,
+                                      separators=(",", ":"), allow_nan=False)
+            if len(context_json.encode("utf-8")) > 65536:
+                raise ValueError("task context exceeds 65536 bytes")
+            safe_context = json.loads(context_json)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("task context must be bounded finite JSON data") from exc
         if not callable(cancel_check) or not callable(on_step_event):
             raise TypeError("callbacks must be callable")
 
@@ -93,8 +104,16 @@ class TaskOrchestrator:
             if not isinstance(prior_results, dict):
                 raise ValueError("stored step results are malformed")
             on_step_event("step_started", {"step_id": step["id"]})
-            outcome = handler(step=dict(step), context=dict(context),
-                              prior_results=dict(prior_results), cancel_check=cancel_check,
+            try:
+                safe_step = json.loads(json.dumps(step, ensure_ascii=False, sort_keys=True,
+                                                  separators=(",", ":"), allow_nan=False))
+                safe_prior_results = json.loads(json.dumps(
+                    prior_results, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("stored task execution data is not valid JSON") from exc
+            outcome = handler(step=safe_step, context=json.loads(json.dumps(safe_context)),
+                              prior_results=safe_prior_results, cancel_check=cancel_check,
                               task_id=task_id, idempotency_key=task_id + ":" + step["id"])
             if not isinstance(outcome, Mapping) or outcome.get("status") != "completed":
                 return {"status": "step_not_completed", "step_id": step["id"],
