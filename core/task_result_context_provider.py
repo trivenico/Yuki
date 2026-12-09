@@ -37,10 +37,32 @@ class TaskResultContextProvider:
         No task discovery, cross-session lookup, or automatic conversation
         injection is performed by this provider.
         """
-        task = self._task_store.get_for_owner(
-            task_id, owner_id=owner_id, session_id=session_id,
-        )
-        if task is None or task.get("status") != "succeeded":
+        for name, value, limit in (
+            ("task_id", task_id, 160),
+            ("owner_id", owner_id, 128),
+            ("session_id", session_id, 160),
+        ):
+            if (
+                not isinstance(value, str) or not value.strip()
+                or value != value.strip() or len(value) > limit
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            ):
+                raise TaskResultContextError(
+                    f"Selected task {name} is not a canonical bounded identifier."
+                )
+        try:
+            task = self._task_store.get_for_owner(
+                task_id, owner_id=owner_id, session_id=session_id,
+            )
+        except Exception as exc:
+            raise TaskResultContextError(
+                "Selected task could not be safely resolved; no model request should be sent."
+            ) from exc
+        if task is None:
+            return None
+        if not isinstance(task, dict):
+            raise TaskResultContextError("Task store returned a malformed task record.")
+        if task.get("status") != "succeeded":
             return None
         if "result" not in task or task["result"] is None:
             return None
