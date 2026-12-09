@@ -7,6 +7,7 @@ application-supplied claim keys.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -44,6 +45,32 @@ def _freeze_json(value: Any) -> Any:
     return value
 
 
+def _validate_json_shape(value: Any, *, depth: int = 0, budget: list[int] | None = None) -> None:
+    """Reject non-JSON keys, unsupported objects, and pathological nesting."""
+    if budget is None:
+        budget = [2_048]
+    budget[0] -= 1
+    if budget[0] < 0 or depth > 16:
+        raise ValueError("provider metadata exceeds its structural limits")
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("provider metadata numbers must be finite")
+        return
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError("provider metadata object keys must be strings")
+            _validate_json_shape(item, depth=depth + 1, budget=budget)
+        return
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _validate_json_shape(item, depth=depth + 1, budget=budget)
+        return
+    raise ValueError("provider metadata must contain only JSON values")
+
+
 @dataclass(frozen=True)
 class ContextProviderResult:
     """One provider's bounded context plus optional structured evidence.
@@ -74,6 +101,7 @@ class ContextProviderResult:
             if not isinstance(self.metadata, Mapping):
                 raise TypeError("provider metadata must be a mapping")
             try:
+                _validate_json_shape(self.metadata)
                 encoded = json.dumps(
                     dict(self.metadata), ensure_ascii=False, sort_keys=True,
                     separators=(",", ":"), allow_nan=False,
@@ -81,7 +109,7 @@ class ContextProviderResult:
                 if len(encoded) > 8_192:
                     raise ValueError("provider metadata exceeds its size limit")
                 copied = json.loads(encoded)
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, RecursionError) as exc:
                 raise ValueError("provider metadata must be bounded finite JSON") from exc
             object.__setattr__(self, "metadata", _freeze_json(copied))
 
