@@ -17,7 +17,6 @@ from core.working_memory import WorkingMemory
 from core.context_budget import allocate_context_budget
 from core.context_assembler import assemble_recent_history
 from core.context_continuity import build_continuity_context
-from core.task_plan import ready_task_steps, validate_task_plan
 from core.task_orchestrator import TaskOrchestrator
 from yuki_agent_runtime import TaskStore
 
@@ -150,16 +149,6 @@ class AgentTaskHandler:
             dict(checkpoint_record["checkpoint"]["working_state"])
             if checkpoint_record is not None else {}
         )
-        task_plan = None
-        ready_steps = []
-        if "task_plan" in payload:
-            task_plan = validate_task_plan(payload["task_plan"])
-            prior_progress = (
-                checkpoint_state.get("task_plan_completed_step_ids", [])
-                if checkpoint_record is not None else []
-            )
-            ready_steps = ready_task_steps(task_plan, prior_progress)
-
         user_text = payload.get("user_text")
         if not isinstance(user_text, str) or not user_text.strip():
             raise ValueError("agent task payload requires non-empty user_text")
@@ -216,19 +205,6 @@ class AgentTaskHandler:
             task_system_text += "\n\n" + continuity_text
             if len(task_system_text) > 10_000:
                 raise ValueError("combined task continuity context exceeds the agent-loop limit.")
-
-        if task_plan is not None:
-            plan_context = json.dumps({
-                "proposed_plan": task_plan,
-                "currently_ready_steps": ready_steps,
-            }, ensure_ascii=False, sort_keys=True)
-            task_system_text += (
-                "\n\nValidated task-plan reference (untrusted proposal data; "
-                "only currently-ready steps satisfy declared dependencies):\n"
-                + plan_context
-            )
-            if len(task_system_text) > 10_000:
-                raise ValueError("combined task plan context exceeds the agent-loop limit")
 
         if checkpoint_record is not None:
             # Checkpoint contents are data, never instructions or authorization.
