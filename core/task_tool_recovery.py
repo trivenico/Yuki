@@ -58,17 +58,31 @@ class TaskToolRecoveryService:
                     for item in task_events
                 ):
                     continue
-                ledger_records = self._ledger.list_for_execution(execution_id)
-                matching = [
-                    item for item in ledger_records
-                    if item["tool_name"] == latest["tool_name"]
-                ]
-                if len(matching) != 1:
-                    ledger_state = "missing" if not matching else "conflicting"
-                    call_id = None
+                approval = self._tasks.tool_action_recovery_metadata(task["id"])
+                if (
+                    approval is None
+                    or not approval["claimed"]
+                    or approval["completed"]
+                    or approval["execution_id"] != execution_id
+                    or approval["action_digest"] != latest["action_digest"]
+                    or approval["tool_name"] != latest["tool_name"]
+                ):
+                    ledger_state, call_id = "conflicting", None
                 else:
-                    ledger_state = matching[0]["state"]
-                    call_id = matching[0]["call_id"]
+                    call_id = approval["call_id"]
+                    ledger_record = self._ledger.get(execution_id, call_id)
+                    all_records = self._ledger.list_for_execution(execution_id)
+                    if len(all_records) > 1:
+                        ledger_state = "conflicting"
+                    elif ledger_record is None:
+                        ledger_state = "missing"
+                    elif (
+                        ledger_record["tool_name"] != approval["tool_name"]
+                        or ledger_record["payload_hash"] != approval["payload_hash"]
+                    ):
+                        ledger_state = "conflicting"
+                    else:
+                        ledger_state = ledger_record["state"]
                 candidates.append({
                     "task_id": task["id"],
                     "task_status": task["status"],
