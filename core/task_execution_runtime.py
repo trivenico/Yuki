@@ -1,0 +1,113 @@
+"""Single composition root for durable task execution and recovery.
+
+Construction is inert: it creates no background threads and performs no task
+claims. Hosts explicitly call run_once() from their own supervised worker loop.
+All task execution components are built around the exact same stores/protocol.
+"""
+from __future__ import annotations
+
+from typing import Any, Sequence
+
+from core.agent_execution_loop import AgentExecutionLoop
+from core.agent_task_handler import AgentTaskHandler
+from core.structured_tool_protocol import StructuredToolProtocol
+from core.task_tool_approval_dispatcher import TaskToolApprovalDispatcher
+from core.task_tool_audit import SQLiteTaskToolAuditLog
+from core.task_tool_recovery import TaskToolRecoveryService
+from core.task_worker_coordinator import TaskWorkerCoordinator
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from yuki_agent_runtime import TaskStore
+
+
+class TaskExecutionRuntime:
+    """Own the object graph for one task worker; never starts it implicitly."""
+
+    def __init__(
+        self,
+        *,
+        task_store: TaskStore,
+        execution_ledger: SQLiteToolExecutionLedger,
+        audit_log: SQLiteTaskToolAuditLog,
+        tool_protocol: StructuredToolProtocol,
+        agent_loop: AgentExecutionLoop,
+        tool_definitions: Sequence[dict[str, Any]],
+        worker_id: str,
+        agent_task_type: str = "agent",
+        lease_seconds: int = 60,
+        max_result_bytes: int = 64_000,
+        system_text: str = "You are Yuki. Propose tools only when needed.",
+    ) -> None:
+        if not isinstance(task_store, TaskStore):
+            raise TypeError("task_store must be a TaskStore")
+        if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
+            raise TypeError("execution_ledger must be a SQLiteToolExecutionLedger")
+        if not isinstance(audit_log, SQLiteTaskToolAuditLog):
+            raise TypeError("audit_log must be a SQLiteTaskToolAuditLog")
+        if not isinstance(tool_protocol, StructuredToolProtocol):
+            raise TypeError("tool_protocol must be a StructuredToolProtocol")
+        if not isinstance(agent_loop, AgentExecutionLoop):
+            raise TypeError("agent_loop must be an AgentExecutionLoop")
+        if agent_loop.tool_protocol is not tool_protocol:
+            raise ValueError("agent_loop must use the configured tool_protocol")
+        if not isinstance(agent_task_type, str) or not agent_task_type.strip() or len(agent_task_type) > 120:
+            raise ValueError("agent_task_type must be bounded non-empty text")
+
+        dispatcher = TaskToolApprovalDispatcher(
+            task_store=task_store,
+            tool_protocol=tool_protocol,
+            execution_ledger=execution_ledger,
+            audit=audit_log,
+        )
+        handler = AgentTaskHandler(
+            task_store=task_store,
+            agent_loop=agent_loop,
+            tool_definitions=tool_definitions,
+            dispatcher=dispatcher,
+            system_text=system_text,
+        )
+        worker = TaskWorkerCoordinator(
+            task_store=task_store,
+            worker_id=worker_id,
+            handlers={agent_task_type: handler},
+            lease_seconds=lease_seconds,
+            max_result_bytes=max_result_bytes,
+        )
+        recovery = TaskToolRecoveryService(
+            task_store=task_store,
+            execution_ledger=execution_ledger,
+            audit_log=audit_log,
+        )
+
+        # Keep the composed dependencies inspectable for health checks and
+        # integration tests; do not allow alternate per-component stores.
+        self.task_store = task_store
+        self.execution_ledger = execution_ledger
+        self.audit_log = audit_log
+        self.tool_protocol = tool_protocol
+        self.agent_loop = agent_loop
+        self.dispatcher = dispatcher
+        self.agent_handler = handler
+        self.worker = worker
+        self.recovery = recovery
+        self.worker_id = worker_id.strip()
+        self.agent_task_type = agent_task_type
+        self._closed = False
+
+    def run_once(self) -> dict[str, Any] | None:
+        """Process at most one task; the host owns scheduling and supervision."""
+        if self._closed:
+            raise RuntimeError("task_execution_runtime_closed")
+        return self.worker.run_once()
+
+    @property
+    def health(self) -> dict[str, Any]:
+        """Return static, non-sensitive composition/lifecycle metadata."""
+        return {
+            "status": "closed" if self._closed else "ready",
+            "worker_mode": "host_supervised_run_once",
+            "agent_task_type": self.agent_task_type,
+        }
+
+    def close(self) -> None:
+        """Stop accepting work; stores use per-operation connections."""
+        self._closed = True
