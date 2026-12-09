@@ -143,6 +143,16 @@ def build_memory_context_system_text(
             "superseded_by": superseded_by,
             "temporal_status": temporal_status["status"],
             "temporal_reason": temporal_status["reason"],
+            # Secondary ranking only: lexical relevance remains the primary
+            # signal, so weak metadata cannot hide a directly relevant fact.
+            "_selection_priority": (
+                (30 if temporal_status["status"] == "current_or_unspecified" else
+                 -20 if temporal_status["status"] == "historical" else
+                 -10 if temporal_status["status"] == "future_intent" else -100)
+                + {"owner_explicit": 6, "owner_confirmed": 4,
+                   "imported": -4, "legacy_unknown": 0}[provenance]
+                + (round(confidence * 5) if confidence is not None else 0)
+            ),
             "text": text,
         })
 

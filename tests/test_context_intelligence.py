@@ -75,6 +75,31 @@ def test_context_selection_validates_input_and_limits():
         select_context_entries(None, "query")
 
 
+
+def test_context_selection_uses_metadata_priority_only_after_relevance():
+    selected = select_context_entries(
+        [
+            {"text": "Deployment region is London", "_selection_priority": 30},
+            {"text": "Deployment region is Paris", "_selection_priority": 0},
+            {"text": "A highly relevant rollout plan", "_selection_priority": 0},
+        ],
+        "deployment rollout",
+    )
+    # Relevance remains primary; metadata only breaks equal lexical scores.
+    assert [item["text"] for item in selected] == [
+        "A highly relevant rollout plan",
+        "Deployment region is London",
+        "Deployment region is Paris",
+    ]
+
+
+def test_context_selection_rejects_malformed_metadata_priority():
+    with pytest.raises(ValueError):
+        select_context_entries(
+            [{"text": "A valid note", "_selection_priority": True}],
+            "valid note",
+        )
+
 def test_context_assembly_preserves_source_priority_and_omits_empty_blocks():
     composed = assemble_context_blocks(
         "Trusted application guidance",

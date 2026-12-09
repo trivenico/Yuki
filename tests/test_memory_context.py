@@ -210,6 +210,17 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn("Office is in London", result)
         self.assertIn('"superseded_by_context_status":"reference_not_in_retrieved_context"', result)
 
+
+    def test_temporal_and_provenance_priority_breaks_relevance_ties(self):
+        memory = self.Memory([
+            {"id": "mem-historical", "category": "note", "provenance": "owner_explicit",
+             "text": "I used to live in Bristol"},
+            {"id": "mem-current", "category": "note", "provenance": "legacy_unknown",
+             "text": "I live in Bristol"},
+        ])
+        result = build_memory_context_system_text(memory, "Bristol live", max_chars=2400)
+        self.assertLess(result.index("I live in Bristol"), result.index("I used to live in Bristol"))
+
     def test_invalid_expiry_metadata_fails_closed(self):
         memory = self.Memory([{
             "id": "mem-expiry", "category": "note", "text": "A saved fact",

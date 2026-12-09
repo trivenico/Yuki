@@ -74,7 +74,7 @@ def select_context_entries(
 
     query_terms = _terms(query)
     seen: set[str] = set()
-    candidates: list[tuple[int, int, dict[str, str]]] = []
+    candidates: list[tuple[int, int, int, dict[str, str]]] = []
     for index, entry in enumerate(entries):
         if not isinstance(entry, Mapping):
             raise ValueError("context entries must be mappings")
@@ -87,12 +87,15 @@ def select_context_entries(
             continue
         seen.add(identity)
         score = _relevance_score(query, query_terms, content)
-        candidates.append((-score, index, {"text": content}))
+        priority = entry.get("_selection_priority", 0)
+        if isinstance(priority, bool) or not isinstance(priority, int) or not -100 <= priority <= 100:
+            raise ValueError("context selection priority must be an integer from -100 to 100")
+        candidates.append((-score, -priority, index, {"text": content}))
 
-    candidates.sort(key=lambda item: (item[0], item[1]))
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     selected: list[dict[str, str]] = []
     used = 2  # JSON list delimiters
-    for _, _, item in candidates:
+    for _, _, _, item in candidates:
         if len(selected) >= max_entries:
             break
         encoded_cost = len(json.dumps(item["text"], ensure_ascii=False)) + record_overhead_chars + (1 if selected else 0)
