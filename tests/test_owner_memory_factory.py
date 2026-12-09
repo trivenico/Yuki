@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from companion.owner_memory_factory import OwnerMemoryFactory
@@ -42,6 +43,18 @@ class OwnerMemoryFactoryTests(unittest.TestCase):
             self.assertNotEqual(paths[0].name, paths[1].name)
             factory.close()
             self.assertFalse(first.context_enabled)
+
+    def test_concurrent_first_access_returns_one_owner_memory_instance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            factory = OwnerMemoryFactory({
+                "memory_enabled": True,
+                "memory_directory": directory,
+            })
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                memories = list(pool.map(factory, ["same-owner"] * 48))
+            self.assertTrue(all(memory is memories[0] for memory in memories))
+            self.assertEqual(len(list(Path(directory).glob("*.json"))), 1)
+            factory.close()
 
     def test_semantic_retrieval_is_injected_but_still_requires_context_consent(self):
         with tempfile.TemporaryDirectory() as directory:
