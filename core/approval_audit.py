@@ -83,12 +83,18 @@ class SQLiteApprovalAuditLog:
     @classmethod
     def _rebuild_chain(cls, db):
         previous_hash = _ZERO_HASH
-        rows = db.execute("SELECT event_id,event_type,pending_id_hash,actor_hash,skill_id,created_at FROM approval_audit_events ORDER BY event_id").fetchall()
-        for event_id, event_type, pending_id_hash, actor_hash, skill_id, created_at in rows:
+        rows = db.execute("""SELECT event_id,event_type,pending_id_hash,actor_hash,skill_id,created_at,
+            resolution_reason_hash,subject_actor_hash,resolution_started_event_id
+            FROM approval_audit_events ORDER BY event_id""").fetchall()
+        for (event_id, event_type, pending_id_hash, actor_hash, skill_id, created_at,
+             reason_hash, subject_hash, started_id) in rows:
             if not pending_id_hash:
                 pending_id_hash = cls._digest("[redacted]")
                 db.execute("UPDATE approval_audit_events SET pending_id_hash=? WHERE event_id=?", (pending_id_hash, event_id))
-            event_hash = cls._event_hash(event_type, pending_id_hash, actor_hash, skill_id, created_at, previous_hash)
+            event_hash = cls._event_hash(
+                event_type, pending_id_hash, actor_hash, skill_id, created_at, previous_hash,
+                reason_hash, subject_hash, started_id,
+            )
             db.execute("UPDATE approval_audit_events SET previous_hash=?,event_hash=? WHERE event_id=?", (previous_hash, event_hash, event_id))
             previous_hash = event_hash
 
