@@ -354,6 +354,7 @@ class ConversationService:
             # Resolve memory only after ownership and replay checks. The
             # application must supply an owner-scoped facade; never share a
             # process-global memory store across authenticated owners.
+            memory = None
             if self.memory_for_owner is not None:
                 try:
                     memory = self.memory_for_owner(owner_id)
@@ -395,6 +396,61 @@ class ConversationService:
                     owner_id=owner_id, conversation_id=conversation_id,
                     user_message=user_result["message"],
                 )
+
+            # Explicit "remember this" requests are handled by the consent
+            # facade, not by asking a model to infer or perform a memory write.
+            # The write is allowed only when the owner separately enabled
+            # session-scoped memory-write consent.
+            if intent.name == "remember":
+                candidate = user_text.strip()
+                for prefix in self.intent_router._REMEMBER:
+                    if candidate.casefold().startswith(prefix):
+                        candidate = candidate[len(prefix):].lstrip(" :,-")
+                        break
+                memory_status = "not_saved"
+                if not candidate:
+                    answer = "What would you like me to remember? Please include the detail after your request."
+                elif memory is None:
+                    answer = "Memory is not available in this session, so I did not save anything."
+                elif not getattr(memory, "enabled", False):
+                    answer = "Memory writing is off. Enable memory writing in Yuki's memory controls, then ask me to save that detail. I have not stored it."
+                else:
+                    try:
+                        memory.remember(candidate, category="note")
+                    except Exception:
+                        answer = "I couldn't safely save that memory. Nothing was confirmed as saved."
+                    else:
+                        memory_status = "saved"
+                        answer = "Saved that detail to your memory."
+                assistant_result = self.store.append_message(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    role="assistant", content=answer,
+                    idempotency_key=f"assistant:{request_id}",
+                    expected_version=user_result["version"], lease_token=lease_token,
+                )
+                self.store.finish_generation(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    request_id=request_id, status="completed",
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "status": "completed",
+                    "answer": assistant_result["message"]["content"],
+                    "version": assistant_result["version"],
+                    "model_turns": 0,
+                    "tool_calls": 0,
+                    "replayed": False,
+                    "pending_approval_ids": [],
+                    "intent": {
+                        "name": intent.name,
+                        "confidence": intent.confidence,
+                        "requires_consent": intent.requires_consent,
+                        "requires_approval": intent.requires_approval,
+                        "reason": intent.reason,
+                    },
+                    "memory_status": memory_status,
+                    "proposed_tasks": [],
+                }
 
             history = assemble_recent_history([
                 {"role": item["role"], "content": item["content"]}
