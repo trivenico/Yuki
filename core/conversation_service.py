@@ -18,6 +18,7 @@ from core.role_engine import RoleEngine
 from core.memory_context import MemoryContextError, build_memory_context_system_text
 from core.context_assembler import assemble_recent_history
 from core.context_budget import allocate_context_budget
+from core.context_continuity import build_continuity_context
 from core.intent_router import IntentRouter
 from core.planner import Planner
 from core.working_memory import WorkingMemory
@@ -628,6 +629,18 @@ class ConversationService:
                 ], max_chars=context_budget.history_chars)
                 if context_budget.history_chars >= 256 else []
             )
+            recent_count = len(history)
+            older_messages = existing_messages[:-recent_count] if recent_count else existing_messages
+            continuity_text = (
+                build_continuity_context(
+                    older_messages, max_chars=context_budget.continuity_chars,
+                )
+                if context_budget.continuity_chars >= 256 else None
+            )
+            if continuity_text is not None:
+                system_text = (system_text or "") + "\n\n" + continuity_text
+                if len(system_text) > 10_000:
+                    raise ValueError("combined continuity context exceeds the agent-loop limit.")
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
             self.store.update_generation_checkpoint(
