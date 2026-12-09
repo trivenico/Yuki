@@ -173,6 +173,31 @@ class YukiConversationAPI:
                 return await self._respond(send, 201, conversation)
 
 
+            approval_match = re.fullmatch(r"/v1/conversations/([^/]+)/approvals/([A-Za-z0-9_-]{16,128})", path)
+            if approval_match and method in {"GET", "POST"}:
+                conversation_id, pending_id = approval_match.groups()
+                if not _CONVERSATION_ID.fullmatch(conversation_id):
+                    return await self._respond(send, 404, {"error": "not_found"})
+                if method == "GET":
+                    preview = await asyncio.to_thread(
+                        self.conversations.preview_approval,
+                        owner_id=user.user_id, conversation_id=conversation_id,
+                        pending_id=pending_id,
+                    )
+                    return await self._respond(send, 200, preview)
+                payload = await self._body(receive)
+                if (set(payload) != {"action_digest", "decision"}
+                        or payload.get("decision") not in {"approve", "deny"}
+                        or not isinstance(payload.get("action_digest"), str)):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                outcome = await asyncio.to_thread(
+                    self.conversations.resolve_approval,
+                    owner_id=user.user_id, conversation_id=conversation_id,
+                    pending_id=pending_id, action_digest=payload["action_digest"],
+                    decision=payload["decision"],
+                )
+                return await self._respond(send, 200, outcome)
+
             cancel_match = re.fullmatch(r"/v1/conversations/([^/]+)/messages/cancel", path)
             if cancel_match and method == "POST":
                 conversation_id = cancel_match.group(1)
