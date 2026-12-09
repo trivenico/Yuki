@@ -334,20 +334,22 @@
         (event.occurred_at || "Timestamp unavailable") + " · " + (event.payload && event.payload.agent_id || "Agent unknown")));
       card.append(recurringNode("p", "agent-review-digest",
         "Correlation: " + (event.correlation_id || "Unavailable")));
-      const trace = recurringNode("button", "quiet-button", "Inspect invocation trace");
-      trace.type = "button";
-      trace.addEventListener("click", async () => {
-        trace.disabled = true;
-        try {
-          const result = await api("/v1/specialist-tool-audit/correlations/" + encodeURIComponent(event.correlation_id));
-          renderSpecialistAuditEvents(container, result.events || []);
-        } catch (error) {
-          toast("Invocation trace unavailable: " + error.message);
-        } finally {
-          trace.disabled = false;
-        }
-      });
-      card.append(trace);
+      if (typeof event.correlation_id === "string" && event.correlation_id.trim()) {
+        const trace = recurringNode("button", "quiet-button", "Inspect invocation trace");
+        trace.type = "button";
+        trace.addEventListener("click", async () => {
+          trace.disabled = true;
+          try {
+            const result = await api("/v1/specialist-tool-audit/correlations/" + encodeURIComponent(event.correlation_id));
+            renderSpecialistAuditEvents(container, result.events || []);
+          } catch (error) {
+            toast("Invocation trace unavailable: " + error.message);
+          } finally {
+            trace.disabled = false;
+          }
+        });
+        card.append(trace);
+      }
       container.append(card);
     });
   };
