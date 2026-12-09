@@ -14,7 +14,7 @@ def _utc(value: str | datetime | None, field: str) -> str | None:
 
 def build_temporal_evidence(source: str, *, as_of: str | datetime | None = None, event_at: str | datetime | None = None, created_at: str | datetime | None = None, updated_at: str | datetime | None = None, elapsed_age_seconds: int | None = None) -> dict[str, Any]:
     """Return uniform temporal provenance without asserting current truth."""
-    if not isinstance(source, str) or not source or len(source) > 64: raise ValueError("source must be a non-empty bounded label")
+    if not isinstance(source, str) or _SOURCE.fullmatch(source) is None: raise ValueError("source must be a canonical lowercase identifier")
     if elapsed_age_seconds is not None and (type(elapsed_age_seconds) is not int or elapsed_age_seconds < 0): raise ValueError("elapsed_age_seconds must be a non-negative integer")
     a, e, c, u = (_utc(as_of, "as_of"), _utc(event_at, "event_at"), _utc(created_at, "created_at"), _utc(updated_at, "updated_at"))
     if c and u and u < c: raise ValueError("updated_at must not precede created_at")
