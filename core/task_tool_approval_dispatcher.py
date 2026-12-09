@@ -79,16 +79,8 @@ class TaskToolApprovalDispatcher:
             allow_nan=False,
         )
 
-        # A task-specific audit adapter must durably anchor the attempt before
-        # preparing or dispatching it. Never send raw arguments/results to audit.
-        self._audit(
-            event="task_tool_execution_started",
-            task_id=task_id,
-            worker_id=worker_id,
-            execution_id=execution_id,
-            action_digest=digest,
-            tool_name=tool_name,
-        )
+        # The protocol emits the audit anchor only after its durable ledger
+        # transition to started and immediately before invoking the handler.
         record = self._ledger.prepare(
             execution_id,
             call_id,
@@ -108,6 +100,14 @@ class TaskToolApprovalDispatcher:
                 envelope,
                 execution_id=execution_id,
                 execution_ledger=self._ledger,
+                on_call_started=lambda _call: self._audit(
+                    event="task_tool_execution_started",
+                    task_id=task_id,
+                    worker_id=worker_id,
+                    execution_id=execution_id,
+                    action_digest=digest,
+                    tool_name=tool_name,
+                ),
             )
         except Exception as exc:
             # StructuredToolProtocol marks a started ledger row unknown when
