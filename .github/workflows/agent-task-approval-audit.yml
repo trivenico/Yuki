@@ -18,6 +18,25 @@ on:
       - "tests/test_task_tool_recovery.py"
       - "tests/test_task_worker_coordinator.py"
       - ".github/workflows/agent-task-approval-audit.yml"
+  push:
+    branches:
+      - "feat/task-specialist-audit-correlation"
+    paths:
+      - "core/agent_execution_loop.py"
+      - "core/agent_task_handler.py"
+      - "core/task_tool_approval_dispatcher.py"
+      - "core/task_tool_audit.py"
+      - "core/task_tool_recovery.py"
+      - "core/task_worker_coordinator.py"
+      - "core/structured_tool_protocol.py"
+      - "yuki_agent_runtime.py"
+      - "tests/test_agent_execution_loop.py"
+      - "tests/test_agent_task_handler.py"
+      - "tests/test_task_tool_approval_dispatcher.py"
+      - "tests/test_task_tool_audit.py"
+      - "tests/test_task_tool_recovery.py"
+      - "tests/test_task_worker_coordinator.py"
+      - ".github/workflows/agent-task-approval-audit.yml"
   workflow_dispatch:
 
 permissions:
