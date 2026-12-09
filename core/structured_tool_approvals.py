@@ -131,9 +131,11 @@ class StructuredToolApprovalService:
         execution_id = hashlib.sha256(
             ("yuki-approved-execution:v1:" + pending_hash).encode("utf-8")
         ).hexdigest()
-        # Persist the exact call before the audit start marker; claim only after
-        # that marker so every non-prepared state has a visible recovery anchor.
-        # Capability is read from the trusted handler registry, never caller input.
+        # Write the durable recovery anchor before creating ledger state. A crash
+        # after this marker but before prepare is visible as a missing ledger record;
+        # no tool can have run. Capability is read from the trusted handler registry.
+        self._audit("approved", pending_id, actor, claimed.skill_id)
+        self._audit("execution_started", pending_id, actor, claimed.skill_id)
         if self.execution_ledger is not None:
             supports_idempotency = self.tool_protocol.tool_supports_idempotency(
                 action["tool_name"]
@@ -142,10 +144,6 @@ class StructuredToolApprovalService:
                 execution_id, action["call_id"], action["tool_name"],
                 action["arguments"], idempotency_supported=supports_idempotency,
             )
-        self._audit("approved", pending_id, actor, claimed.skill_id)
-        # Persist the recovery anchor before claiming the execution. A crash
-        # after this event but before claim is visible as prepared/not dispatched.
-        self._audit("execution_started", pending_id, actor, claimed.skill_id)
         if self.execution_ledger is not None:
             if self.execution_ledger.claim(execution_id, action["call_id"]) is None:
                 return StructuredApprovalOutcome(
