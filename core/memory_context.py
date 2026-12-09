@@ -26,6 +26,7 @@ def build_memory_context_system_text(
     *,
     max_entries: int = 10,
     max_chars: int = 6000,
+    now: datetime | None = None,
 ) -> str | None:
     """Return a bounded system-context addition only when consent is enabled.
 
@@ -42,6 +43,10 @@ def build_memory_context_system_text(
         raise ValueError("max_entries must be between 1 and 10.")
     if type(max_chars) is not int or not 256 <= max_chars <= 8000:
         raise ValueError("max_chars must be between 256 and 8000.")
+    as_of = now or datetime.now(timezone.utc)
+    if not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("now must be a timezone-aware datetime.")
+    as_of = as_of.astimezone(timezone.utc)
     try:
         enabled = getattr(memory, "context_enabled", False)
         if type(enabled) is not bool:
@@ -109,7 +114,7 @@ def build_memory_context_system_text(
             raise MemoryContextError("Consented memory update metadata predates creation.")
         expires_at = entry.get("expires_at")
         try:
-            temporal_status = classify_temporal_status(content, expires_at=expires_at)
+            temporal_status = classify_temporal_status(content, expires_at=expires_at, now=as_of)
         except (TypeError, ValueError) as exc:
             raise MemoryContextError("Consented memory contains invalid temporal metadata.") from exc
         supersedes = entry.get("supersedes")
@@ -178,6 +183,13 @@ def build_memory_context_system_text(
                 or not 0.0 <= prior_confidence <= 1.0
             ):
                 raise MemoryContextError("Consented memory contains invalid historical confidence.")
+        age_source = "updated_at" if "updated_at" in parsed_recorded_times else (
+            "created_at" if "created_at" in parsed_recorded_times else "unknown"
+        )
+        age_seconds = (
+            int((as_of - parsed_recorded_times[age_source].astimezone(timezone.utc)).total_seconds())
+            if age_source != "unknown" else None
+        )
         normalized.append({
             "id": memory_id,
             "category": category,
@@ -185,6 +197,9 @@ def build_memory_context_system_text(
             "confidence": confidence,
             "created_at": created_at,
             "updated_at": updated_at,
+            "freshness_as_of": as_of.isoformat(),
+            "age_basis": age_source,
+            "age_seconds": age_seconds,
             "correction_count": len(correction_history),
             "supersedes": supersedes,
             "superseded_by": superseded_by,
@@ -319,7 +334,7 @@ def build_memory_context_system_text(
         selected_records.append({
             **{
                 key: record[key]
-                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text")
+                for key in ("id", "category", "provenance", "confidence",  "created_at", "updated_at", "freshness_as_of", "age_basis", "age_seconds", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text")
             },
             "conflict_status": (
                 "possible_conflict" if record["id"] in conflict_lookup
