@@ -12,7 +12,7 @@ import hmac
 import json
 from typing import Any, Callable
 
-from core.structured_tool_protocol import StructuredToolProtocol
+from core.structured_tool_protocol import StructuredToolCall, StructuredToolProtocol
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,8 @@ class StructuredToolApprovalService:
 
     def request(self, calls, *, actor: str, session_id: str) -> tuple[StructuredApprovalOutcome, ...]:
         self._identity(actor, session_id)
-        if not isinstance(calls, tuple) or not 1 <= len(calls) <= 5:
+        if (not isinstance(calls, tuple) or not 1 <= len(calls) <= 5
+                or any(not isinstance(call, StructuredToolCall) for call in calls)):
             raise ValueError("calls must be a tuple containing one to five validated tool calls.")
         pending = []
         try:
