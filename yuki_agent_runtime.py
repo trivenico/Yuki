@@ -101,12 +101,14 @@ class TaskStore:
                     ON agent_tasks(status, approved, created_at);
                 CREATE TABLE IF NOT EXISTS agent_task_tool_approvals (
                     task_id TEXT PRIMARY KEY REFERENCES agent_tasks(id),
-                    status TEXT NOT NULL CHECK(status IN ('pending','approved','denied','expired')),
+                    status TEXT NOT NULL CHECK(status IN ('pending','approved','claimed','denied','expired')),
                     action_json TEXT NOT NULL,
                     action_digest TEXT NOT NULL,
                     owner_hash TEXT NOT NULL,
                     session_hash TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
+                    claimed_by TEXT,
+                    claimed_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -118,6 +120,11 @@ class TaskStore:
                     details_json TEXT NOT NULL
                 );
             """)
+            approval_columns = {row[1] for row in db.execute("PRAGMA table_info(agent_task_tool_approvals)")}
+            if "claimed_by" not in approval_columns:
+                db.execute("ALTER TABLE agent_task_tool_approvals ADD COLUMN claimed_by TEXT")
+            if "claimed_at" not in approval_columns:
+                db.execute("ALTER TABLE agent_task_tool_approvals ADD COLUMN claimed_at TEXT")
             columns = {row[1] for row in db.execute("PRAGMA table_info(agent_tasks)")}
             if "cancel_requested" not in columns:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
@@ -235,8 +242,12 @@ class TaskStore:
                 (now_text,),
             ).fetchall()
             for row in expired:
+                approval = db.execute("SELECT status FROM agent_task_tool_approvals WHERE task_id=?", (row["id"],)).fetchone()
+                ambiguous_approved_action = approval is not None and approval["status"] == "claimed"
                 status = "cancelled" if row["cancel_requested"] else (
-                    "queued" if row["attempts"] < row["max_attempts"] else "failed"
+                    "failed" if ambiguous_approved_action else (
+                        "queued" if row["attempts"] < row["max_attempts"] else "failed"
+                    )
                 )
                 if row["deadline_at"] and row["deadline_at"] <= now_text and status != "cancelled":
                     status = "failed"
@@ -244,7 +255,9 @@ class TaskStore:
                     UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
                         updated_at=?,error=? WHERE id=?
                 """, (status, now_text, "worker lease expired", row["id"]))
-                event_name = "cancellation_finalized_after_lease_expiry" if status == "cancelled" else "lease_expired"
+                event_name = ("cancellation_finalized_after_lease_expiry" if status == "cancelled" else
+                              "tool_action_claimed_worker_lease_expired" if ambiguous_approved_action else
+                              "lease_expired")
                 self._event(db, row["id"], event_name, {"next_status": status})
             # Expired queued jobs are failed before claiming.
             overdue = db.execute(
@@ -506,23 +519,38 @@ class TaskStore:
             return {'task_id': task_id, 'status': 'approved', 'action_digest': pending['action_digest']}
 
     def get_approved_tool_action(self, task_id: str, worker_id: str) -> dict[str, Any] | None:
-        '''Read the approved immutable action for its active worker; dispatch remains external.'''
+        '''Atomically claim an approved action once for its active worker.
+
+        A claimed action is never automatically replayed after worker loss. The
+        execution ledger/recovery path must resolve ambiguous dispatch outcomes.
+        '''
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError('worker_id must be non-empty text')
+        now = _stamp()
         with self._session() as db:
+            db.execute('BEGIN IMMEDIATE')
             task = db.execute('SELECT status,worker_id,cancel_requested FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip() or task['cancel_requested']:
                 raise ValueError('task is not owned by this active worker')
             pending = db.execute('SELECT status,action_json,action_digest,expires_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
-            if pending is None or pending['status'] != 'approved' or pending['expires_at'] <= _stamp():
+            if pending is None or pending['status'] != 'approved':
+                return None
+            if pending['expires_at'] <= now:
+                db.execute("UPDATE agent_task_tool_approvals SET status='expired',updated_at=? WHERE task_id=?", (now, task_id))
+                db.execute("UPDATE agent_tasks SET status='failed',updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?", (now, 'approved tool action expired before execution', task_id))
+                self._event(db, task_id, 'tool_approval_expired_before_execution')
                 return None
             action = json.loads(pending['action_json'])
             encoded = json.dumps(action, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(',', ':'))
             digest = hashlib.sha256(encoded.encode('utf-8')).hexdigest()
             if not hmac.compare_digest(digest, pending['action_digest']):
                 raise ValueError('approved action snapshot integrity check failed')
+            updated = db.execute("UPDATE agent_task_tool_approvals SET status='claimed',claimed_by=?,claimed_at=?,updated_at=? WHERE task_id=? AND status='approved'", (worker_id.strip(), now, now, task_id))
+            if updated.rowcount != 1:
+                return None
+            self._event(db, task_id, 'tool_action_claimed', {'action_digest': digest})
             return {'action': action, 'action_digest': digest}
 
     def worker_should_stop(self, task_id: str, worker_id: str) -> bool:
