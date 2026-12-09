@@ -492,7 +492,7 @@ class ConversationService:
                         "Selected task result could not be safely resolved; no model request was sent."
                     ) from exc
                 if task_result_text is not None:
-                    system_text = (system_text or "") + "\\n\\n" + task_result_text
+                    system_text = (system_text or "") + "\n\n" + task_result_text
                     if len(system_text) > 10_000:
                         raise TaskResultContextError(
                             "Selected task result exceeds the system context limit; no model request was sent."
