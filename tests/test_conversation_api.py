@@ -40,7 +40,7 @@ class ConversationAPITests(unittest.TestCase):
 
     def request(self, method, path, payload=None, token=None, query=b""):
         async def run():
-            body = json.dumps(payload).encode() if payload is not None else b""
+            body = (payload if isinstance(payload, bytes) else json.dumps(payload).encode()) if payload is not None else b""
             sent = False
             messages = []
             async def receive():
@@ -116,6 +116,20 @@ class ConversationAPITests(unittest.TestCase):
         status, data, _ = self.request(
             "POST", path,
             {"action_digest": "a" * 64, "decision": "approve", "tool_name": "forged"},
+            self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_request"})
+
+    def test_approval_endpoint_rejects_duplicate_json_keys(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        status, data, _ = self.request(
+            "POST",
+            f"/v1/conversations/{cid}/approvals/{'p' * 32}",
+            b'{"action_digest":"' + (b"a" * 64) +
+            b'","action_digest":"' + (b"b" * 64) +
+            b'","decision":"approve"}',
             self.issued.token,
         )
         self.assertEqual(status, 400)
