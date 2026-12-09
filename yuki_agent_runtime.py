@@ -162,8 +162,12 @@ class TaskStore:
         item["approved"] = bool(item["approved"])
         item["cancel_requested"] = bool(item.get("cancel_requested", 0))
         item["awaiting_tool_approval"] = bool(item.get("awaiting_tool_approval", 0))
-        item.pop("owner_hash", None)
-        item.pop("session_hash", None)
+        owner_hash = item.pop("owner_hash", None)
+        session_hash = item.pop("session_hash", None)
+        # Opaque, one-way identity scopes are safe for internal ephemeral-memory
+        # partitioning; raw owner/session identifiers are never returned.
+        item["memory_owner_scope"] = owner_hash
+        item["memory_conversation_scope"] = session_hash
         return item
 
     def submit(
