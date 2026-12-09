@@ -27,9 +27,11 @@ def test_working_memory_context_exposes_remaining_ttl_and_lifecycle():
     record = json.loads(rendered.splitlines()[1])[0]
     assert record["lifecycle"] == {
         "kind": "ephemeral_ttl",
+        "age_basis": "process_monotonic_elapsed",
+        "age_seconds": 42,
         "expires_in_seconds": 258,
         "freshness": "not_inferred",
-        "interpretation": "remaining_ttl_is_retention_not_truth",
+        "interpretation": "age_and_remaining_ttl_describe_retention_not_truth",
     }
     assert record["source"] == "working_memory"
 
@@ -88,3 +90,26 @@ def test_clear_owner_clears_only_the_exact_canonical_owner():
     assert memory.clear_owner(owner_id="owner-1") == 1
     assert memory.read(owner_id="owner-1", conversation_id="conversation-1") == []
     assert memory.read(owner_id="owner-2", conversation_id="conversation-2")
+
+
+
+def test_working_memory_age_uses_monotonic_elapsed_time_and_never_claims_freshness():
+    clock = Clock()
+    memory = WorkingMemory(ttl_seconds=300, clock=clock)
+    memory.add(
+        owner_id="owner-1", conversation_id="conversation-1",
+        content="Elapsed time is metadata, not proof this fact is current.",
+    )
+    clock.value += 91.9
+    rendered = memory.render_context(
+        owner_id="owner-1", conversation_id="conversation-1",
+        query="elapsed time current fact", max_chars=2000,
+    )
+    assert rendered is not None
+    record = json.loads(rendered.splitlines()[1])[0]
+    lifecycle = record["lifecycle"]
+    assert lifecycle["age_basis"] == "process_monotonic_elapsed"
+    assert lifecycle["age_seconds"] == 91
+    assert lifecycle["expires_in_seconds"] == 209
+    assert lifecycle["freshness"] == "not_inferred"
+    assert lifecycle["interpretation"] == "age_and_remaining_ttl_describe_retention_not_truth"
