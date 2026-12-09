@@ -69,3 +69,14 @@ def test_reconciliation_rejects_temporal_provenance_from_another_source():
             "text": "Owner supplied east.",
             "temporal_evidence": build_temporal_evidence("task_result"),
         }])
+
+
+def test_reconciliation_rejects_unrecognized_record_fields():
+    with pytest.raises(ValueError, match="unsupported fields"):
+        reconcile_evidence([{
+            "claim_key": "deployment.region",
+            "claim_value": "east",
+            "source": "owner_memory",
+            "text": "Owner supplied east.",
+            "verified": True,
+        }])
