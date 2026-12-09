@@ -17,6 +17,7 @@ from typing import Any
 _ALLOWED_EVENTS = frozenset({
     "requested", "approved", "denied", "invalid_snapshot", "executed",
     "execution_failed", "execution_started", "outcome_unknown",
+    "recovery_resolved_executed", "recovery_resolved_not_executed", "recovery_unresolved",
 })
 _ZERO_HASH = "0" * 64
 
@@ -33,8 +34,12 @@ class SQLiteApprovalAuditLog:
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL,
                 pending_id TEXT NOT NULL DEFAULT '[redacted]', actor_hash TEXT NOT NULL,
                 skill_id TEXT NOT NULL, created_at TEXT NOT NULL, previous_hash TEXT NOT NULL,
-                event_hash TEXT NOT NULL, pending_id_hash TEXT)""")
+                event_hash TEXT NOT NULL, pending_id_hash TEXT, resolution_reason_hash TEXT,
+                subject_actor_hash TEXT, resolution_started_event_id INTEGER)""")
             columns = {row[1] for row in db.execute("PRAGMA table_info(approval_audit_events)")}
+            for column, definition in (("resolution_reason_hash", "TEXT"), ("subject_actor_hash", "TEXT"), ("resolution_started_event_id", "INTEGER")):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE approval_audit_events ADD COLUMN {column} {definition}")
             if "pending_id_hash" not in columns:
                 db.execute("BEGIN IMMEDIATE")
                 try:
@@ -64,10 +69,15 @@ class SQLiteApprovalAuditLog:
         return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     @classmethod
-    def _event_hash(cls, event_type, pending_id_hash, actor_hash, skill_id, created_at, previous_hash):
+    def _event_hash(cls, event_type, pending_id_hash, actor_hash, skill_id, created_at, previous_hash,
+                    resolution_reason_hash=None, subject_actor_hash=None, resolution_started_event_id=None):
         event = {"event_type": event_type, "pending_id_hash": pending_id_hash,
                  "actor_hash": actor_hash, "skill_id": skill_id, "created_at": created_at,
                  "previous_hash": previous_hash}
+        if resolution_reason_hash is not None or subject_actor_hash is not None or resolution_started_event_id is not None:
+            event.update({"resolution_reason_hash": resolution_reason_hash,
+                          "subject_actor_hash": subject_actor_hash,
+                          "resolution_started_event_id": resolution_started_event_id})
         return cls._digest(json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
 
     @classmethod
@@ -141,6 +151,15 @@ class SQLiteApprovalAuditLog:
                 FROM lifecycle
                 WHERE started_id IS NOT NULL
                   AND started_id > COALESCE(terminal_id, 0)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM approval_audit_events resolution
+                    WHERE resolution.event_type IN ('recovery_resolved_executed',
+                        'recovery_resolved_not_executed', 'recovery_unresolved')
+                      AND resolution.pending_id_hash = lifecycle.pending_id_hash
+                      AND resolution.skill_id = lifecycle.skill_id
+                      AND resolution.subject_actor_hash = lifecycle.actor_hash
+                      AND resolution.resolution_started_event_id = lifecycle.started_id
+                  )
                 ORDER BY started_id ASC
                 LIMIT ?
             """, (limit,)).fetchall()
@@ -160,17 +179,63 @@ class SQLiteApprovalAuditLog:
             })
         return candidates
 
+    def append_recovery_resolution(self, *, candidate, operator_id: str, decision: str, reason: str) -> int:
+        """Append a privileged, reasoned resolution without exposing bearer IDs."""
+        if not isinstance(candidate, dict) or set(candidate) != {"pending_id_hash", "actor_hash", "skill_id", "started_event_id"}:
+            raise ValueError("invalid_recovery_candidate")
+        for key in ("pending_id_hash", "actor_hash"):
+            if not isinstance(candidate[key], str) or not re.fullmatch(r"[a-f0-9]{64}", candidate[key]):
+                raise ValueError("invalid_recovery_candidate")
+        if not isinstance(candidate["skill_id"], str) or not candidate["skill_id"].strip() or len(candidate["skill_id"]) > 120:
+            raise ValueError("invalid_recovery_candidate")
+        if type(candidate["started_event_id"]) is not int or candidate["started_event_id"] < 1:
+            raise ValueError("invalid_recovery_candidate")
+        if not isinstance(operator_id, str) or not operator_id.strip() or len(operator_id) > 256:
+            raise ValueError("invalid_operator_identity")
+        if decision not in {"executed", "not_executed", "unresolved"}:
+            raise ValueError("invalid_recovery_decision")
+        if not isinstance(reason, str) or len(reason.strip()) < 12 or len(reason) > 2000:
+            raise ValueError("recovery_reason_required")
+        event_type = {"executed": "recovery_resolved_executed", "not_executed": "recovery_resolved_not_executed", "unresolved": "recovery_unresolved"}[decision]
+        created_at = datetime.now(timezone.utc).isoformat()
+        operator_hash = self._digest(operator_id)
+        reason_hash = self._digest(reason.strip())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                exists = db.execute("SELECT 1 FROM approval_audit_events WHERE event_id=? AND event_type='execution_started' AND pending_id_hash=? AND actor_hash=? AND skill_id=?",
+                    (candidate["started_event_id"], candidate["pending_id_hash"], candidate["actor_hash"], candidate["skill_id"])).fetchone()
+                if exists is None:
+                    raise ValueError("recovery_candidate_stale")
+                prior = db.execute("SELECT 1 FROM approval_audit_events WHERE event_type IN ('recovery_resolved_executed','recovery_resolved_not_executed','recovery_unresolved') AND pending_id_hash=? AND subject_actor_hash=? AND skill_id=? AND resolution_started_event_id=?",
+                    (candidate["pending_id_hash"], candidate["actor_hash"], candidate["skill_id"], candidate["started_event_id"])).fetchone()
+                if prior is not None:
+                    raise ValueError("recovery_already_resolved")
+                previous = db.execute("SELECT event_hash FROM approval_audit_events ORDER BY event_id DESC LIMIT 1").fetchone()
+                previous_hash = previous[0] if previous else _ZERO_HASH
+                event_hash = self._event_hash(event_type, candidate["pending_id_hash"], operator_hash,
+                    candidate["skill_id"], created_at, previous_hash, reason_hash,
+                    candidate["actor_hash"], candidate["started_event_id"])
+                cursor = db.execute("INSERT INTO approval_audit_events (event_type,pending_id,actor_hash,skill_id,created_at,previous_hash,event_hash,pending_id_hash,resolution_reason_hash,subject_actor_hash,resolution_started_event_id) VALUES (?,'[redacted]',?,?,?,?,?,?,?,?,?)",
+                    (event_type, operator_hash, candidate["skill_id"], created_at, previous_hash,
+                     event_hash, candidate["pending_id_hash"], reason_hash, candidate["actor_hash"], candidate["started_event_id"]))
+                db.execute("COMMIT")
+                return int(cursor.lastrowid)
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
     def verify_chain(self) -> bool:
         with self._connect() as db:
             rows = db.execute("""SELECT event_type,pending_id_hash,actor_hash,skill_id,created_at,
-                previous_hash,event_hash FROM approval_audit_events ORDER BY event_id ASC""").fetchall()
+                previous_hash,event_hash,resolution_reason_hash,subject_actor_hash,resolution_started_event_id FROM approval_audit_events ORDER BY event_id ASC""").fetchall()
         previous_hash = _ZERO_HASH
-        for event_type, pending_hash, actor_hash, skill_id, created_at, stored_previous, stored_hash in rows:
+        for event_type, pending_hash, actor_hash, skill_id, created_at, stored_previous, stored_hash, reason_hash, subject_hash, started_id in rows:
             if not all(isinstance(value, str) for value in (pending_hash, actor_hash, skill_id, created_at, stored_previous, stored_hash)):
                 return False
             if not hmac.compare_digest(stored_previous, previous_hash):
                 return False
-            expected = self._event_hash(event_type, pending_hash, actor_hash, skill_id, created_at, stored_previous)
+            expected = self._event_hash(event_type, pending_hash, actor_hash, skill_id, created_at, stored_previous, reason_hash, subject_hash, started_id)
             if not hmac.compare_digest(expected, stored_hash):
                 return False
             previous_hash = stored_hash
