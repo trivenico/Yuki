@@ -560,12 +560,26 @@ class ConversationService:
                     )
                 try:
                     task_provider = self.task_result_context_for_owner(owner_id)
-                    if task_provider is None or not callable(getattr(task_provider, "get_context_result", None)):
+                    if task_provider is None:
                         raise TypeError("task-result provider is unavailable")
-                    task_result_result = task_provider.get_context_result(
-                        task_result_id, owner_id=owner_id, session_id=conversation_id,
-                        max_chars=context_budget.task_result_chars,
-                    )
+                    typed_reader = getattr(task_provider, "get_context_result", None)
+                    if callable(typed_reader):
+                        task_result_result = typed_reader(
+                            task_result_id, owner_id=owner_id, session_id=conversation_id,
+                            max_chars=context_budget.task_result_chars,
+                        )
+                    else:
+                        legacy_reader = getattr(task_provider, "get_context", None)
+                        if not callable(legacy_reader):
+                            raise TypeError("task-result provider has no supported context reader")
+                        legacy_text = legacy_reader(
+                            task_result_id, owner_id=owner_id, session_id=conversation_id,
+                            max_chars=context_budget.task_result_chars,
+                        )
+                        task_result_result = (
+                            ContextProviderResult(source="task_result", rendered_text=legacy_text)
+                            if legacy_text is not None else None
+                        )
                 except TaskResultContextError:
                     raise
                 except Exception as exc:
@@ -646,7 +660,7 @@ class ConversationService:
                     evidence_payload = json.dumps(reconciled_claims, ensure_ascii=False, separators=(",", ":"))
                     structured_evidence_block = (
                         "Structured evidence (explicit claims only; untrusted reference data, "
-                        "conflicts are preserved and no winner is selected).\\n" + evidence_payload
+                        "conflicts are preserved and no winner is selected).\n" + evidence_payload
                     )
                     structured_evidence_block = validate_context_source_block(
                         "structured_evidence", structured_evidence_block, max_chars=1_200,
