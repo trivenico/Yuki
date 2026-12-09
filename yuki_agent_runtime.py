@@ -767,7 +767,7 @@ class TaskStore:
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT status, worker_id FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status, worker_id, lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
             if row is None:
                 raise KeyError("task not found")
@@ -830,9 +830,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not task["lease_expires_at"] or task["lease_expires_at"] <= _stamp():
-                raise ValueError("worker lease has expired")
-            if not task["lease_expires_at"] or task["lease_expires_at"] <= _stamp():
+            if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
                 raise ValueError("worker lease has expired")
             uncertain_approval = db.execute(
                 "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
@@ -904,6 +902,8 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
+            if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
+                raise ValueError("worker lease has expired")
             uncertain_approval = db.execute(
                 "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
                 "WHERE task_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL)",
