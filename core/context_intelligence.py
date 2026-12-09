@@ -12,8 +12,35 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 
+_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "been", "being", "but",
+    "by", "for", "from", "had", "has", "have", "he", "her", "here",
+    "hers", "him", "his", "how", "i", "if", "in", "into", "is", "it",
+    "its", "me", "my", "of", "on", "or", "our", "ours", "she", "so",
+    "than", "that", "the", "their", "them", "then", "there", "these",
+    "they", "this", "those", "to", "us", "was", "we", "were", "what",
+    "when", "where", "which", "who", "why", "will", "with", "you",
+    "your", "yours",
+})
+
+
 def _terms(value: str) -> set[str]:
-    return {part for part in re.findall(r"[a-z0-9_'-]{2,}", value.casefold())}
+    return {
+        part for part in re.findall(r"[a-z0-9_'-]{2,}", value.casefold())
+        if part not in _STOPWORDS
+    }
+
+
+def _relevance_score(query: str, query_terms: set[str], content: str) -> int:
+    """Score meaningful token overlap, with a small exact-phrase bonus."""
+    if not query_terms:
+        return 0
+    content_terms = _terms(content)
+    overlap = len(query_terms & content_terms)
+    normalized_query = " ".join(query.casefold().split())
+    normalized_content = " ".join(content.casefold().split())
+    phrase_bonus = 2 if len(normalized_query) >= 4 and normalized_query in normalized_content else 0
+    return overlap * 2 + phrase_bonus
 
 
 def select_context_entries(
@@ -59,8 +86,8 @@ def select_context_entries(
         if identity in seen:
             continue
         seen.add(identity)
-        overlap = len(query_terms & _terms(content))
-        candidates.append((-overlap, index, {"text": content}))
+        score = _relevance_score(query, query_terms, content)
+        candidates.append((-score, index, {"text": content}))
 
     candidates.sort(key=lambda item: (item[0], item[1]))
     selected: list[dict[str, str]] = []
