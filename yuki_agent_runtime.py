@@ -16,6 +16,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
 
 STATUSES = frozenset({"queued", "running", "succeeded", "failed", "cancelled"})
 TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
@@ -111,6 +113,7 @@ class TaskStore:
                     expires_at TEXT NOT NULL,
                     claimed_by TEXT,
                     claimed_at TEXT,
+                    completed_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -127,6 +130,8 @@ class TaskStore:
                 db.execute("ALTER TABLE agent_task_tool_approvals ADD COLUMN claimed_by TEXT")
             if "claimed_at" not in approval_columns:
                 db.execute("ALTER TABLE agent_task_tool_approvals ADD COLUMN claimed_at TEXT")
+            if "completed_at" not in approval_columns:
+                db.execute("ALTER TABLE agent_task_tool_approvals ADD COLUMN completed_at TEXT")
             columns = {row[1] for row in db.execute("PRAGMA table_info(agent_tasks)")}
             if "cancel_requested" not in columns:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
@@ -260,10 +265,12 @@ class TaskStore:
                 (now_text,),
             ).fetchall()
             for row in expired:
-                approval = db.execute("SELECT status,claimed_at FROM agent_task_tool_approvals WHERE task_id=?", (row["id"],)).fetchone()
-                ambiguous_approved_action = (approval is not None and approval["status"] == "approved"
-                                             and approval["claimed_at"] is not None)
-                status = "failed" if ambiguous_approved_action else (
+                approval = db.execute("SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (row["id"],)).fetchone()
+                claimed_action = approval is not None and approval["status"] == "approved" and approval["claimed_at"] is not None
+                unresolved_action = claimed_action and approval["completed_at"] is None
+                completed_action = claimed_action and approval["completed_at"] is not None
+                ambiguous_approved_action = unresolved_action
+                status = "failed" if claimed_action and not row["cancel_requested"] else (
                     "cancelled" if row["cancel_requested"] else (
                         "queued" if row["attempts"] < row["max_attempts"] else "failed"
                     )
@@ -274,10 +281,13 @@ class TaskStore:
                     UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
                         updated_at=?,error=? WHERE id=?
                 """, (status, now_text,
-                      "approved tool action outcome requires recovery" if ambiguous_approved_action else "worker lease expired",
+                      "approved tool action outcome requires recovery" if unresolved_action else
+                      "approved tool action completed; task continuation requires recovery" if completed_action else
+                      "worker lease expired",
                       row["id"]))
-                event_name = ("cancellation_finalized_after_lease_expiry" if status == "cancelled" else
-                              "tool_action_claimed_worker_lease_expired" if ambiguous_approved_action else
+                event_name = ("tool_action_claimed_worker_lease_expired" if unresolved_action else
+                              "tool_action_completed_worker_lease_expired" if completed_action else
+                              "cancellation_finalized_after_lease_expiry" if status == "cancelled" else
                               "lease_expired")
                 self._event(db, row["id"], event_name, {"next_status": status})
             # Expired queued jobs are failed before claiming.
@@ -358,13 +368,12 @@ class TaskStore:
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             approval = db.execute(
-                "SELECT status,claimed_at FROM agent_task_tool_approvals WHERE task_id=?", (task_id,)
+                "SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (task_id,)
             ).fetchone()
-            ambiguous_approved_action = (
-                approval is not None and approval["status"] == "approved"
-                and approval["claimed_at"] is not None
-            )
-            if ambiguous_approved_action:
+            claimed_action = approval is not None and approval["status"] == "approved" and approval["claimed_at"] is not None
+            unresolved_action = claimed_action and approval["completed_at"] is None
+            completed_action = claimed_action and approval["completed_at"] is not None
+            if unresolved_action:
                 status, error, result_json = "failed", "approved tool action outcome requires recovery", None
                 retryable = False
             elif row["cancel_requested"]:
@@ -373,6 +382,9 @@ class TaskStore:
             elif row["deadline_at"] and row["deadline_at"] <= now:
                 status, error, result_json = "failed", "task deadline expired", None
                 retryable = False
+            if completed_action and status == "failed":
+                retryable = False
+                error = error or "approved tool action completed; task continuation requires recovery"
             next_status = "queued" if status == "failed" and retryable and row["attempts"] < row["max_attempts"] and not (
                 row["deadline_at"] and row["deadline_at"] <= now
             ) else status
@@ -586,7 +598,43 @@ class TaskStore:
             if updated.rowcount != 1:
                 return None
             self._event(db, task_id, 'tool_action_claimed', {'action_digest': digest})
-            return {'action': action, 'action_digest': digest}
+            execution_id = hashlib.sha256(
+                ('yuki-task-approved-execution:v1:' + task_id + ':' + digest).encode('utf-8')
+            ).hexdigest()
+            return {'action': action, 'action_digest': digest, 'execution_id': execution_id}
+
+    def mark_approved_tool_action_completed(self, task_id: str, worker_id: str,
+                                            execution_ledger: SQLiteToolExecutionLedger) -> dict[str, Any]:
+        '''Confirm completion only from the durable tool execution ledger.'''
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError('worker_id must be non-empty text')
+        if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
+            raise TypeError('execution_ledger must be a SQLiteToolExecutionLedger')
+        with self._session() as db:
+            db.execute('BEGIN IMMEDIATE')
+            task = db.execute('SELECT status,worker_id FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
+            if task is None:
+                raise KeyError('task not found')
+            if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
+                raise ValueError('task is not owned by this running worker')
+            approval = db.execute('SELECT status,action_json,action_digest,claimed_by,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
+            if approval is None or approval['status'] != 'approved' or approval['claimed_at'] is None or approval['claimed_by'] != worker_id.strip():
+                raise ValueError('approved tool action is not claimed by this worker')
+            action = json.loads(approval['action_json'])
+            digest = hashlib.sha256(json.dumps(action, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+            if not hmac.compare_digest(digest, approval['action_digest']):
+                raise ValueError('approved action snapshot integrity check failed')
+            execution_id = hashlib.sha256(('yuki-task-approved-execution:v1:' + task_id + ':' + digest).encode('utf-8')).hexdigest()
+            record = execution_ledger.get(execution_id, action['call_id'])
+            expected_payload_hash = execution_ledger._payload_hash(action['arguments'])
+            if (record is None or record['state'] != 'completed' or record['tool_name'] != action['tool_name']
+                    or not hmac.compare_digest(record['payload_hash'], expected_payload_hash)):
+                raise ValueError('execution ledger does not confirm this exact tool action as completed')
+            if approval['completed_at'] is None:
+                now = _stamp()
+                db.execute('UPDATE agent_task_tool_approvals SET completed_at=?,updated_at=? WHERE task_id=? AND claimed_by=? AND completed_at IS NULL', (now, now, task_id, worker_id.strip()))
+                self._event(db, task_id, 'tool_action_execution_confirmed', {'action_digest': digest})
+            return {'task_id': task_id, 'status': 'completed', 'action_digest': digest, 'execution_id': execution_id}
 
     def worker_should_stop(self, task_id: str, worker_id: str) -> bool:
         """Return true when this worker no longer owns an active task.
