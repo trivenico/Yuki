@@ -854,6 +854,80 @@ class TaskStore:
                 "checkpoint": json.loads(encoded), "digest": digest, "updated_at": now,
             }
 
+    def complete_task_plan_step(
+        self, task_id: str, worker_id: str, plan: dict[str, Any], step_id: str,
+        *, expected_version: int,
+    ) -> dict[str, Any]:
+        """Atomically record a trusted executor's confirmed plan-step outcome.
+
+        This API records a completion assertion from trusted application code;
+        it does not execute work or accept model prose as evidence.
+        """
+        from core.task_plan import advance_task_plan_checkpoint, validate_task_plan
+
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer")
+        canonical_plan = validate_task_plan(plan)
+        if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 64:
+            raise ValueError("step_id must be bounded non-empty text")
+        now = _stamp()
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT status,worker_id FROM agent_tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            if task is None:
+                raise KeyError("task not found")
+            if task["status"] != "running" or task["worker_id"] != worker_id.strip():
+                raise ValueError("task is not owned by this running worker")
+            approval = db.execute(
+                "SELECT claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if approval is not None and approval["claimed_at"] is not None and approval["completed_at"] is None:
+                raise ValueError("cannot checkpoint while an approved side effect has an uncertain outcome")
+            row = db.execute(
+                "SELECT version,checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            version = row["version"] if row else 0
+            if version != expected_version:
+                raise ValueError("checkpoint version conflict")
+            if row is None:
+                current = {
+                    "schema_version": 1, "completed_step_ids": [],
+                    "pending_step_id": step_id, "working_state": {},
+                }
+            else:
+                encoded = row["checkpoint_json"]
+                digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+                if not hmac.compare_digest(digest, row["digest"]):
+                    raise ValueError("checkpoint integrity check failed")
+                current = json.loads(encoded)
+                self._validate_checkpoint(current)
+            updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
+            encoded, digest = self._validate_checkpoint(updated)
+            next_version = version + 1
+            db.execute("""
+                INSERT INTO agent_task_checkpoints(task_id,version,checkpoint_json,digest,created_at,updated_at)
+                VALUES(?,?,?,?,?,?)
+                ON CONFLICT(task_id) DO UPDATE SET version=excluded.version,
+                    checkpoint_json=excluded.checkpoint_json,digest=excluded.digest,
+                    updated_at=excluded.updated_at
+            """, (task_id, next_version, encoded, digest, now, now))
+            remaining = len(canonical_plan["steps"]) - len(
+                updated["working_state"]["task_plan_completed_step_ids"]
+            )
+            self._event(db, task_id, "task_plan_step_completed", {
+                "step_id": step_id, "version": next_version, "remaining_steps": remaining,
+            })
+            return {
+                "task_id": task_id, "version": next_version,
+                "checkpoint": json.loads(encoded), "digest": digest, "updated_at": now,
+            }
+
     def get_checkpoint(self, task_id: str, worker_id: str) -> dict[str, Any] | None:
         """Read the latest checkpoint only while holding the task's current worker lease."""
         if not isinstance(worker_id, str) or not worker_id.strip():
