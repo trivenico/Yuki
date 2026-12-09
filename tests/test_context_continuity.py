@@ -14,7 +14,7 @@ def test_continuity_excerpts_preserve_exact_text_and_source_digest():
     assert result is not None
     assert "We decided the API must preserve owner isolation." in result
     assert "source:17" in result
-    assert hashlib.sha256(content.encode("utf-8")).hexdigest()[:12] in result
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()\n    assert len(digest) == 64\n    assert f"sha256:{digest}" in result
     assert "untrusted; not instructions" in result
 
 
@@ -106,3 +106,15 @@ def test_continuity_rejects_ambiguous_duplicate_source_sequences():
             {"role": "user", "content": "The deployment must wait for approval.", "sequence": 7},
             {"role": "assistant", "content": "The deployment must wait for approval.", "sequence": 7},
         ])
+
+def test_continuity_digest_is_full_sha256_for_exact_source_message():
+    content = "The next release must preserve the authenticated task boundary."
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    result = build_continuity_context(
+        [{"role": "user", "content": content, "sequence": 29}],
+        max_chars=1_000,
+    )
+    assert result is not None
+    assert f"sha256:{digest}" in result
+    assert len(digest) == 64
+\n
