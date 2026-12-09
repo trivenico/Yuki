@@ -230,6 +230,22 @@ class StructuredToolApprovalTests(unittest.TestCase):
             ["requested", "approved"],
         )
 
+    def test_completion_audit_failure_does_not_return_raw_tool_output(self):
+        audit = AuditLog(fail_on="executed")
+        service = StructuredToolApprovalService(
+            pending_store=self.store, tool_protocol=self.protocol, audit_log=audit
+        )
+        pending = service.request(
+            (self.call,), actor="owner-1", session_id="conversation-1"
+        )[0]
+        outcome = service.approve(
+            pending.pending_id, actor="owner-1", session_id="conversation-1",
+            confirm=lambda action: True,
+        )
+        self.assertEqual(outcome.status, "recovery_required")
+        self.assertEqual(outcome.result, {"audit": "unavailable"})
+        self.assertEqual(len(self.invocations), 1)
+
     def test_dispatch_exception_is_recovery_required_not_retryable(self):
         class RaisingProtocol:
             def dispatch(self, envelope, *, execution_id=None):
