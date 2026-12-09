@@ -16,6 +16,7 @@ _EVENTS = frozenset({
     "task_tool_execution_started",
     "task_tool_execution_completed",
     "task_tool_execution_unknown",
+    "task_tool_recovery_resolved",
 })
 _HEX64 = re.compile(r"^[a-f0-9]{64}$")
 
@@ -64,7 +65,9 @@ class SQLiteTaskToolAuditLog:
     def __call__(self, *, event: str, task_id: str, worker_id: str,
                  execution_id: str, action_digest: str, tool_name: str,
                  error_type: str | None = None,
-                 dispatch_status: str | None = None) -> int:
+                 dispatch_status: str | None = None,
+                 resolution: str | None = None,
+                 reason: str | None = None) -> int:
         if event not in _EVENTS:
             raise ValueError("unsupported_task_tool_audit_event")
         for name, value, limit in (
@@ -89,6 +92,15 @@ class SQLiteTaskToolAuditLog:
             }:
                 raise ValueError("invalid_dispatch_status")
             metadata["dispatch_status"] = dispatch_status
+        if event == "task_tool_recovery_resolved":
+            if resolution not in {"executed", "not_executed", "unresolved"}:
+                raise ValueError("invalid_recovery_resolution")
+            if not isinstance(reason, str) or len(reason.strip()) < 12 or len(reason) > 2000:
+                raise ValueError("recovery_reason_required")
+            metadata["resolution"] = resolution
+            metadata["reason_hash"] = self._digest(reason.strip())
+        elif resolution is not None or reason is not None:
+            raise ValueError("resolution_fields_require_recovery_event")
         created_at = datetime.now(timezone.utc).isoformat()
         worker_hash = self._digest(worker_id)
         with self._connect() as db:
