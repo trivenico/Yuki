@@ -185,5 +185,7 @@ def test_provider_result_deeply_freezes_nested_metadata():
     result = ContextProviderResult("owner_memory", "reference", metadata=metadata)
     metadata["nested"]["labels"].append("mutated")
     assert result.metadata["nested"]["labels"] == ("safe", "bounded")
+    import json
+    assert json.loads(json.dumps(result.metadata)) == {"nested": {"labels": ["safe", "bounded"]}}
     with pytest.raises(TypeError):
         result.metadata["nested"]["status"] = "changed"
