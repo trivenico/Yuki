@@ -52,6 +52,49 @@ class EncryptedMemoryTests(unittest.TestCase):
         self.assertFalse(memory.context_consent_is_current(captured))
         self.assertEqual(memory.context_entries(query="anything"), [])
 
+    def test_consent_revocation_waits_for_guarded_provider_dispatch(self):
+        import threading
+
+        memory = CompanionMemory(store=self.store)
+        memory.enable_context()
+        revision = memory.context_revision
+        dispatch_entered = threading.Event()
+        release_dispatch = threading.Event()
+        revocation_finished = threading.Event()
+        failures = []
+
+        def dispatch():
+            try:
+                with memory.context_consent_guard(revision):
+                    dispatch_entered.set()
+                    if not release_dispatch.wait(2):
+                        raise AssertionError("dispatch test timed out")
+            except Exception as exc:
+                failures.append(exc)
+
+        def revoke():
+            memory.disable_context()
+            revocation_finished.set()
+
+        dispatch_thread = threading.Thread(target=dispatch)
+        dispatch_thread.start()
+        self.assertTrue(dispatch_entered.wait(1))
+        revoke_thread = threading.Thread(target=revoke)
+        revoke_thread.start()
+        self.assertFalse(revocation_finished.wait(0.05))
+        release_dispatch.set()
+        dispatch_thread.join(1)
+        revoke_thread.join(1)
+
+        self.assertFalse(dispatch_thread.is_alive())
+        self.assertFalse(revoke_thread.is_alive())
+        self.assertEqual(failures, [])
+        self.assertTrue(revocation_finished.is_set())
+        self.assertFalse(memory.context_consent_is_current(revision))
+        with self.assertRaises(MemoryConsentError):
+            with memory.context_consent_guard(revision):
+                self.fail("stale consent must not enter the provider guard")
+
     def test_full_memory_disable_revokes_context_revision_without_deleting_data(self):
         memory = CompanionMemory(store=self.store)
         saved = self.store.add("owner-approved persistent note")
