@@ -88,6 +88,8 @@ class ConversationRuntimeTests(unittest.TestCase):
             ledger = SQLiteToolExecutionLedger(str(root / "tool-executions.sqlite"))
             primary = _loop()
             audit = SQLiteApprovalAuditLog(str(root / "approval-audit.sqlite"))
+            audit.append(event_type="execution_started", pending_id="runtime-pending",
+                         actor="owner", skill_id="email.send")
             scanner = ApprovalRecoveryScanner(audit)
             primary.approval_service = StructuredToolApprovalService(
                 pending_store=SQLitePendingApprovalStore(str(root / "primary-pending.sqlite")),
@@ -110,7 +112,7 @@ class ConversationRuntimeTests(unittest.TestCase):
             resolved = runtime.application.conversations.agent_loop_for_owner("owner-1")
             self.assertIs(resolved.approval_service.execution_ledger, ledger)
             self.assertIs(resolved.approval_service.audit_log, scanner.audit_log)
-            self.assertIs(scanner._execution_ledger, ledger)
+            self.assertEqual(scanner.scan()[0].ledger_status, "missing")
             runtime.close()
 
     def test_runtime_creates_ledger_from_configured_private_path(self):
