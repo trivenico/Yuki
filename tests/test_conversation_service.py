@@ -77,6 +77,20 @@ def test_explicit_recall_marks_multiple_successors_as_ambiguous():
     assert "Office is in Bristol." in rendered
 
 
+def test_explicit_recall_does_not_treat_self_reference_as_supersession():
+    rendered = _format_recalled_memory_entries([
+        {
+            "id": "self-linked",
+            "category": "note",
+            "text": "The saved fact remains available.",
+            "superseded_by": "self-linked",
+        },
+    ])
+
+    assert "[note] (ID: self-linked)" in rendered
+    assert "historical" not in rendered
+
+
 class ConversationServiceTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
