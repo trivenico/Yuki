@@ -439,7 +439,6 @@ class StructuredToolApprovalTests(unittest.TestCase):
         # The service removes the pending item it created before propagating failure.
         self.assertEqual(len(audit.events), 0)
 
-
     def test_ledger_completion_failure_after_handler_side_effect_requires_reconciliation(self):
         from core.approval_recovery import ApprovalRecoveryScanner
 
@@ -452,8 +451,6 @@ class StructuredToolApprovalTests(unittest.TestCase):
         pending = service.request(
             (self.call,), actor="owner-1", session_id="conversation-1"
         )[0]
-        original_complete = ledger.complete
-
         def fail_complete(*args, **kwargs):
             raise OSError("simulated durable completion write failure")
 
@@ -481,7 +478,6 @@ class StructuredToolApprovalTests(unittest.TestCase):
         self.assertEqual(candidate.status, "outcome_unknown")
         self.assertIsNone(ledger.claim(execution_id, "call_1"))
         self.assertTrue(audit.verify_chain())
-
 
     def test_ledger_start_failure_after_claim_blocks_handler_and_requires_reconciliation(self):
         from core.approval_recovery import ApprovalRecoveryScanner
