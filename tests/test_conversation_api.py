@@ -369,7 +369,8 @@ class ConversationAPITests(unittest.TestCase):
         original_reply = self.app.conversations.reply
 
         def flood_reply(*, owner_id, conversation_id, user_text, request_id,
-                        expected_version, tools, on_text_delta, cancellation_requested):
+                        expected_version, tools, task_result_id=None,
+                        on_text_delta, cancellation_requested):
             observed["cancel_check"] = cancellation_requested
             for index in range(100):
                 on_text_delta("chunk-" + str(index))
