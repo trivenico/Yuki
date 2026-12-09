@@ -4,6 +4,19 @@ from __future__ import annotations
 from typing import Any, Callable
 
 
+class IdempotentToolHandler:
+    """Adapter for handlers that durably deduplicate calls by key."""
+    supports_idempotency = True
+
+    def __init__(self, handler: Callable[[str, str], Any]):
+        if not callable(handler):
+            raise TypeError("handler must be callable")
+        self._handler = handler
+
+    def invoke_idempotent(self, argument: str, *, idempotency_key: str) -> Any:
+        return self._handler(argument, idempotency_key)
+
+
 class GuardedToolRuntime:
     def __init__(
         self,
@@ -19,8 +32,10 @@ class GuardedToolRuntime:
         for name, handler in tools.items():
             if not isinstance(name, str) or not name or len(name) > 128:
                 raise ValueError("tool names must be non-empty strings of at most 128 characters")
-            if not callable(handler):
-                raise TypeError("every registered tool must be callable")
+            if not callable(handler) and not callable(getattr(handler, "invoke_idempotent", None)):
+                raise TypeError("every registered tool must be callable or implement invoke_idempotent")
+            if getattr(handler, "supports_idempotency", False) is True and not callable(getattr(handler, "invoke_idempotent", None)):
+                raise TypeError("idempotent tools must implement invoke_idempotent")
         for value, label in (
             (max_argument_chars, "max_argument_chars"),
             (max_result_chars, "max_result_chars"),
@@ -45,7 +60,7 @@ class GuardedToolRuntime:
                 # Telemetry failure must not bypass or broaden authorization.
                 pass
 
-    def invoke_with_status(self, name: str, argument: str = "") -> tuple[str, str]:
+    def invoke_with_status(self, name: str, argument: str = "", *, idempotency_key: str | None = None) -> tuple[str, str]:
         """Invoke once and preserve whether dispatch completed or failed."""
         if not isinstance(name, str) or not name or len(name) > 128:
             self._record("invalid", "invalid_name")
@@ -63,8 +78,17 @@ class GuardedToolRuntime:
         if not authorized:
             self._record(name, "denied")
             return "Tool blocked by Yuki's local security policy.", "denied"
+        handler = self._tools[name]
+        if getattr(handler, "supports_idempotency", False) is True:
+            if (not isinstance(idempotency_key, str) or len(idempotency_key) != 64
+                    or any(ch not in "0123456789abcdef" for ch in idempotency_key)):
+                self._record(name, "idempotency_key_required")
+                return "This tool requires a valid idempotency key.", "invalid"
         try:
-            result = str(self._tools[name](argument))
+            if getattr(handler, "supports_idempotency", False) is True:
+                result = str(handler.invoke_idempotent(argument, idempotency_key=idempotency_key))
+            else:
+                result = str(handler(argument))
         except Exception:
             self._record(name, "failed")
             return "The tool failed. Check the input and try again.", "failed"
