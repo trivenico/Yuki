@@ -11,13 +11,37 @@ import os
 import re
 import threading
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Mapping
 
 from companion.memory import MemoryStore
 
 
 class MemoryConsentError(RuntimeError):
     """Raised when a caller tries to write without explicit memory consent."""
+
+
+def _canonical_retrieval_rows(rows: Any, entries: list[dict], limit: int) -> list[dict]:
+    """Accept ranking metadata only; return canonical records from the store snapshot."""
+    if not isinstance(rows, list) or len(rows) > limit:
+        raise ValueError("retriever returned an invalid result collection.")
+    canonical = {entry["id"]: entry for entry in entries}
+    seen: set[str] = set()
+    selected: list[dict] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise ValueError("retriever returned a malformed result.")
+        memory_id = row.get("id")
+        if (
+            not isinstance(memory_id, str) or not memory_id
+            or memory_id != memory_id.strip() or len(memory_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in memory_id)
+            or memory_id not in canonical or memory_id in seen
+        ):
+            raise ValueError("retriever returned an unknown or ambiguous memory identifier.")
+        seen.add(memory_id)
+        # Never trust retriever-supplied text or metadata, even when its ID is valid.
+        selected.append(dict(canonical[memory_id]))
+    return selected
 
 
 class CompanionMemory:
@@ -127,8 +151,7 @@ class CompanionMemory:
         if self._retriever is not None:
             try:
                 rows = self._retriever.search(query, entries=entries, limit=limit)
-                if isinstance(rows, list) and len(rows) <= limit:
-                    return rows
+                return _canonical_retrieval_rows(rows, entries, limit)
             except Exception:
                 # Keep the existing lexical path as a bounded local fallback.
                 pass
@@ -168,8 +191,7 @@ class CompanionMemory:
         if self._retriever is not None:
             try:
                 rows = self._retriever.search(query, entries=entries, limit=limit)
-                if isinstance(rows, list) and len(rows) <= limit:
-                    return rows
+                return _canonical_retrieval_rows(rows, entries, limit)
             except Exception:
                 # Bounded lexical matching remains available if semantic search fails.
                 pass
