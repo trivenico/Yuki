@@ -139,6 +139,40 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(resumed["text"], "The durable answer.")
         self.assertEqual(calls["count"], 1)
 
+    def test_handler_supplies_only_dependency_ready_steps_from_validated_plan(self):
+        observed = {}
+
+        def text_model(**kwargs):
+            observed["system"] = kwargs["messages"][0]["content"]
+            return {"text": "I will begin with research.", "tool_calls": None}
+
+        loop = AgentExecutionLoop(text_model, self.protocol)
+        handler = AgentTaskHandler(
+            task_store=self.store,
+            agent_loop=loop,
+            tool_definitions=[],
+        )
+        task = self.store.submit(
+            "agent",
+            {
+                "user_text": "Work through this plan.",
+                "task_plan": {
+                    "schema_version": 1,
+                    "steps": [
+                        {"id": "research", "title": "Gather evidence", "depends_on": []},
+                        {"id": "draft", "title": "Prepare a draft", "depends_on": ["research"]},
+                    ],
+                },
+            },
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+        claimed = self.store.claim_next("worker-a")
+        result = handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(result["status"], "completed")
+        self.assertIn('"id": "research"', observed["system"])
+        self.assertIn('"currently_ready_steps"', observed["system"])
+        self.assertNotIn('"id": "draft", "title": "Prepare a draft"}]', observed["system"])
+
     def test_worker_rejects_task_without_authenticated_owner_binding(self):
         task = self.store.submit(
             "agent", {"user_text": "Do something"}, approval_required=False,
