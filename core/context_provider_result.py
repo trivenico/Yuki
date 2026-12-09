@@ -10,12 +10,23 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from core.structured_evidence import normalize_source_claims
 from core.evidence_reconciliation import reconcile_evidence
 
+
 _SOURCE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def _freeze_json(value: Any) -> Any:
+    """Recursively freeze validated JSON so frozen results stay immutable."""
+    if isinstance(value, dict):
+        return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze_json(item) for item in value)
+    return value
 
 
 @dataclass(frozen=True)
@@ -43,7 +54,7 @@ class ContextProviderResult:
         normalized_claims = normalize_source_claims(
             self.source, self.claims, max_claims=32
         )
-        object.__setattr__(self, "claims", tuple(normalized_claims))
+        object.__setattr__(self, "claims", tuple(_freeze_json(claim) for claim in normalized_claims))
         if self.metadata is not None:
             if not isinstance(self.metadata, Mapping):
                 raise TypeError("provider metadata must be a mapping")
@@ -57,7 +68,7 @@ class ContextProviderResult:
                 copied = json.loads(encoded)
             except (TypeError, ValueError) as exc:
                 raise ValueError("provider metadata must be bounded finite JSON") from exc
-            object.__setattr__(self, "metadata", copied)
+            object.__setattr__(self, "metadata", _freeze_json(copied))
 
 
 def reconcile_context_evidence(
