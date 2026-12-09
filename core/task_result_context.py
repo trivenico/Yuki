@@ -5,6 +5,7 @@ automatically; callers must opt in and provide an authenticated task scope.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from typing import Any
@@ -45,7 +46,14 @@ def build_task_result_context(
             )
         except (TypeError, ValueError) as exc:
             raise ValueError("task step results must be finite JSON data") from exc
-        record = {"task_id": task_id, "step_id": step_id, "result": json.loads(encoded)}
+        record = {
+            "source": "task_execution_result",
+            "trust": "untrusted_reference",
+            "task_id": task_id,
+            "step_id": step_id,
+            "result_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+            "result": json.loads(encoded),
+        }
         rendered = json.dumps(
             record, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
