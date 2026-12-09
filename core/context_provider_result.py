@@ -64,24 +64,32 @@ def reconcile_context_evidence(
     results: Sequence[ContextProviderResult],
     *,
     max_providers: int = 16,
-    max_claims: int = 512,
+    max_claims: int = 32,
+    max_input_chars: int = 65_536,
+    max_output_chars: int = 1_000,
 ) -> list[dict[str, Any]]:
-    """Reconcile explicit claims across provider results without losing records.
+    """Reconcile compact explicit claims under strict input/output budgets.
 
-    Provider order does not determine a winner. Duplicate provider identities
-    are rejected because they make provenance ambiguous. Unstructured provider
-    outputs contribute no claims and are otherwise unaffected.
+    Full claim prose is validated at provider boundaries but is deliberately
+    excluded from the model-facing evidence index. The index contains only
+    canonical key/value/source and conflict metadata. It is all-or-nothing:
+    oversized evidence fails closed rather than silently dropping claims.
     """
     if not isinstance(results, (list, tuple)):
         raise TypeError("provider results must be a list or tuple")
     if type(max_providers) is not int or not 1 <= max_providers <= 16:
         raise ValueError("max_providers must be between 1 and 16")
-    if type(max_claims) is not int or not 1 <= max_claims <= 512:
-        raise ValueError("max_claims must be between 1 and 512")
+    if type(max_claims) is not int or not 1 <= max_claims <= 32:
+        raise ValueError("max_claims must be between 1 and 32")
+    if type(max_input_chars) is not int or not 1 <= max_input_chars <= 65_536:
+        raise ValueError("max_input_chars must be between 1 and 65536")
+    if type(max_output_chars) is not int or not 1 <= max_output_chars <= 1_000:
+        raise ValueError("max_output_chars must be between 1 and 1000")
     if len(results) > max_providers:
         raise ValueError("provider result count exceeds its configured limit")
     sources: set[str] = set()
     claims: list[dict[str, Any]] = []
+    input_chars = 0
     for result in results:
         if not isinstance(result, ContextProviderResult):
             raise TypeError("provider results must use ContextProviderResult")
@@ -90,8 +98,26 @@ def reconcile_context_evidence(
         sources.add(result.source)
         if len(claims) + len(result.claims) > max_claims:
             raise ValueError("combined structured evidence exceeds its configured limit")
-        claims.extend(dict(claim) for claim in result.claims)
-    return reconcile_evidence(claims, max_records=max_claims) if claims else []
+        for claim in result.claims:
+            input_chars += len(claim["claim_key"]) + len(claim["claim_value"]) + len(claim["text"])
+            if input_chars > max_input_chars:
+                raise ValueError("structured evidence input exceeds its character budget")
+            claims.append(dict(claim))
+    if not claims:
+        return []
+    reconciled = reconcile_evidence(claims, max_records=max_claims)
+    compact = [{
+        "claim_key": item["claim_key"],
+        "claim_value": item["claim_value"],
+        "source": item["source"],
+        "conflict_status": item["conflict_status"],
+        "conflict_alternative_count": item["conflict_alternative_count"],
+        "conflict_resolution": item["conflict_resolution"],
+    } for item in reconciled]
+    encoded = json.dumps(compact, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if len(encoded) > max_output_chars:
+        raise ValueError("structured evidence index exceeds its model-context budget")
+    return compact
 
 
 __all__ = ["ContextProviderResult", "reconcile_context_evidence"]
