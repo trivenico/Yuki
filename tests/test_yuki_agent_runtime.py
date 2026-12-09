@@ -257,6 +257,29 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(finished['status'], 'succeeded')
         self.assertEqual(self.store.events(task['id'])[-2]['event'], 'tool_action_execution_confirmed')
 
+    def test_expired_lease_cannot_confirm_approved_tool_action(self):
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
+        self.store.claim_next('worker-a', lease_seconds=30)
+        action = {'kind': 'structured_tool_call', 'tool_name': 'calendar.create',
+                  'call_id': 'expired-confirm', 'arguments': {'title': 'Lease fenced'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action,
+                                                   owner_id='owner', session_id='session')
+        self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session',
+                                       action_digest=pending['action_digest'], approved_by='owner')
+        self.store.get_approved_tool_action(task['id'], 'worker-a')
+        ledger = SQLiteToolExecutionLedger(str(Path(self.temp.name) / 'expired-tool-ledger.sqlite3'))
+        claimed = self.store.get_approved_tool_action(task['id'], 'worker-a')
+        ledger.prepare(claimed['execution_id'], action['call_id'], action['tool_name'], action['arguments'])
+        ledger.claim(claimed['execution_id'], action['call_id'])
+        ledger.mark_started(claimed['execution_id'], action['call_id'])
+        ledger.complete(claimed['execution_id'], action['call_id'])
+        with self.store._session() as db:
+            db.execute("UPDATE agent_tasks SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",
+                       (task['id'],))
+        self.assertTrue(self.store.worker_should_stop(task['id'], 'worker-a'))
+        with self.assertRaisesRegex(ValueError, 'lease has expired'):
+            self.store.mark_approved_tool_action_completed(task['id'], 'worker-a', ledger)
+
     def test_task_tool_approval_requires_running_worker_and_valid_snapshot(self):
         task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         with self.assertRaisesRegex(ValueError, 'not owned'):
