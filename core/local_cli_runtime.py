@@ -37,10 +37,13 @@ def build_local_conversation_runtime(
     provider_factory: Callable[..., Any] = create_provider,
     store_factory: Callable[[dict[str, Any]], Any] | None = None,
     owner_id_factory: Callable[[], str] | None = None,
+    memory_for_owner: Callable[[str], Any] | None = None,
 ) -> LocalConversationRuntime:
     """Build the installed CLI's persistent chat service with fail-closed tools."""
     if not isinstance(config, dict):
         raise TypeError("config must be a dictionary.")
+    if memory_for_owner is not None and not callable(memory_for_owner):
+        raise TypeError("memory_for_owner must be callable.")
     # Validate all caller-controlled runtime settings before constructing a
     # provider or touching persistent identity/storage resources.
     max_turns = config.get("max_agent_steps", 8)
@@ -69,4 +72,5 @@ def build_local_conversation_runtime(
     return build_conversation_application_runtime(
         config, agent_loop=agent_loop, owner_id=owner_id,
         **({"store_factory": store_factory} if store_factory is not None else {}),
+        memory_for_owner=memory_for_owner,
     )
