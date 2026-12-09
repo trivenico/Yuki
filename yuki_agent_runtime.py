@@ -92,6 +92,8 @@ class TaskStore:
                     approved INTEGER NOT NULL DEFAULT 0,
                     cancel_requested INTEGER NOT NULL DEFAULT 0,
                     awaiting_tool_approval INTEGER NOT NULL DEFAULT 0,
+                    owner_hash TEXT,
+                    session_hash TEXT,
                     worker_id TEXT,
                     lease_expires_at TEXT,
                     result_json TEXT,
@@ -130,6 +132,10 @@ class TaskStore:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
             if "awaiting_tool_approval" not in columns:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN awaiting_tool_approval INTEGER NOT NULL DEFAULT 0")
+            if "owner_hash" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN owner_hash TEXT")
+            if "session_hash" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN session_hash TEXT")
 
     @staticmethod
     def _event(db, task_id: str, event: str, details: dict[str, Any] | None = None):
@@ -163,6 +169,8 @@ class TaskStore:
         budget_tokens: int | None = None,
         budget_seconds: int | None = None,
         approval_required: bool = True,
+        owner_id: str | None = None,
+        session_id: str | None = None,
     ) -> dict[str, Any]:
         if not isinstance(task_type, str) or not task_type.strip() or len(task_type.strip()) > 120:
             raise ValueError("task_type must be non-empty text of at most 120 characters")
@@ -201,12 +209,13 @@ class TaskStore:
             db.execute("""
                 INSERT INTO agent_tasks(
                     id,idempotency_key,task_type,payload_json,status,created_at,updated_at,
-                    deadline_at,max_attempts,budget_tokens,budget_seconds,approval_required,approved
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    deadline_at,max_attempts,budget_tokens,budget_seconds,approval_required,approved,
+                    owner_hash,session_hash
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (
                 task_id, idempotency_key, task_type.strip(), payload_json, "queued",
                 created, created, deadline, max_attempts, budget_tokens, budget_seconds,
-                int(approval_required), int(not approval_required),
+                int(approval_required), int(not approval_required), owner_hash, session_hash,
             ))
             self._event(db, task_id, "submitted", {
                 "approval_required": approval_required, "max_attempts": max_attempts,
@@ -473,6 +482,10 @@ class TaskStore:
                 raise ValueError('task is not owned by this running worker')
             if task['cancel_requested']:
                 raise ValueError('task cancellation has been requested')
+            if (task['owner_hash'] is None or task['session_hash'] is None
+                    or not hmac.compare_digest(task['owner_hash'], owner_hash)
+                    or not hmac.compare_digest(task['session_hash'], session_hash)):
+                raise ValueError('task owner/session identity mismatch')
             existing = db.execute('SELECT status FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
             if existing and existing['status'] in {'pending', 'approved'}:
                 raise ValueError('task already has an unresolved tool approval')
