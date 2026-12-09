@@ -46,6 +46,11 @@ def test_continuity_excerpts_are_bounded_and_deduplicated():
     assert result.count("The project must preserve all important decisions.") == 2
 
 
+def test_continuity_rejects_unhashable_roles_with_validation_error():
+    with pytest.raises(ValueError, match="roles and text content"):
+        build_continuity_context([{"role": [], "content": "A sufficiently long sentence."}])
+
+
 def test_continuity_excerpts_validate_inputs():
     with pytest.raises(ValueError):
         build_continuity_context([{"role": "system", "content": "not accepted"}])
