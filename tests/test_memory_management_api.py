@@ -448,5 +448,32 @@ class MemoryManagementAPITests(unittest.TestCase):
         self.assertEqual(len(self.memory._store.list()[0]["correction_history"]), 1)
 
 
+    def test_authenticated_create_persists_explicit_structured_claim(self):
+        status, _ = self.request("POST", "/v1/memory/consent", body={"enabled": True, "context_enabled": True})
+        self.assertEqual(status, 200)
+        status, result = self.request("POST", "/v1/memory", body={
+            "text": "Deployment region is east",
+            "category": "note",
+            "claim_key": "deployment.region",
+            "claim_value": "east",
+        })
+        self.assertEqual(status, 201)
+        self.assertEqual(result["memory"]["claim_key"], "deployment.region")
+        self.assertEqual(result["memory"]["claim_value"], "east")
+        events = self.audit.list_events(limit=20)
+        serialized = json.dumps([event["payload"] for event in events])
+        self.assertNotIn("Deployment region is east", serialized)
+        self.assertNotIn('"claim_value":"east"', serialized)
+
+    def test_authenticated_create_rejects_partial_claim_pair(self):
+        self.memory.enable()
+        status, result = self.request("POST", "/v1/memory", body={
+            "text": "Deployment region is east",
+            "claim_key": "deployment.region",
+        })
+        self.assertEqual(status, 400)
+        self.assertEqual(result["error"], "incomplete_structured_claim")
+
+
 if __name__ == "__main__":
     unittest.main()
