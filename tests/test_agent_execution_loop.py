@@ -28,6 +28,22 @@ class AgentExecutionLoopTests(unittest.TestCase):
                              "value": {"type": "string"}}, "required": ["value"]}},
         }]
 
+    def test_tool_definitions_are_bounded_before_model_dispatch(self):
+        model_calls = []
+        loop = AgentExecutionLoop(
+            lambda **kwargs: model_calls.append(True) or {
+                "text": "unused", "tool_calls": {"tool_calls": []},
+            },
+            self.protocol,
+        )
+        with self.assertRaisesRegex(ValueError, "64000-byte limit"):
+            loop.run("Hello", tools=[{"schema": "x" * 64_001}])
+        with self.assertRaisesRegex(ValueError, "strict JSON"):
+            loop.run("Hello", tools=[{"schema": float("nan")}])
+        with self.assertRaisesRegex(ValueError, "each tool definition"):
+            loop.run("Hello", tools=["not-an-object"])
+        self.assertEqual(model_calls, [])
+
     def test_before_model_request_guard_runs_for_every_turn(self):
         model_calls = []
         guard_calls = []
