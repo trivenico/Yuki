@@ -7,6 +7,7 @@ own tool permissions and sandbox boundaries.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import hashlib
 import hmac
@@ -490,15 +491,19 @@ class TaskStore:
         required = {'kind', 'tool_name', 'call_id', 'arguments'}
         if not isinstance(action, dict) or set(action) != required:
             raise ValueError('action must be an exact structured tool-call snapshot')
-        if (action.get('kind') != 'structured_tool_call' or not isinstance(action.get('tool_name'), str)
-                or not action['tool_name'].strip() or not isinstance(action.get('call_id'), str)
-                or not action['call_id'].strip() or not isinstance(action.get('arguments'), dict)):
+        if (action.get('kind') != 'structured_tool_call'
+                or not isinstance(action.get('tool_name'), str)
+                or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,127}', action['tool_name'])
+                or not isinstance(action.get('call_id'), str)
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', action['call_id'])
+                or not isinstance(action.get('arguments'), dict)):
             raise ValueError('action snapshot is invalid')
         try:
             action_json = json.dumps(action, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(',', ':'))
         except (TypeError, ValueError) as exc:
             raise ValueError('action must contain finite JSON-compatible values') from exc
-        if len(action_json.encode('utf-8')) > 12000:
+        arguments_json = json.dumps(action['arguments'], ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+        if len(arguments_json.encode('utf-8')) > 8000 or len(action_json.encode('utf-8')) > 12000:
             raise ValueError('action snapshot exceeds the size limit')
         digest = hashlib.sha256(action_json.encode('utf-8')).hexdigest()
         now_dt = _now()
