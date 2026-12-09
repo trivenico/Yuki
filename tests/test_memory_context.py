@@ -348,5 +348,24 @@ class MemoryContextTests(unittest.TestCase):
 
 
 
+    def test_malformed_correction_lineage_fails_closed_before_context_selection(self):
+        invalid_revisions = (
+            {"text": "old fact", "category": ["note"], "recorded_at": "2026-01-01T00:00:00+00:00"},
+            {"text": "old fact", "category": "note", "provenance": ["owner_confirmed"], "recorded_at": "2026-01-01T00:00:00+00:00"},
+            {"text": "old fact", "category": "note", "recorded_at": "2026-01-01T00:00:00"},
+            {"text": "old fact", "category": "note", "recorded_at": "not-a-timestamp"},
+            {"text": " old fact ", "category": "note", "recorded_at": "2026-01-01T00:00:00+00:00"},
+            {"text": "old fact", "category": "note", "recorded_at": "2026-01-01T00:00:00+00:00", "confidence": float("nan")},
+        )
+        for revision in invalid_revisions:
+            memory = self.Memory([{
+                "id": "mem-lineage", "category": "note", "text": "Current fact",
+                "correction_history": [revision],
+            }])
+            with self.subTest(revision=revision):
+                with self.assertRaises(MemoryContextError):
+                    build_memory_context_system_text(memory, "current fact")
+
+
 if __name__ == "__main__":
     unittest.main()
