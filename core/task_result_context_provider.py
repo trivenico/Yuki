@@ -12,6 +12,7 @@ from typing import Any
 
 from core.task_result_context import build_task_result_context
 from core.temporal_evidence import build_temporal_evidence
+from core.structured_evidence import normalize_source_claims
 
 
 class TaskResultContextError(RuntimeError):
@@ -119,9 +120,19 @@ class TaskResultContextProvider:
             "interpretation": "age_does_not_establish_current_truth",
             "temporal_evidence": build_temporal_evidence("task_result", event_at=completed_at, created_at=created_at, updated_at=completed_at),
         }
+        result_payload = task["result"]
+        step_results = {"task_result": result_payload}
+        if isinstance(result_payload, Mapping) and "evidence_claims" in result_payload:
+            try:
+                claims = normalize_source_claims("task_result", result_payload["evidence_claims"])
+            except (TypeError, ValueError) as exc:
+                raise TaskResultContextError(
+                    "Selected task returned malformed structured evidence claims; no model request should be sent."
+                ) from exc
+            step_results["structured_evidence_claims"] = claims
         try:
             return build_task_result_context(
-                task_id, {"task_result": task["result"]}, max_chars=max_chars,
+                task_id, step_results, max_chars=max_chars,
                 lifecycle_metadata=lifecycle,
             )
         except (TypeError, ValueError) as exc:
