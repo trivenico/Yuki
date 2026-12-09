@@ -36,7 +36,7 @@ class TaskResultContextProvider:
         task = self._task_store.get_for_owner(
             task_id, owner_id=owner_id, session_id=session_id,
         )
-        if task is None or task.get("status") != "completed":
+        if task is None or task.get("status") != "succeeded":
             return None
         if "result" not in task or task["result"] is None:
             return None
