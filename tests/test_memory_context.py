@@ -95,6 +95,41 @@ class MemoryContextTests(unittest.TestCase):
         with self.assertRaisesRegex(MemoryContextError, "no model request was sent"):
             build_memory_context_system_text(Broken(), "query")
 
+
+    def test_context_marks_possible_conflicts_without_choosing_a_winner(self):
+        class ConflictMemory(self.Memory):
+            def contradiction_candidates(self, *, min_overlap, limit):
+                self.conflict_args = (min_overlap, limit)
+                return [{
+                    "left_id": "mem-like", "right_id": "mem-avoid",
+                    "signals": ["opposing_terms"],
+                }]
+
+        memory = ConflictMemory([
+            {"id": "mem-like", "category": "preference", "provenance": "owner_explicit",
+             "text": "I prefer tea in the morning"},
+            {"id": "mem-avoid", "category": "preference", "provenance": "owner_confirmed",
+             "text": "I avoid tea in the morning"},
+        ])
+        result = build_memory_context_system_text(memory, "tea morning", max_chars=2400)
+        self.assertIn('"conflict_status":"possible_conflict"', result)
+        self.assertIn('"conflict_signals":["opposing_terms"]', result)
+        self.assertIn('"provenance":"owner_confirmed"', result)
+        self.assertIn('"provenance":"owner_explicit"', result)
+        self.assertEqual(memory.conflict_args, (0.5, 100))
+        self.assertNotIn("winner", result)
+
+    def test_conflict_metadata_failure_fails_closed(self):
+        class BrokenConflictMemory(self.Memory):
+            def contradiction_candidates(self, *, min_overlap, limit):
+                raise RuntimeError("private conflict details")
+
+        memory = BrokenConflictMemory([
+            {"id": "mem-1", "category": "note", "text": "The current deployment region is east."},
+        ])
+        with self.assertRaisesRegex(MemoryContextError, "no model request was sent"):
+            build_memory_context_system_text(memory, "deployment region")
+
     def test_context_limits_are_validated(self):
         memory = self.Memory([])
         for kwargs in ({"max_entries": 0}, {"max_entries": 11}, {"max_chars": 255}, {"max_chars": 8001}):
