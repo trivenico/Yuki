@@ -26,6 +26,25 @@ class AgentExecutionLoopTests(unittest.TestCase):
                              "value": {"type": "string"}}, "required": ["value"]}},
         }]
 
+    def test_approval_gate_blocks_valid_tool_proposal_before_dispatch(self):
+        def model(**kwargs):
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "approval_call", "name": "echo", "arguments": {"value": "must-not-run"}}
+            ]}}
+        result = AgentExecutionLoop(model, self.protocol).run(
+            "Send the report", tools=self.tools, allow_tool_calls=False,
+        )
+        self.assertEqual(result.status, "approval_required")
+        self.assertIn("explicit approval", result.text)
+        self.assertEqual(result.tool_calls, 0)
+        self.assertEqual(self.invocations, [])
+
+    def test_tool_gate_requires_boolean(self):
+        with self.assertRaises(TypeError):
+            AgentExecutionLoop(lambda **kwargs: {}, self.protocol).run(
+                "Hello", tools=[], allow_tool_calls=1,
+            )
+
     def test_tool_result_is_returned_to_model_before_final_answer(self):
         observed = []
         def model(*, messages, tools, tool_choice):
