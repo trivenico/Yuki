@@ -57,6 +57,32 @@ class MemorySupersessionIntegrityTests(unittest.TestCase):
             self.assertEqual(store.get(first["id"])["superseded_by"], second["id"])
             self.assertEqual(store.get(third["id"])["supersedes"], second["id"])
 
+    def test_noncanonical_persisted_ids_and_lineage_are_rejected(self):
+        for field, value in (
+            ("id", " padded-id"),
+            ("id", "bad\\x00id"),
+            ("supersedes", " padded-reference"),
+            ("superseded_by", "bad\\x7freference"),
+        ):
+            with self.subTest(field=field, value=value), tempfile.TemporaryDirectory() as directory:
+                store = MemoryStore(Path(directory) / "memory.json")
+                item = store.add("A valid fact")
+                raw = store.export_all()
+                raw[0][field] = value
+                store._save(raw)
+                with self.assertRaisesRegex(RuntimeError, "noncanonical|invalid supersession"):
+                    store.list()
+
+    def test_supersede_rejects_noncanonical_identifiers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            old = store.add("Old")
+            new = store.add("New")
+            for malformed in (" " + old["id"], new["id"] + " ", "bad\\x00id", "bad\\x7fid"):
+                with self.subTest(identifier=malformed):
+                    with self.assertRaises(ValueError):
+                        store.supersede(malformed, new["id"])
+
     def test_duplicate_memory_ids_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.json"
