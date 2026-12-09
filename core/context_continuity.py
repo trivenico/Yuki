@@ -12,11 +12,20 @@ from typing import Any
 
 
 _SENTENCE = re.compile(r"[^.!?\n]+(?:[.!?]+|$)")
-_SIGNALS = (
-    "decided", "decision", "must", "should", "require", "constraint",
-    "remember", "todo", "to-do", "next", "plan", "deadline", "blocked",
-    "approved", "rejected", "prefer", "goal", "important", "because",
-)
+_SIGNAL_TERMS = frozenset({
+    "decided", "decision", "must", "should", "require", "required",
+    "requires", "constraint", "constraints", "remember", "todo", "next",
+    "plan", "plans", "planned", "planning", "deadline", "deadlines",
+    "blocked", "blocker", "blockers", "approved", "approval", "rejected",
+    "prefer", "prefers", "preferred", "preference", "goal", "goals",
+    "important", "because",
+})
+
+
+def _continuity_signal_count(sentence: str) -> int:
+    """Count distinct decision/constraint signals as whole words."""
+    terms = set(re.findall(r"[a-z0-9]+", sentence.casefold()))
+    return len(terms & _SIGNAL_TERMS) + (1 if "to-do" in sentence.casefold() else 0)
 
 
 def build_continuity_context(
@@ -46,8 +55,7 @@ def build_continuity_context(
             excerpt = " ".join(sentence.split()).strip()
             if len(excerpt) < 12:
                 continue
-            lowered = excerpt.casefold()
-            signal_count = sum(1 for term in _SIGNALS if term in lowered)
+            signal_count = _continuity_signal_count(excerpt)
             # Signals improve recall; recency breaks ties without changing
             # chronological output order.
             candidates.append((
