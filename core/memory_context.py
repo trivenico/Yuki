@@ -15,6 +15,7 @@ from typing import Any
 from core.context_intelligence import select_context_entries
 from core.temporal_context import classify_temporal_status
 from core.temporal_evidence import build_temporal_evidence
+from core.structured_evidence import normalize_source_claims
 
 
 class MemoryContextError(RuntimeError):
@@ -191,6 +192,17 @@ def build_memory_context_system_text(
             int((as_of - parsed_recorded_times[age_source].astimezone(timezone.utc)).total_seconds())
             if age_source != "unknown" else None
         )
+        claim_key = entry.get("claim_key")
+        claim_value = entry.get("claim_value")
+        if claim_key is not None or claim_value is not None:
+            try:
+                normalized_claim = normalize_source_claims(
+                    "owner_memory", [{"claim_key": claim_key, "claim_value": claim_value, "text": text}],
+                )[0]
+            except (TypeError, ValueError) as exc:
+                raise MemoryContextError("Consented memory contains malformed structured evidence claims.") from exc
+        else:
+            normalized_claim = None
         normalized.append({
             "id": memory_id,
             "category": category,
@@ -221,6 +233,7 @@ def build_memory_context_system_text(
                 " ".join(text.casefold().split()).encode("utf-8")
             ).hexdigest(),
             "text": text,
+            "structured_claim": normalized_claim,
         })
 
     # IDs are provenance keys. Duplicate IDs make lineage and conflict
@@ -413,7 +426,7 @@ def build_memory_context_system_text(
         selected_records.append({
             **{
                 key: record[key]
-                for key in ("id", "category", "provenance", "confidence",  "created_at", "updated_at", "freshness_as_of", "age_basis", "age_seconds", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "supersession_status", "supersession_successor_count", "supersession_successor_in_context", "supersession_predecessor_successor_count", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text")
+                for key in ("id", "category", "provenance", "confidence",  "created_at", "updated_at", "freshness_as_of", "age_basis", "age_seconds", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "supersession_status", "supersession_successor_count", "supersession_successor_in_context", "supersession_predecessor_successor_count", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text", "structured_claim")
             },
             "conflict_status": (
                 "possible_conflict" if record["id"] in conflict_lookup
