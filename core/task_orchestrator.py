@@ -54,11 +54,11 @@ class TaskOrchestrator:
         try:
             context_json = json.dumps(dict(context), ensure_ascii=False, sort_keys=True,
                                       separators=(",", ":"), allow_nan=False)
-            if len(context_json.encode("utf-8")) > 65536:
-                raise ValueError("task context exceeds 65536 bytes")
             safe_context = json.loads(context_json)
         except (TypeError, ValueError) as exc:
             raise ValueError("task context must be bounded finite JSON data") from exc
+        if len(context_json.encode("utf-8")) > 65536:
+            raise ValueError("task context exceeds 65536 bytes")
         if not callable(cancel_check) or not callable(on_step_event):
             raise TypeError("callbacks must be callable")
 
