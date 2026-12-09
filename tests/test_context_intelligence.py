@@ -49,8 +49,8 @@ def test_context_selection_ignores_common_stopwords_and_rewards_exact_phrases():
         "the deployment rollout",
     )
     assert [item["text"] for item in selected] == [
-        "A deployment rollout is ready for review",
         "Deployment rollout is ready",
+        "A deployment rollout is ready for review",
         "The system is reliable",
     ]
 
