@@ -867,6 +867,81 @@ class TaskStore:
                 "checkpoint": json.loads(encoded), "digest": digest, "updated_at": now,
             }
 
+    def initialize_task_plan(self, task_id: str, worker_id: str, plan: dict[str, Any]) -> dict[str, Any]:
+        """Pin a task's canonical plan identity before any step handler can run."""
+        from core.task_plan import validate_task_plan
+
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        canonical_plan = validate_task_plan(plan)
+        plan_digest = hashlib.sha256(
+            json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        now = _stamp()
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?",
+                (task_id,),
+            ).fetchone()
+            if task is None:
+                raise KeyError("task not found")
+            if task["status"] != "running" or task["worker_id"] != worker_id.strip():
+                raise ValueError("task is not owned by this running worker")
+            if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
+                raise ValueError("worker lease has expired")
+            uncertain_approval = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
+                "WHERE task_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL)",
+                (task_id,),
+            ).fetchone()[0]
+            if uncertain_approval:
+                raise ValueError("cannot initialize a plan while an approved side effect has an uncertain outcome")
+            row = db.execute(
+                "SELECT version,checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if row is not None:
+                encoded = row["checkpoint_json"]
+                actual_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+                if not hmac.compare_digest(actual_digest, row["digest"]):
+                    raise ValueError("checkpoint integrity check failed")
+                checkpoint = json.loads(encoded)
+                self._validate_checkpoint(checkpoint)
+                state = checkpoint["working_state"]
+                stored = state.get("task_plan_digest")
+                if stored is None:
+                    if state.get("task_plan_completed_step_ids"):
+                        raise ValueError("task checkpoint is missing its immutable plan identity")
+                    state["task_plan_digest"] = plan_digest
+                elif not hmac.compare_digest(stored, plan_digest):
+                    raise ValueError("task plan changed after progress was recorded")
+                else:
+                    return {"task_id": task_id, "version": row["version"],
+                            "checkpoint": checkpoint, "digest": row["digest"]}
+                encoded, checkpoint_digest = self._validate_checkpoint(checkpoint)
+                db.execute(
+                    "UPDATE agent_task_checkpoints SET checkpoint_json=?,digest=?,updated_at=? WHERE task_id=?",
+                    (encoded, checkpoint_digest, now, task_id),
+                )
+                self._event(db, task_id, "task_plan_identity_pinned", {"version": row["version"]})
+                return {"task_id": task_id, "version": row["version"],
+                        "checkpoint": json.loads(encoded), "digest": checkpoint_digest}
+            checkpoint = {
+                "schema_version": 1, "completed_step_ids": [],
+                "pending_step_id": None, "working_state": {"task_plan_digest": plan_digest},
+            }
+            encoded, checkpoint_digest = self._validate_checkpoint(checkpoint)
+            db.execute(
+                "INSERT INTO agent_task_checkpoints(task_id,version,checkpoint_json,digest,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (task_id, 1, encoded, checkpoint_digest, now, now),
+            )
+            self._event(db, task_id, "task_plan_identity_pinned", {"version": 1})
+            return {"task_id": task_id, "version": 1, "checkpoint": checkpoint,
+                    "digest": checkpoint_digest, "updated_at": now}
+
     def complete_task_plan_step(
         self, task_id: str, worker_id: str, plan: dict[str, Any], step_id: str,
         *, expected_version: int, step_result: dict[str, Any] | None = None,
