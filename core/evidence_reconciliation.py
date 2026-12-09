@@ -6,6 +6,7 @@ are surfaced, never resolved by timestamp or retrieval order.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -45,7 +46,7 @@ def reconcile_evidence(records: Sequence[Mapping[str, Any]], *, max_records: int
             raise ValueError("claim_value must be bounded non-empty text")
         if not isinstance(text, str) or not text.strip() or len(text) > 32000:
             raise ValueError("evidence text must be bounded non-empty text")
-        normalized = " ".join(value.casefold().split())
+        normalized = unicodedata.normalize("NFC", " ".join(unicodedata.normalize("NFC", value).casefold().split()))
         item = {"claim_key": key, "claim_value": value.strip(), "source": source, "text": text.strip()}
         if "temporal_evidence" in record:
             temporal = validate_temporal_evidence(record["temporal_evidence"])
