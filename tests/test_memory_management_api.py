@@ -307,6 +307,40 @@ class MemoryManagementAPITests(unittest.TestCase):
                     self.memory._store.delete_expired([invalid])
 
 
+    def test_supersession_graph_rejects_nonreciprocal_persisted_links(self):
+        older = self.memory._store.add("older preference")
+        newer = self.memory._store.add("newer preference")
+        records = self.memory._store.export_all()
+        records[0]["superseded_by"] = newer["id"]
+        self.memory._store._save(records)
+        with self.assertRaisesRegex(RuntimeError, "non-reciprocal supersession"):
+            self.memory._store.list()
+
+    def test_supersession_graph_rejects_reciprocal_cycles(self):
+        first = self.memory._store.add("first preference")
+        second = self.memory._store.add("second preference")
+        records = self.memory._store.export_all()
+        records[0]["supersedes"] = second["id"]
+        records[0]["superseded_by"] = second["id"]
+        records[1]["supersedes"] = first["id"]
+        records[1]["superseded_by"] = first["id"]
+        self.memory._store._save(records)
+        with self.assertRaisesRegex(RuntimeError, "circular supersession"):
+            self.memory._store.list()
+
+    def test_supersession_graph_accepts_a_valid_multi_revision_chain(self):
+        first = self.memory._store.add("first preference")
+        second = self.memory._store.add("second preference")
+        third = self.memory._store.add("third preference")
+        self.assertIsNotNone(self.memory._store.supersede(first["id"], second["id"]))
+        self.assertIsNotNone(self.memory._store.supersede(second["id"], third["id"]))
+        records = self.memory._store.list()
+        by_id = {entry["id"]: entry for entry in records}
+        self.assertEqual(by_id[first["id"]]["superseded_by"], second["id"])
+        self.assertEqual(by_id[second["id"]]["supersedes"], first["id"])
+        self.assertEqual(by_id[second["id"]]["superseded_by"], third["id"])
+        self.assertEqual(by_id[third["id"]]["supersedes"], second["id"])
+
     def test_correction_history_rejects_malformed_persisted_metadata(self):
         saved = self.memory._store.add("canonical memory text")
         original = self.memory._store.export_all()[0]
