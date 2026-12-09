@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import contextmanager
 from typing import Any
 
 from automation.workflow_engine import WorkflowEngine
@@ -32,7 +32,7 @@ class AgentManifestStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_manifest_versions (
                     agent_id TEXT NOT NULL,
@@ -71,12 +71,21 @@ class AgentManifestStore:
                 ON agent_manifest_audit(agent_id, version, audit_id)
             """)
 
+    @contextmanager
     def _connect(self):
+        """Yield a transaction-scoped connection and always release its file handle."""
         db = sqlite3.connect(self.database_path, timeout=5.0)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=5000")
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     @staticmethod
     def _identity(value: str, field: str) -> str:
@@ -131,7 +140,7 @@ class AgentManifestStore:
         encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             try:
                 db.execute("""
                     INSERT INTO agent_manifest_versions
@@ -160,7 +169,7 @@ class AgentManifestStore:
         if type(approve) is not bool:
             raise ValueError("approve_must_be_boolean")
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
                 SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?
@@ -198,7 +207,7 @@ class AgentManifestStore:
         if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
             raise ValueError("expected_digest_invalid")
         timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        with closing(self._connect()) as db, db:
+        with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?",
@@ -233,7 +242,7 @@ class AgentManifestStore:
             raise ValueError("semantic_version_invalid")
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit_out_of_range")
-        with closing(self._connect()) as db:
+        with self._connect() as db:
             rows = db.execute("""
                 SELECT actor_id, action, agent_id, version, digest, occurred_at
                 FROM agent_manifest_audit
@@ -243,7 +252,7 @@ class AgentManifestStore:
         return tuple(dict(row) for row in rows)
 
     def get(self, *, agent_id: str, version: str) -> dict | None:
-        with closing(self._connect()) as db:
+        with self._connect() as db:
             row = db.execute("""
                 SELECT * FROM agent_manifest_versions WHERE agent_id=? AND version=?
             """, (agent_id, version)).fetchone()
@@ -275,7 +284,7 @@ class AgentManifestStore:
             clauses.append("state=?")
             values.append(state)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        with closing(self._connect()) as db:
+        with self._connect() as db:
             rows = db.execute(
                 "SELECT * FROM agent_manifest_versions" + where
                 + " ORDER BY submitted_at DESC, agent_id, version LIMIT ?",
