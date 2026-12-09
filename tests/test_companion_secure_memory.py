@@ -709,6 +709,53 @@ class EncryptedMemoryTests(unittest.TestCase):
             ["canonical provider note"],
         )
 
+    def test_consent_revocation_waits_for_inflight_persistent_memory_write(self):
+        import threading
+
+        entered = threading.Event()
+        release = threading.Event()
+        disabled = threading.Event()
+
+        class BlockingStore:
+            def __init__(self):
+                self.inner = MemoryStore(Path(self.temp.name) / "blocking-memory.json")
+
+            def add(self, *args, **kwargs):
+                entered.set()
+                if not release.wait(2):
+                    raise AssertionError("write test timed out")
+                return self.inner.add(*args, **kwargs)
+
+        memory = CompanionMemory(store=BlockingStore())
+        memory.enable()
+        write_errors = []
+
+        def write():
+            try:
+                memory.remember("write authorized before revocation")
+            except Exception as exc:
+                write_errors.append(exc)
+
+        writer = threading.Thread(target=write)
+        writer.start()
+        self.assertTrue(entered.wait(1))
+
+        def revoke():
+            memory.disable()
+            disabled.set()
+
+        revoker = threading.Thread(target=revoke)
+        revoker.start()
+        self.assertFalse(disabled.wait(0.05))
+        release.set()
+        writer.join(1)
+        revoker.join(1)
+        self.assertFalse(write_errors)
+        self.assertTrue(disabled.is_set())
+        with self.assertRaises(MemoryConsentError):
+            memory.remember("write after revocation")
+
+
 if __name__ == "__main__":
     unittest.main()
 
