@@ -87,15 +87,26 @@ def build_memory_context_system_text(
         ):
             raise MemoryContextError("Consented memory contains invalid confidence metadata.")
         created_at = entry.get("created_at")
-        if created_at is not None and (
-            not isinstance(created_at, str) or not created_at.strip() or len(created_at) > 64
-        ):
-            raise MemoryContextError("Consented memory contains invalid creation metadata.")
         updated_at = entry.get("updated_at")
-        if updated_at is not None and (
-            not isinstance(updated_at, str) or not updated_at.strip() or len(updated_at) > 64
+        parsed_recorded_times = {}
+        for field, value in (("created_at", created_at), ("updated_at", updated_at)):
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.strip() or len(value) > 64:
+                raise MemoryContextError(f"Consented memory contains invalid {field} metadata.")
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise MemoryContextError(f"Consented memory contains invalid {field} metadata.") from exc
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise MemoryContextError(f"Consented memory contains timezone-naive {field} metadata.")
+            parsed_recorded_times[field] = parsed
+        if (
+            "created_at" in parsed_recorded_times
+            and "updated_at" in parsed_recorded_times
+            and parsed_recorded_times["updated_at"] < parsed_recorded_times["created_at"]
         ):
-            raise MemoryContextError("Consented memory contains invalid update metadata.")
+            raise MemoryContextError("Consented memory update metadata predates creation.")
         expires_at = entry.get("expires_at")
         try:
             temporal_status = classify_temporal_status(content, expires_at=expires_at)
