@@ -61,7 +61,7 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
         )
         state = self.supervisor.reconcile(agent_id="research")
         self.assertEqual(state["status"], "active_with_heartbeat")
-        self.assertEqual(state["actions"], [])
+        self.assertEqual(state["actions"], ["verify_worker_activation_enforcement"])
 
     def test_drift_and_degraded_health_are_distinguished(self):
         self.desired_active()
@@ -73,7 +73,7 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
             worker_id="worker-1", agent_ids=["research"], status="degraded",
             last_error_code="worker_cycle_failed",
         )
-        self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "degraded")
+        self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "active_with_degraded_heartbeat")
         self.catalog.revoke(
             reviewer_id="admin", agent_id="research", version="1.0.0",
             expected_digest=self.approved["digest"],

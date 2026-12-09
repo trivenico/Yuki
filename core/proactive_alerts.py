@@ -319,7 +319,7 @@ class ProactiveAlertStore:
             else:
                 next_status = "pending" if row["attempts"] < max_attempts else "failed"
                 retry_at = (
-                    (observed_at + timedelta(seconds=min(300, 5 * (2 ** min(row["attempts"], 6)))))
+                    (observed_at + timedelta(seconds=min(3600, 600 * (2 ** min(row["attempts"] - 1, 3)))))
                     .isoformat(timespec="seconds")
                     if next_status == "pending" else None
                 )

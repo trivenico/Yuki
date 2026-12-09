@@ -407,6 +407,8 @@ class AuthenticatedAgentRegistryAPI:
             return await self._respond(send, 403, {"error": "forbidden"})
         except AgentActivationConflict:
             return await self._respond(send, 409, {"error": "activation_conflict"})
+        except AgentManifestConflict:
+            return await self._respond(send, 409, {"error": "manifest_conflict"})
         except AgentPlanError:
             return await self._respond(send, 409, {"error": "registry_conflict"})
         except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):

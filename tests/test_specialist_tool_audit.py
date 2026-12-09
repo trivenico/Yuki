@@ -2,6 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 from automation.specialist_tool_audit import (
@@ -45,9 +46,15 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
 
     def test_tampered_payload_is_detected(self):
         self.append()
-        with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE specialist_tool_audit SET payload_json=? WHERE sequence=1",
-                       ('{"agent_id":"changed","tool":"workspace.read"}',))
+        # sqlite3.Connection.__exit__ commits/rolls back but does not close the
+        # connection. Explicitly close it so TemporaryDirectory cleanup works
+        # on Windows as well as POSIX.
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.execute(
+                    "UPDATE specialist_tool_audit SET payload_json=? WHERE sequence=1",
+                    ('{"agent_id":"changed","tool":"workspace.read"}',),
+                )
         result = self.store.verify_integrity()
         self.assertFalse(result["valid"])
         self.assertEqual(result["reason"],"entry_hash_invalid")

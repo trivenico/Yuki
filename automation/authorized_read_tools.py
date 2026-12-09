@@ -135,6 +135,12 @@ class AuthorizedReadOnlyTools:
         self._record_audit(principal, tool_name, "succeeded", "read_only")
         return ToolResult(tool_name=tool_name, data=result)
 
+    def record_denial(self, principal: ToolPrincipal, tool_name: str, code: str) -> None:
+        """Record an authorization denial made by a trusted outer policy gate."""
+        if not isinstance(principal, ToolPrincipal):
+            raise ToolAuthorizationError("trusted authenticated principal required.")
+        self._record_audit(principal, str(tool_name)[:100], "denied", str(code)[:100])
+
     def _record_audit(self, principal: ToolPrincipal, tool_name: str, outcome: str, code: str) -> None:
         actor = principal.actor_id if isinstance(principal, ToolPrincipal) and isinstance(principal.actor_id, str) else "unknown"
         event = {"actor_id": actor[:200], "tool": tool_name[:100], "outcome": outcome, "code": code[:100]}

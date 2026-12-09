@@ -108,6 +108,7 @@ def build_manifest_authorized_read_handler(
                 effective = effective_principal(service)
                 required = _TOOL_PERMISSIONS[name]
                 if required not in effective.permissions:
+                    tools.record_denial(service, name, "manifest_grant_missing")
                     audit(correlation_id,"tool_authorization","denied",{"agent_id":agent_id,
                           "actor_id":service.actor_id,"tool":name,"required_permission":required,
                           "reason":"manifest_grant_missing","call_index":index})
