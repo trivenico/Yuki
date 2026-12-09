@@ -8,6 +8,7 @@ emit events so the coordinator can renew the lease.
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any, Callable, Mapping
 
 from yuki_agent_runtime import TaskStore
@@ -68,23 +69,48 @@ class TaskWorkerCoordinator:
             return {"status": failed["status"], "task_id": task_id,
                     "reason": "unregistered_task_type"}
 
+        heartbeat_stop = threading.Event()
+        lease_lost = threading.Event()
+        heartbeat_interval = max(0.25, self.lease_seconds / 3)
+
+        def maintain_lease() -> None:
+            while not heartbeat_stop.wait(heartbeat_interval):
+                try:
+                    self._store.heartbeat(
+                        task_id, self.worker_id, lease_seconds=self.lease_seconds
+                    )
+                except Exception:
+                    lease_lost.set()
+                    heartbeat_stop.set()
+                    return
+
+        heartbeat_thread = threading.Thread(
+            target=maintain_lease,
+            name="yuki-task-lease-" + task_id[:8],
+            daemon=True,
+        )
+        heartbeat_thread.start()
+
         def cancel_check() -> bool:
-            return self._store.worker_should_stop(task_id, self.worker_id)
+            return lease_lost.is_set() or self._store.worker_should_stop(
+                task_id, self.worker_id
+            )
 
         def on_event(event: str, details: dict[str, Any] | None = None) -> None:
+            if lease_lost.is_set():
+                raise RuntimeError("worker lease was lost")
             self._store.record_execution_event(
                 task_id, self.worker_id, event, details or {}
-            )
-            # Event callbacks are safe cooperative points to renew the lease.
-            self._store.heartbeat(
-                task_id, self.worker_id, lease_seconds=self.lease_seconds
             )
 
         try:
             # The handler is selected solely by task_type from this constructor's
             # trusted registry. Payload is data, never imported or executed.
             result = handler(task, cancel_check=cancel_check, on_event=on_event)
-            if cancel_check():
+            if lease_lost.is_set():
+                return {"status": "recovery_required", "task_id": task_id,
+                        "reason": "worker_lost_lease"}
+            if self._store.worker_should_stop(task_id, self.worker_id):
                 finished = self._store.finish_cancelled(task_id, self.worker_id)
                 return {"status": finished["status"], "task_id": task_id}
             encoded = json.dumps(
@@ -111,3 +137,6 @@ class TaskWorkerCoordinator:
                 # by this worker. Do not attempt to reclaim or replay the task.
                 return {"status": "recovery_required", "task_id": task_id,
                         "reason": "worker_lost_ownership"}
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=max(1.0, heartbeat_interval * 2))
