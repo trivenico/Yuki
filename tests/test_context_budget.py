@@ -1,0 +1,53 @@
+import pytest
+
+from core.context_budget import allocate_context_budget, estimate_token_count
+
+
+def test_context_budget_reserves_mandatory_text_and_orders_optional_context():
+    budget = allocate_context_budget(
+        system_text="system",
+        user_text="request",
+        total_chars=20_000,
+        history_chars=5_000,
+        owner_memory_chars=3_000,
+        working_memory_chars=2_000,
+        reserve_chars=1_000,
+    )
+    assert budget.mandatory_chars == len("system") + len("request")
+    assert budget.history_chars == 5_000
+    assert budget.owner_memory_chars == 3_000
+    assert budget.working_memory_chars == 2_000
+    assert budget.reserved_chars >= 1_000
+    assert budget.mandatory_chars + budget.optional_context_chars + budget.reserved_chars == budget.total_chars
+
+
+def test_context_budget_drops_lower_priority_context_when_capacity_is_tight():
+    budget = allocate_context_budget(
+        system_text="s" * 100,
+        user_text="u" * 100,
+        total_chars=1_000,
+        history_chars=500,
+        owner_memory_chars=500,
+        working_memory_chars=500,
+        reserve_chars=100,
+    )
+    assert budget.history_chars == 500
+    assert budget.owner_memory_chars == 300
+    assert budget.working_memory_chars == 0
+
+
+def test_context_budget_rejects_invalid_limits_and_mandatory_overflow():
+    with pytest.raises(ValueError):
+        allocate_context_budget(system_text="", user_text="", total_chars=0)
+    with pytest.raises(ValueError):
+        allocate_context_budget(
+            system_text="s" * 100, user_text="u" * 100,
+            total_chars=100, reserve_chars=1,
+        )
+
+
+def test_token_estimator_is_conservative_for_non_ascii_text():
+    assert estimate_token_count("a" * 12) == 4
+    assert estimate_token_count("你好") == 2
+    with pytest.raises(TypeError):
+        estimate_token_count(None)
