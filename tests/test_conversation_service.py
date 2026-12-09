@@ -209,6 +209,36 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(replay["answer"], first["answer"])
         self.assertEqual(selected, [])
 
+    def test_reply_exposes_intent_and_inspectable_plan_without_executing_tasks(self):
+        result = self.service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Help me plan a secure app",
+            request_id="brain-plan-proposal",
+            expected_version=0,
+            tools=[],
+        )
+        self.assertEqual(result["intent"]["name"], "plan")
+        self.assertTrue(result["intent"]["requires_approval"])
+        self.assertGreaterEqual(len(result["proposed_tasks"]), 1)
+        self.assertTrue(all(task["requires_approval"] for task in result["proposed_tasks"]
+                            if task["task_id"] != "summary"))
+        # The planner only returns a proposal; no specialist capability is dispatched.
+        self.assertEqual(result["tool_calls"], 0)
+
+    def test_reply_marks_external_action_intent_as_approval_required(self):
+        result = self.service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Send the report to the team",
+            request_id="brain-execute-intent",
+            expected_version=0,
+            tools=[],
+        )
+        self.assertEqual(result["intent"]["name"], "execute")
+        self.assertTrue(result["intent"]["requires_approval"])
+        self.assertEqual(result["proposed_tasks"], [])
+
     def test_reply_persists_user_and_assistant_and_returns_version(self):
         result = self.send()
         self.assertEqual(result["status"], "completed")
