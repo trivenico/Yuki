@@ -405,6 +405,7 @@ class ConversationService:
                 system_text=system_text or "", user_text=user_text,
             )
             memory = None
+            memory_context_revision = None
             if self.memory_for_owner is not None:
                 try:
                     memory = self.memory_for_owner(owner_id)
@@ -412,6 +413,8 @@ class ConversationService:
                     # when memory is disabled. That is a normal degraded mode,
                     # not a reason to block ordinary conversation.
                     if memory is not None:
+                        revision_reader = getattr(memory, "context_revision", None)
+                        memory_context_revision = revision_reader if isinstance(revision_reader, int) and not isinstance(revision_reader, bool) else None
                         memory_text = (
                             build_memory_context_system_text(
                                 memory, user_text,
@@ -641,6 +644,15 @@ class ConversationService:
                 system_text = (system_text or "") + "\n\n" + continuity_text
                 if len(system_text) > 10_000:
                     raise ValueError("combined continuity context exceeds the agent-loop limit.")
+            # Consent may be revoked while history and other context are assembled.
+            # Recheck immediately before model dispatch so stale saved notes never
+            # cross the provider boundary after an observed revocation.
+            if memory is not None and memory_context_revision is not None:
+                consent_check = getattr(memory, "context_consent_is_current", None)
+                if callable(consent_check) and not consent_check(memory_context_revision):
+                    raise MemoryContextError(
+                        "Persistent-memory context consent changed during request preparation; no model request was sent."
+                    )
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
             self.store.update_generation_checkpoint(
