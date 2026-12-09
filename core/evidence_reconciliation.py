@@ -10,6 +10,8 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from core.temporal_evidence import validate_temporal_evidence
+
 _KEY = re.compile(r"[a-z][a-z0-9_.-]{0,127}")
 _SOURCE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
@@ -44,7 +46,10 @@ def reconcile_evidence(records: Sequence[Mapping[str, Any]], *, max_records: int
         normalized = " ".join(value.casefold().split())
         item = {"claim_key": key, "claim_value": value.strip(), "source": source, "text": text.strip()}
         if "temporal_evidence" in record:
-            item["temporal_evidence"] = record["temporal_evidence"]
+            temporal = validate_temporal_evidence(record["temporal_evidence"])
+            if temporal["source"] != source:
+                raise ValueError("temporal_evidence source must match the evidence source")
+            item["temporal_evidence"] = temporal
         prepared.append(item)
         values[key][normalized].append(index)
     for alternatives in values.values():
