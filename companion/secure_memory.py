@@ -324,7 +324,8 @@ class EncryptedMemoryStore(MemoryStore):
 
     def add(self, text: str, *, category: str = "note", importance: float = 0.5,
             expires_at: str | None = None, provenance: str = "owner_explicit",
-            confidence: float | None = None) -> dict:
+            confidence: float | None = None, claim_key: str | None = None,
+            claim_value: str | None = None) -> dict:
         """Apply the current category default only when the owner supplied no expiry."""
         if expires_at is None:
             days = self.get_retention_policy()["category_days"].get(category)
@@ -333,6 +334,7 @@ class EncryptedMemoryStore(MemoryStore):
         return super().add(
             text, category=category, importance=importance, expires_at=expires_at,
             provenance=provenance, confidence=confidence,
+            claim_key=claim_key, claim_value=claim_value,
         )
 
     @staticmethod
@@ -365,6 +367,15 @@ class EncryptedMemoryStore(MemoryStore):
                 or not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0
             ):
                 raise ValueError("Memory payload contains invalid confidence.")
+            claim_key, claim_value = item.get("claim_key"), item.get("claim_value")
+            if claim_key is not None or claim_value is not None:
+                try:
+                    from core.structured_evidence import normalize_source_claims
+                    normalize_source_claims("owner_memory", [{
+                        "claim_key": claim_key, "claim_value": claim_value, "text": item["text"],
+                    }])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Memory payload contains invalid structured evidence.") from exc
             importance = item.get("importance", 0.5)
             if (
                 isinstance(importance, bool) or not isinstance(importance, (int, float))
