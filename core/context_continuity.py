@@ -44,7 +44,7 @@ def build_continuity_context(
         if not isinstance(message, Mapping):
             raise ValueError("messages must contain mappings")
         role, content = message.get("role"), message.get("content")
-        if role not in {"user", "assistant"} or not isinstance(content, str):
+        if not isinstance(role, str) or role not in {"user", "assistant"} or not isinstance(content, str):
             raise ValueError("messages require user/assistant roles and text content")
         if not content.strip():
             continue
