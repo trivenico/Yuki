@@ -10,7 +10,7 @@ import re
 from typing import Literal
 
 
-IntentName = Literal["chat", "remember", "retrieve", "plan", "execute", "clarify"]
+IntentName = Literal["chat", "remember", "retrieve", "forget", "correct", "plan", "execute", "clarify"]
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,21 @@ class IntentRouter:
                 return normalized[len(prefix):].lstrip(" :,-")
         return None
 
+    def extract_memory_operation(self, text: str) -> tuple[str, str, str | None] | None:
+        """Parse exact-ID memory correction/deletion commands; never infer a target."""
+        if not isinstance(text, str) or len(text) > self.MAX_INPUT_CHARS:
+            raise ValueError("memory operation must be bounded text.")
+        normalized = text.strip()
+        forget = re.fullmatch(r"(?:please\s+)?forget\s+(?:memory\s+)?([a-f0-9]{32})", normalized, re.IGNORECASE)
+        if forget:
+            return ("forget", forget.group(1).lower(), None)
+        correct = re.fullmatch(
+            r"(?:please\s+)?correct\s+memory\s+([a-f0-9]{32})\s+to\s+(.{1,4000})",
+            normalized, re.IGNORECASE | re.DOTALL,
+        )
+        if correct:
+            return ("correct", correct.group(1).lower(), correct.group(2).strip())
+        return None
     def route(self, text: str) -> Intent:
         if not isinstance(text, str):
             raise TypeError("intent input must be text.")
@@ -76,6 +91,11 @@ class IntentRouter:
             return Intent("remember", 0.98, requires_consent=True, reason="explicit_memory_request")
         if any(phrase in lowered for phrase in self._RETRIEVE):
             return Intent("retrieve", 0.96, requires_consent=True, reason="memory_recall_request")
+        memory_operation = self.extract_memory_operation(normalized)
+        if memory_operation is not None:
+            operation = memory_operation[0]
+            return Intent(operation, 0.99, requires_consent=True,
+                          reason="explicit_memory_" + operation + "_request")
         # Advice/instruction questions are not execution requests. Direct and
         # explicitly delegated action language is conservatively approval-gated.
         if not self._HOW_TO.search(normalized) and (
