@@ -124,6 +124,18 @@ class TaskResultContextProviderTests(unittest.TestCase):
         self.assertIn('"freshness":"not_inferred"', context)
         self.assertIn('"interpretation":"age_does_not_establish_current_truth"', context)
 
+    def test_succeeded_result_rejects_completion_before_creation(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-08T11:30:00+00:00",
+            "updated_at": "2026-12-08T11:29:59+00:00",
+            "result": {"ok": True},
+        }))
+        with self.assertRaises(TaskResultContextError):
+            provider.get_context(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+            )
+
     def test_succeeded_result_rejects_missing_or_naive_lifecycle_timestamps(self):
         for task in (
             {"status": "succeeded", "result": {"ok": True}},
