@@ -124,6 +124,7 @@ def build_conversation_runtime(
     agent_loop: AgentExecutionLoop,
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
+    owner_loop_lifecycle: Any | None = None,
     memory_embedding_provider: Any | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
@@ -271,7 +272,7 @@ def build_conversation_runtime(
 
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
-        memory_for_owner=memory_for_owner,
+        memory_for_owner=memory_for_owner, owner_loop_lifecycle=owner_loop_lifecycle,
     )
     try:
         app = YukiConversationAPI(
