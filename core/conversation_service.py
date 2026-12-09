@@ -343,6 +343,8 @@ class ConversationService:
                     user_text, on_text_delta=on_text_delta,
                     cancellation_requested=cancellation_requested,
                     allow_tool_calls=not intent.requires_approval,
+                    approval_actor=owner_id,
+                    approval_session_id=conversation_id,
                     **kwargs,
                 )
                 if lease_lost is not None and lease_lost.is_set():
@@ -352,7 +354,7 @@ class ConversationService:
                 tool_calls = result.tool_calls
                 if result.status == "completed":
                     answer = result.text
-                elif result.status == "approval_required":
+                elif result.status in {"approval_required", "approval_pending"}:
                     status = "completed"
                     answer = result.text
                 elif result.status == "cancelled":
