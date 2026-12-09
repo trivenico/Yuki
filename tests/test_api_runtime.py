@@ -29,6 +29,7 @@ from core.structured_tool_approvals import StructuredToolApprovalService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.task_tool_audit import SQLiteTaskToolAuditLog
 from core.task_tool_recovery import TaskToolRecoveryService
+from core.task_execution_runtime import TaskExecutionRuntime
 from api.task_tool_recovery import AuthenticatedTaskToolRecoveryAPI
 from yuki_agent_runtime import TaskStore
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -649,6 +650,60 @@ class ConversationRuntimeTests(unittest.TestCase):
                 {"type": "lifespan.shutdown.complete"},
             ])
             self.assertTrue(runtime._closed)
+
+    def test_runtime_mounts_recovery_from_shared_task_execution_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            task_store = TaskStore(root / "tasks.sqlite")
+            ledger = SQLiteToolExecutionLedger(str(root / "task-ledger.sqlite"))
+            audit = SQLiteTaskToolAuditLog(str(root / "task-audit.sqlite"))
+            loop = _loop()
+            task_runtime = TaskExecutionRuntime(
+                task_store=task_store,
+                execution_ledger=ledger,
+                audit_log=audit,
+                tool_protocol=loop.tool_protocol,
+                agent_loop=loop,
+                tool_definitions=[],
+                worker_id="api-task-worker",
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth,
+                agent_loop=_loop(),
+                task_execution_runtime=task_runtime,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedTaskToolRecoveryAPI)
+            self.assertIs(runtime.app.recovery, task_runtime.recovery)
+            self.assertEqual(runtime.health["task_execution"]["status"], "ready")
+            self.assertEqual(runtime.health["task_execution"]["worker_mode"], "host_supervised_run_once")
+            runtime.close()
+            self.assertEqual(task_runtime.health["status"], "closed")
+
+    def test_runtime_rejects_two_task_recovery_composition_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            task_store = TaskStore(root / "tasks.sqlite")
+            ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite"))
+            audit = SQLiteTaskToolAuditLog(str(root / "audit.sqlite"))
+            recovery = TaskToolRecoveryService(
+                task_store=task_store, execution_ledger=ledger, audit_log=audit,
+            )
+            loop = _loop()
+            task_runtime = TaskExecutionRuntime(
+                task_store=task_store, execution_ledger=ledger, audit_log=audit,
+                tool_protocol=loop.tool_protocol, agent_loop=loop,
+                tool_definitions=[], worker_id="api-task-worker",
+            )
+            with self.assertRaisesRegex(ValueError, "not both"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    task_tool_recovery_service=recovery,
+                    task_execution_runtime=task_runtime,
+                )
 
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
