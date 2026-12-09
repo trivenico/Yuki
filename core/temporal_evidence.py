@@ -3,6 +3,7 @@ Missing source times remain unknown; elapsed retention age never establishes fac
 """
 from __future__ import annotations
 from datetime import datetime, timezone
+import re
 from typing import Any
 
 def _utc(value: str | datetime | None, field: str) -> str | None:
@@ -26,7 +27,7 @@ _FIELDS = {
     "record_updated_at", "as_of", "age_basis", "age_seconds",
     "freshness", "interpretation",
 }
-_SOURCE = __import__("re").compile(r"[a-z][a-z0-9_]{0,63}")
+_SOURCE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _INTERPRETATION = "timestamps_and_elapsed_age_describe_provenance_or_retention_not_truth"
 
 
