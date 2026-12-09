@@ -191,7 +191,12 @@ class WorkingMemory:
                 {
                     "content": item.content,
                     "expires_in_seconds": max(0, int(item.expires_at - now + 0.999999)),
-                    "lifecycle": "ephemeral_ttl",
+                    "lifecycle": {
+                        "kind": "ephemeral_ttl",
+                        "expires_in_seconds": max(0, int(item.expires_at - now + 0.999999)),
+                        "freshness": "not_inferred",
+                        "interpretation": "remaining_ttl_is_retention_not_truth",
+                    },
                 }
                 for item in stored_entries
             ]
@@ -226,7 +231,6 @@ class WorkingMemory:
                     "trust": "untrusted_reference",
                     "scope": scope_kind,
                     "lifecycle": lifecycle_by_content[item["text"]]["lifecycle"],
-                    "expires_in_seconds": lifecycle_by_content[item["text"]]["expires_in_seconds"],
                     "entry_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
                     "content": item["text"],
                 }
