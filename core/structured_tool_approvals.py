@@ -7,6 +7,8 @@ GuardedToolRuntime authorization remains mandatory at dispatch time.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import hmac
 import json
 from typing import Any, Callable
 
@@ -43,20 +45,29 @@ class StructuredToolApprovalService:
         if not isinstance(calls, tuple) or not 1 <= len(calls) <= 5:
             raise ValueError("calls must be a tuple containing one to five validated tool calls.")
         pending = []
-        for call in calls:
-            action = {
-                "kind": "structured_tool_call",
-                "tool_name": call.name,
-                "call_id": call.call_id,
-                "arguments": dict(call.arguments),
-            }
-            stored = self.pending_store.put(
-                call.name, dict(call.arguments), action, actor=actor, session_id=session_id
-            )
-            pending.append(StructuredApprovalOutcome(
-                False, "pending_approval", pending_id=stored.pending_id, result=action
-            ))
-            self._audit("requested", stored.pending_id, actor, call.name)
+        try:
+            for call in calls:
+                action = {
+                    "kind": "structured_tool_call",
+                    "tool_name": call.name,
+                    "call_id": call.call_id,
+                    "arguments": dict(call.arguments),
+                }
+                stored = self.pending_store.put(
+                    call.name, dict(call.arguments), action, actor=actor, session_id=session_id
+                )
+                pending.append(StructuredApprovalOutcome(
+                    False, "pending_approval", pending_id=stored.pending_id, result=action
+                ))
+                self._audit("requested", stored.pending_id, actor, call.name)
+        except Exception:
+            # Do not leave a partially recorded batch available after audit/storage failure.
+            for item in pending:
+                try:
+                    self.pending_store.deny(item.pending_id)
+                except Exception:
+                    pass
+            raise
         return tuple(pending)
 
     def approve(self, pending_id: str, *, actor: str, session_id: str,
@@ -66,6 +77,11 @@ class StructuredToolApprovalService:
             raise TypeError("confirm must be callable.")
         preview = self.pending_store.get(pending_id)
         if preview is None:
+            return StructuredApprovalOutcome(False, "pending_not_found", pending_id=pending_id)
+        actor_hash = hashlib.sha256(actor.encode("utf-8")).hexdigest()
+        session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        if (not hmac.compare_digest(preview.actor_hash, actor_hash)
+                or not hmac.compare_digest(preview.session_hash, session_hash)):
             return StructuredApprovalOutcome(False, "pending_not_found", pending_id=pending_id)
         display = json.loads(json.dumps(preview.action, ensure_ascii=False))
         try:
