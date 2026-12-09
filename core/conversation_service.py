@@ -15,6 +15,8 @@ from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
 from core.memory_context import MemoryContextError, build_memory_context_system_text
 from core.context_assembler import assemble_recent_history
+from core.intent_router import IntentRouter
+from core.planner import Planner
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -66,7 +68,7 @@ class ConversationService:
     lease additionally coordinates independent service instances sharing storage.
     """
 
-    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0):
+    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0):
         if not isinstance(store, ConversationStore):
             raise TypeError("store must be a ConversationStore.")
         if not isinstance(agent_loop, AgentExecutionLoop):
@@ -83,6 +85,12 @@ class ConversationService:
         self.agent_loop = agent_loop
         self.agent_loop_for_owner = agent_loop_for_owner
         self.memory_for_owner = memory_for_owner
+        if intent_router is not None and not isinstance(intent_router, IntentRouter):
+            raise TypeError("intent_router must be an IntentRouter instance.")
+        if planner is not None and not isinstance(planner, Planner):
+            raise TypeError("planner must be a Planner instance.")
+        self.intent_router = intent_router or IntentRouter()
+        self.planner = planner or Planner()
         self.persona = persona
         self.role_engine = role_engine or RoleEngine()
         if type(lease_ttl_seconds) is not int or not 5 <= lease_ttl_seconds <= 3600:
@@ -263,6 +271,13 @@ class ConversationService:
                     "the previous turn has no persisted assistant response; reconcile it before sending another."
                 )
 
+            # Intent routing and planning are proposal-only. They run after
+            # owner/replay/version checks and cannot access tools or mutate memory.
+            intent = self.intent_router.route(user_text)
+            proposed_tasks = (
+                self.planner.decompose(user_text) if intent.name == "plan" else ()
+            )
+
             # Resolve the owner-specific model only after ownership, version,
             # interrupted-generation and idempotent-replay checks have passed.
             # Replays and rejected requests must not construct provider clients.
@@ -364,6 +379,23 @@ class ConversationService:
                 "model_turns": model_turns,
                 "tool_calls": tool_calls,
                 "replayed": False,
+                "intent": {
+                    "name": intent.name,
+                    "confidence": intent.confidence,
+                    "requires_consent": intent.requires_consent,
+                    "requires_approval": intent.requires_approval,
+                    "reason": intent.reason,
+                },
+                "proposed_tasks": [
+                    {
+                        "task_id": task.task_id,
+                        "description": task.description,
+                        "required_capabilities": list(task.required_capabilities),
+                        "depends_on": list(task.depends_on),
+                        "requires_approval": task.requires_approval,
+                    }
+                    for task in proposed_tasks
+                ],
             }
 
     def _replay_or_conflict(self, *, owner_id: str, conversation_id: str, user_message: dict):
