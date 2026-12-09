@@ -100,8 +100,8 @@ class TaskToolApprovalDispatcher:
             raise TaskToolApprovalDispatchError(
                 "execution already claimed or has an ambiguous outcome; recovery is required"
             )
-        if self._ledger.claim(execution_id, call_id) is None:
-            raise TaskToolApprovalDispatchError("execution ledger claim is unavailable")
+        # StructuredToolProtocol owns the single claim -> started transition.
+        # Claiming here as well would make the protocol reject its own second claim.
 
         try:
             results = self._protocol.dispatch(
