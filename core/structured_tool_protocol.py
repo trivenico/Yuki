@@ -37,6 +37,7 @@ class StructuredToolResult:
     call_id: str
     name: str
     output: str
+    status: str = "completed"
 
 
 def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
@@ -94,8 +95,8 @@ class StructuredToolProtocol:
         results = []
         for call in calls:
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
-            output = self._runtime.invoke(call.name, argument)
-            results.append(StructuredToolResult(call.call_id, call.name, output))
+            output, status = self._runtime.invoke_with_status(call.name, argument)
+            results.append(StructuredToolResult(call.call_id, call.name, output, status))
         return tuple(results)
 
     @staticmethod
