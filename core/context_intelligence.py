@@ -51,6 +51,7 @@ def select_context_entries(
     max_entries: int = 10,
     max_chars: int = 6000,
     record_overhead_chars: int = 12,
+    deduplicate: bool = True,
 ) -> list[dict[str, str]]:
     """Deduplicate, relevance-rank, and bound untrusted context records.
 
@@ -72,6 +73,8 @@ def select_context_entries(
     if type(record_overhead_chars) is not int or not 0 <= record_overhead_chars <= 512:
         raise ValueError("record_overhead_chars must be between 0 and 512")
 
+    if type(deduplicate) is not bool:
+        raise ValueError("deduplicate must be a boolean")
     query_terms = _terms(query)
     seen: set[str] = set()
     candidates: list[tuple[int, int, int, dict[str, str]]] = []
@@ -83,7 +86,7 @@ def select_context_entries(
             raise ValueError("context entry text must be non-empty")
         content = content.strip()
         identity = " ".join(content.casefold().split())
-        if identity in seen:
+        if deduplicate and identity in seen:
             continue
         seen.add(identity)
         score = _relevance_score(query, query_terms, content)

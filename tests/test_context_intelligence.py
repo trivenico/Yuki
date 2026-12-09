@@ -134,3 +134,12 @@ def test_context_assembly_rejects_duplicate_sources_and_malformed_blocks():
         assemble_context_blocks("guidance", [("memory", "")])
     with pytest.raises(ValueError):
         assemble_context_blocks("guidance", [("", "data")])
+
+
+def test_context_selection_can_preserve_identical_records_when_provenance_matters():
+    selected = select_context_entries(
+        [{"text": "same fact"}, {"text": "same fact"}],
+        "same fact",
+        deduplicate=False,
+    )
+    assert selected == [{"text": "same fact"}, {"text": "same fact"}]

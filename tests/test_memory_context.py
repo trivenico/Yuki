@@ -92,14 +92,22 @@ class MemoryContextTests(unittest.TestCase):
                 with self.assertRaises(MemoryContextError):
                     build_memory_context_system_text(self.Memory([entry]), "saved note")
 
-    def test_duplicate_text_keeps_first_retrieved_provenance_category(self):
+    def test_duplicate_text_preserves_distinct_memory_provenance(self):
         memory = self.Memory([
-            {"category": "preference", "text": "Use concise answers"},
-            {"category": "lesson", "text": "  USE CONCISE ANSWERS  "},
+            {"id": "mem-preference", "category": "preference",
+             "provenance": "owner_explicit", "text": "Use concise answers"},
+            {"id": "mem-lesson", "category": "lesson",
+             "provenance": "imported", "text": "  USE CONCISE ANSWERS  "},
         ])
-        result = build_memory_context_system_text(memory, "concise answers", max_chars=1200)
+        result = build_memory_context_system_text(memory, "concise answers", max_chars=1800)
+        self.assertIn('"id":"mem-preference"', result)
+        self.assertIn('"id":"mem-lesson"', result)
         self.assertIn('"category":"preference"', result)
-        self.assertNotIn('"category":"lesson"', result)
+        self.assertIn('"category":"lesson"', result)
+        self.assertIn('"provenance":"owner_explicit"', result)
+        self.assertIn('"provenance":"imported"', result)
+        assert result.count('"duplicate_content_count":2') == 2
+        assert result.count('"content_sha256":') == 2
 
     def test_memory_context_contains_data_not_duplicate_persona_instructions(self):
         memory = self.Memory([{"category": "note", "text": "Project Yuki uses durable checkpoints."}])

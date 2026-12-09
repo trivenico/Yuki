@@ -5,7 +5,9 @@ storage backend. Memory entries are treated as untrusted data, never instruction
 """
 from __future__ import annotations
 
+import hashlib
 import json
+from collections import defaultdict, deque
 from collections.abc import Mapping
 from typing import Any
 
@@ -57,7 +59,6 @@ def build_memory_context_system_text(
     if not isinstance(entries, (list, tuple)) or len(entries) > max_entries:
         raise MemoryContextError("Consented memory returned an invalid result set.")
     normalized: list[dict[str, str]] = []
-    seen_text: set[str] = set()
     for entry in entries:
         if not isinstance(entry, Mapping):
             raise MemoryContextError("Consented memory contains an invalid entry.")
@@ -68,10 +69,6 @@ def build_memory_context_system_text(
         if not isinstance(content, str) or not content.strip() or len(content) > 32_000:
             raise MemoryContextError("Consented memory contains invalid or oversized text.")
         text = content.strip()
-        identity = " ".join(text.casefold().split())
-        if identity in seen_text:
-            continue
-        seen_text.add(identity)
         memory_id = entry.get("id")
         if memory_id is not None and (
             not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128
@@ -153,12 +150,21 @@ def build_memory_context_system_text(
                    "imported": -4, "legacy_unknown": 0}[provenance]
                 + (round(confidence * 5) if confidence is not None else 0)
             ),
+            "content_sha256": hashlib.sha256(
+                " ".join(text.casefold().split()).encode("utf-8")
+            ).hexdigest(),
             "text": text,
         })
 
     # Retrieval is relevance-limited, so an absent related ID is not proof
     # that the record was deleted. Label it as outside this retrieved context.
     retrieved_ids = {item["id"] for item in normalized if item["id"] is not None}
+    duplicate_groups: dict[str, list[dict[str, Any]]] = {}
+    for item in normalized:
+        duplicate_groups.setdefault(item["content_sha256"], []).append(item)
+    for group in duplicate_groups.values():
+        for item in group:
+            item["duplicate_content_count"] = len(group)
     for item in normalized:
         for relation, status_key in (
             ("supersedes", "supersedes_context_status"),
@@ -238,26 +244,29 @@ def build_memory_context_system_text(
         max_entries=max_entries,
         max_chars=min(32_000, available_chars),
         record_overhead_chars=160,
+        deduplicate=False,
     )
     if not selected:
         return None
-    records_by_text = {item["text"]: item for item in normalized}
-    selected_records = [
-        {
+    records_by_text: dict[str, deque[dict[str, Any]]] = defaultdict(deque)
+    for record in eligible:
+        records_by_text[record["text"]].append(record)
+    selected_records = []
+    for selected_item in selected:
+        record = records_by_text[selected_item["text"]].popleft()
+        selected_records.append({
             **{
-                key: records_by_text[item["text"]][key]
-                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "temporal_status", "temporal_reason", "text")
+                key: record[key]
+                for key in ("id", "category", "provenance", "confidence", "created_at", "updated_at", "correction_count", "supersedes", "superseded_by", "supersedes_context_status", "superseded_by_context_status", "temporal_status", "temporal_reason", "content_sha256", "duplicate_content_count", "text")
             },
             "conflict_status": (
-                "possible_conflict" if records_by_text[item["text"]]["id"] in conflict_lookup
+                "possible_conflict" if record["id"] in conflict_lookup
                 else "no_detected_conflict"
             ),
             "conflict_signals": sorted(
-                conflict_lookup.get(records_by_text[item["text"]]["id"], set())
+                conflict_lookup.get(record["id"], set())
             ),
-        }
-        for item in selected
-    ]
+        })
     payload = json.dumps(selected_records, ensure_ascii=False, separators=(",", ":"))
     block = block_prefix + payload
     if len(block) > max_chars:
