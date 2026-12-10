@@ -22,6 +22,8 @@ class BrainDependencyAuditTests(unittest.TestCase):
         conversation = Part()
         conversation.conversations = Part()
         conversation.conversations.agent_loop = Loop(provider)
+        conversation.memory_provider = Part()
+        conversation.conversations.memory_for_owner = conversation.memory_provider
 
         task = Part()
         protocol = object()
@@ -36,6 +38,9 @@ class BrainDependencyAuditTests(unittest.TestCase):
         task.worker = Part()
         task.worker._store = task.task_store
         task.agent_handler._store = task.task_store
+        task.task_orchestrator = Part()
+        task.agent_handler._task_orchestrator = task.task_orchestrator
+        task.agent_handler._loop = task.agent_loop
         task.audit_log = Part()
         task.execution_ledger = Part()
         task.recovery = Part()
