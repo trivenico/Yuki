@@ -60,7 +60,36 @@ class ProviderAgentAdapter:
                 supports_cancellation = False
             if supports_cancellation:
                 kwargs["cancellation_requested"] = cancellation_requested
-        return stream(**kwargs)
+        source = stream(**kwargs)
+
+        def normalized_events():
+            for event in source:
+                if not isinstance(event, Mapping) or event.get("type") != "response":
+                    yield event
+                    continue
+                if set(event) != {"type", "response"} or not isinstance(event["response"], Mapping):
+                    raise ValueError("provider stream terminal response is invalid.")
+                response = event["response"]
+                if set(response) - {"text", "tool_calls", "finish_reason", "usage"}:
+                    raise ValueError("provider stream response contains unsupported fields.")
+                usage = response.get("usage")
+                if usage is not None:
+                    if (not isinstance(usage, Mapping)
+                            or set(usage) != {"input_tokens", "output_tokens"}
+                            or any(type(value) is not int or not 0 <= value <= 10_000_000
+                                   for value in usage.values())):
+                        raise ValueError("provider stream usage metadata is invalid.")
+                    if self.usage_tracker is not None:
+                        self.usage_tracker.record(
+                            provider=type(self.provider).__name__,
+                            model=getattr(self.provider, "model", ""),
+                            input_tokens=usage["input_tokens"],
+                            output_tokens=usage["output_tokens"],
+                            estimated=False,
+                        )
+                yield {"type": "response", "response": dict(response)}
+
+        return normalized_events()
 
     @staticmethod
     def _validate_inputs(messages, tools, tool_choice):
