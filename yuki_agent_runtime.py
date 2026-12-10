@@ -1323,7 +1323,8 @@ class TaskStore:
         if not isinstance(checkpoint, dict):
             raise TypeError("checkpoint must be a JSON object")
         required = {"schema_version", "completed_step_ids", "pending_step_id", "working_state"}
-        if (set(checkpoint) != required or type(checkpoint.get("schema_version")) is not int\n                or checkpoint.get("schema_version") != 1):
+        if (set(checkpoint) != required or type(checkpoint.get("schema_version")) is not int
+                or checkpoint.get("schema_version") != 1):
             raise ValueError("checkpoint schema is invalid")
         completed = checkpoint["completed_step_ids"]
         pending = checkpoint["pending_step_id"]
