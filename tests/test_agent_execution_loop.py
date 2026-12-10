@@ -62,6 +62,43 @@ class AgentExecutionLoopTests(unittest.TestCase):
             loop.run("Hello", tools=["not-an-object"])
         self.assertEqual(model_calls, [])
 
+    def test_recovered_completed_tool_action_stops_before_another_model_turn(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        root_execution_id = "e" * 64
+        batch_execution_id = hashlib.sha256(
+            ("yuki-agent-tool-batch:v1:" + root_execution_id + ":1").encode("utf-8")
+        ).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            ledger.prepare(
+                batch_execution_id, "recover-me", "echo", {"value": "persist"},
+            )
+            ledger.claim(batch_execution_id, "recover-me")
+            ledger.mark_started(batch_execution_id, "recover-me")
+            ledger.complete(batch_execution_id, "recover-me")
+
+            model_calls = []
+            def model(**kwargs):
+                model_calls.append(kwargs)
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "recover-me", "name": "echo", "arguments": {"value": "persist"}}
+                ]}}
+
+            result = AgentExecutionLoop(model, self.protocol).run(
+                "Repeat the previous action", tools=self.tools,
+                tool_execution_id=root_execution_id, tool_execution_ledger=ledger,
+            )
+
+        self.assertEqual(result.status, "recovery_required")
+        self.assertIn("did not replay", result.text)
+        self.assertEqual(len(model_calls), 1)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(result.tool_calls, 1)
+
     def test_oversized_post_tool_context_never_reaches_next_model_turn(self):
         model_calls = []
 
