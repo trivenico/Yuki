@@ -35,5 +35,41 @@ class BrainDependencyAuditTests(unittest.TestCase):
         self.assertEqual(statuses['recovery_audit_sink'], 'connected')
 
 
+    def test_task_plan_registry_and_working_memory_identity(self):
+        from types import SimpleNamespace
+
+        store = object()
+        loop = object()
+        protocol = object()
+        dispatcher = SimpleNamespace(_protocol=protocol, _tasks=store)
+        orchestrator = SimpleNamespace(
+            _store=store, registered_step_ids=frozenset({"research"})
+        )
+        working_memory = object()
+        handler = SimpleNamespace(
+            _task_orchestrator=orchestrator, _loop=loop, _store=store,
+            _dispatcher=dispatcher, _working_memory=working_memory,
+        )
+        runtime = SimpleNamespace(
+            agent_loop=SimpleNamespace(model=SimpleNamespace(provider=None), tool_protocol=protocol),
+            tool_protocol=protocol, agent_handler=handler, dispatcher=dispatcher,
+            task_store=store, task_plan_capabilities={"research": ("read_evidence",)},
+            task_orchestrator=orchestrator, working_memory=working_memory,
+            worker=SimpleNamespace(_store=store),
+            recovery=SimpleNamespace(_tasks=store, _audit=None, _ledger=None),
+            audit_log=None, execution_ledger=None,
+        )
+        report = build_brain_dependency_audit(None, None, runtime)
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["task_orchestrator"], "connected")
+        self.assertEqual(statuses["task_plan_registry"], "connected")
+        self.assertEqual(statuses["task_working_memory"], "connected")
+
+        runtime.task_plan_capabilities = {"untrusted": ("arbitrary",)}
+        report = build_brain_dependency_audit(None, None, runtime)
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["task_plan_registry"], "disconnected")
+
+
 if __name__ == '__main__':
     unittest.main()
