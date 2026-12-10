@@ -109,15 +109,22 @@ class AuthenticatedAgentTaskAPI:
                 query = self._query(scope)
                 if set(query) - {"after_sequence", "limit"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
+                after = self._nonnegative(query.get("after_sequence", "0"))
+                limit = self._limit(query.get("limit", "100"), maximum=199)
                 events = await asyncio.to_thread(
                     self.runtime.task_store.events_for_owner, task_id,
                     owner_id=user.user_id, session_id=session_token,
-                    after_sequence=self._nonnegative(query.get("after_sequence", "0")),
-                    limit=self._limit(query.get("limit", "100"), maximum=200),
+                    after_sequence=after, limit=limit + 1,
                 )
                 if events is None:
                     return await self._respond(send, 404, {"error": "not_found"})
-                return await self._respond(send, 200, {"events": events})
+                has_more = len(events) > limit
+                events = events[:limit]
+                next_after = events[-1]["sequence"] if events else after
+                return await self._respond(send, 200, {
+                    "events": events, "has_more": has_more,
+                    "next_after_sequence": next_after,
+                })
             if action in {"approve", "cancel"} and method == "POST":
                 payload = await self._body(receive)
                 if payload:
