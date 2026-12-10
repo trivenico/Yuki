@@ -501,5 +501,58 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.store.fail(task["id"], "worker-bound-digest", "test cleanup", retryable=False)
 
 
+    def test_worker_rejects_tampered_proposal_graph_even_when_plan_digest_matches(self):
+        from core.executive import ExecutivePlanner
+
+        calls = []
+        orchestrator = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"research": lambda **kwargs: calls.append(True) or {
+                "status": "completed"
+            }},
+        )
+        handler = AgentTaskHandler(
+            task_store=self.store,
+            agent_loop=self.loop,
+            tool_definitions=[],
+            task_orchestrator=orchestrator,
+            task_plan_capabilities={"research": ("research",)},
+        )
+        proposal = ExecutivePlanner().propose("Help me think through this")
+        item = proposal.tasks[0].task
+        plan = {"schema_version": 1, "steps": [{
+            "id": item.task_id, "title": item.description,
+            "depends_on": list(item.depends_on),
+        }]}
+        plan_digest = hashlib.sha256(json.dumps(
+            plan, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        proposal_tasks = [{
+            "task_id": item.task_id,
+            "description": "tampered proposal description",
+            "required_capabilities": list(item.required_capabilities),
+            "depends_on": list(item.depends_on),
+            "requires_approval": item.requires_approval,
+        }]
+        task = self.store.submit(
+            "agent",
+            {"task_plan": plan, "executive_proposal_binding": {
+                "schema_version": 1,
+                "goal": proposal.goal,
+                "request_digest": proposal.request_digest,
+                "proposal_digest": proposal.proposal_digest,
+                "task_plan_digest": plan_digest,
+                "proposal_tasks": proposal_tasks,
+            }},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+        claimed = self.store.claim_next("worker-tampered-proposal")
+        with self.assertRaisesRegex(ValueError, "task-graph digest mismatch"):
+            handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(calls, [])
+        self.store.fail(task["id"], "worker-tampered-proposal", "test cleanup", retryable=False)
+
+
 if __name__ == "__main__":
     unittest.main()
