@@ -247,7 +247,7 @@ def print_help():
   /memory add TEXT               Save a local note (approval required)
   /memory list | /memory search QUERY
   /memory delete ID | /memory clear
-  /knowledge index RELATIVE_PATH\n  /knowledge remove RELATIVE_PATH Index a text file inside workspace (approval required)
+  /knowledge index RELATIVE_PATH\n  /knowledge remove RELATIVE_PATH\n  /knowledge reconcile | /knowledge recover
   /reminder add ISO_DATETIME | TEXT
   /reminders | /reminders due
   /evolution status | /evolution record CATEGORY | SUMMARY
@@ -616,7 +616,24 @@ def main():
             try:
                 print(indexer.remove_source(relative_path, workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
-                print(f"Yuki > Source removal failed: {exc}")\n        elif command.startswith("/reminder add "):
+                print(f"Yuki > Source removal failed: {exc}")
+        elif command == "/knowledge reconcile":
+            if not _confirm("knowledge:reconcile", "Reconcile registered sources and identify orphaned imported chunks.", "medium"):
+                print("Yuki > Reconciliation cancelled.")
+                continue
+            try:
+                print(indexer.reconcile(workspace=workspace))
+            except (ValueError, OSError, RuntimeError) as exc:
+                print(f"Yuki > Reconciliation failed: {exc}")
+        elif command == "/knowledge recover":
+            if not _confirm("knowledge:recover", "Restore the last valid registry backup and quarantine every source pending re-index.", "high"):
+                print("Yuki > Registry recovery cancelled.")
+                continue
+            try:
+                print(indexer.recover_registry(workspace=workspace))
+            except (ValueError, OSError, RuntimeError) as exc:
+                print(f"Yuki > Registry recovery failed: {exc}")
+        elif command.startswith("/reminder add "):
             payload = command[len("/reminder add "):]
             if "|" not in payload:
                 print("Yuki > Use /reminder add 2026-12-31T18:00:00+00:00 | reminder text")
