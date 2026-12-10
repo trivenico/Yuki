@@ -96,6 +96,7 @@ class TaskExecutionRuntime:
             dispatcher=dispatcher,
             working_memory=working_memory,
             task_orchestrator=task_orchestrator,
+            task_plan_capabilities=normalized_capabilities,
             system_text=system_text,
         )
         worker = TaskWorkerCoordinator(
