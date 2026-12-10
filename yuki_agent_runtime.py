@@ -594,6 +594,40 @@ class TaskStore:
                             projected_bytes += len(terminal_json.encode("utf-8"))
                     if projected_bytes > 4_000:
                         raise ValueError("task plan terminal result projection exceeds its storage budget")
+            task_payload = json.loads(row["payload_json"])
+            is_task_plan = isinstance(task_payload, dict) and "task_plan" in task_payload
+            pending_plan_step = False
+            invalid_plan_checkpoint = False
+            if is_task_plan:
+                checkpoint_row = db.execute(
+                    "SELECT checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                    (task_id,),
+                ).fetchone()
+                if checkpoint_row is not None:
+                    encoded_checkpoint = checkpoint_row["checkpoint_json"]
+                    actual_digest = hashlib.sha256(encoded_checkpoint.encode("utf-8")).hexdigest()
+                    try:
+                        if not hmac.compare_digest(actual_digest, checkpoint_row["digest"]):
+                            raise ValueError("checkpoint digest mismatch")
+                        checkpoint = json.loads(encoded_checkpoint)
+                        self._validate_checkpoint(checkpoint)
+                        state = checkpoint["working_state"]
+                        plan = __import__("core.task_plan", fromlist=["validate_task_plan"]).validate_task_plan(
+                            task_payload["task_plan"]
+                        )
+                        expected_plan_digest = hashlib.sha256(
+                            json.dumps(plan, ensure_ascii=False, sort_keys=True,
+                                       separators=(",", ":"), allow_nan=False).encode("utf-8")
+                        ).hexdigest()
+                        if state.get("task_plan_digest") != expected_plan_digest:
+                            raise ValueError("checkpoint plan identity mismatch")
+                        pending_plan_step = (
+                            checkpoint["pending_step_id"] is not None
+                            or "task_plan_dispatch_nonce_sha256" in state
+                        )
+                    except (TypeError, ValueError, json.JSONDecodeError, KeyError):
+                        invalid_plan_checkpoint = True
+
             approval = db.execute(
                 "SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (task_id,)
             ).fetchone()
@@ -602,6 +636,12 @@ class TaskStore:
             completed_action = claimed_action and approval["completed_at"] is not None
             if unresolved_action:
                 status, error, result_json = "failed", "approved tool action outcome requires recovery", None
+                retryable = False
+            elif invalid_plan_checkpoint:
+                status, error, result_json = "failed", "task plan checkpoint integrity requires recovery", None
+                retryable = False
+            elif pending_plan_step:
+                status, error, result_json = "failed", "task plan step outcome requires recovery", None
                 retryable = False
             elif row["cancel_requested"]:
                 status, error, result_json = "cancelled", "cancelled by request", None
