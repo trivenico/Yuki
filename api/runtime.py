@@ -128,6 +128,8 @@ class ConversationRuntime:
                 or self.application.recovery_candidates
                 or (self.task_worker_deployment is not None
                     and self.task_worker_deployment.health["status"] != "ready")
+                or (self.task_execution_runtime is not None
+                    and self.task_execution_runtime.health["recovery"]["status"] == "review_required")
             ) else "ready",
             "incident_scheduler": scheduler,
             "task_worker": (
