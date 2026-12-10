@@ -137,6 +137,14 @@ class AgentExecutionLoop:
             raise ValueError("max_duration_seconds must be between 0.1 and 3600.")
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
+        if max_duration_seconds is not None and (
+            isinstance(max_duration_seconds, bool)
+            or not isinstance(max_duration_seconds, (int, float))
+            or not 0.1 <= max_duration_seconds <= self.max_duration_seconds
+        ):
+            raise ValueError(
+                "run max_duration_seconds must be between 0.1 and the configured loop limit."
+            )
         if on_event is not None and not callable(on_event):
             raise TypeError("on_event must be callable.")
         if not callable(clock):
@@ -169,11 +177,18 @@ class AgentExecutionLoop:
             # continue if a caller-provided durable journal fails.
             self.on_event(kind, details)
 
-    def _stop_reason(self, started: float, cancellation_requested=None) -> str | None:
+    def _stop_reason(
+        self, started: float, cancellation_requested=None,
+        max_duration_seconds: float | None = None,
+    ) -> str | None:
         cancel_check = cancellation_requested or self.cancellation_requested
         if cancel_check():
             return "cancelled"
-        if self.clock() - started >= self.max_duration_seconds:
+        duration_budget = (
+            self.max_duration_seconds if max_duration_seconds is None
+            else max_duration_seconds
+        )
+        if self.clock() - started >= duration_budget:
             return "limit_reached"
         return None
 
@@ -193,6 +208,7 @@ class AgentExecutionLoop:
         before_model_request: Callable[[], None] | None = None,
         tool_execution_id: str | None = None,
         tool_execution_ledger=None,
+        max_duration_seconds: float | None = None,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
@@ -255,6 +271,10 @@ class AgentExecutionLoop:
                 raise ValueError("History exceeds the transcript size limit.")
             normalized_history.append({"role": role, "content": content})
         started = self.clock()
+        duration_budget = (
+            self.max_duration_seconds if max_duration_seconds is None
+            else float(max_duration_seconds)
+        )
         # Every batch receives an execution identity, even without a durable
         # ledger. Caller-supplied identities remain stable for ledger recovery;
         # otherwise use a fresh per-run nonce to prevent cross-run correlation.
@@ -269,7 +289,7 @@ class AgentExecutionLoop:
         self._event("agent.started", user_chars=len(user_text), tool_count=len(tools))
 
         while turns < self.max_model_turns:
-            reason = self._stop_reason(started, cancel_check)
+            reason = self._stop_reason(started, cancel_check, duration_budget)
             if reason:
                 self._event("agent.stopped", reason=reason, model_turns=turns, tool_calls=calls_total)
                 return AgentExecutionResult(reason, "", turns, calls_total, max(0.0, self.clock() - started))
@@ -310,7 +330,7 @@ class AgentExecutionLoop:
                     with dispatch_guard:
                         stream_kwargs = {"messages": list(messages), "tools": list(tools),
                                          "tool_choice": "auto", "cancellation_requested": cancel_check}
-                        remaining_seconds = self.max_duration_seconds - (self.clock() - started)
+                        remaining_seconds = duration_budget - (self.clock() - started)
                         if remaining_seconds <= 0:
                             self._event("agent.stopped", reason="limit_reached", model_turns=turns, tool_calls=calls_total)
                             return AgentExecutionResult("limit_reached", "", turns, calls_total,
