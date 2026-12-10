@@ -461,6 +461,42 @@ class TaskStore:
                 raise ValueError("task is not owned by this running worker")
             if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
                 raise ValueError("worker lease has expired")
+            if status == "succeeded":
+                task_payload = json.loads(row["payload_json"])
+                if isinstance(task_payload, dict) and "task_plan" in task_payload:
+                    from core.task_plan import validate_task_plan
+
+                    plan = validate_task_plan(task_payload["task_plan"])
+                    plan_step_ids = [step["id"] for step in plan["steps"]]
+                    plan_digest = hashlib.sha256(
+                        json.dumps(plan, ensure_ascii=False, sort_keys=True,
+                                   separators=(",", ":"), allow_nan=False).encode("utf-8")
+                    ).hexdigest()
+                    checkpoint_row = db.execute(
+                        "SELECT version,checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                        (task_id,),
+                    ).fetchone()
+                    if checkpoint_row is None:
+                        raise ValueError("task plan cannot succeed without a durable checkpoint")
+                    checkpoint_json = checkpoint_row["checkpoint_json"]
+                    actual_checkpoint_digest = hashlib.sha256(checkpoint_json.encode("utf-8")).hexdigest()
+                    if not hmac.compare_digest(actual_checkpoint_digest, checkpoint_row["digest"]):
+                        raise ValueError("task plan checkpoint integrity check failed at completion")
+                    checkpoint = json.loads(checkpoint_json)
+                    self._validate_checkpoint(checkpoint)
+                    state = checkpoint["working_state"]
+                    if (checkpoint["pending_step_id"] is not None
+                            or "task_plan_dispatch_nonce_sha256" in state
+                            or state.get("task_plan_digest") != plan_digest
+                            or state.get("task_plan_completed_step_ids") != plan_step_ids):
+                        raise ValueError("task plan checkpoint is incomplete at terminal completion")
+                    completion = json.loads(result_json)
+                    if (not isinstance(completion, dict)
+                            or completion.get("task_plan_completed_step_ids") != plan_step_ids):
+                        raise ValueError("task plan terminal result does not match completed checkpoint")
+                    records = completion.get("task_plan_step_results")
+                    if not isinstance(records, dict) or set(records) != set(plan_step_ids):
+                        raise ValueError("task plan terminal result records are incomplete")
             approval = db.execute(
                 "SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (task_id,)
             ).fetchone()
