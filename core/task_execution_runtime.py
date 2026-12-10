@@ -203,9 +203,15 @@ class TaskExecutionRuntime:
             },
         }
 
-    def close(self) -> None:
-        """Stop accepting work only after the supervised worker has stopped."""
+    def close(self, *, owner: Any | None = None) -> None:
+        """Stop accepting work after the host owner has stopped its worker."""
         with self._deployment_lock:
+            host = (
+                self._host_runtime_ref()
+                if self._host_runtime_ref is not None else None
+            )
+            if host is not None and owner is not host:
+                raise RuntimeError("task_execution_runtime_close_requires_host_owner")
             deployment = (
                 self._worker_deployment_ref()
                 if self._worker_deployment_ref is not None else None
