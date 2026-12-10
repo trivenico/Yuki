@@ -87,7 +87,7 @@ class HybridMemoryRetriever:
             batch = documents[offset:offset + MAX_EMBEDDING_BATCH]
             vectors = self._validate_vectors(self._embed(inputs=batch), len(batch))
             scores.extend(
-                (self._cosine(query_vector, vector) + 1.0) / 2.0
+                max(0.0, self._cosine(query_vector, vector))
                 for vector in vectors
             )
         return scores
@@ -149,7 +149,7 @@ class HybridMemoryRetriever:
 
         query_tokens = self._tokens(query)
         ranked: list[tuple[float, str, dict[str, Any]]] = []
-        for entry, semantic in zip(snapshot, semantic_scores):
+        for position, (entry, semantic) in enumerate(zip(snapshot, semantic_scores)):
             lexical = lexical_scores.get(entry["id"])
             if lexical is None:
                 document_tokens = self._tokens(entry["text"])
@@ -162,9 +162,9 @@ class HybridMemoryRetriever:
                 )
             else:
                 score = lexical
-            ranked.append((score, entry["id"], dict(entry, semantic_score=semantic,
+            ranked.append((score, position, dict(entry, semantic_score=semantic,
                                                     lexical_score=lexical)))
-        ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        ranked.sort(key=lambda item: (-item[0], item[1]))
         return [
             dict(row, score=round(score, 6))
             for score, _, row in ranked[:limit]
