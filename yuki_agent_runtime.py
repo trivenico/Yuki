@@ -788,29 +788,31 @@ class TaskStore:
         with self._session() as db:
             row = db.execute(
                 """
-                SELECT agent_tasks.*,
-                       COALESCE(length(CAST(result_json AS BLOB)), 0) AS result_bytes,
-                       CASE WHEN result_json IS NULL OR length(CAST(result_json AS BLOB)) <= ?
-                            THEN result_json ELSE NULL END AS bounded_result_json,
-                       COALESCE(length(CAST(payload_json AS BLOB)), 0) AS payload_bytes,
+                SELECT id,idempotency_key,task_type,
                        CASE WHEN ?=1 AND length(CAST(payload_json AS BLOB)) <= 65536
-                            THEN payload_json ELSE NULL END AS bounded_payload_json
+                            THEN payload_json ELSE NULL END AS payload_json,
+                       status,created_at,updated_at,deadline_at,max_attempts,attempts,
+                       budget_tokens,budget_seconds,approval_required,approved,
+                       cancel_requested,awaiting_tool_approval,owner_hash,session_hash,
+                       worker_id,lease_expires_at,
+                       CASE WHEN result_json IS NULL OR length(CAST(result_json AS BLOB)) <= ?
+                            THEN result_json ELSE NULL END AS result_json,
+                       error,
+                       COALESCE(length(CAST(result_json AS BLOB)), 0) AS result_bytes,
+                       COALESCE(length(CAST(payload_json AS BLOB)), 0) AS payload_bytes
                 FROM agent_tasks
                 WHERE id=? AND owner_hash=? AND session_hash=?
                   AND (? IS NULL OR task_type=?)
                 """,
-                (max_result_bytes, int(include_payload), task_id, owner_hash, session_hash, task_type, task_type),
+                (int(include_payload), max_result_bytes, task_id, owner_hash, session_hash, task_type, task_type),
             ).fetchone()
             if row is not None:
                 row = dict(row)
-                row["result_json"] = row.pop("bounded_result_json")
-                # _decode consumes a sqlite Row; keep the selected record as a
-                # plain mapping and decode the bounded JSON field explicitly.
                 record = dict(row)
+                # Only bounded JSON aliases are selected; the unbounded source
+                # columns are never included in the SQLite result row.
+                payload_json = record.pop("payload_json")
                 result_json = record.pop("result_json")
-                payload_json = record.pop("bounded_payload_json")
-                record.pop("payload_json", None)
-                record.pop("result_bytes", None)
                 record["result"] = json.loads(result_json) if result_json is not None else None
                 record["payload"] = json.loads(payload_json) if payload_json is not None else None
                 record["approval_required"] = bool(record["approval_required"])
@@ -819,7 +821,6 @@ class TaskStore:
                 record["awaiting_tool_approval"] = bool(record.get("awaiting_tool_approval", 0))
                 record.pop("owner_hash", None)
                 record.pop("session_hash", None)
-                record["result_bytes"] = row.get("result_bytes")
             else:
                 record = None
             if record is None:
