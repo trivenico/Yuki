@@ -142,7 +142,8 @@ The interactive guarded agent runtime starts from the repository root with:
 python main.py
 ```
 
-Then use `/ask YOUR QUESTION` for a provider-backed response or `/task YOUR GOAL`
+Then use `/chat YOUR MESSAGE` for the durable multi-turn Brain conversation, `/ask YOUR QUESTION`
+for a stateless provider response, `/brain` to inspect composed subsystems, or `/task YOUR GOAL`
 for bounded, approval-gated skill execution. Configure a supported provider
 and its credentials first; see [provider setup](docs/PROVIDER_SETUP.md).
 Yuki will not invent a model or download one automatically.
@@ -156,9 +157,10 @@ yuki provider-test
 yuki chat
 ```
 
-The persistent `yuki chat` path currently disables tool execution. Use
-`python main.py` for the guarded skill/task terminal. Neither entry point
-means the complete Brain or all planned agent capabilities are finished.
+The persistent `yuki chat` path currently disables tool execution. `python main.py` is the
+unified local launcher for durable Brain conversation plus the guarded skill/task terminal.
+Durable Brain chat also keeps tool execution disabled until the explicit guarded registry is
+integrated. Neither entry point means the complete Brain or all planned agent capabilities are finished.
 
 ## Install
 
