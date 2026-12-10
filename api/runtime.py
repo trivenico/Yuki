@@ -179,13 +179,14 @@ class ConversationRuntime:
 
         # The task runtime may still be serving an in-flight worker poll after
         # a bounded stop timeout. Keep it open and retry on a later close call.
-        if task_worker_stopped and not self._task_execution_closed:
-            self.task_execution_runtime.close()
-            self._task_execution_closed = True
-
-        if not self._application_closed:
-            self.application.close()
-            self._application_closed = True
+        try:
+            if task_worker_stopped and not self._task_execution_closed:
+                self.task_execution_runtime.close()
+                self._task_execution_closed = True
+        finally:
+            if not self._application_closed:
+                self.application.close()
+                self._application_closed = True
 
         self._closed = (
             self._application_closed
