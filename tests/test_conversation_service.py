@@ -6,7 +6,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import (
     ConversationService, _format_recalled_memory_entries,
     _validate_memory_owner_binding, _validate_task_result_provider_owner,
-    _validate_owner_memory_result,
+    _validate_owner_memory_result, _validate_provider_claim_bindings,
 )
 from core.memory_context import MemoryContextError
 from core.context_provider_result import ContextProviderResult
@@ -50,6 +50,82 @@ def test_owner_memory_result_rejects_misattributed_provider_source():
         _validate_owner_memory_result(oversized, 100)
     with unittest.TestCase().assertRaises(MemoryContextError):
         _validate_owner_memory_result("not a typed provider result", 100)
+
+
+def test_provider_claim_binding_requires_rendered_source_record():
+    valid_memory = ContextProviderResult(
+        source="owner_memory",
+        rendered_text='[{"id":"memory-7","text":"London"}]',
+        claims=[{
+            "claim_key": "deployment.region", "claim_value": "London",
+            "text": "Saved deployment region.", "source_record_id": "memory-7",
+        }],
+    )
+    valid_task = ContextProviderResult(
+        source="task_result",
+        rendered_text='{"task_id":"task-7","result":{"status":"done"}}',
+        claims=[{
+            "claim_key": "task.status", "claim_value": "done",
+            "text": "Task completed.", "source_record_id": "task-7",
+        }],
+    )
+    valid_working = ContextProviderResult(
+        source="working_memory",
+        rendered_text='[{"source_record_id":"working-memory:7","source_sequence":3}]',
+        claims=[{
+            "claim_key": "working.status", "claim_value": "ready",
+            "text": "Working note.", "source_record_id": "working-memory:7",
+            "source_sequence": 3,
+        }],
+    )
+    valid_continuity = ContextProviderResult(
+        source="conversation_continuity",
+        rendered_text="A historical decision. [role:user;source:12;recorded_at:unknown]",
+        claims=[{
+            "claim_key": "decision.region", "claim_value": "London",
+            "text": "Historical claim.", "source_record_id": "message-12",
+            "source_sequence": 12,
+        }],
+    )
+    _validate_provider_claim_bindings([
+        valid_memory, valid_task, valid_working, valid_continuity,
+    ])
+
+
+def test_provider_claim_binding_rejects_claims_without_rendered_source():
+    detached = ContextProviderResult(
+        source="owner_memory", rendered_text='[{"id":"other-record"}]',
+        claims=[{
+            "claim_key": "deployment.region", "claim_value": "London",
+            "text": "Detached claim.", "source_record_id": "missing-record",
+        }],
+    )
+    with unittest.TestCase().assertRaises(ValueError):
+        _validate_provider_claim_bindings([detached])
+
+    missing_identity = ContextProviderResult(
+        source="task_result", rendered_text='{"task_id":"task-8"}',
+        claims=[{
+            "claim_key": "task.status", "claim_value": "done",
+            "text": "No source identity.",
+        }],
+    )
+    with unittest.TestCase().assertRaises(ValueError):
+        _validate_provider_claim_bindings([missing_identity])
+
+
+def test_provider_claim_binding_rejects_unrendered_source_sequence():
+    detached = ContextProviderResult(
+        source="conversation_continuity",
+        rendered_text="Different message. [role:user;source:13;recorded_at:unknown]",
+        claims=[{
+            "claim_key": "decision.region", "claim_value": "London",
+            "text": "Claim from another message.", "source_record_id": "message-12",
+            "source_sequence": 12,
+        }],
+    )
+    with unittest.TestCase().assertRaises(ValueError):
+        _validate_provider_claim_bindings([detached])
 
 
 def test_unbound_legacy_memory_adapter_remains_compatible():
