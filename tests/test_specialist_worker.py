@@ -72,6 +72,23 @@ class SpecialistWorkerTests(unittest.TestCase):
             handlers=handlers, **kwargs,
         )
 
+    def test_stale_coordinator_reconciliation_cannot_resurrect_terminal_subtask(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="terminal-monotonicity",
+            subtasks=[SubtaskSpec("implement", "Propose a safe patch", ("coding",),
+                                  requires_approval=False)],
+        )
+        self.coordinator._set_subtask(plan.plan_id, "implement", status="cancelled")
+        # Simulate a second process holding an old pending snapshot and trying
+        # to attach a task and move the projection back to queued.
+        self.coordinator._set_subtask(
+            plan.plan_id, "implement", task_id="late-task-id", status="queued",
+        )
+        self.coordinator._set_subtask(plan.plan_id, "implement", status="running")
+        current = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(current.subtasks[0].status, "cancelled")
+        self.assertIsNone(current.subtasks[0].task_id)
+
     def test_registered_handler_executes_and_persists_bounded_result(self):
         task_id = self.create_task()
         result = self.worker({"code-review": lambda text: "reviewed: " + text}).run_once()
