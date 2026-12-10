@@ -37,7 +37,7 @@ class KnowledgeIndexer:
         for chunk in chunks:
             digest = hashlib.sha256(chunk.encode("utf-8")).hexdigest()
             item = self.memory.remember(
-                f"Source: {relative_source}\\n{chunk}",
+                f"Source: {relative_source}\n{chunk}",
                 category="lesson",
                 provenance="imported",
                 claim_key="knowledge_chunk_sha256",
