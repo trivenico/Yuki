@@ -18,6 +18,7 @@ from typing import Any
 
 from core.context_intelligence import select_context_entries
 from core.temporal_evidence import build_temporal_evidence
+from core.structured_evidence import normalize_source_claims
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class WorkingMemoryEntry:
     content: str
     created_at: float
     expires_at: float
+    claims: tuple[dict[str, str], ...] = ()
 
 
 class WorkingMemory:
@@ -120,12 +122,22 @@ class WorkingMemory:
         conversation_id: str,
         content: str,
         task_id: str | None = None,
+        claims: Any = (),
     ) -> dict[str, Any]:
         key = self._scope(owner_id, conversation_id, task_id)
         if not isinstance(content, str) or not content.strip() or len(content) > self.max_entry_chars:
             raise ValueError("content must be non-empty text within the entry limit.")
+        try:
+            normalized_claims = normalize_source_claims("working_memory", claims, max_claims=32)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("working-memory claims must be explicitly supplied canonical evidence.") from exc
+        canonical_claims = tuple({
+            "claim_key": item["claim_key"],
+            "claim_value": item["claim_value"],
+            "text": item["text"],
+        } for item in normalized_claims)
         now = self._clock()
-        entry = WorkingMemoryEntry(content.strip(), now, now + self.ttl_seconds)
+        entry = WorkingMemoryEntry(content.strip(), now, now + self.ttl_seconds, canonical_claims)
         with self._lock:
             self._ensure_open()
             self._prune_all(now)
@@ -140,6 +152,8 @@ class WorkingMemory:
                 item for item in entries
                 if " ".join(item.content.casefold().split()) != identity
             )
+            if sum(len(item.claims) for item in entries) + len(canonical_claims) > 32:
+                raise ValueError("working-memory scope exceeds its 32 explicit-claim limit.")
             entries.append(entry)
             while len(entries) > self.max_entries:
                 entries.popleft()
@@ -255,6 +269,31 @@ class WorkingMemory:
             rendered_records, ensure_ascii=False, separators=(",", ":"),
         )
         return prefix + payload
+
+
+    def context_claims(
+        self,
+        *,
+        owner_id: str,
+        conversation_id: str,
+        task_id: str | None = None,
+    ) -> tuple[dict[str, str], ...]:
+        """Return only application-supplied claims from the exact active scope.
+
+        Natural-language note content is never parsed or promoted to a claim.
+        """
+        key = self._scope(owner_id, conversation_id, task_id)
+        with self._lock:
+            self._ensure_open()
+            now = self._clock()
+            self._prune_all(now)
+            entries = self._prune(key, now)
+            if entries:
+                self._touch(key)
+            claims = [dict(claim) for entry in entries for claim in entry.claims]
+        if len(claims) > 32:
+            raise RuntimeError("working-memory claim invariant was violated.")
+        return tuple(claims)
 
     def clear(
         self,
