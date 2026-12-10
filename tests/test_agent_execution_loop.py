@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from core.agent_execution_loop import AgentExecutionError, AgentExecutionLoop
+from core.agent_execution_loop import (\n    AgentExecutionError, AgentExecutionLoop, validate_model_request_budget,\n)
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.pending_approvals import SQLitePendingApprovalStore
@@ -11,6 +11,20 @@ from core.structured_tool_approvals import StructuredToolApprovalService
 class AllowPolicy:
     def authorize_tool(self, name):
         return name == "echo"
+
+
+def test_complete_model_request_budget_counts_tools_and_json_framing():
+    messages = [
+        {"role": "system", "content": "You are Yuki."},
+        {"role": "user", "content": "Hello"},
+    ]
+    tools = [{"type": "function", "function": {"name": "lookup", "description": "x" * 400}}]
+    exact_size = validate_model_request_budget(messages, tools)
+    self.assertGreater(exact_size, sum(len(item["content"]) for item in messages))
+    with unittest.TestCase().assertRaisesRegex(ValueError, "serialized byte budget"):
+        validate_model_request_budget(messages, tools, max_request_bytes=exact_size - 1)
+    with unittest.TestCase().assertRaisesRegex(ValueError, "character budget"):
+        validate_model_request_budget(messages, tools, max_transcript_chars=10)
 
 
 class AgentExecutionLoopTests(unittest.TestCase):
