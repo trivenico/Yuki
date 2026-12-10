@@ -156,7 +156,9 @@ yuki chat
 The persistent `yuki chat` path currently disables tool execution. `python main.py` is the
 unified local launcher for durable Brain conversation plus the guarded skill/task terminal.
 Durable Brain chat also keeps tool execution disabled until the explicit guarded registry is
-integrated. Neither entry point means the complete Brain or all planned agent capabilities are finished.
+integrated. The durable task worker is model-only and has no enabled tools. Its CLI claims are
+restricted to the exact local owner and active conversation, preventing one session from
+executing another session's queued task. Neither entry point means the complete Brain or all planned agent capabilities are finished.
 
 ## Install
 
