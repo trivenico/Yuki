@@ -562,14 +562,32 @@ class ConversationService:
                         # concurrent enable_context() could make the provider return
                         # saved notes even though this request captured no revision
                         # and therefore has no dispatch-time consent fence.
-                        memory_result = (
-                            build_memory_context_provider_result(
-                                memory, user_text,
-                                max_chars=context_budget.owner_memory_chars,
-                            )
-                            if context_enabled and context_budget.owner_memory_chars >= 256
-                            else None
-                        )
+                        if context_enabled and context_budget.owner_memory_chars >= 256:
+                            # Consent may be revoked after the initial snapshot but
+                            # before or during retrieval. Check on both sides of the
+                            # provider call; the dispatch-time guard closes the
+                            # remaining gap between assembly and every model turn.
+                            try:
+                                if consent_check(memory_context_revision) is not True:
+                                    raise MemoryContextError(
+                                        "Persistent-memory consent changed before retrieval; no model request was sent."
+                                    )
+                                memory_result = build_memory_context_provider_result(
+                                    memory, user_text,
+                                    max_chars=context_budget.owner_memory_chars,
+                                )
+                                if consent_check(memory_context_revision) is not True:
+                                    raise MemoryContextError(
+                                        "Persistent-memory consent changed during retrieval; no model request was sent."
+                                    )
+                            except MemoryContextError:
+                                raise
+                            except Exception as exc:
+                                raise MemoryContextError(
+                                    "Persistent-memory consent could not be verified during retrieval; no model request was sent."
+                                ) from exc
+                        else:
+                            memory_result = None
                         memory_text = memory_result.rendered_text if memory_result is not None else None
                         if memory_result is not None:
                             provider_results.append(memory_result)
