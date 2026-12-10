@@ -30,6 +30,60 @@ class AgentExecutionResult:
     pending_approval_ids: tuple[str, ...] = ()
 
 
+def validate_model_request_budget(
+    messages: Sequence[Mapping[str, str]],
+    tools: Sequence[Mapping[str, Any]],
+    *,
+    max_transcript_chars: int = 80_000,
+    max_request_bytes: int = 160_000,
+) -> int:
+    """Validate the complete adapter request envelope before provider dispatch.
+
+    The character ceiling bounds conversational content; the byte ceiling
+    includes JSON framing, role labels, tool definitions, and tool_choice.
+    This is a transport/resource guard, not a model-token estimate.
+    """
+    if type(max_transcript_chars) is not int or not 1 <= max_transcript_chars <= 1_000_000:
+        raise ValueError("max_transcript_chars must be between 1 and 1000000")
+    if type(max_request_bytes) is not int or not 1 <= max_request_bytes <= 2_000_000:
+        raise ValueError("max_request_bytes must be between 1 and 2000000")
+    if not isinstance(messages, (list, tuple)) or not isinstance(tools, (list, tuple)):
+        raise TypeError("messages and tools must be sequences")
+    transcript_chars = 0
+    normalized_messages = []
+    for message in messages:
+        if not isinstance(message, Mapping) or set(message) != {"role", "content"}:
+            raise ValueError("model messages must contain only role and content")
+        role, content = message["role"], message["content"]
+        if not isinstance(role, str) or role not in {"system", "user", "assistant", "tool"}:
+            raise ValueError("model message role is invalid")
+        if not isinstance(content, str):
+            raise ValueError("model message content must be text")
+        transcript_chars += len(content)
+        if transcript_chars > max_transcript_chars:
+            raise ValueError("complete model transcript exceeds its character budget")
+        normalized_messages.append({"role": role, "content": content})
+    if len(tools) > 32 or any(not isinstance(tool, Mapping) for tool in tools):
+        raise ValueError("model tool definitions are invalid or exceed their count limit")
+    try:
+        request_json = json.dumps(
+            {
+                "messages": normalized_messages,
+                "tools": list(tools),
+                "tool_choice": "auto",
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        request_bytes = len(request_json.encode("utf-8"))
+    except (TypeError, ValueError, RecursionError, OverflowError) as exc:
+        raise ValueError("complete model request must be bounded strict JSON") from exc
+    if request_bytes > max_request_bytes:
+        raise ValueError("complete model request exceeds its serialized byte budget")
+    return request_bytes
+
+
 class AgentExecutionLoop:
     """Run a bounded model/tool/model cycle with cooperative cancellation.
 
@@ -196,11 +250,21 @@ class AgentExecutionLoop:
             if reason:
                 self._event("agent.stopped", reason=reason, model_turns=turns, tool_calls=calls_total)
                 return AgentExecutionResult(reason, "", turns, calls_total, max(0.0, self.clock() - started))
-            transcript_size = sum(len(item["content"]) for item in messages)
-            if transcript_size > self.max_transcript_chars:
-                self._event("agent.stopped", reason="limit_reached", limit="transcript_chars")
-                return AgentExecutionResult("limit_reached", "", turns, calls_total,
-                                            max(0.0, self.clock() - started))
+            try:
+                validate_model_request_budget(
+                    messages, tools,
+                    max_transcript_chars=self.max_transcript_chars,
+                )
+            except (TypeError, ValueError) as exc:
+                self._event("agent.stopped", reason="limit_reached", limit="complete_model_request")
+                if turns == 0:
+                    raise AgentExecutionError(
+                        "Complete model request exceeds its validated resource budget."
+                    ) from exc
+                return AgentExecutionResult(
+                    "limit_reached", "", turns, calls_total,
+                    max(0.0, self.clock() - started),
+                )
 
             # Acquire a caller-owned dispatch guard for each provider turn.
             # Context-manager guards can synchronize consent revocation with the
