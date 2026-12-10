@@ -211,6 +211,13 @@ class TaskWorkerCoordinator:
                 return {"status": "recovery_required", "task_id": task_id,
                         "reason": "worker_state_transition_failed"}
         except Exception as exc:
+            if is_task_plan:
+                # Plan checkpoints are authoritative after dispatch. Preserve
+                # the running lease for expiry/reconciliation instead of
+                # converting a checkpoint or terminal-write failure into failed.
+                return {"status": "recovery_required", "task_id": task_id,
+                        "reason": "task_plan_worker_interrupted",
+                        "error_type": type(exc).__name__}
             # Do not mutate task state after a heartbeat failure: the worker may
             # no longer own the lease, and retry/failure transitions could race
             # a replacement worker or hide an ambiguous external side effect.
