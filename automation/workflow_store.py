@@ -388,6 +388,25 @@ class WorkflowRunStore:
             ).fetchone()
             return self._row(row) if row else None
 
+    def get_by_idempotency_key_for_owner(
+        self, idempotency_key: str, *, owner_id: str,
+    ) -> WorkflowRun | None:
+        """Resolve one exact idempotent run without exposing other owners' tasks."""
+        if (
+            not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            or len(idempotency_key) > _MAX_KEY_CHARS or "\x00" in idempotency_key
+        ):
+            raise ValueError("idempotency_key must be non-empty bounded text.")
+        owner_hash = self.owner_digest(owner_id)
+        key_digest = hashlib.sha256(idempotency_key.strip().encode("utf-8")).hexdigest()
+        scoped_key = f"owner:{owner_hash}:{key_digest}"
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM workflow_runs WHERE idempotency_key=? AND owner_hash=?",
+                (scoped_key, owner_hash),
+            ).fetchone()
+            return self._row(row) if row else None
+
     def list_for_owner(self, *, owner_id: str, state: str | None = None,
                        limit: int = 50) -> list[WorkflowRun]:
         if type(limit) is not int or not 1 <= limit <= 100:
