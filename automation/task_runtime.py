@@ -186,6 +186,22 @@ class TaskRuntime:
             raise KeyError("task not found.")
         return self._record(run)
 
+    def get_by_idempotency_key(
+        self, *, actor_id: str, idempotency_key: str,
+    ) -> TaskRecord | None:
+        """Resolve an owner's prior enqueue for crash/cancellation reconciliation.
+
+        This is a known-key lookup, not task listing. The caller must hold the
+        ordinary task:read capability and the store enforces the actor's owner hash.
+        """
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:read", ""):
+            raise PermissionError("task read is not authorized.")
+        run = self.store.get_by_idempotency_key_for_owner(
+            idempotency_key, owner_id=actor,
+        )
+        return self._record(run) if run is not None else None
+
     def approve(self, *, actor_id: str, task_id: str, session_id: str, expected_version: int) -> TaskRecord:
         """Approve the exact queued workflow version for the authenticated session."""
         actor = self._actor(actor_id)
