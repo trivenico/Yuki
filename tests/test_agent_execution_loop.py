@@ -5,7 +5,9 @@ from core.agent_execution_loop import (
     AgentExecutionError, AgentExecutionLoop, validate_model_request_budget,
 )
 from core.guarded_tool_runtime import GuardedToolRuntime
-from core.structured_tool_protocol import StructuredToolProtocol
+from core.structured_tool_protocol import (
+    StructuredToolCall, StructuredToolProtocol, StructuredToolResult, ToolProtocolError,
+)
 from core.pending_approvals import SQLitePendingApprovalStore
 from core.structured_tool_approvals import StructuredToolApprovalService
 
@@ -682,6 +684,59 @@ class AgentExecutionLoopTests(unittest.TestCase):
         )
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(deltas, ["partial"])
+
+
+    def test_tool_result_batch_requires_exact_call_and_execution_identity(self):
+        calls = (
+            StructuredToolCall("first", "echo", {"value": "one"}),
+            StructuredToolCall("second", "echo", {"value": "two"}),
+        )
+        execution_id = "a" * 64
+        valid = (
+            StructuredToolResult("first", "echo", "one", "completed", execution_id),
+            StructuredToolResult("second", "echo", "two", "completed", execution_id),
+        )
+        StructuredToolProtocol.validate_results(valid, calls, execution_id=execution_id)
+        invalid_batches = (
+            valid[:1],
+            (valid[0], valid[0]),
+            (valid[0], StructuredToolResult("extra", "echo", "two", "completed", execution_id)),
+            (valid[0], StructuredToolResult("second", "other", "two", "completed", execution_id)),
+            (valid[0], StructuredToolResult("second", "echo", "two", "unknown", execution_id)),
+            (valid[0], StructuredToolResult("second", "echo", "two", "completed", "b" * 64)),
+            (valid[0], StructuredToolResult("second", "echo", "x" * 5_001, "completed", execution_id)),
+        )
+        for batch in invalid_batches:
+            with self.subTest(batch=batch), self.assertRaises(ToolProtocolError):
+                StructuredToolProtocol.validate_results(
+                    batch, calls, execution_id=execution_id,
+                )
+
+    def test_mismatched_tool_result_never_reaches_next_model_turn(self):
+        from unittest.mock import patch
+
+        model_calls = []
+        def model(**kwargs):
+            model_calls.append(kwargs)
+            if len(model_calls) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "origin", "name": "echo", "arguments": {"value": "executed"}}
+                ]}}
+            return {"text": "must-not-run", "tool_calls": {"tool_calls": []}}
+
+        original_dispatch = self.protocol.dispatch
+        def mismatched_dispatch(*args, **kwargs):
+            results = original_dispatch(*args, **kwargs)
+            item = results[0]
+            return (StructuredToolResult(
+                "forged-id", item.name, item.output, item.status, item.execution_id,
+            ),)
+
+        with patch.object(self.protocol, "dispatch", side_effect=mismatched_dispatch):
+            with self.assertRaises(AgentExecutionError):
+                AgentExecutionLoop(model, self.protocol).run("Run echo", tools=self.tools)
+        self.assertEqual(len(model_calls), 1)
+        self.assertEqual(self.invocations, [{"value": "executed"}])
 
 if __name__ == "__main__":
     unittest.main()
