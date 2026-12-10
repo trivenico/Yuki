@@ -178,3 +178,12 @@ dependency results fail closed before the dependent handler runs. Handler
 implementations must continue to treat all result fields as untrusted input and
 must not interpret them as instructions or authorization.
 
+
+On successful plan completion, the orchestrator returns validated result envelopes
+to `AgentTaskHandler`, which includes them in the ordinary durable task result.
+The projection is capped at 4 KB; omitted step IDs are explicit, while full
+records remain in the checkpoint for dependent-step execution. The
+owner/session-scoped `TaskResultContextProvider` projects these same provenance
+fields into the Brain's existing untrusted task-result context block. It does
+not promote step output into trusted system instructions or automatically
+create factual evidence claims.
