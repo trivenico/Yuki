@@ -84,18 +84,22 @@ class AgentExecutionLoopTests(unittest.TestCase):
             model_calls = []
             def model(**kwargs):
                 model_calls.append(kwargs)
-                return {"text": "", "tool_calls": {"tool_calls": [
-                    {"id": "recover-me", "name": "echo", "arguments": {"value": "persist"}}
-                ]}}
+                if len(model_calls) == 1:
+                    return {"text": "", "tool_calls": {"tool_calls": [
+                        {"id": "recover-me", "name": "echo", "arguments": {"value": "persist"}}
+                    ]}}
+                self.assertIn('"execution_origin":"recovered"', kwargs["messages"][-1]["content"])
+                return {"text": "Recovered result is available; continuing safely.",
+                        "tool_calls": {"tool_calls": []}}
 
             result = AgentExecutionLoop(model, self.protocol).run(
-                "Repeat the previous action", tools=self.tools,
+                "Continue after the interrupted action", tools=self.tools,
                 tool_execution_id=root_execution_id, tool_execution_ledger=ledger,
             )
 
-        self.assertEqual(result.status, "recovery_required")
-        self.assertIn("did not replay", result.text)
-        self.assertEqual(len(model_calls), 1)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.text, "Recovered result is available; continuing safely.")
+        self.assertEqual(len(model_calls), 2)
         self.assertEqual(self.invocations, [])
         self.assertEqual(result.tool_calls, 1)
 
