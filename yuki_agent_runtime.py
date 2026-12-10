@@ -496,6 +496,8 @@ class TaskStore:
                     completed_ids = completion.get("task_plan_completed_step_ids") if isinstance(completion, dict) else None
                     if (not isinstance(completed_ids, list)
                             or len(completed_ids) != len(plan_step_ids)
+                            or any(not isinstance(item, str) for item in completed_ids)
+                            or len(set(completed_ids)) != len(completed_ids)
                             or set(completed_ids) != set(plan_step_ids)):
                         raise ValueError("task plan terminal result does not match completed checkpoint")
                     records = completion.get("task_plan_step_results")
