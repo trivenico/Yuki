@@ -360,9 +360,18 @@ class TaskStore:
                 UnicodeError, RecursionError):
             return False, True
 
-    def claim_next(self, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any] | None:
+    def claim_next(
+        self, worker_id: str, *, lease_seconds: int = 60,
+        owner_id: str | None = None, session_id: str | None = None,
+    ) -> dict[str, Any] | None:
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError("worker_id must be non-empty text of at most 200 characters")
+        if (owner_id is None) != (session_id is None):
+            raise ValueError("owner_id and session_id must be provided together")
+        owner_hash, session_hash = (
+            self._approval_identity(owner_id, session_id)
+            if owner_id is not None else (None, None)
+        )
         lease_seconds = _positive_int(lease_seconds, "lease_seconds", maximum=3600)
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -433,8 +442,10 @@ class TaskStore:
                 WHERE status='queued' AND approved=1 AND awaiting_tool_approval=0
                   AND (deadline_at IS NULL OR deadline_at > ?)
                   AND attempts < max_attempts
+                  AND (? IS NULL OR owner_hash=?)
+                  AND (? IS NULL OR session_hash=?)
                 ORDER BY created_at, id LIMIT 1
-            """, (now_text,)).fetchone()
+            """, (now_text, owner_hash, owner_hash, session_hash, session_hash)).fetchone()
             if row is None:
                 return None
             db.execute("""
