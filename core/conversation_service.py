@@ -208,13 +208,13 @@ class ConversationService:
         self.lease_renew_interval_seconds = float(lease_renew_interval_seconds)
         self._lock = threading.RLock()
 
-    def add_working_note(self, *, owner_id: str, conversation_id: str, content: str, task_id: str | None = None) -> dict[str, Any]:
+    def add_working_note(self, *, owner_id: str, conversation_id: str, content: str, task_id: str | None = None, claims: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
         """Add an explicit, ephemeral note after proving conversation ownership."""
         if self._closed:
             raise RuntimeError("conversation service is closed.")
         self.store.get_conversation(owner_id=owner_id, conversation_id=conversation_id)
         return self.working_memory.add(
-            owner_id=owner_id, conversation_id=conversation_id, content=content, task_id=task_id,
+            owner_id=owner_id, conversation_id=conversation_id, content=content, task_id=task_id, claims=claims,
         )
 
     def working_notes(self, *, owner_id: str, conversation_id: str, task_id: str | None = None) -> list[dict[str, str]]:
@@ -660,6 +660,10 @@ class ConversationService:
             if working_text is not None:
                 provider_results.append(ContextProviderResult(
                     source="working_memory", rendered_text=working_text,
+                    claims=self.working_memory.context_claims(
+                        owner_id=owner_id, conversation_id=conversation_id,
+                        task_id=working_memory_task_id,
+                    ),
                 ))
 
             # Task results are never discovered or injected implicitly. A caller
