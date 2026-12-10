@@ -261,6 +261,12 @@ Yuki also bundles an adapted Hermes Agent root-cause debugging skill. From a rep
 
 It is installed as high-risk guidance and requires the normal one-shot approval before invocation.
 
+## Local knowledge source lifecycle
+
+The owner-approved `/knowledge index RELATIVE_PATH` command maintains a workspace-local `.yuki/knowledge_sources.json` registry. Re-indexing an unchanged source is a no-op; changed sources receive a new version and the previous record IDs remain in lifecycle history. Retrieval re-hashes the current source and admits only record IDs from its active registered version, so changed, missing, removed, or unregistered source chunks are excluded until explicitly re-indexed.
+
+Use `/knowledge remove RELATIVE_PATH` to revoke a source from active retrieval. This is a logical removal: indexed memory records are retained and the registry records the removal event and prior IDs. Registry updates are atomic and protected by a file lock. The registry is local operational metadata, not a tamper-proof audit log; protect the workspace and memory files accordingly. Indexing remains bounded to supported text files inside the workspace, with symlink paths rejected.
+
 ## Security and privacy
 
 - Security, microphone access, Gmail and firewall controls are opt-in; approval callbacks fail closed.
