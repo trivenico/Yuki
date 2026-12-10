@@ -296,6 +296,7 @@ class OpenAICompatibleProvider:
         payload = json.dumps({
             "model": self.model, "messages": normalized_messages,
             "tools": normalized_tools, "tool_choice": tool_choice, "stream": True,
+            "stream_options": {"include_usage": True},
         }).encode("utf-8")
         request = urllib.request.Request(
             self.base_url + "/chat/completions", data=payload,
@@ -307,6 +308,7 @@ class OpenAICompatibleProvider:
         tool_parts = {}
         total_bytes = 0
         finish_reason = None
+        normalized_usage = None
         saw_done = False
         try:
             opener = urllib.request.build_opener(_RejectRedirects())
@@ -329,8 +331,26 @@ class OpenAICompatibleProvider:
                         break
                     try:
                         chunk = json.loads(data.decode("utf-8"))
-                        choices = chunk.get("choices") if isinstance(chunk, dict) else None
-                        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                        if not isinstance(chunk, dict):
+                            raise RuntimeError("Cloud provider returned a malformed stream event.")
+                        usage = chunk.get("usage")
+                        if usage is not None:
+                            if not isinstance(usage, dict):
+                                raise RuntimeError("Cloud provider stream returned invalid usage metadata.")
+                            input_count = usage.get("prompt_tokens")
+                            output_count = usage.get("completion_tokens")
+                            if any(type(value) is not int or not 0 <= value <= 10_000_000
+                                   for value in (input_count, output_count)):
+                                raise RuntimeError("Cloud provider stream returned invalid usage token counts.")
+                            normalized_usage = {
+                                "input_tokens": input_count, "output_tokens": output_count,
+                            }
+                        choices = chunk.get("choices")
+                        if not isinstance(choices, list):
+                            raise RuntimeError("Cloud provider returned a malformed stream event.")
+                        if not choices and usage is not None:
+                            continue
+                        if not choices or not isinstance(choices[0], dict):
                             raise RuntimeError("Cloud provider returned a malformed stream event.")
                         choice = choices[0]
                         delta = choice.get("delta", {})
@@ -404,9 +424,13 @@ class OpenAICompatibleProvider:
             parse_tool_calls(json.dumps(envelope, ensure_ascii=False))
         except ValueError as exc:
             raise RuntimeError("Cloud provider returned tool calls outside Yuki's protocol limits.") from exc
-        yield {"type": "response", "response": {
-            "text": "".join(text_parts), "tool_calls": envelope, "finish_reason": finish_reason,
-        }}
+        final_response = {
+            "text": "".join(text_parts), "tool_calls": envelope,
+            "finish_reason": finish_reason,
+        }
+        if normalized_usage is not None:
+            final_response["usage"] = normalized_usage
+        yield {"type": "response", "response": final_response}
 
     def generate_with_tools(self, prompt: str, tools: list[dict], *, tool_choice="auto") -> dict:
         """Request OpenAI-compatible function calls and normalize them to Yuki's protocol.
