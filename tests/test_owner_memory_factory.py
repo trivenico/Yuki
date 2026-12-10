@@ -154,13 +154,41 @@ class OwnerMemoryFactoryTests(unittest.TestCase):
             self.assertTrue(calls)
             factory.close()
 
-    def test_bm25_and_semantic_modes_cannot_be_implicitly_combined(self):
-        with self.assertRaisesRegex(ValueError, "Choose semantic or BM25"):
-            OwnerMemoryFactory({
+    def test_bm25_and_semantic_retrieval_compose_as_hybrid(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from companion.hybrid_memory_retrieval import HybridMemoryRetriever
+
+        class FakeBM25:
+            def __init__(self, **kwargs):
+                self.corpus = []
+            def index(self, corpus, show_progress=True):
+                self.corpus = corpus
+            def retrieve(self, queries, *, k, show_progress=True):
+                scores = [sum(token in doc for token in queries[0]) for doc in self.corpus]
+                ranked = sorted(range(len(scores)), key=lambda i: (-scores[i], -i))[:k]
+                return SimpleNamespace(documents=[ranked], scores=[[scores[i] for i in ranked]])
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            sys.modules, {"bm25s": SimpleNamespace(BM25=FakeBM25)},
+        ):
+            factory = OwnerMemoryFactory({
                 "memory_enabled": True,
                 "memory_semantic_retrieval": True,
                 "memory_bm25_retrieval": True,
+                "memory_directory": directory,
             }, embedding_provider=FakeEmbedder())
+            memory = factory("owner-a")
+            self.assertIsInstance(memory._retriever, HybridMemoryRetriever)
+            self.assertTrue(callable(memory._retriever._lexical_search))
+            memory.enable()
+            memory.remember("The deployment region is east.")
+            memory.remember("The favorite music is jazz.")
+            memory.enable_context()
+            rows = memory.context_entries(query="deployment region")
+            self.assertEqual(rows[0]["text"], "The deployment region is east.")
+            factory.close()
 
     def test_semantic_mode_rejects_missing_embedding_provider(self):
         with self.assertRaisesRegex(ValueError, "local embedding provider"):
