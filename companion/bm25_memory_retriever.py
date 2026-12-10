@@ -36,7 +36,7 @@ class BM25MemoryRetriever:
         self.b = float(b)
 
     def search(self, query: str, *, entries: Sequence[Mapping[str, Any]], limit: int) -> list[dict[str, str]]:
-        """Return ranked IDs only; never return provider-authored memory text."""
+        """Return ranked IDs and normalized scores, never provider-authored memory text."""
         if not isinstance(query, str) or not query.strip() or len(query) > 4_000:
             raise ValueError("query must be non-empty bounded text")
         if not isinstance(entries, (list, tuple)) or len(entries) > 200:
