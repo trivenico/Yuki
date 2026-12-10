@@ -927,6 +927,9 @@ class TaskStore:
             "status": 16,
         }
         integer_fields = {"version", "checkpoint_version", "attempt", "max_attempts"}
+        approval_scope = details.get("approval_scope")
+        if approval_scope == "authenticated_owner_session":
+            projected["approval_scope"] = approval_scope
         for key, maximum in string_limits.items():
             value = details.get(key)
             if (isinstance(value, str) and value and len(value) <= maximum
