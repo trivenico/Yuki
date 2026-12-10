@@ -51,8 +51,12 @@ class OwnerMemoryFactory:
 
     @staticmethod
     def _owner_key(owner_id: str) -> str:
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
-            raise ValueError("owner_id must be non-empty bounded text.")
+        if (
+            not isinstance(owner_id, str) or not owner_id
+            or owner_id != owner_id.strip() or len(owner_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)
+        ):
+            raise ValueError("owner_id must be canonical non-empty bounded authenticated identity text.")
         return hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
 
     def __call__(self, owner_id: str) -> CompanionMemory | None:
