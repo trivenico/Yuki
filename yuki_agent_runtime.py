@@ -913,11 +913,23 @@ class TaskStore:
             if uncertain_approval:
                 raise ValueError("cannot checkpoint while an approved side effect has an uncertain outcome")
             current = db.execute(
-                "SELECT version FROM agent_task_checkpoints WHERE task_id=?", (task_id,)
+                "SELECT version,checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                (task_id,),
             ).fetchone()
             version = current["version"] if current else 0
             if expected_version is not None and expected_version != version:
                 raise ValueError("checkpoint version conflict")
+            if current is not None:
+                current_json = current["checkpoint_json"]
+                current_digest = hashlib.sha256(current_json.encode("utf-8")).hexdigest()
+                if not hmac.compare_digest(current_digest, current["digest"]):
+                    raise ValueError("checkpoint integrity check failed")
+                current_checkpoint = json.loads(current_json)
+                self._validate_checkpoint(current_checkpoint)
+                if current_checkpoint["pending_step_id"] != checkpoint["pending_step_id"]:
+                    raise ValueError(
+                        "pending task-plan step can only be resolved through the recovery service"
+                    )
             next_version = version + 1
             db.execute("""
                 INSERT INTO agent_task_checkpoints(task_id,version,checkpoint_json,digest,created_at,updated_at)
