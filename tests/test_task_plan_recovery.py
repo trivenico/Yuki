@@ -279,7 +279,6 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         audit_event = self.store.events(self.task["id"])[-1]
         self.assertEqual(audit_event["event"], "task_plan_step_recovery_completed")
         self.assertEqual(audit_event["details"]["actor_id"], "operator-1")
-        self.assertEqual(audit_event["details"]["plan_digest"], stored["plan_digest"])
         self.assertEqual(audit_event["details"]["resolution_reference"], "incident-3")
         self.assertIsNone(result["checkpoint"]["pending_step_id"])
         self.assertEqual(
@@ -287,6 +286,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             ["publish"],
         )
         stored = result["checkpoint"]["working_state"]["task_plan_step_results"]["publish"]
+        self.assertEqual(audit_event["details"]["plan_digest"], stored["plan_digest"])
         self.assertEqual(stored["result"]["external_id"], "published-1")
         self.assertEqual(stored["provenance"]["origin"], "operator_recovery")
         self.assertEqual(stored["provenance"]["trust"], "untrusted_data")
