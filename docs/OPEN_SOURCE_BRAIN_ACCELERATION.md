@@ -15,7 +15,7 @@ Reuse mature, narrow libraries behind Yuki-owned interfaces. Do not replace Yuki
 
 BM25S provides fast sparse lexical retrieval. The adapter receives only the already-filtered, consented active snapshot and returns opaque memory IDs. `CompanionMemory` resolves those IDs against its canonical snapshot; retriever-returned text and metadata are never trusted. If the optional package is absent or the retrieval implementation fails, the existing bounded local lexical fallback remains available. Malformed IDs remain an integrity error and fail closed.
 
-The adapter builds an in-memory index from the bounded snapshot for each query. This is deliberately simple for Yuki's current maximum of 200 candidate memories. A persistent per-owner index, incremental updates, multilingual stemming, and Numba acceleration are follow-up optimizations only after the Brain benchmark suite demonstrates a need.
+The adapter builds an in-memory index from the bounded snapshot for each query. This is deliberately simple for Yuki's current maximum of 200 candidate memories. When semantic retrieval is also enabled, BM25S supplies normalized lexical scores to Yuki's hybrid retriever and the configured embedding provider supplies cosine similarity. The current weighted fusion is deterministic and keeps ties in canonical snapshot order. A persistent per-owner index, incremental updates, multilingual stemming, and Numba acceleration are follow-up optimizations only after the Brain benchmark suite demonstrates a need.
 
 ## Reuse candidates (not blindly installed)
 
