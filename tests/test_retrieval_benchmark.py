@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 import tempfile
 from pathlib import Path
 
@@ -6,6 +7,7 @@ from core.vector_memory import VectorMemory
 
 from evaluation.retrieval_benchmark import (
     RetrievalEvaluationError, evaluate_retriever, evaluate_vector_memory,
+    validate_retrieval_report,
 )
 
 
@@ -138,6 +140,41 @@ class RetrievalBenchmarkTests(unittest.TestCase):
                 benchmark_id="bounded", retriever_id="test",
             )
         self.assertEqual(len(visited), 201)
+
+    def test_report_integrity_verifier_accepts_valid_report(self):
+        report = evaluate_retriever(
+            self.cases,
+            lambda query, limit: [{"id": "doc-deploy"}] if "deployment" in query
+            else [{"id": "doc-security"}],
+            benchmark_id="knowledge-core", retriever_id="lexical-v1", k=3,
+            evaluated_at="2026-12-07T10:00:00+00:00",
+        )
+        self.assertTrue(validate_retrieval_report(report))
+
+    def test_report_integrity_verifier_rejects_tampered_aggregates_and_cases(self):
+        report = evaluate_retriever(
+            self.cases, lambda query, limit: [{"id": "doc-security"}],
+            benchmark_id="knowledge-core", retriever_id="lexical-v1", k=3,
+            evaluated_at="2026-12-07T10:00:00+00:00",
+        )
+        with self.assertRaisesRegex(RetrievalEvaluationError, "aggregate"):
+            validate_retrieval_report(replace(report, hit_rate=1.0))
+        changed_case = replace(report.cases[0], relevant_retrieved_count=1)
+        with self.assertRaises(RetrievalEvaluationError):
+            validate_retrieval_report(replace(
+                report, cases=(changed_case, *report.cases[1:]),
+            ))
+
+    def test_report_integrity_verifier_rejects_digest_and_provenance_tampering(self):
+        report = evaluate_retriever(
+            self.cases, lambda query, limit: [],
+            benchmark_id="knowledge-core", retriever_id="lexical-v1", k=3,
+            evaluated_at="2026-12-07T10:00:00+00:00",
+        )
+        with self.assertRaisesRegex(RetrievalEvaluationError, "digest mismatch"):
+            validate_retrieval_report(replace(report, report_sha256="0" * 64))
+        with self.assertRaisesRegex(RetrievalEvaluationError, "provenance"):
+            validate_retrieval_report(replace(report, verified=True))
 
     def test_adapter_exceptions_are_redacted(self):
         def fail(query, *, limit):
