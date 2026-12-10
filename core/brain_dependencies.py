@@ -16,6 +16,7 @@ def build_brain_dependency_audit(
     executive_planner: Any = None, planner: Any = None,
     knowledge_indexer: Any = None, searchable_memory: Any = None,
     recovery_engine: Any = None, recovery_audit: Any = None,
+    specialist_runtime: Any = None,
 ) -> dict[str, Any]:
     """Verify actual object-identity edges without side effects or runtime probes."""
     conversation_provider = _provider(conversation_runtime, conversation=True)
@@ -85,6 +86,48 @@ def build_brain_dependency_audit(
         and callable(getattr(recovery_audit, "recent", None))
     )
 
+    specialist_task_runtime = getattr(specialist_runtime, "runtime", None)
+    specialist_coordinator = getattr(specialist_runtime, "coordinator", None)
+    specialist_supervisor = getattr(specialist_runtime, "supervisor", None)
+    specialist_worker = getattr(specialist_supervisor, "worker", None)
+    specialist_store = getattr(specialist_task_runtime, "store", None)
+    specialist_handlers = getattr(specialist_worker, "handlers", {})
+    specialist_agents = getattr(specialist_coordinator, "agents", {})
+    specialist_runtime_ok = (
+        specialist_task_runtime is not None
+        and specialist_coordinator is not None
+        and specialist_supervisor is not None
+        and specialist_worker is not None
+        and getattr(specialist_coordinator, "runtime", None) is specialist_task_runtime
+        and getattr(specialist_supervisor, "runtime", None) is specialist_task_runtime
+        and getattr(specialist_worker, "runtime", None) is specialist_task_runtime
+        and getattr(specialist_runtime, "operator_actor_id", None)
+            != getattr(specialist_worker, "service_actor_id", None)
+        and callable(getattr(specialist_task_runtime, "authorize", None))
+    )
+    specialist_registry_ok = (
+        specialist_runtime_ok
+        and isinstance(specialist_handlers, Mapping)
+        and isinstance(specialist_agents, Mapping)
+        and bool(specialist_agents)
+        and set(specialist_handlers) == set(specialist_agents)
+        and all(getattr(agent, "enabled", False) is True
+                for agent in specialist_agents.values())
+    )
+    specialist_isolation_ok = (
+        specialist_runtime_ok
+        and specialist_store is not None
+        and callable(getattr(specialist_store, "owner_digest", None))
+        and callable(getattr(specialist_store, "list_for_owner", None))
+        and callable(getattr(specialist_store, "get_for_owner", None))
+        and callable(getattr(specialist_coordinator, "_plan_allowed", None))
+        and callable(getattr(specialist_coordinator, "get_plan", None))
+        and isinstance(getattr(specialist_runtime, "operator_actor_id", None), str)
+        and bool(getattr(specialist_runtime, "operator_actor_id", "").strip())
+        and isinstance(getattr(specialist_runtime, "approval_session_id", None), str)
+        and bool(getattr(specialist_runtime, "approval_session_id", "").strip())
+    )
+
     checks = [
         ("conversation_provider", provider is not None and conversation_provider is provider,
          "Conversation model adapter shares the composition-root provider."),
@@ -117,6 +160,12 @@ def build_brain_dependency_audit(
          "Recovery engine exposes proposal and execution entry points with a configured approval callback."),
         ("recovery_audit_sink", recovery_audit_ok,
          "CLI recovery audit sink exposes durable record and read operations; it is recorded by the host after recovery."),
+        ("specialist_runtime_identity", specialist_runtime_ok,
+         "Specialist coordinator, supervisor, worker, and task runtime share the same runtime; operator and worker principals are distinct."),
+        ("specialist_handler_registry", specialist_registry_ok,
+         "Worker handlers exactly match the coordinator's enabled specialist registry."),
+        ("specialist_owner_session_boundary", specialist_isolation_ok,
+         "Specialist task and plan APIs expose owner-scoped persistence checks and the local approval session boundary."),
     ]
     rows = [
         {
