@@ -60,6 +60,28 @@ class AgentExecutionLoopTests(unittest.TestCase):
             loop.run("Hello", tools=["not-an-object"])
         self.assertEqual(model_calls, [])
 
+    def test_oversized_post_tool_context_never_reaches_next_model_turn(self):
+        model_calls = []
+
+        def model(**kwargs):
+            model_calls.append(kwargs)
+            if len(model_calls) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "large-result", "name": "echo",
+                     "arguments": {"value": "x" * 300}}
+                ]}}
+            return {"text": "must-not-be-requested", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            model, self.protocol, max_transcript_chars=250,
+        )
+        result = loop.run("Hi", tools=self.tools)
+        self.assertEqual(result.status, "limit_reached")
+        self.assertEqual(len(model_calls), 1)
+        self.assertEqual(len(self.invocations), 1)
+        self.assertEqual(result.tool_calls, 1)
+
+
     def test_before_model_request_guard_runs_for_every_turn(self):
         model_calls = []
         guard_calls = []
