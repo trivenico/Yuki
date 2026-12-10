@@ -184,7 +184,7 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.indexer.index_file("health-stale.md", workspace=self.workspace)
         source.write_text("Knowledge changed after indexing.", encoding="utf-8")
         self.memory.remember(
-            "Source: unregistered.md\\nOrphan knowledge.",
+            "Source: unregistered.md\nOrphan knowledge.",
             category="lesson", provenance="imported",
             claim_key="knowledge_chunk_sha256", claim_value="b" * 64,
         )
