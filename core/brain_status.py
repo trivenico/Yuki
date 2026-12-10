@@ -59,14 +59,32 @@ def build_brain_status(
     rows.append({
         "key": "voice",
         "name": "Voice STT/TTS",
-        "status": "configured" if voice_enabled and components.get("stt") is not None and components.get("tts") is not None else "disabled",
-        "detail": "Configured; microphone and speech synthesis are not probed." if voice_enabled else "Voice is opt-in and currently disabled.",
+        "status": (
+            "disabled" if not voice_enabled else
+            "configured" if components.get("stt") is not None and components.get("tts") is not None else
+            "unavailable"
+        ),
+        "detail": (
+            "Voice is opt-in and currently disabled." if not voice_enabled else
+            "Configured; microphone and speech synthesis are not probed."
+            if components.get("stt") is not None and components.get("tts") is not None else
+            "Voice is enabled but STT or TTS was not composed."
+        ),
     })
     rows.append({
         "key": "wakeword",
         "name": "Wake-word listener",
-        "status": "manual" if wakeword_configured and components.get("wakeword") is not None else "disabled",
-        "detail": "Configured for manual activation; no background listener is started." if wakeword_configured else "No wake-word model configured.",
+        "status": (
+            "disabled" if not wakeword_configured else
+            "manual" if components.get("wakeword") is not None else
+            "unavailable"
+        ),
+        "detail": (
+            "No wake-word model configured." if not wakeword_configured else
+            "Configured for manual activation; no background listener is started."
+            if components.get("wakeword") is not None else
+            "A wake-word model is configured but its detector was not composed."
+        ),
     })
     rows.append({
         "key": "network_security",
