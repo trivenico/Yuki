@@ -18,6 +18,7 @@ from core.local_owner_identity import load_or_create_local_owner_id
 from companion.owner_memory_factory import OwnerMemoryFactory
 from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
+from core.token_usage import TokenUsageTracker
 from providers.factory import create_provider
 
 
@@ -39,12 +40,15 @@ def build_local_conversation_runtime(
     store_factory: Callable[[dict[str, Any]], Any] | None = None,
     owner_id_factory: Callable[[], str] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
+    token_usage_tracker: TokenUsageTracker | None = None,
 ) -> LocalConversationRuntime:
     """Build the installed CLI's persistent chat service with fail-closed tools."""
     if not isinstance(config, dict):
         raise TypeError("config must be a dictionary.")
     if memory_for_owner is not None and not callable(memory_for_owner):
         raise TypeError("memory_for_owner must be callable.")
+    if token_usage_tracker is not None and not isinstance(token_usage_tracker, TokenUsageTracker):
+        raise TypeError("token_usage_tracker must be a TokenUsageTracker.")
     # Validate all caller-controlled runtime settings before constructing a
     # provider or touching persistent identity/storage resources.
     max_turns = config.get("max_agent_steps", 8)
@@ -63,7 +67,7 @@ def build_local_conversation_runtime(
             config,
             embedding_provider=provider,
         )
-    model = ProviderAgentAdapter(provider)
+    model = ProviderAgentAdapter(provider, usage_tracker=token_usage_tracker)
     tool_runtime = GuardedToolRuntime({}, _DenyAllLocalTools())
     protocol = StructuredToolProtocol(tool_runtime)
     agent_loop = AgentExecutionLoop(
