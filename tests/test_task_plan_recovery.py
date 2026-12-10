@@ -125,7 +125,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             },
         )
         resolved = service.resolve(
-            self.task["id"], "recovery-worker", self.plan, "publish",
+            self.task["id"], claimed["worker_id"], self.plan, "publish",
             actor_id="operator-2", expected_version=self.pending["version"],
             resolution="confirmed_not_executed", resolution_reference="incident-lease-expiry",
         )
@@ -174,7 +174,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(quarantined["status"], "failed")
         self.assertTrue(quarantined["cancel_requested"])
 
-        self.store.claim_task_plan_recovery(
+        claimed = self.store.claim_task_plan_recovery(
             self.task["id"], "recovery-worker",
             expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
         )
@@ -186,7 +186,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             },
         )
         service.resolve(
-            self.task["id"], "recovery-worker", self.plan, "publish",
+            self.task["id"], claimed["worker_id"], self.plan, "publish",
             actor_id="operator-cancel", expected_version=self.pending["version"],
             resolution="confirmed_not_executed", resolution_reference="cancelled-run",
         )
@@ -263,7 +263,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             },
         )
         resolved = service.resolve(
-            self.task["id"], "recovery-worker", self.plan, "publish",
+            self.task["id"], claimed["worker_id"], self.plan, "publish",
             actor_id="operator-deadline", expected_version=self.pending["version"],
             resolution="confirmed_not_executed", resolution_reference="deadline-review",
         )
@@ -345,6 +345,50 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(resumed["executed_this_run"], 2)
         self.assertEqual(calls, ["prepare", "publish-before-crash",
                                  "publish-after-recovery", "notify"])
+
+    def test_stale_recovery_worker_cannot_resolve_after_same_label_reclaims_lease(self):
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        first = self.store.claim_task_plan_recovery(
+            self.task["id"], "shared-reviewer",
+            expected_version=self.pending["version"], step_id="publish",
+            actor_id="operator-first",
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        second = self.store.claim_task_plan_recovery(
+            self.task["id"], "shared-reviewer",
+            expected_version=self.pending["version"], step_id="publish",
+            actor_id="operator-second",
+        )
+        self.assertNotEqual(first["worker_id"], second["worker_id"])
+        calls = []
+        service = TaskPlanRecoveryService(
+            task_store=self.store,
+            authorize=lambda **_: calls.append("authorize") or True,
+            verify_outcome=lambda **_: calls.append("verify") or {
+                "verified": True, "resolution": "confirmed_not_executed",
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "not owned"):
+            service.resolve(
+                self.task["id"], first["worker_id"], self.plan, "publish",
+                actor_id="operator-first", expected_version=self.pending["version"],
+                resolution="confirmed_not_executed", resolution_reference="stale-review",
+            )
+        self.assertEqual(calls, [])
+        resolved = service.resolve(
+            self.task["id"], second["worker_id"], self.plan, "publish",
+            actor_id="operator-second", expected_version=self.pending["version"],
+            resolution="confirmed_not_executed", resolution_reference="current-review",
+        )
+        self.assertIsNone(resolved["checkpoint"]["pending_step_id"])
 
     def test_recovery_claim_rejects_active_lease(self):
         with self.assertRaisesRegex(ValueError, "active worker lease"):
