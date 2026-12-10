@@ -502,8 +502,42 @@ class TaskStore:
                             or set(completed_ids) != set(plan_step_ids)):
                         raise ValueError("task plan terminal result does not match completed checkpoint")
                     records = completion.get("task_plan_step_results")
-                    if not isinstance(records, dict) or set(records) != set(plan_step_ids):
-                        raise ValueError("task plan terminal result records are incomplete")
+                    omitted_ids = completion.get("task_plan_step_result_records_omitted")
+                    if not isinstance(records, dict) or not isinstance(omitted_ids, list):
+                        raise ValueError("task plan terminal result records are malformed")
+                    if (any(not isinstance(item, str) for item in omitted_ids)
+                            or len(set(omitted_ids)) != len(omitted_ids)
+                            or set(records).intersection(omitted_ids)
+                            or set(records).union(omitted_ids) != set(plan_step_ids)):
+                        raise ValueError("task plan terminal result projection is incomplete")
+                    stored_records = state.get("task_plan_step_results")
+                    if not isinstance(stored_records, dict) or set(stored_records) != set(plan_step_ids):
+                        raise ValueError("task plan checkpoint result records are incomplete")
+                    from core.task_plan_results import validate_step_result_record
+                    projected_bytes = 0
+                    for step_id in plan_step_ids:
+                        stored_record = validate_step_result_record(
+                            stored_records[step_id], task_id=task_id,
+                            step_id=step_id, plan_digest=plan_digest,
+                        )
+                        if step_id in records:
+                            terminal_record = validate_step_result_record(
+                                records[step_id], task_id=task_id,
+                                step_id=step_id, plan_digest=plan_digest,
+                            )
+                            stored_json = json.dumps(
+                                stored_record, ensure_ascii=False, sort_keys=True,
+                                separators=(",", ":"), allow_nan=False,
+                            )
+                            terminal_json = json.dumps(
+                                terminal_record, ensure_ascii=False, sort_keys=True,
+                                separators=(",", ":"), allow_nan=False,
+                            )
+                            if not hmac.compare_digest(stored_json, terminal_json):
+                                raise ValueError("task plan terminal result differs from durable checkpoint")
+                            projected_bytes += len(terminal_json.encode("utf-8"))
+                    if projected_bytes > 4_000:
+                        raise ValueError("task plan terminal result projection exceeds its storage budget")
             approval = db.execute(
                 "SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (task_id,)
             ).fetchone()
