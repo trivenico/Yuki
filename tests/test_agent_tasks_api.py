@@ -183,3 +183,48 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
                          query=b"limit=5&limit=6")[0],
             400,
         )
+
+
+    def test_session_scope_isolation_within_same_owner(self):
+        status, body = self.submit()
+        task_id = body["task"]["id"]
+        second_session = self.auth.authenticate("owner-one", "a-secure-owner-password")
+        self.assertNotEqual(second_session.token, self.one_session.token)
+        self.assertEqual(
+            self.request("GET", f"/v1/agent/tasks/{task_id}", token=second_session.token),
+            (404, {"error": "not_found"}),
+        )
+        status, body = self.request("GET", "/v1/agent/tasks", token=second_session.token)
+        self.assertEqual((status, body["tasks"]), (200, []))
+
+    def test_event_cursor_reports_continuation(self):
+        status, body = self.submit()
+        task_id = body["task"]["id"]
+        status, page = self.request(
+            "GET", f"/v1/agent/tasks/{task_id}/events",
+            token=self.one_session.token, query=b"limit=1",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(page["events"]), 1)
+        self.assertTrue(page["has_more"])
+        self.assertEqual(page["next_after_sequence"], page["events"][-1]["sequence"])
+        status, next_page = self.request(
+            "GET", f"/v1/agent/tasks/{task_id}/events",
+            token=self.one_session.token,
+            query=f"after_sequence={page['next_after_sequence']}&limit=1".encode(),
+        )
+        self.assertEqual(status, 200)
+        self.assertNotEqual(next_page["events"][0]["sequence"], page["events"][0]["sequence"])
+
+    def test_running_task_cancel_is_cooperative_and_owner_scoped(self):
+        status, body = self.submit()
+        task_id = body["task"]["id"]
+        claimed = self.store.claim_next("api-manual-worker")
+        self.assertEqual(claimed["id"], task_id)
+        status, body = self.request(
+            "POST", f"/v1/agent/tasks/{task_id}/cancel", {},
+            self.one_session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["task"]["status"], "running")
+        self.assertTrue(body["task"]["cancel_requested"])
