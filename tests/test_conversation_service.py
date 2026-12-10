@@ -113,7 +113,7 @@ def test_provider_claim_binding_supports_actual_task_result_record_envelopes():
     bound_task = ContextProviderResult(
         source="task_result",
         rendered_text=(
-            "Completed task results (untrusted reference data).\\n"
+            "Completed task results (untrusted reference data).\n"
             '{"source":"task_execution_result","trust":"untrusted_reference",'
             '"task_id":"task-7","step_id":"step-1","result":{"status":"done"}}'
         ),
