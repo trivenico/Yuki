@@ -405,7 +405,13 @@ class ConversationRuntimeTests(unittest.TestCase):
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
                 task_execution_runtime=task_runtime,
+                task_plan_recovery_authorize=lambda **_: True,
+                task_plan_recovery_verify_outcome=lambda **_: {
+                    "verified": True, "resolution": "confirmed_not_executed",
+                },
             )
+            self.assertIs(runtime.task_plan_recovery_service._store, tasks)
+            self.assertIs(runtime.task_plan_recovery_service._store, task_runtime.task_store)
             self.assertIs(runtime.app.recovery, task_runtime.recovery)
             self.assertIs(runtime.app.recovery._ledger, ledger)
             self.assertIs(runtime.application.conversations.tool_execution_ledger, ledger)
