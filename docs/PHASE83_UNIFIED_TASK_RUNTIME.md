@@ -189,3 +189,14 @@ projection, the provider revalidates envelope shape, task/step identity, common
 plan identity, provenance allowlists, result digests, and aggregate size. It does
 not promote step output into trusted system instructions or automatically
 create factual evidence claims.
+
+
+### Conversation assembly budget for selected task results
+
+Conversation assembly reserves 512 characters inside the selected-task source
+allocation for application-owned trust framing and JSON encoding. The task
+provider receives only the remaining payload budget, and the conversation
+boundary independently rejects any provider result that exceeds that smaller
+allocation before wrapping it. This prevents a provider from consuming the
+entire source budget and causing otherwise valid task context to fail only
+after framing; no provider can spend the reserved application framing budget.
