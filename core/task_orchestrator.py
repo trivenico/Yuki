@@ -104,8 +104,24 @@ class TaskOrchestrator:
             ready = ready_task_steps(canonical, completed)
             if not ready:
                 status = "completed" if len(completed) == len(canonical["steps"]) else "blocked"
-                return {"status": status, "completed_step_ids": list(completed),
-                        "executed_this_run": executed, "checkpoint_version": version}
+                outcome = {"status": status, "completed_step_ids": list(completed),
+                           "executed_this_run": executed, "checkpoint_version": version}
+                if status == "completed":
+                    stored_results = state.get("task_plan_step_results", {})
+                    if not isinstance(stored_results, dict):
+                        raise ValueError("stored step results are malformed")
+                    outcome["step_result_records"] = {
+                        item["id"]: validate_step_result_record(
+                            stored_results[item["id"]], task_id=task_id,
+                            step_id=item["id"], plan_digest=plan_digest,
+                            max_bytes=self._max_result_bytes,
+                        )
+                        for item in canonical["steps"]
+                        if item["id"] in stored_results
+                    }
+                    if len(outcome["step_result_records"]) != len(canonical["steps"]):
+                        raise ValueError("completed task plan is missing durable step results")
+                return outcome
             step = ready[0]
             handler = self._handlers.get(step["id"])
             if handler is None:
