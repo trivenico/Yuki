@@ -621,3 +621,11 @@ heartbeats, task finalization, checkpoint initialization and writes, task-plan
 step completion, and recovery claim/resolution. The regression suite includes
 a completion attempt blocked behind a write lock until its lease expires; the
 stale worker must be rejected and the task must remain non-terminal.
+
+
+Approved-tool lifecycle operations apply the same transaction-time lease fence.
+Requesting owner approval for a tool action requires the worker lease and task
+deadline to remain valid after the SQLite write lock is acquired; an expired
+worker cannot move its task back to the approval queue. Approval expiry,
+one-time action claiming, execution confirmation, and sanitized execution-event
+writes likewise sample their decision time inside the write transaction.
