@@ -1747,6 +1747,8 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn("service.status", prompt)
         self.assertIn("degraded", prompt)
         self.assertIn("conversation_continuity", prompt)
+        self.assertIn(first["message"]["message_id"], prompt)
+        self.assertIn('"source_sequence":1', prompt)
         self.assertIn("Explicitly confirmed historical service status.", prompt)
 
     def test_continuity_claim_recording_rejects_unowned_message(self):
