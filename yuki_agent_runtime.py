@@ -345,11 +345,11 @@ class TaskStore:
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError("worker_id must be non-empty text of at most 200 characters")
         lease_seconds = _positive_int(lease_seconds, "lease_seconds", maximum=3600)
-        now = _now()
-        now_text = _stamp(now)
-        lease = _stamp(now + timedelta(seconds=lease_seconds))
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _now()
+            now_text = _stamp(now)
+            lease = _stamp(now + timedelta(seconds=lease_seconds))
             # Reclaim expired leases. A task is requeued only if its retry budget remains.
             expired = db.execute(
                 "SELECT * FROM agent_tasks WHERE status='running' AND lease_expires_at <= ?",
@@ -432,10 +432,11 @@ class TaskStore:
         lease_seconds = _positive_int(lease_seconds, "lease_seconds", maximum=3600)
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
-        now = _stamp()
-        lease = _stamp(_now() + timedelta(seconds=lease_seconds))
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now_dt = _now()
+            now = _stamp(now_dt)
+            lease = _stamp(now_dt + timedelta(seconds=lease_seconds))
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
@@ -517,9 +518,9 @@ class TaskStore:
     def _finish(self, task_id, worker_id, status, *, result_json=None, error=None, retryable=False):
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
-        now = _stamp()
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
@@ -1345,9 +1346,9 @@ class TaskStore:
         ):
             raise ValueError("expected_version must be a non-negative integer")
         encoded, digest = self._validate_checkpoint(checkpoint)
-        now = _stamp()
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
             task = db.execute(
                 "SELECT status,worker_id,lease_expires_at,cancel_requested FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
@@ -1411,9 +1412,9 @@ class TaskStore:
             json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
                        separators=(",", ":"), allow_nan=False).encode("utf-8")
         ).hexdigest()
-        now = _stamp()
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
             task = db.execute(
                 "SELECT status,worker_id,lease_expires_at,payload_json FROM agent_tasks WHERE id=?",
                 (task_id,),
@@ -1524,9 +1525,9 @@ class TaskStore:
             if len(result_json.encode("utf-8")) > 16384:
                 raise ValueError("step_result exceeds the configured size limit")
             step_result = json.loads(result_json)
-        now = _stamp()
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
             task = db.execute(
                 "SELECT status,worker_id,lease_expires_at,cancel_requested FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
@@ -1638,11 +1639,11 @@ class TaskStore:
         # credentials. Fence every recovery claim with a fresh opaque identity,
         # just like ordinary TaskWorkerCoordinator claims.
         lease_worker_id = worker_id.strip()[:160] + ":" + secrets.token_urlsafe(24)
-        now = _now()
-        now_text = _stamp(now)
-        lease = _stamp(now + timedelta(seconds=lease_seconds))
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _now()
+            now_text = _stamp(now)
+            lease = _stamp(now + timedelta(seconds=lease_seconds))
             task = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if task is None:
                 raise KeyError("task not found")
@@ -1763,9 +1764,9 @@ class TaskStore:
             json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
                        separators=(",", ":"), allow_nan=False).encode("utf-8")
         ).hexdigest()
-        now = _stamp()
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
             task = db.execute(
                 "SELECT status,worker_id,lease_expires_at,cancel_requested,payload_json FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
