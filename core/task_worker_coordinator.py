@@ -124,6 +124,8 @@ class TaskWorkerCoordinator:
                 # accept the handoff if TaskStore atomically persisted the pending
                 # approval and released this worker's lease.
                 persisted = self._store.get(task_id)
+                if persisted is not None and persisted.get("status") == "cancelled":
+                    return {"status": "cancelled", "task_id": task_id}
                 if (
                     persisted is None
                     or persisted.get("status") != "queued"
