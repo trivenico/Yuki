@@ -541,5 +541,23 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIsNone(result)
 
 
+    def test_canonical_unicode_variants_share_duplicate_content_identity(self):
+        memory = self.Memory([
+            {
+                "id": "mem-composed", "category": "note",
+                "text": "The café meeting is on Tuesday.",
+            },
+            {
+                "id": "mem-decomposed", "category": "note",
+                "text": "The cafe\u0301 meeting is on Tuesday.",
+            },
+        ])
+        result = build_memory_context_system_text(
+            memory, "café meeting", max_chars=2400,
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.count('"duplicate_content_count":2'), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
