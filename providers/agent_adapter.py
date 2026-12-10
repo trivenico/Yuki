@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 import inspect
+import json
 
 
 class ProviderAgentAdapter:
@@ -27,9 +28,9 @@ class ProviderAgentAdapter:
         stream = getattr(self.provider, "generate_chat_stream", None)
         if not callable(stream):
             raise RuntimeError("configured provider does not support native streaming.")
-        # Reuse the same input contract as the non-streaming adapter.
-        self._validate_inputs(messages, tools, tool_choice)
-        kwargs = {"messages": list(messages), "tools": list(tools), "tool_choice": tool_choice}
+        # Reuse the same strict, detached input snapshot as non-streaming calls.
+        normalized_messages, normalized_tools = self._validate_inputs(messages, tools, tool_choice)
+        kwargs = {"messages": normalized_messages, "tools": normalized_tools, "tool_choice": tool_choice}
         if cancellation_requested is not None:
             try:
                 parameters = inspect.signature(stream).parameters.values()
@@ -48,6 +49,7 @@ class ProviderAgentAdapter:
         if not isinstance(messages, (list, tuple)) or not messages or len(messages) > 128:
             raise ValueError("messages must be a non-empty sequence of at most 128 entries.")
         total_chars = 0
+        normalized_messages = []
         for message in messages:
             if not isinstance(message, Mapping) or set(message) != {"role", "content"}:
                 raise ValueError("each message must contain only role and content.")
@@ -57,37 +59,34 @@ class ProviderAgentAdapter:
             total_chars += len(content)
             if total_chars > 100_000:
                 raise ValueError("message transcript exceeds the character limit.")
+            normalized_messages.append({"role": role, "content": content})
         if not isinstance(tools, (list, tuple)) or len(tools) > 32:
             raise ValueError("tools must contain at most 32 definitions.")
+        if any(not isinstance(tool, Mapping) for tool in tools):
+            raise ValueError("each tool definition must be an object.")
         if tool_choice not in {"auto", "none", "required"}:
             raise ValueError("tool_choice is invalid.")
+        try:
+            encoded_tools = json.dumps(
+                list(tools), ensure_ascii=False, separators=(",", ":"),
+                allow_nan=False,
+            )
+            if len(encoded_tools.encode("utf-8")) > 64_000:
+                raise ValueError("serialized tool definitions exceed the 64000-byte limit.")
+            normalized_tools = json.loads(encoded_tools)
+        except (TypeError, ValueError, RecursionError, OverflowError) as exc:
+            if isinstance(exc, ValueError) and str(exc).startswith("serialized tool"):
+                raise
+            raise ValueError("tool definitions must be bounded strict JSON.") from exc
+        return normalized_messages, normalized_tools
 
     def __call__(
         self, *, messages: Sequence[Mapping[str, str]],
         tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
     ) -> Mapping[str, Any]:
-        if not isinstance(messages, (list, tuple)) or not messages:
-            raise ValueError("messages must be a non-empty sequence.")
-        if len(messages) > 128:
-            raise ValueError("message transcript exceeds the item limit.")
-        normalized = []
-        total_chars = 0
-        for message in messages:
-            if not isinstance(message, Mapping) or set(message) != {"role", "content"}:
-                raise ValueError("each message must contain only role and content.")
-            role, content = message["role"], message["content"]
-            if not isinstance(role, str) or role not in {"system", "user", "assistant"} or not isinstance(content, str):
-                raise ValueError("message role or content is invalid.")
-            total_chars += len(content)
-            if total_chars > 100_000:
-                raise ValueError("message transcript exceeds the character limit.")
-            normalized.append({"role": role, "content": content})
-        if not isinstance(tools, (list, tuple)) or len(tools) > 32:
-            raise ValueError("tools must contain at most 32 definitions.")
-        if tool_choice not in {"auto", "none", "required"}:
-            raise ValueError("tool_choice is invalid.")
+        normalized, normalized_tools = self._validate_inputs(messages, tools, tool_choice)
         response = self.provider.generate_chat(
-            messages=normalized, tools=list(tools), tool_choice=tool_choice,
+            messages=normalized, tools=normalized_tools, tool_choice=tool_choice,
         )
         if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
             raise ValueError("provider returned an unsupported response envelope.")
