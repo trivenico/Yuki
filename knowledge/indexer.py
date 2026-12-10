@@ -118,12 +118,12 @@ class KnowledgeIndexer:
             except (OSError, UnicodeError, json.JSONDecodeError) as exc:
                 raise RuntimeError("No readable knowledge registry backup is available.") from exc
             restored = self._validate_registry(backup)
-            for record in restored["sources"].values():
+            for source, record in restored["sources"].items():
                 record["status"] = "recovery_review"
-            restored["history"].append({
-                "source": "*", "event": "registry_recovered", "record_ids": [],
-                "recorded_at": self._now(),
-            })
+                restored["history"].append({
+                    "source": source, "event": "registry_recovered",
+                    "record_ids": record.get("record_ids", []), "recorded_at": self._now(),
+                })
             restored["history"] = restored["history"][-self.MAX_HISTORY:]
             atomic_write_json(registry_path, restored)
             return {"status": "recovered_fail_closed",
