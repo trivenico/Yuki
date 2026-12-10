@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.local_task_plan_handlers import retrieve_indexed_evidence
 from core.vector_memory import VectorMemory
 from knowledge.indexer import KnowledgeIndexer
 
