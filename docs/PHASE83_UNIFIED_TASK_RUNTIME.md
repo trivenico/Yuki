@@ -201,6 +201,13 @@ authenticate an operator, inspect an external system, or establish the truth
 of the supplied resolution. Those checks must occur in the authenticated
 application recovery service before calling it.
 
+For `confirmed_completed`, the TaskStore transaction independently validates the
+full step-result envelope, including task/step/plan identity, digest, bounded
+size, and `operator_recovery` provenance. The envelope's actor and resolution
+reference must exactly match the transaction's authenticated audit fields. A
+direct caller cannot persist a raw result or forge a different recovery
+identity; malformed results leave the pending checkpoint unchanged.
+
 
 The application-facing `TaskPlanRecoveryService` requires two trusted callbacks:
 an authorization callback that must explicitly return `True`, and an outcome
