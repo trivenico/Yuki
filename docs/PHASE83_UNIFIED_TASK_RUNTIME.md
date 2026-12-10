@@ -443,8 +443,10 @@ session hash; it is never returned or persisted in task payloads. The API
 never accepts owner/session identifiers in request bodies. Cross-owner and
 cross-session task IDs return the same not-found response. Owner task listing,
 event reads, approval, and cancellation all use owner/session predicates at
-the SQLite boundary. Event pages are bounded to 200 records; task lists to
-100; result reads to 16 KiB. The API does not expose worker leases, internal
+the SQLite boundary. Event pages are bounded to 200 records; their exclusive cursor accepts the full
+non-negative signed 64-bit SQLite sequence range so long-lived histories do not
+become unpageable after six digits. Task lists are bounded to 100; result reads
+to 16 KiB. The API does not expose worker leases, internal
 owner/session hashes, or raw execution-ledger records.
 
 
