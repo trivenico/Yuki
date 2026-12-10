@@ -107,9 +107,9 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
                 text_value = item.get("text")
                 if item.get("category") != "lesson" or not isinstance(text_value, str):
                     continue
-                if not text_value.startswith("Source: ") or "\\n" not in text_value:
+                if not text_value.startswith("Source: ") or "\n" not in text_value:
                     continue
-                source_line, content = text_value.split("\\n", 1)
+                source_line, content = text_value.split("\n", 1)
                 source_name = source_line[len("Source: "):].strip()
                 if not source_name or not content.strip():
                     continue
@@ -167,7 +167,7 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
                     value = record.get("result") if isinstance(record, dict) else None
                     output = value.get("output") if isinstance(value, dict) else None
                     if isinstance(output, str):
-                        print(f"Yuki > {step_id}:\\n{output}")
+                        print(f"Yuki > {step_id}:\n{output}")
     except Exception as exc:
         print(f"Yuki > Executive plan failed safely ({type(exc).__name__}).")
 
