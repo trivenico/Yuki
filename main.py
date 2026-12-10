@@ -109,7 +109,7 @@ def _run_durable_task(task_runtime, conversation_runtime, goal):
             task_id, owner_id=owner_id, session_id=session_id,
             task_type=task_runtime.agent_task_type,
         )
-        outcome = task_runtime.run_once()
+        outcome = task_runtime.run_once(owner_id=owner_id, session_id=session_id)
         persisted = task_runtime.task_store.get_for_owner(
             task_id, owner_id=owner_id, session_id=session_id,
             task_type=task_runtime.agent_task_type,
