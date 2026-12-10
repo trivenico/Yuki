@@ -602,3 +602,6 @@ marker for owner approval events; other arbitrary scope values are not surfaced.
 
 
 Recovery-candidate inventory reads are bounded before SQLite materializes stored JSON: task payloads above 1 MiB and checkpoints above 64 KiB are represented only as sanitized invalid-integrity candidates. The inventory never returns those serialized fields, and an oversized record is not treated as a repairable candidate.
+
+
+Owner-scoped task reads select only bounded JSON aliases, not the original payload/result columns. Oversized payloads and results are omitted from the returned record while their byte lengths remain visible for explicit truncation handling; list reads use the same bounded projection.
