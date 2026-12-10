@@ -391,7 +391,9 @@ class StructuredToolProtocol:
                 # Keep that distinction visible in model context and audit-facing
                 # consumers without treating provenance as a trust upgrade.
                 "execution_origin": (
-                    "recovered" if item.execution_state == "completed" else "dispatched"
+                    "recovered" if item.execution_state == "completed"
+                    else "not_dispatched" if item.status == "not_dispatched"
+                    else "dispatched"
                 ),
                 "trust": "untrusted_tool_output",
             })
