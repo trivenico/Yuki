@@ -156,6 +156,13 @@ class OllamaProvider:
             raise RuntimeError("Ollama returned an unsupported chat response.") from exc
         if not isinstance(message, dict):
             raise RuntimeError("Ollama returned an invalid chat message.")
+        input_count, output_count = body.get("prompt_eval_count"), body.get("eval_count")
+        normalized_usage = None
+        if input_count is not None or output_count is not None:
+            if any(type(value) is not int or not 0 <= value <= 10_000_000
+                   for value in (input_count, output_count)):
+                raise RuntimeError("Ollama returned invalid usage token counts.")
+            normalized_usage = {"input_tokens": input_count, "output_tokens": output_count}
         content = message.get("content", "")
         calls = message.get("tool_calls", [])
         if not isinstance(content, str) or not isinstance(calls, list) or len(calls) > 5:
@@ -183,7 +190,10 @@ class OllamaProvider:
             parse_tool_calls(json.dumps(envelope, ensure_ascii=False))
         except ValueError as exc:
             raise RuntimeError("Ollama returned tool calls outside Yuki's protocol limits.") from exc
-        return {"text": content, "tool_calls": envelope, "finish_reason": "tool_calls" if calls else "stop"}
+        result = {"text": content, "tool_calls": envelope, "finish_reason": "tool_calls" if calls else "stop"}
+        if normalized_usage is not None:
+            result["usage"] = normalized_usage
+        return result
 
 
     def generate_chat_stream(self, *, messages, tools, tool_choice="auto", cancellation_requested=None, timeout_seconds=None):
