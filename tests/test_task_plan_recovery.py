@@ -215,6 +215,33 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             )
         self.assertIsNone(self.store.get_checkpoint(generic["id"], "worker-generic"))
 
+    def test_owner_task_read_does_not_select_unbounded_payload_or_result(self):
+        task = self.store.submit(
+            "agent", {"goal": "small"}, approval_required=False,
+            owner_id="owner-read", session_id="session-read",
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET payload_json=?,result_json=? WHERE id=?",
+                ('"' + ("p" * 65_537) + '"', '"' + ("r" * 16_385) + '"', task["id"]),
+            )
+
+        record = self.store.get_for_owner(
+            task["id"], owner_id="owner-read", session_id="session-read",
+        )
+        self.assertIsNone(record["payload"])
+        self.assertIsNone(record["result"])
+        self.assertEqual(record["payload_bytes"], 65_539)
+        self.assertEqual(record["result_bytes"], 16_387)
+        self.assertNotIn("payload_json", record)
+        self.assertNotIn("result_json", record)
+        listed = self.store.list_tasks_for_owner(
+            owner_id="owner-read", session_id="session-read",
+        )
+        self.assertEqual(len(listed), 1)
+        self.assertIsNone(listed[0]["payload"])
+        self.assertIsNone(listed[0]["result"])
+
     def test_owner_event_history_projects_only_bounded_audit_fields(self):
         task = self.store.submit(
             "agent", {"goal": "safe"}, approval_required=False,
