@@ -97,7 +97,7 @@ class TaskOrchestrator:
                     "executed_this_run": 0, "checkpoint_version": version}
 
         executed = 0
-        while executed < self._max_steps:
+        while True:
             if cancel_check():
                 return {"status": "cancelled", "completed_step_ids": list(completed),
                         "executed_this_run": executed, "checkpoint_version": version}
@@ -135,6 +135,9 @@ class TaskOrchestrator:
                         else:
                             outcome["step_result_records_omitted"].append(step_id)
                 return outcome
+            if executed >= self._max_steps:
+                return {"status": "yielded", "completed_step_ids": list(completed),
+                        "executed_this_run": executed, "checkpoint_version": version}
             step = ready[0]
             handler = self._handlers.get(step["id"])
             if handler is None:
