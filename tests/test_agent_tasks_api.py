@@ -231,6 +231,10 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
     def test_running_task_cancel_is_cooperative_and_owner_scoped(self):
         status, body = self.submit()
         task_id = body["task"]["id"]
+        self.store.approve_owner_task(
+            task_id, owner_id=self.one.user_id,
+            session_id=self.one_session.token, task_type="agent",
+        )
         claimed = self.store.claim_next("api-manual-worker")
         self.assertEqual(claimed["id"], task_id)
         status, body = self.request(
