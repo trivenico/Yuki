@@ -149,6 +149,12 @@ class TaskExecutionRuntime:
         self._task_plan_recovery_candidates = tuple(dict(item) for item in plan_candidates)
         return self._recovery_candidate_count + len(plan_candidates)
 
+    def get_task_plan_recovery_candidates(self) -> list[dict[str, Any]]:
+        """Return the last startup/refresh inventory to a trusted operator host."""
+        if self._task_plan_recovery_candidates is None:
+            raise RuntimeError("task_plan_recovery_inventory_not_refreshed")
+        return [dict(item) for item in self._task_plan_recovery_candidates]
+
     @property
     def health(self) -> dict[str, Any]:
         """Return static, non-sensitive composition/lifecycle metadata."""
@@ -165,10 +171,6 @@ class TaskExecutionRuntime:
                 "task_plan_candidate_count": (
                     None if self._task_plan_recovery_candidates is None
                     else len(self._task_plan_recovery_candidates)
-                ),
-                "task_plan_candidates": (
-                    None if self._task_plan_recovery_candidates is None
-                    else [dict(item) for item in self._task_plan_recovery_candidates]
                 ),
             },
         }
