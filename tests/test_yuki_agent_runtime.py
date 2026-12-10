@@ -745,5 +745,80 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "uncertain outcome"):
             self.store.save_checkpoint(task["id"], "worker-b", checkpoint)
 
+
+    def test_finish_cancelled_preserves_pending_task_plan_recovery(self):
+        import hashlib
+        import json
+
+        plan = {
+            "schema_version": 1,
+            "steps": [{"id": "research", "title": "Research", "depends_on": []}],
+        }
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False,
+        )
+        self.store.claim_next("worker-a")
+        canonical = json.dumps(
+            plan, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        self.store.save_checkpoint(
+            task["id"], "worker-a",
+            {
+                "schema_version": 1,
+                "completed_step_ids": [],
+                "pending_step_id": "research",
+                "working_state": {
+                    "task_plan_digest": hashlib.sha256(canonical).hexdigest(),
+                    "task_plan_dispatch_nonce_sha256": "c" * 64,
+                },
+            },
+            expected_version=0,
+        )
+        self.store.cancel(task["id"], requested_by="owner")
+
+        finalized = self.store.finish_cancelled(task["id"], "worker-a")
+
+        self.assertEqual(finalized["status"], "failed")
+        self.assertEqual(finalized["error"], "task plan step outcome requires recovery")
+        self.assertIsNone(finalized["worker_id"])
+        events = [event["event"] for event in self.store.events(task["id"])]
+        self.assertIn("failed", events)
+        self.assertNotIn("cancellation_acknowledged", events)
+
+    def test_finish_cancelled_quarantines_invalid_task_plan_checkpoint(self):
+        plan = {
+            "schema_version": 1,
+            "steps": [{"id": "research", "title": "Research", "depends_on": []}],
+        }
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False,
+        )
+        self.store.claim_next("worker-a")
+        self.store.save_checkpoint(
+            task["id"], "worker-a",
+            {
+                "schema_version": 1,
+                "completed_step_ids": [],
+                "pending_step_id": None,
+                "working_state": {"task_plan_digest": "d" * 64},
+            },
+            expected_version=0,
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET digest=? WHERE task_id=?",
+                ("0" * 64, task["id"]),
+            )
+        self.store.cancel(task["id"], requested_by="owner")
+
+        finalized = self.store.finish_cancelled(task["id"], "worker-a")
+
+        self.assertEqual(finalized["status"], "failed")
+        self.assertEqual(
+            finalized["error"], "task plan checkpoint integrity requires recovery"
+        )
+        self.assertIsNone(finalized["worker_id"])
+
 if __name__ == "__main__":
     unittest.main()
