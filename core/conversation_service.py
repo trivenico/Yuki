@@ -79,7 +79,8 @@ def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) 
                     raise ValueError("provider claim source sequence is invalid")
                 markers = (
                     f";source:{sequence};",
-                    f'"source_sequence":{sequence}',
+                    f'"source_sequence":{sequence},',
+                    f'"source_sequence":{sequence}}}',
                 )
                 if not any(marker in rendered for marker in markers):
                     raise ValueError("provider claim source sequence is absent from rendered context")
