@@ -124,7 +124,9 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.refresh_recovery(), 0)
         self.assertEqual(runtime.health["recovery"], {
             "status": "clear", "candidate_count": 0,
+            "task_plan_candidate_count": 0,
         })
+        self.assertEqual(runtime.get_task_plan_recovery_candidates(), [])
 
     def test_close_prevents_further_task_claims(self):
         task = self.store.submit(
