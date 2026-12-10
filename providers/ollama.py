@@ -266,6 +266,7 @@ class OllamaProvider:
         normalized_calls = []
         total_bytes = 0
         done = False
+        normalized_usage = None
         try:
             opener = urllib.request.build_opener(RejectRedirects())
             with opener.open(request, timeout=request_timeout) as response:
@@ -316,6 +317,15 @@ class OllamaProvider:
                     if chunk["done"]:
                         done = True
                         finish_reason = chunk.get("done_reason", "stop")
+                        input_count = chunk.get("prompt_eval_count")
+                        output_count = chunk.get("eval_count")
+                        if input_count is not None or output_count is not None:
+                            if any(type(value) is not int or not 0 <= value <= 10_000_000
+                                   for value in (input_count, output_count)):
+                                raise RuntimeError("Ollama stream returned invalid usage token counts.")
+                            normalized_usage = {
+                                "input_tokens": input_count, "output_tokens": output_count,
+                            }
                         break
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RuntimeError("Local Ollama streaming request failed; redirects are not followed.") from exc
@@ -331,10 +341,13 @@ class OllamaProvider:
             parse_tool_calls(json.dumps(envelope, ensure_ascii=False))
         except ValueError as exc:
             raise RuntimeError("Ollama returned tool calls outside Yuki's protocol limits.") from exc
-        yield {"type": "response", "response": {
+        final_response = {
             "text": "".join(text_parts), "tool_calls": envelope,
             "finish_reason": finish_reason,
-        }}
+        }
+        if normalized_usage is not None:
+            final_response["usage"] = normalized_usage
+        yield {"type": "response", "response": final_response}
 
     def generate(self, prompt: str) -> str:
         if not isinstance(prompt, str) or not prompt.strip():
