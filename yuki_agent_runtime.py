@@ -668,11 +668,24 @@ class TaskStore:
         now = _stamp()
         with self._session() as db:
             db.execute('BEGIN IMMEDIATE')
-            task = db.execute('SELECT status,worker_id,cancel_requested FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
+            task = db.execute('SELECT status,worker_id,cancel_requested,deadline_at,lease_expires_at FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip() or task['cancel_requested']:
                 raise ValueError('task is not owned by this active worker')
+            if not task['lease_expires_at'] or task['lease_expires_at'] <= now:
+                raise ValueError('worker lease has expired')
+            if task['deadline_at'] and task['deadline_at'] <= now:
+                db.execute(
+                    "UPDATE agent_tasks SET status='failed',updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?",
+                    (now, 'task deadline expired before approved action execution', task_id),
+                )
+                db.execute(
+                    "UPDATE agent_task_tool_approvals SET status='expired',updated_at=? WHERE task_id=? AND status='approved' AND claimed_at IS NULL",
+                    (now, task_id),
+                )
+                self._event(db, task_id, 'deadline_expired')
+                return None
             pending = db.execute('SELECT status,action_json,action_digest,expires_at,claimed_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
             if pending is None or pending['status'] != 'approved' or pending['claimed_at'] is not None:
                 return None
