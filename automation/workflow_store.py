@@ -517,6 +517,13 @@ class WorkflowRunStore:
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
+            if expected_lease_owner is not None and (
+                current.state != "running"
+                or current.lease_owner != expected_lease_owner.strip()
+                or not current.lease_expires_at
+                or current.lease_expires_at <= now
+            ):
+                raise WorkflowConflict("active worker lease is required for this transition.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
@@ -706,6 +713,7 @@ class WorkflowRunStore:
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
+        expected_lease_owner: str | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -726,6 +734,11 @@ class WorkflowRunStore:
             or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in error_code)
         ):
             raise ValueError("error_code must be a bounded machine-readable code.")
+        if expected_lease_owner is not None and (
+            not isinstance(expected_lease_owner, str) or not expected_lease_owner.strip()
+            or len(expected_lease_owner) > 200 or "\\x00" in expected_lease_owner
+        ):
+            raise ValueError("expected_lease_owner must be non-empty bounded text.")
         result_json = None if result is None else _bounded_json(result, _MAX_RESULT_BYTES, "result")
         now = _now()
         with self._connect() as db:
@@ -746,7 +759,9 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
                 WHERE run_id=? AND version=?
-            """, (to_state, result_json, error_code, now, run_id, expected_version))
+                  AND (? IS NULL OR (state='running' AND lease_owner=? AND lease_expires_at>?))
+            """, (to_state, result_json, error_code, now, run_id, expected_version,
+                  expected_lease_owner, expected_lease_owner, now))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             self._append_task_event_in_transaction(
