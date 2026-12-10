@@ -190,6 +190,31 @@ class ConversationRuntimeTests(unittest.TestCase):
             finally:
                 runtime.close()
 
+    def test_runtime_rejects_unrelated_stream_adapter_with_usage_tracking(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            class Provider:
+                def generate_chat(self, *, messages, tools, tool_choice):
+                    return {"text": "ok", "tool_calls": {"tool_calls": []}}
+            loop = AgentExecutionLoop(
+                ProviderAgentAdapter(Provider()),
+                StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals())),
+                stream_model=lambda **kwargs: iter(()),
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_loop_for_owner=lambda owner_id: loop,
+                token_usage_tracker_for_owner=lambda owner_id: TokenUsageTracker(
+                    session_id="opaque-owner-scope"
+                ),
+            )
+            try:
+                with self.assertRaisesRegex(TypeError, "streaming path"):
+                    runtime.application.conversations.agent_loop_for_owner("owner-a")
+            finally:
+                runtime.close()
+
     def test_runtime_rejects_shared_owner_loop_usage_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
