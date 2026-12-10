@@ -114,6 +114,12 @@ class ConversationRuntime:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
+                if self._closing or self._application_closed or self._closed:
+                    await send({
+                        "type": "lifespan.startup.failed",
+                        "message": "runtime_unavailable",
+                    })
+                    return
                 try:
                     if self.task_plan_recovery_service is not None:
                         self.task_plan_recovery_service.set_available(True)
