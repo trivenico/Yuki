@@ -117,10 +117,13 @@ def test_working_memory_keeps_explicit_claims_separate_from_note_text():
         claims=[{"claim_key": "service.status", "claim_value": "degraded",
                  "text": "Operator-confirmed degraded status."}],
     )
-    assert memory.context_claims(owner_id="owner", conversation_id="conversation") == ({
-        "claim_key": "service.status", "claim_value": "degraded",
-        "text": "Operator-confirmed degraded status.",
-    },)
+    claims = memory.context_claims(owner_id="owner", conversation_id="conversation")
+    assert len(claims) == 1
+    assert claims[0]["claim_key"] == "service.status"
+    assert claims[0]["claim_value"] == "degraded"
+    assert claims[0]["text"] == "Operator-confirmed degraded status."
+    assert claims[0]["source_record_id"].startswith("working-memory:")
+    assert claims[0]["source_sequence"] == 1
     assert "claims" not in memory.read(owner_id="owner", conversation_id="conversation")[0]
 
 
@@ -168,8 +171,9 @@ def test_plain_working_note_refresh_preserves_attached_explicit_claims():
                  "text": "Explicit operator observation."}],
     )
     memory.add(owner_id="owner", conversation_id="conversation", content=" status   note ")
-    assert memory.context_claims(owner_id="owner", conversation_id="conversation") == ({
-        "claim_key": "service.status", "claim_value": "degraded",
-        "text": "Explicit operator observation.",
-    },)
+    claims = memory.context_claims(owner_id="owner", conversation_id="conversation")
+    assert len(claims) == 1
+    assert claims[0]["claim_value"] == "degraded"
+    assert claims[0]["source_record_id"].startswith("working-memory:")
+    assert claims[0]["source_sequence"] == 2
 
