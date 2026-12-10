@@ -24,6 +24,16 @@ class MemoryContextError(RuntimeError):
     """Raised when opted-in memory cannot be safely prepared for a model turn."""
 
 
+def _normalize_utc(value: datetime, *, field: str) -> datetime:
+    """Normalize aware timestamps without leaking datetime range exceptions."""
+    try:
+        return value.astimezone(timezone.utc)
+    except (OverflowError, ValueError) as exc:
+        raise MemoryContextError(
+            f"Consented memory contains out-of-range {field} metadata."
+        ) from exc
+
+
 def build_memory_context_provider_result(
     memory: Any,
     query: str,
@@ -50,7 +60,7 @@ def build_memory_context_provider_result(
     as_of = now or datetime.now(timezone.utc)
     if not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ValueError("now must be a timezone-aware datetime.")
-    as_of = as_of.astimezone(timezone.utc)
+    as_of = _normalize_utc(as_of, field="reference time")
     try:
         enabled = getattr(memory, "context_enabled", False)
         if type(enabled) is not bool:
@@ -109,7 +119,7 @@ def build_memory_context_provider_result(
                 raise MemoryContextError(f"Consented memory contains invalid {field} metadata.") from exc
             if parsed.tzinfo is None or parsed.utcoffset() is None:
                 raise MemoryContextError(f"Consented memory contains timezone-naive {field} metadata.")
-            parsed_recorded_times[field] = parsed
+            parsed_recorded_times[field] = _normalize_utc(parsed, field=field)
         if (
             "created_at" in parsed_recorded_times
             and "updated_at" in parsed_recorded_times
@@ -164,7 +174,7 @@ def build_memory_context_provider_result(
                 raise MemoryContextError("Consented memory contains invalid correction timestamp.") from exc
             if parsed_recorded_at.tzinfo is None or parsed_recorded_at.utcoffset() is None:
                 raise MemoryContextError("Consented memory contains invalid correction timestamp.")
-            parsed_recorded_at = parsed_recorded_at.astimezone(timezone.utc)
+            parsed_recorded_at = _normalize_utc(parsed_recorded_at, field="correction timestamp")
             if (
                 previous_revision_time is not None
                 and parsed_recorded_at < previous_revision_time
@@ -172,12 +182,12 @@ def build_memory_context_provider_result(
                 raise MemoryContextError("Consented memory correction history is not chronological.")
             if (
                 "created_at" in parsed_recorded_times
-                and parsed_recorded_at < parsed_recorded_times["created_at"].astimezone(timezone.utc)
+                and parsed_recorded_at < parsed_recorded_times["created_at"]
             ):
                 raise MemoryContextError("Consented memory correction predates creation.")
             if (
                 "updated_at" in parsed_recorded_times
-                and parsed_recorded_at > parsed_recorded_times["updated_at"].astimezone(timezone.utc)
+                and parsed_recorded_at > parsed_recorded_times["updated_at"]
             ):
                 raise MemoryContextError("Consented memory correction postdates last update.")
             previous_revision_time = parsed_recorded_at
@@ -191,7 +201,7 @@ def build_memory_context_provider_result(
             "created_at" if "created_at" in parsed_recorded_times else "unknown"
         )
         age_seconds = (
-            int((as_of - parsed_recorded_times[age_source].astimezone(timezone.utc)).total_seconds())
+            int((as_of - parsed_recorded_times[age_source]).total_seconds())
             if age_source != "unknown" else None
         )
         claim_key = entry.get("claim_key")
