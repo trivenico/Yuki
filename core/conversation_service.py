@@ -607,6 +607,16 @@ class ConversationService:
                                 ) from exc
                         else:
                             memory_result = None
+                        if memory_result is not None and (
+                            not isinstance(memory_result, ContextProviderResult)
+                            or memory_result.source != "owner_memory"
+                            or not isinstance(memory_result.rendered_text, str)
+                            or not memory_result.rendered_text.strip()
+                            or len(memory_result.rendered_text) > context_budget.owner_memory_chars
+                        ):
+                            raise MemoryContextError(
+                                "Owner-memory provider returned invalid, misattributed, or oversized reference data; no model request was sent."
+                            )
                         memory_text = memory_result.rendered_text if memory_result is not None else None
                         if memory_result is not None:
                             provider_results.append(memory_result)
