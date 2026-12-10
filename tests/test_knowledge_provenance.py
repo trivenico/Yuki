@@ -96,6 +96,43 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertEqual(registry["sources"]["remove.md"]["status"], "removed")
         self.assertEqual(registry["history"][-1]["event"], "removed")
 
+    def test_reconcile_marks_changed_sources_stale_and_records_orphans(self):
+        source = self.workspace / "reconcile.md"
+        source.write_text("Registered knowledge for reconciliation.", encoding="utf-8")
+        self.indexer.index_file("reconcile.md", workspace=self.workspace)
+        self.memory.remember(
+            "Source: interrupted.md\\nOrphaned imported knowledge.",
+            category="lesson", provenance="imported",
+            claim_key="knowledge_chunk_sha256",
+            claim_value="a" * 64,
+        )
+        source.write_text("Changed after indexing.", encoding="utf-8")
+
+        result = self.indexer.reconcile(workspace=self.workspace)
+        registry = self.indexer._load_registry(self.workspace / ".yuki" / "knowledge_sources.json")
+
+        self.assertEqual(result["stale_sources"], ["reconcile.md"])
+        self.assertEqual(result["orphaned_records"], 1)
+        self.assertEqual(registry["sources"]["reconcile.md"]["status"], "stale")
+        self.assertTrue(any(item["event"] == "orphaned_records" for item in registry["history"]))
+
+    def test_registry_recovery_quarantines_sources_until_reindexed(self):
+        source = self.workspace / "recover.md"
+        source.write_text("First registry snapshot content.", encoding="utf-8")
+        self.indexer.index_file("recover.md", workspace=self.workspace)
+        source.write_text("Second registry snapshot content.", encoding="utf-8")
+        self.indexer.index_file("recover.md", workspace=self.workspace)
+        registry_path = self.workspace / ".yuki" / "knowledge_sources.json"
+        registry_path.write_text("{corrupt", encoding="utf-8")
+
+        result = self.indexer.recover_registry(workspace=self.workspace)
+        restored = self.indexer._load_registry(registry_path)
+        evidence = self.indexer.retrieve_evidence("First registry snapshot content", workspace=self.workspace)
+
+        self.assertEqual(result["status"], "recovered_fail_closed")
+        self.assertEqual(restored["sources"]["recover.md"]["status"], "recovery_review")
+        self.assertEqual(evidence, [])
+
 
 if __name__ == "__main__":
     unittest.main()
