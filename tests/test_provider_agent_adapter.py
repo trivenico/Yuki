@@ -191,6 +191,41 @@ class ProviderAgentAdapterTests(unittest.TestCase):
         self.assertEqual(events[0], {"type": "text_delta", "text": "Hi"})
         self.assertEqual(provider.received[0][0]["content"], "Hello")
 
+    def test_stream_model_records_provider_reported_terminal_usage(self):
+        class Tracker:
+            def __init__(self): self.events = []
+            def record(self, **kwargs): self.events.append(kwargs)
+        class StreamingProvider(FakeChatProvider):
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                yield {"type": "text_delta", "text": "Hi"}
+                yield {"type": "response", "response": {
+                    "text": "Hi", "tool_calls": {"tool_calls": []},
+                    "usage": {"input_tokens": 21, "output_tokens": 4},
+                }}
+        tracker = Tracker()
+        provider = StreamingProvider()
+        events = list(ProviderAgentAdapter(provider, usage_tracker=tracker).stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[]
+        ))
+        self.assertEqual(events[-1]["response"]["usage"], {
+            "input_tokens": 21, "output_tokens": 4,
+        })
+        self.assertEqual(len(tracker.events), 1)
+        self.assertEqual(tracker.events[0]["input_tokens"], 21)
+        self.assertFalse(tracker.events[0]["estimated"])
+
+    def test_stream_model_rejects_malformed_terminal_usage(self):
+        class StreamingProvider(FakeChatProvider):
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                yield {"type": "response", "response": {
+                    "text": "Hi", "tool_calls": {"tool_calls": []},
+                    "usage": {"input_tokens": True, "output_tokens": 4},
+                }}
+        with self.assertRaises(ValueError):
+            list(ProviderAgentAdapter(StreamingProvider()).stream_model(
+                messages=[{"role": "user", "content": "Hello"}], tools=[]
+            ))
+
     def test_stream_model_forwards_cooperative_cancellation_callback(self):
         class StreamingProvider(FakeChatProvider):
             def generate_chat_stream(self, *, messages, tools, tool_choice, cancellation_requested=None):
