@@ -332,6 +332,53 @@ class ConversationServiceTests(unittest.TestCase):
             [],
         )
 
+    def test_model_failure_is_not_reclassified_as_memory_consent_failure(self):
+        exit_types = []
+
+        class Guard:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                exit_types.append(exc_type)
+                return False
+
+        class Memory:
+            context_enabled = True
+            context_revision = 3
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "note", "text": "consented reference"}]
+
+            def context_consent_is_current(self, revision):
+                return revision == self.context_revision
+
+            def context_consent_guard(self, revision):
+                return Guard()
+
+        def failing_model(*, messages, tools, tool_choice):
+            raise RuntimeError("model transport failed")
+
+        loop = AgentExecutionLoop(
+            failing_model,
+            StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing())),
+        )
+        service = ConversationService(
+            self.store, loop, memory_for_owner=lambda owner_id: Memory(),
+        )
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Use my saved context",
+            request_id="model-failure-with-memory-guard",
+            expected_version=0,
+            tools=[],
+        )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(exit_types, [RuntimeError])
+
+
     def test_memory_retrieval_failure_stops_before_model_call_or_user_persistence(self):
         from core.memory_context import MemoryContextError
 
