@@ -77,3 +77,14 @@ backed response streams. Provider socket reads remain bounded by each adapter's
 configured request timeout; synchronous cancellation cannot forcibly interrupt
 a currently blocked socket read, so late responses are discarded before tool
 execution or persistence.
+
+
+## Deadline-aware provider timeouts
+
+The executive loop passes its remaining execution budget to adapters that
+advertise a `timeout_seconds` keyword. `ProviderAgentAdapter` forwards that
+budget only to provider implementations that accept it. OpenAI-compatible and
+Ollama chat and streaming requests clamp their socket timeout to the smaller
+of the provider's configured maximum and the remaining agent deadline. This
+bounds blocked reads to the active turn's remaining budget rather than allowing
+a provider's full static timeout to overrun the agent's execution window.
