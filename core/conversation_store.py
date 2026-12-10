@@ -418,13 +418,13 @@ class ConversationStore:
             if remaining <= 0:
                 break
             normalized = normalize_source_claims(
-                "conversation_continuity", stored, max_claims=min(32, remaining),
+                "conversation_continuity", stored, max_claims=32,
             )
             result.extend({
                 "claim_key": item["claim_key"],
                 "claim_value": item["claim_value"],
                 "text": item["text"],
-            } for item in normalized)
+            } for item in normalized[:remaining])
         if len(result) > limit:
             raise ConversationError("stored explicit continuity claims exceed the read limit.")
         return tuple(result)
