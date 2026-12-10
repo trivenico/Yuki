@@ -722,3 +722,10 @@ callers now serialize through the same retryable shutdown path, so application
 storage and task execution resources cannot be closed twice by racing shutdown
 calls. A worker shutdown timeout still leaves the task runtime open and allows
 a later close call to retry.
+
+
+A task execution runtime also has one API-host owner. A second
+`ConversationRuntime` cannot compose the same task runtime, and direct
+runtime closure is rejected while an API host owns it. The owning host passes
+its identity when performing the final close after worker shutdown. This keeps
+one host from invalidating another host's task execution resources.
