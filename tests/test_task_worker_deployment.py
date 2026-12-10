@@ -1,0 +1,97 @@
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from core.agent_execution_loop import AgentExecutionLoop
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.structured_tool_protocol import StructuredToolProtocol
+from core.task_execution_runtime import TaskExecutionRuntime
+from core.task_tool_audit import SQLiteTaskToolAuditLog
+from core.task_worker_deployment import TaskWorkerDeployment
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from yuki_agent_runtime import TaskStore
+
+
+class _NoApprovals:
+    def authorize_tool(self, name):
+        return False
+
+
+class TaskWorkerDeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.store = TaskStore(root / "tasks.sqlite")
+        self.ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite"))
+        self.audit = SQLiteTaskToolAuditLog(str(root / "audit.sqlite"))
+        protocol = StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "completed", "tool_calls": {"tool_calls": []}},
+            protocol,
+        )
+        self.runtime = TaskExecutionRuntime(
+            task_store=self.store, execution_ledger=self.ledger,
+            audit_log=self.audit, tool_protocol=protocol, agent_loop=loop,
+            tool_definitions=[], worker_id="supervised-brain-worker",
+        )
+
+    def tearDown(self):
+        self.runtime.close()
+
+    def test_construction_is_inert_and_start_processes_tasks(self):
+        task = self.store.submit(
+            "agent", {"user_text": "run this task"}, approval_required=False,
+        )
+        deployment = TaskWorkerDeployment(
+            self.runtime, poll_interval=0.01, shutdown_timeout=2,
+        )
+        self.assertEqual(deployment.health["state"], "stopped")
+        self.assertEqual(self.store.get(task["id"])["status"], "queued")
+        deployment.start()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if self.store.get(task["id"])["status"] == "succeeded":
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.store.get(task["id"])["status"], "succeeded")
+        self.assertTrue(deployment.stop(timeout=2))
+        self.assertEqual(deployment.health["status"], "stopped")
+        self.assertEqual(deployment.health["processed_tasks"], 1)
+
+    def test_idle_worker_stops_without_claiming_or_leaking_thread(self):
+        deployment = TaskWorkerDeployment(
+            self.runtime, poll_interval=0.01, shutdown_timeout=2,
+        )
+        deployment.start()
+        self.assertEqual(deployment.health["status"], "ready")
+        self.assertTrue(deployment.stop(timeout=2))
+        self.assertFalse(deployment.health["thread_alive"])
+        self.assertEqual(self.store.list_tasks(), [])
+
+    def test_start_is_idempotent_while_running_and_restart_is_rejected(self):
+        deployment = TaskWorkerDeployment(self.runtime, poll_interval=0.02)
+        deployment.start()
+        thread = deployment._thread
+        deployment.start()
+        self.assertIs(deployment._thread, thread)
+        self.assertTrue(deployment.stop(timeout=2))
+        deployment.start()
+        self.assertEqual(deployment.health["status"], "ready")
+        self.assertTrue(deployment.stop(timeout=2))
+
+    def test_invalid_bounds_and_closed_runtime_fail_closed(self):
+        with self.assertRaises(ValueError):
+            TaskWorkerDeployment(self.runtime, poll_interval=0)
+        with self.assertRaises(ValueError):
+            TaskWorkerDeployment(self.runtime, max_error_backoff=301)
+        deployment = TaskWorkerDeployment(self.runtime)
+        self.runtime.close()
+        with self.assertRaisesRegex(RuntimeError, "not_ready"):
+            deployment.start()
+
+
+if __name__ == "__main__":
+    unittest.main()
