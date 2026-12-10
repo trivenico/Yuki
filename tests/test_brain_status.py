@@ -4,7 +4,7 @@ from core.brain_status import build_brain_status
 
 
 class BrainStatusTests(unittest.TestCase):
-    def test_composed_core_reports_ready_and_preserves_deny_all_policy(self):
+    def test_composed_core_reports_components_and_preserves_deny_all_policy(self):
         components = {
             "provider": object(),
             "skill_agent": object(),
