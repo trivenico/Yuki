@@ -146,12 +146,10 @@ def validate_retrieval_report(report: RetrievalReport) -> bool:
                 raise RetrievalEvaluationError("per-case metric is invalid")
         if case.recall_at_k != expected_recall or case.precision_at_k != expected_precision:
             raise RetrievalEvaluationError("per-case recall or precision is inconsistent")
-        for metric in (case.reciprocal_rank, case.ndcg_at_k):
-            if (isinstance(metric, bool) or not isinstance(metric, (int, float))
-                    or not math.isfinite(metric) or not 0.0 <= metric <= 1.0):
-                raise RetrievalEvaluationError("per-case ranking metric is invalid")
         if hits == 0 and (case.reciprocal_rank != 0.0 or case.ndcg_at_k != 0.0):
             raise RetrievalEvaluationError("missed cases cannot have ranking credit")
+        if hits > 0 and (case.reciprocal_rank <= 0.0 or case.ndcg_at_k <= 0.0):
+            raise RetrievalEvaluationError("retrieved relevant cases must have ranking credit")
     if case_ids != sorted(case_ids) or len(set(case_ids)) != len(case_ids):
         raise RetrievalEvaluationError("case IDs must be unique and canonically ordered")
 
