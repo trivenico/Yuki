@@ -1483,10 +1483,20 @@ class TaskStore:
             updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
             updated["working_state"].pop("task_plan_dispatch_nonce_sha256", None)
             if step_result is not None:
+                from core.task_plan_results import validate_step_result_record
+                validated_result = validate_step_result_record(
+                    step_result, task_id=task_id, step_id=step_id,
+                    plan_digest=submitted_plan_digest,
+                )
+                provenance = validated_result["provenance"]
+                if (provenance.get("origin") != "operator_recovery"
+                        or provenance.get("actor_id") != actor_id.strip()
+                        or provenance.get("resolution_reference") != resolution_reference):
+                    raise ValueError("recovered task result provenance does not match the recovery audit")
                 results = updated["working_state"].setdefault("task_plan_step_results", {})
                 if not isinstance(results, dict) or step_id in results:
                     raise ValueError("task step result already exists or is malformed")
-                results[step_id] = step_result
+                results[step_id] = validated_result
             encoded, digest = self._validate_checkpoint(updated)
             next_version = version + 1
             db.execute("""
