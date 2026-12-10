@@ -220,7 +220,7 @@ class ExecutivePlanner:
             raise PermissionError("executive plan submission is not authorized")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
             raise ValueError("actor_id must be bounded non-empty text")
-        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512:
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 256:
             raise ValueError("session_id must be bounded non-empty text")
         if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200:
             raise ValueError("idempotency_key must be bounded non-empty text")
