@@ -161,7 +161,7 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
             },
         )
         recovery.resolve(
-            task["id"], "brain-recovery", plan, "publish",
+            task["id"], claimed["worker_id"], plan, "publish",
             actor_id="operator-runtime-test", expected_version=claimed["version"],
             resolution="confirmed_not_executed", resolution_reference="runtime-restart-test",
         )
