@@ -292,6 +292,38 @@ the SQLite boundary. Event pages are bounded to 200 records; task lists to
 100; result reads to 16 KiB. The API does not expose worker leases, internal
 owner/session hashes, or raw execution-ledger records.
 
+
+## Supervised Brain worker deployment
+
+`core.task_worker_deployment.TaskWorkerDeployment` is the optional host
+polling supervisor for the composed `TaskExecutionRuntime`. Construction is
+inert. It starts exactly one daemon polling thread only when the host calls
+`start()`; the ASGI runtime does this during lifespan startup when the
+deployment is explicitly supplied to `build_conversation_runtime()`.
+
+The supervisor drains available tasks through the runtime's existing
+`run_once()` boundary, sleeps for a bounded idle polling interval, and applies
+bounded exponential backoff after unexpected worker-loop errors. Task lease
+heartbeats and cooperative cancellation remain the responsibility of
+`TaskWorkerCoordinator`; the supervisor never bypasses them or reclaims a
+lease itself. A running handler must still cooperate with cancellation and
+must not assume thread termination can safely interrupt external effects.
+
+Health reports supervisor state, thread liveness, processed/idle counts,
+consecutive/total errors, last error type (not exception text), and the last
+result status. It does not expose task IDs, owner identifiers, or payloads.
+Readiness is not reported as ready before the worker loop is running. A failed
+supervisor is not silently restarted; restart the process after investigating
+the failure.
+
+ASGI shutdown requests stop and waits for the configured bounded timeout. If
+the worker does not stop in time, the runtime reports a shutdown error and
+does not mark the task execution runtime closed underneath an in-flight
+handler. This is a cooperative shutdown contract, not a hard kill guarantee.
+Leave the deployment unset when a separate external worker process owns
+polling; in that mode the API runtime remains inert and can still serve task
+submission and approval requests.
+
 This API is a host integration surface, not an autonomous worker deployment.
 TaskExecutionRuntime remains inert until the host explicitly supervises
 `run_once()`; no worker thread is created by API construction or request
