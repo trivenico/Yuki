@@ -1796,7 +1796,7 @@ class TaskStore:
                 self._validate_checkpoint(checkpoint)
                 payload = json.loads(row["payload_json"])
                 if not isinstance(payload, dict) or "task_plan" not in payload:
-                    raise ValueError("recovery candidate has no submitted task plan")
+                    continue
                 from core.task_plan import validate_task_plan
                 canonical_plan = validate_task_plan(payload["task_plan"])
                 expected_plan_digest = hashlib.sha256(
