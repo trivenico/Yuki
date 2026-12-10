@@ -1,0 +1,185 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from api.agent_tasks import AuthenticatedAgentTaskAPI
+from core.agent_execution_loop import AgentExecutionLoop
+from core.auth import BuiltInAuthService
+from core.executive import ExecutivePlanner
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.structured_tool_protocol import StructuredToolProtocol
+from core.task_execution_runtime import TaskExecutionRuntime
+from core.task_tool_audit import SQLiteTaskToolAuditLog
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from yuki_agent_runtime import TaskStore
+
+
+class _NoApprovals:
+    def authorize_tool(self, name):
+        return False
+
+
+class _Downstream:
+    async def __call__(self, scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b'{"delegated":true}'})
+
+
+class AuthenticatedAgentTaskAPITests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+        self.one = self.auth.create_account("owner-one", "a-secure-owner-password")
+        self.two = self.auth.create_account("owner-two", "another-secure-password")
+        self.one_session = self.auth.authenticate("owner-one", "a-secure-owner-password")
+        self.two_session = self.auth.authenticate("owner-two", "another-secure-password")
+        self.store = TaskStore(root / "tasks.sqlite")
+        self.ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite"))
+        self.audit = SQLiteTaskToolAuditLog(str(root / "audit.sqlite"))
+        protocol = StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            protocol,
+        )
+        self.runtime = TaskExecutionRuntime(
+            task_store=self.store, execution_ledger=self.ledger,
+            audit_log=self.audit, tool_protocol=protocol, agent_loop=loop,
+            tool_definitions=[], worker_id="api-task-worker",
+            task_plan_handlers={
+                "research": lambda **kwargs: {"status": "completed", "evidence": "checked"},
+                "summary": lambda **kwargs: {"status": "completed", "summary": "verified"},
+            },
+            task_plan_capabilities={
+                "research": ("research",), "summary": ("reporting",),
+            },
+        )
+        self.app = AuthenticatedAgentTaskAPI(
+            _Downstream(), self.auth, self.runtime, ExecutivePlanner(),
+            lambda user, action, digest: user.user_id == self.one.user_id and action == "agent:plan",
+        )
+
+    def tearDown(self):
+        self.runtime.close()
+        self.temp.cleanup()
+
+    def request(self, method, path, payload=None, token=None, query=b""):
+        async def run():
+            body = json.dumps(payload).encode() if payload is not None else b""
+            consumed, sent = False, []
+            async def receive():
+                nonlocal consumed
+                if consumed:
+                    return {"type": "http.disconnect"}
+                consumed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            async def send(message):
+                sent.append(message)
+            headers = [(b"authorization", f"Bearer {token}".encode())] if token else []
+            await self.app(
+                {"type": "http", "method": method, "path": path,
+                 "headers": headers, "query_string": query},
+                receive, send,
+            )
+            return sent[0]["status"], json.loads(sent[1]["body"])
+        return asyncio.run(run())
+
+    def submit(self):
+        return self.request(
+            "POST", "/v1/agent/tasks",
+            {"goal": "Research a topic and summarize the findings",
+             "idempotency_key": "research-topic-001"},
+            self.one_session.token,
+        )
+
+    def test_submit_requires_auth_and_host_authorization(self):
+        self.assertEqual(
+            self.request("POST", "/v1/agent/tasks",
+                         {"goal": "research", "idempotency_key": "x"})[0],
+            401,
+        )
+        status, body = self.request(
+            "POST", "/v1/agent/tasks",
+            {"goal": "research", "idempotency_key": "denied"},
+            self.two_session.token,
+        )
+        self.assertEqual((status, body), (403, {"error": "forbidden"}))
+
+    def test_submit_owner_approval_execute_and_read_result(self):
+        status, body = self.submit()
+        self.assertEqual(status, 202)
+        task_id = body["task"]["id"]
+        self.assertEqual(body["task"]["status"], "queued")
+        self.assertFalse(body["task"]["approved"])
+        self.assertEqual(self.request("GET", "/v1/agent/tasks", token=self.one_session.token)[0], 200)
+        self.assertEqual(
+            self.request("GET", f"/v1/agent/tasks/{task_id}", token=self.two_session.token),
+            (404, {"error": "not_found"}),
+        )
+        status, body = self.request(
+            "POST", f"/v1/agent/tasks/{task_id}/approve", {},
+            self.one_session.token,
+        )
+        self.assertEqual((status, body["task"]["approved"]), (200, True))
+        result = self.runtime.run_once()
+        self.assertEqual(result["status"], "succeeded")
+        status, body = self.request(
+            "GET", f"/v1/agent/tasks/{task_id}", token=self.one_session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["task"]["status"], "succeeded")
+        self.assertEqual(
+            set(body["task"]["result"]["task_plan_step_results"]),
+            {"research", "summary"},
+        )
+        status, events = self.request(
+            "GET", f"/v1/agent/tasks/{task_id}/events",
+            token=self.one_session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(any(item["event"] == "owner_approved" for item in events["events"]))
+
+    def test_cross_owner_approval_and_cancel_are_not_found(self):
+        status, body = self.submit()
+        task_id = body["task"]["id"]
+        self.assertEqual(
+            self.request("POST", f"/v1/agent/tasks/{task_id}/approve", {},
+                         self.two_session.token),
+            (404, {"error": "not_found"}),
+        )
+        self.assertEqual(
+            self.request("POST", f"/v1/agent/tasks/{task_id}/cancel", {},
+                         self.two_session.token),
+            (404, {"error": "not_found"}),
+        )
+        self.assertEqual(self.store.get(task_id)["status"], "queued")
+
+    def test_owner_can_cancel_pending_task_and_other_owner_cannot_read_events(self):
+        status, body = self.submit()
+        task_id = body["task"]["id"]
+        status, body = self.request(
+            "POST", f"/v1/agent/tasks/{task_id}/cancel", {},
+            self.one_session.token,
+        )
+        self.assertEqual((status, body["task"]["status"]), (200, "cancelled"))
+        self.assertEqual(
+            self.request("GET", f"/v1/agent/tasks/{task_id}/events",
+                         token=self.two_session.token),
+            (404, {"error": "not_found"}),
+        )
+
+    def test_rejects_extra_request_fields_and_duplicate_query_values(self):
+        self.assertEqual(
+            self.request("POST", "/v1/agent/tasks",
+                         {"goal": "research", "idempotency_key": "x", "owner_id": "spoof"},
+                         self.one_session.token)[0],
+            400,
+        )
+        self.assertEqual(
+            self.request("GET", "/v1/agent/tasks", token=self.one_session.token,
+                         query=b"limit=5&limit=6")[0],
+            400,
+        )
