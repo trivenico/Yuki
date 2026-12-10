@@ -45,6 +45,24 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         current = self.store.get_checkpoint(self.task["id"], "worker-a")
         self.assertEqual(current["checkpoint"]["pending_step_id"], "publish")
 
+    def test_stale_worker_is_rejected_before_authorization_or_verification(self):
+        calls = []
+        service = TaskPlanRecoveryService(
+            task_store=self.store,
+            authorize=lambda **_: calls.append("authorize") or True,
+            verify_outcome=lambda **_: calls.append("verify") or {
+                "verified": True, "resolution": "confirmed_not_executed"
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "not owned"):
+            service.resolve(
+                self.task["id"], "worker-stale", self.plan, "publish",
+                expected_version=self.pending["version"],
+                resolution="confirmed_not_executed",
+                resolution_reference="incident-stale",
+            )
+        self.assertEqual(calls, [])
+
     def test_requires_verified_matching_outcome(self):
         service = TaskPlanRecoveryService(
             task_store=self.store,
