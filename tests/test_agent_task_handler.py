@@ -141,6 +141,56 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(resumed["text"], "The durable answer.")
         self.assertEqual(calls["count"], 1)
 
+    def test_task_deadline_caps_agent_provider_timeout(self):
+        observed = []
+
+        def model(**kwargs):
+            observed.append(kwargs.get("timeout_seconds"))
+            return {"text": "within task deadline", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(model, self.protocol, max_duration_seconds=120)
+        handler = AgentTaskHandler(
+            task_store=self.store, agent_loop=loop, tool_definitions=[],
+        )
+        task = self.store.submit(
+            "agent", {"user_text": "Finish within the deadline."},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+            deadline_seconds=30,
+        )
+        claimed = self.store.claim_next("worker-deadline")
+        result = handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(observed), 1)
+        self.assertGreater(observed[0], 0)
+        self.assertLessEqual(observed[0], 30)
+
+    def test_expired_task_deadline_prevents_model_dispatch(self):
+        model_calls = []
+
+        def model(**kwargs):
+            model_calls.append(True)
+            return {"text": "must not run", "tool_calls": {"tool_calls": []}}
+
+        handler = AgentTaskHandler(
+            task_store=self.store,
+            agent_loop=AgentExecutionLoop(model, self.protocol),
+            tool_definitions=[],
+        )
+        task = self.store.submit(
+            "agent", {"user_text": "Too late."}, approval_required=False,
+            owner_id="owner-a", session_id="session-a",
+        )
+        claimed = self.store.claim_next("worker-expired")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET deadline_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+        claimed["deadline_at"] = "2000-01-01T00:00:00+00:00"
+        with self.assertRaisesRegex(RuntimeError, "deadline expired before model dispatch"):
+            handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(model_calls, [])
+
     def test_handler_executes_validated_plan_through_trusted_orchestrator(self):
         calls = []
         def research(**kwargs):
