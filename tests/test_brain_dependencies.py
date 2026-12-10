@@ -78,8 +78,12 @@ class BrainDependencyAuditTests(unittest.TestCase):
             owner_digest=lambda owner: "0" * 64,
             list_for_owner=lambda **kwargs: [],
             get_for_owner=lambda *args, **kwargs: None,
+            get_by_idempotency_key_for_owner=lambda *args, **kwargs: None,
         )
-        runtime = SimpleNamespace(store=store, authorize=lambda *args: True)
+        runtime = SimpleNamespace(
+            store=store, authorize=lambda *args: True,
+            get_by_idempotency_key=lambda **kwargs: None,
+        )
         agents = {
             "research": SimpleNamespace(enabled=True),
             "coding": SimpleNamespace(enabled=True),
@@ -87,6 +91,7 @@ class BrainDependencyAuditTests(unittest.TestCase):
         coordinator = SimpleNamespace(
             runtime=runtime, agents=agents,
             _plan_allowed=lambda *args: True, get_plan=lambda **kwargs: None,
+            cancel_plan=lambda **kwargs: None, _set_subtask=lambda *args, **kwargs: True,
         )
         worker = SimpleNamespace(
             runtime=runtime, service_actor_id="worker-service",
@@ -114,6 +119,46 @@ class BrainDependencyAuditTests(unittest.TestCase):
         self.assertEqual(statuses["specialist_handler_registry"], "disconnected")
         self.assertEqual(statuses["specialist_owner_session_boundary"], "disconnected")
 
+    def test_specialist_cancellation_recovery_contract_is_required(self):
+        from types import SimpleNamespace
+
+        store = SimpleNamespace(
+            owner_digest=lambda owner: "0" * 64,
+            list_for_owner=lambda **kwargs: [],
+            get_for_owner=lambda *args, **kwargs: None,
+            get_by_idempotency_key_for_owner=lambda *args, **kwargs: None,
+        )
+        runtime = SimpleNamespace(
+            store=store, authorize=lambda *args: True,
+            get_by_idempotency_key=lambda **kwargs: None,
+        )
+        coordinator = SimpleNamespace(
+            runtime=runtime, agents={"research": SimpleNamespace(enabled=True)},
+            _plan_allowed=lambda *args: True, get_plan=lambda **kwargs: None,
+            cancel_plan=lambda **kwargs: None, _set_subtask=lambda *args, **kwargs: True,
+        )
+        worker = SimpleNamespace(
+            runtime=runtime, service_actor_id="worker-service",
+            handlers={"research": lambda text: text},
+        )
+        specialist = SimpleNamespace(
+            runtime=runtime, coordinator=coordinator,
+            supervisor=SimpleNamespace(runtime=runtime, worker=worker),
+            operator_actor_id="local-operator", approval_session_id="session-token",
+        )
+        report = build_brain_dependency_audit(
+            object(), None, None, specialist_runtime=specialist,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["specialist_cancellation_recovery"], "connected")
+
+        delattr(runtime, "get_by_idempotency_key")
+        report = build_brain_dependency_audit(
+            object(), None, None, specialist_runtime=specialist,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["specialist_cancellation_recovery"], "disconnected")
+
     def test_specialist_handler_registry_rejects_unregistered_handler(self):
         from types import SimpleNamespace
 
@@ -126,6 +171,7 @@ class BrainDependencyAuditTests(unittest.TestCase):
         coordinator = SimpleNamespace(
             runtime=runtime, agents={"research": SimpleNamespace(enabled=True)},
             _plan_allowed=lambda *args: True, get_plan=lambda **kwargs: None,
+            cancel_plan=lambda **kwargs: None, _set_subtask=lambda *args, **kwargs: True,
         )
         worker = SimpleNamespace(
             runtime=runtime, service_actor_id="worker-service",
