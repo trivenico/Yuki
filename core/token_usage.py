@@ -82,9 +82,13 @@ class TokenUsageTracker:
         return UsageEvent(**item)
 
     def _load(self):
-        if self.path is None or not self.path.exists():
+        if self.path is None:
             return []
-        if self.path.is_symlink() or not self.path.is_file():
+        if self.path.is_symlink():
+            raise RuntimeError("Usage log must be a regular non-symlink file")
+        if not self.path.exists():
+            return []
+        if not self.path.is_file():
             raise RuntimeError("Usage log must be a regular non-symlink file")
         try:
             if self.path.stat().st_size > self.MAX_FILE_BYTES:
