@@ -44,6 +44,22 @@ class StructuredToolResult:
     execution_state: str | None = None
 
 
+def _persistable_tool_output(output: str, max_bytes: int = 3_600) -> tuple[str, str]:
+    """Bound durable output on UTF-8 boundaries before committing completion."""
+    if not isinstance(output, str):
+        raise ToolProtocolError("tool output must be text.")
+    try:
+        encoded = output.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise ToolProtocolError("tool output must be valid UTF-8.") from exc
+    if len(encoded) <= max_bytes:
+        return output, "completed"
+    marker = "… [output truncated by Yuki]"
+    marker_bytes = len(marker.encode("utf-8"))
+    prefix = encoded[:max_bytes - marker_bytes].decode("utf-8", errors="ignore")
+    return prefix + marker, "completed_output_truncated"
+
+
 def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
     """Parse and validate every call before any tool can be invoked."""
     if not isinstance(response, str) or not response.strip():
@@ -145,7 +161,7 @@ class StructuredToolProtocol:
         if on_call_started is not None and not callable(on_call_started):
             raise ToolProtocolError("on_call_started must be callable.")
         if execution_ledger is not None and not all(callable(getattr(execution_ledger, method, None))
-                for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown", "get")):
+                for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown", "get", "get_result")):
             raise ToolProtocolError("execution ledger does not implement the required lifecycle.")
         results = []
         for call in calls:
@@ -181,6 +197,28 @@ class StructuredToolProtocol:
                     state = record.get("state")
                     if state not in {"prepared", "claimed", "started", "completed", "unknown"}:
                         raise ToolProtocolError("execution ledger recovery state is invalid.")
+                    if state == "completed":
+                        try:
+                            recovered = execution_ledger.get_result(execution_id, call.call_id)
+                        except Exception:
+                            recovered = None
+                        if (isinstance(recovered, Mapping)
+                                and recovered.get("execution_id") == execution_id
+                                and recovered.get("call_id") == call.call_id
+                                and recovered.get("tool_name") == call.name
+                                and recovered.get("payload_hash") == prepared["payload_hash"]
+                                and recovered.get("state") == "completed"
+                                and recovered.get("result_version") == 1
+                                and isinstance(recovered.get("output"), str)
+                                and recovered.get("result_status") in {"completed", "completed_output_truncated"}
+                                and isinstance(recovered.get("result_sha256"), str)
+                                and len(recovered["output"].encode("utf-8", errors="strict")) <= 3_600
+                                and hashlib.sha256(recovered["output"].encode("utf-8")).hexdigest()
+                                    == recovered["result_sha256"]):
+                            return StructuredToolResult(
+                                call.call_id, call.name, recovered["output"],
+                                recovered["result_status"], execution_id, call_digest, "completed",
+                            )
                     return StructuredToolResult(
                         call.call_id, call.name, message, "ledger_conflict",
                         execution_id, call_digest, state,
@@ -210,8 +248,17 @@ class StructuredToolProtocol:
                 raise
             if execution_ledger is not None:
                 if status == "completed":
-                    if execution_ledger.complete(execution_id, call.call_id) is None:
+                    durable_output, durable_status = _persistable_tool_output(output)
+                    try:
+                        completed_record = execution_ledger.complete(
+                            execution_id, call.call_id, durable_output, durable_status,
+                        )
+                    except Exception:
+                        execution_ledger.mark_unknown(execution_id, call.call_id)
+                        raise
+                    if completed_record is None:
                         raise RuntimeError("tool execution completed but ledger completion was not committed")
+                    output, status = durable_output, durable_status
                 else:
                     execution_ledger.mark_unknown(execution_id, call.call_id)
             results.append(StructuredToolResult(
