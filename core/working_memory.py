@@ -148,10 +148,23 @@ class WorkingMemory:
             # whitespace do not create duplicate scratchpad records. Keep the
             # newest submitted spelling/content and refresh its TTL.
             identity = " ".join(entry.content.casefold().split())
+            matching_claims = tuple(
+                claim
+                for item in entries
+                if " ".join(item.content.casefold().split()) == identity
+                for claim in item.claims
+            )
             entries = deque(
                 item for item in entries
                 if " ".join(item.content.casefold().split()) != identity
             )
+            # A plain note refresh must not silently erase an independently
+            # supplied structured claim attached to the same note.
+            if not canonical_claims:
+                canonical_claims = matching_claims
+                entry = WorkingMemoryEntry(
+                    entry.content, entry.created_at, entry.expires_at, canonical_claims,
+                )
             if sum(len(item.claims) for item in entries) + len(canonical_claims) > 32:
                 raise ValueError("working-memory scope exceeds its 32 explicit-claim limit.")
             entries.append(entry)
