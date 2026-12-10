@@ -128,27 +128,29 @@ class SpecialistWorkerTests(unittest.TestCase):
             subtasks=[SubtaskSpec("implement", "Propose a safe patch", ("coding",),
                                   requires_approval=False)],
         )
-        self.coordinator._set_subtask(plan.plan_id, "implement", status="cancelled")
-        task = self.runtime.enqueue(
-            actor_id="alice",
-            idempotency_key=f"agent-plan:{plan.idempotency_key}:implement",
-            name="agent-code-review-implement",
-            steps=[{
-                "name": "implement", "action": "emit",
-                "argument": "Propose a safe patch",
-                "requires_approval": False,
-            }],
+        original_enqueue = self.runtime.enqueue
+        created = {}
+
+        def enqueue_then_cancel_projection(**kwargs):
+            task = original_enqueue(**kwargs)
+            created["task"] = task
+            # Deterministically place cancellation between durable enqueue and
+            # the coordinator's task-ID projection compare-and-set.
+            self.coordinator._set_subtask(
+                plan.plan_id, "implement", status="cancelled",
+            )
+            return task
+
+        self.runtime.enqueue = enqueue_then_cancel_projection
+        try:
+            result = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        finally:
+            self.runtime.enqueue = original_enqueue
+        task = self.runtime.get(
+            actor_id="alice", task_id=created["task"].task_id,
         )
-        attached = self.coordinator._set_subtask(
-            plan.plan_id, "implement", task_id=task.task_id, status=task.state,
-        )
-        self.assertFalse(attached)
-        # Exercise the same compensation path used by advance().
-        current = self.runtime.get(actor_id="alice", task_id=task.task_id)
-        cancelled = self.runtime.cancel(
-            actor_id="alice", task_id=task.task_id, expected_version=current.version,
-        )
-        self.assertEqual(cancelled.state, "cancelled")
+        self.assertEqual(result.subtasks[0].status, "cancelled")
+        self.assertEqual(task.state, "cancelled")
 
     def test_stale_coordinator_reconciliation_cannot_resurrect_terminal_subtask(self):
         plan = self.coordinator.submit(
