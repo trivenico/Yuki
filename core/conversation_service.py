@@ -52,6 +52,20 @@ def _validate_task_result_provider_owner(provider: Any, owner_id: str) -> None:
         )
 
 
+def _validate_owner_memory_result(result: Any, max_chars: int) -> None:
+    """Require persistent-memory evidence to retain its application-owned source."""
+    if result is not None and (
+        not isinstance(result, ContextProviderResult)
+        or result.source != "owner_memory"
+        or not isinstance(result.rendered_text, str)
+        or not result.rendered_text.strip()
+        or len(result.rendered_text) > max_chars
+    ):
+        raise MemoryContextError(
+            "Owner-memory provider returned invalid, misattributed, or oversized reference data; no model request was sent."
+        )
+
+
 def _format_recalled_memory_entries(entries: list[dict[str, Any]]) -> str:
     """Render explicit recall results without presenting superseded facts as current."""
     def valid_id(value: Any) -> bool:
@@ -607,16 +621,7 @@ class ConversationService:
                                 ) from exc
                         else:
                             memory_result = None
-                        if memory_result is not None and (
-                            not isinstance(memory_result, ContextProviderResult)
-                            or memory_result.source != "owner_memory"
-                            or not isinstance(memory_result.rendered_text, str)
-                            or not memory_result.rendered_text.strip()
-                            or len(memory_result.rendered_text) > context_budget.owner_memory_chars
-                        ):
-                            raise MemoryContextError(
-                                "Owner-memory provider returned invalid, misattributed, or oversized reference data; no model request was sent."
-                            )
+                        _validate_owner_memory_result(memory_result, context_budget.owner_memory_chars)
                         memory_text = memory_result.rendered_text if memory_result is not None else None
                         if memory_result is not None:
                             provider_results.append(memory_result)
