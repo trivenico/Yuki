@@ -924,6 +924,33 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIn(b"runtime_unavailable", sent[1]["body"])
             self.assertEqual(sent[0]["headers"][-1], (b"cache-control", b"no-store"))
 
+    def test_runtime_rejects_lifespan_restart_after_terminal_shutdown(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth,
+                agent_loop=_loop(),
+            )
+            runtime.close()
+            sent = []
+
+            async def receive():
+                return {"type": "lifespan.startup"}
+
+            async def send(message):
+                sent.append(message)
+
+            asyncio.run(runtime({"type": "lifespan"}, receive, send))
+            self.assertEqual(sent, [{
+                "type": "lifespan.startup.failed",
+                "message": "runtime_unavailable",
+            }])
+            self.assertTrue(runtime._closed)
+
     def test_runtime_mounts_recovery_from_shared_task_execution_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
