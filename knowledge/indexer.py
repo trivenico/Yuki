@@ -45,7 +45,7 @@ class KnowledgeIndexer:
                 or not isinstance(data.get("sources"), dict)
                 or not isinstance(data.get("history"), list)
                 or len(data["sources"]) > KnowledgeIndexer.MAX_FILES
-                or len(data["history"]) > KnowledgeIndexer.MAX_HISTORY):
+                or len(data["history"]) > KnowledgeIndexer.MAX_HISTORY\n                or any(not isinstance(key, str) or not isinstance(value, dict) for key, value in data["sources"].items())):
             raise RuntimeError("Knowledge source registry has an invalid structure.")
         return data
 
