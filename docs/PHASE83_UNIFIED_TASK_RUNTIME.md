@@ -581,3 +581,18 @@ A recovery decision of `confirmed_completed` stores the verified step result as 
 
 
 Verified non-execution recovery returns the pending step to the normal dependency-ready queue only after the recovery verifier confirms that no external effect occurred. The replacement worker dispatches that step with the same stable task-and-step idempotency key, while previously checkpointed dependency results remain available and completed dependencies are not replayed. A later terminal result records the replacement execution with ordinary handler provenance; the recovery decision itself remains in the task event history. Cancellation or an expired deadline takes precedence over requeueing, so a cleared pending marker does not override lifecycle policy.
+
+
+### Owner-visible task recovery audit projection
+
+The authenticated task-events API does not expose the internal event JSON verbatim.
+Owner/session-scoped event reads project details through a fixed allowlist of audit
+fields (including bounded actor and resolution references, step identity, plan
+digest, and checkpoint version). Worker identifiers, owner/session hashes, raw
+checkpoint or step-result contents, tool arguments, and arbitrary event metadata
+are omitted. Event detail JSON is read only when its stored UTF-8 representation
+is at most 4 KiB; malformed or oversized details produce an explicit
+`details_omitted` marker while preserving the event envelope and sequence.
+The projection is applied at the storage read boundary, so internal event
+producers cannot accidentally expand the public audit schema. Task result reads
+remain separately owner/session scoped and byte bounded.
