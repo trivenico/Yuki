@@ -29,16 +29,18 @@ class BrainDependencyAuditTests(unittest.TestCase):
         task.tool_protocol = protocol
         task.dispatcher = Part()
         task.agent_handler = Part()
-        task.agent_handler.dispatcher = task.dispatcher
+        task.agent_handler._dispatcher = task.dispatcher
+        task.dispatcher._protocol = protocol
+        task.dispatcher._tasks = task.task_store
         task.task_store = Part()
         task.worker = Part()
-        task.worker.task_store = task.task_store
-        task.agent_handler.task_store = task.task_store
+        task.worker._store = task.task_store
+        task.agent_handler._store = task.task_store
         task.audit_log = Part()
         task.execution_ledger = Part()
         task.recovery = Part()
-        task.recovery.audit_log = task.audit_log
-        task.recovery.execution_ledger = task.execution_ledger
+        task.recovery._audit = task.audit_log
+        task.recovery._ledger = task.execution_ledger
         return provider, conversation, task
 
     def test_reports_shared_provider_and_task_dependency_edges(self):
