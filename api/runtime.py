@@ -389,15 +389,16 @@ def build_conversation_runtime(
     if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
         raise ValueError("OAuth provider catalog requires authorization service configuration")
 
-    task_result_provider = (
-        TaskResultContextProvider(task_execution_runtime.task_store)
+    task_result_context_for_owner = (
+        (lambda owner_id: TaskResultContextProvider(
+            task_execution_runtime.task_store, owner_id=owner_id,
+        ))
         if task_execution_runtime is not None else None
     )
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
         memory_for_owner=memory_for_owner,
-        task_result_context_for_owner=(lambda owner_id: task_result_provider)
-        if task_result_provider is not None else None,
+        task_result_context_for_owner=task_result_context_for_owner,
         owner_loop_lifecycle=owner_loop_lifecycle,
         approval_recovery_scanner=approval_recovery_scanner,
         tool_execution_ledger=tool_execution_ledger,
