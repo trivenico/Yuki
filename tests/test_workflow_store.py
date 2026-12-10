@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -203,6 +204,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
     def test_recovery_quarantines_running_tasks_with_missing_or_malformed_leases(self):
         missing = self.create(key="missing-worker-lease")
         malformed = self.create(key="malformed-worker-lease")
+        naive = self.create(key="naive-worker-lease")
         missing = self.store.transition(
             missing.run_id, expected_version=missing.version, to_state="running",
             lease_owner="worker-missing",
@@ -210,6 +212,10 @@ class WorkflowRunStoreTests(unittest.TestCase):
         malformed = self.store.transition(
             malformed.run_id, expected_version=malformed.version, to_state="running",
             lease_owner="worker-malformed",
+        )
+        naive = self.store.transition(
+            naive.run_id, expected_version=naive.version, to_state="running",
+            lease_owner="worker-naive",
         )
         with sqlite3.connect(self.store.database_path) as db:
             db.execute(
@@ -220,6 +226,10 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 "UPDATE workflow_runs SET lease_expires_at='not-a-timestamp' WHERE run_id=?",
                 (malformed.run_id,),
             )
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                (datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), naive.run_id),
+            )
 
         recovered = self.store.recover_expired_with_events(
             actor_id="recovery-service", limit=10,
@@ -229,7 +239,9 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(by_id[missing.run_id].error_code, "lease_invalid")
         self.assertEqual(by_id[malformed.run_id].state, "interrupted")
         self.assertEqual(by_id[malformed.run_id].error_code, "lease_invalid")
-        for task_id in (missing.run_id, malformed.run_id):
+        self.assertEqual(by_id[naive.run_id].state, "interrupted")
+        self.assertEqual(by_id[naive.run_id].error_code, "lease_invalid")
+        for task_id in (missing.run_id, malformed.run_id, naive.run_id):
             events = self.store.list_task_events(task_id)
             self.assertEqual(events[-1].kind, "task.interrupted")
             self.assertFalse(events[-1].payload["automatic_replay"])
