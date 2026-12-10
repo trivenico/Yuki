@@ -159,3 +159,17 @@ def test_working_memory_enforces_aggregate_explicit_claim_limit():
                      "claim_value": "unknown", "text": "explicit observation"}],
         )
 
+
+def test_plain_working_note_refresh_preserves_attached_explicit_claims():
+    memory = WorkingMemory()
+    memory.add(
+        owner_id="owner", conversation_id="conversation", content="status note",
+        claims=[{"claim_key": "service.status", "claim_value": "degraded",
+                 "text": "Explicit operator observation."}],
+    )
+    memory.add(owner_id="owner", conversation_id="conversation", content=" status   note ")
+    assert memory.context_claims(owner_id="owner", conversation_id="conversation") == ({
+        "claim_key": "service.status", "claim_value": "degraded",
+        "text": "Explicit operator observation.",
+    },)
+
