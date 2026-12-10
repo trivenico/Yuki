@@ -178,6 +178,87 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         )
         second_runtime.close()
 
+    def test_composed_runtime_recovers_after_final_checkpoint_before_terminal_commit(self):
+        calls = []
+        task = self.store.submit(
+            "agent",
+            {"task_plan": {"schema_version": 1, "steps": [
+                {"id": "finalize", "title": "Finalize", "depends_on": []}
+            ]}},
+            approval_required=False,
+        )
+        first_runtime = TaskExecutionRuntime(
+            task_store=self.store,
+            execution_ledger=self.ledger,
+            audit_log=self.audit,
+            tool_protocol=self.protocol,
+            agent_loop=self.loop,
+            tool_definitions=[],
+            worker_id="brain-final-checkpoint-a",
+            task_plan_handlers={
+                "finalize": lambda **_: calls.append("executed") or {
+                    "status": "completed", "artifact": "durable",
+                },
+            },
+        )
+        original_complete = self.store.complete
+        original_fail = self.store.fail
+
+        def fail_terminal_commit(*_args, **_kwargs):
+            raise RuntimeError("simulated crash before terminal commit")
+
+        def preserve_running_state(*_args, **_kwargs):
+            raise RuntimeError("simulated process unavailable during failure transition")
+
+        self.store.complete = fail_terminal_commit
+        self.store.fail = preserve_running_state
+        try:
+            interrupted = first_runtime.run_once()
+        finally:
+            self.store.complete = original_complete
+            self.store.fail = original_fail
+
+        self.assertEqual(interrupted["status"], "recovery_required")
+        self.assertEqual(calls, ["executed"])
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+        checkpoint = self.store.get_checkpoint(task["id"], "brain-final-checkpoint-a")
+        self.assertEqual(checkpoint["checkpoint"]["completed_step_ids"], ["finalize"])
+        self.assertIsNone(checkpoint["checkpoint"]["pending_step_id"])
+        first_runtime.close()
+
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+
+        second_runtime = TaskExecutionRuntime(
+            task_store=self.store,
+            execution_ledger=self.ledger,
+            audit_log=self.audit,
+            tool_protocol=self.protocol,
+            agent_loop=self.loop,
+            tool_definitions=[],
+            worker_id="brain-final-checkpoint-b",
+            task_plan_handlers={
+                "finalize": lambda **_: calls.append("replayed") or {
+                    "status": "completed", "artifact": "wrong",
+                },
+            },
+        )
+        try:
+            resumed = second_runtime.run_once()
+            self.assertEqual(resumed["status"], "succeeded")
+            self.assertEqual(calls, ["executed"])
+            durable = self.store.get(task["id"])["result"]
+            self.assertEqual(durable["task_plan_completed_step_ids"], ["finalize"])
+            self.assertEqual(
+                durable["task_plan_step_results"]["finalize"]["result"]["artifact"],
+                "durable",
+            )
+        finally:
+            second_runtime.close()
+
     def test_runtime_rejects_agent_loop_with_a_different_tool_protocol(self):
         other_loop, _ = _loop()
         with self.assertRaisesRegex(ValueError, "configured tool_protocol"):
