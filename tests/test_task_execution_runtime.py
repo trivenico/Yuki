@@ -97,6 +97,11 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         result = runtime.run_once()
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual(calls, [task["id"] + ":prepare"])
+        durable_result = self.store.get(task["id"])["result"]
+        step_record = durable_result["task_plan_step_results"]["prepare"]
+        self.assertEqual(step_record["provenance"]["origin"], "handler_execution")
+        self.assertEqual(step_record["provenance"]["trust"], "untrusted_data")
+        self.assertEqual(step_record["result"]["artifact"], "prepared")
         events = self.store.events(task["id"])
         self.assertTrue(any(event["event"] == "task_plan_step_completed" for event in events))
 
