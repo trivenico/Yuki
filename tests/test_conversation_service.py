@@ -114,6 +114,38 @@ def test_provider_claim_binding_rejects_claims_without_rendered_source():
         _validate_provider_claim_bindings([missing_identity])
 
 
+def test_working_memory_claim_identity_and_sequence_must_share_one_record():
+    detached = ContextProviderResult(
+        source="working_memory",
+        rendered_text=(
+            '[{"source_record_id":"working-memory:7","source_sequence":3},'
+            '{"source_record_id":"working-memory:8","source_sequence":4}]'
+        ),
+        claims=[{
+            "claim_key": "working.status", "claim_value": "ready",
+            "text": "Identity and sequence are detached.",
+            "source_record_id": "working-memory:7", "source_sequence": 4,
+        }],
+    )
+    with unittest.TestCase().assertRaisesRegex(ValueError, "same rendered record"):
+        _validate_provider_claim_bindings([detached])
+
+
+def test_working_memory_claim_identity_and_sequence_accept_exact_record():
+    bound = ContextProviderResult(
+        source="working_memory",
+        rendered_text=(
+            '[{"source_record_id":"working-memory:7","source_sequence":3}]'
+        ),
+        claims=[{
+            "claim_key": "working.status", "claim_value": "ready",
+            "text": "Identity and sequence are bound.",
+            "source_record_id": "working-memory:7", "source_sequence": 3,
+        }],
+    )
+    _validate_provider_claim_bindings([bound])
+
+
 def test_provider_claim_binding_rejects_unrendered_source_sequence():
     detached = ContextProviderResult(
         source="conversation_continuity",
