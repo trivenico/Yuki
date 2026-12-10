@@ -71,5 +71,78 @@ class BrainDependencyAuditTests(unittest.TestCase):
         self.assertEqual(statuses["task_plan_registry"], "disconnected")
 
 
+    def test_specialist_runtime_identity_registry_and_owner_session_boundary(self):
+        from types import SimpleNamespace
+
+        store = SimpleNamespace(
+            owner_digest=lambda owner: "0" * 64,
+            list_for_owner=lambda **kwargs: [],
+            get_for_owner=lambda *args, **kwargs: None,
+        )
+        runtime = SimpleNamespace(store=store, authorize=lambda *args: True)
+        agents = {
+            "research": SimpleNamespace(enabled=True),
+            "coding": SimpleNamespace(enabled=True),
+        }
+        coordinator = SimpleNamespace(
+            runtime=runtime, agents=agents,
+            _plan_allowed=lambda *args: True, get_plan=lambda **kwargs: None,
+        )
+        worker = SimpleNamespace(
+            runtime=runtime, service_actor_id="worker-service",
+            handlers={"research": lambda text: text, "coding": lambda text: text},
+        )
+        supervisor = SimpleNamespace(runtime=runtime, worker=worker)
+        specialist = SimpleNamespace(
+            runtime=runtime, coordinator=coordinator, supervisor=supervisor,
+            operator_actor_id="local-operator", approval_session_id="session-token",
+        )
+        report = build_brain_dependency_audit(
+            object(), None, None, specialist_runtime=specialist,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["specialist_runtime_identity"], "connected")
+        self.assertEqual(statuses["specialist_handler_registry"], "connected")
+        self.assertEqual(statuses["specialist_owner_session_boundary"], "connected")
+
+        worker.runtime = object()
+        report = build_brain_dependency_audit(
+            object(), None, None, specialist_runtime=specialist,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["specialist_runtime_identity"], "disconnected")
+        self.assertEqual(statuses["specialist_handler_registry"], "disconnected")
+        self.assertEqual(statuses["specialist_owner_session_boundary"], "disconnected")
+
+    def test_specialist_handler_registry_rejects_unregistered_handler(self):
+        from types import SimpleNamespace
+
+        store = SimpleNamespace(
+            owner_digest=lambda owner: "0" * 64,
+            list_for_owner=lambda **kwargs: [],
+            get_for_owner=lambda *args, **kwargs: None,
+        )
+        runtime = SimpleNamespace(store=store, authorize=lambda *args: True)
+        coordinator = SimpleNamespace(
+            runtime=runtime, agents={"research": SimpleNamespace(enabled=True)},
+            _plan_allowed=lambda *args: True, get_plan=lambda **kwargs: None,
+        )
+        worker = SimpleNamespace(
+            runtime=runtime, service_actor_id="worker-service",
+            handlers={"research": lambda text: text, "unregistered": lambda text: text},
+        )
+        specialist = SimpleNamespace(
+            runtime=runtime, coordinator=coordinator,
+            supervisor=SimpleNamespace(runtime=runtime, worker=worker),
+            operator_actor_id="local-operator", approval_session_id="session-token",
+        )
+        report = build_brain_dependency_audit(
+            object(), None, None, specialist_runtime=specialist,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["specialist_handler_registry"], "disconnected")
+
+
+
 if __name__ == '__main__':
     unittest.main()
