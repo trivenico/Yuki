@@ -1463,6 +1463,53 @@ class TaskStore:
             "checkpoint": checkpoint, "digest": digest, "updated_at": row["updated_at"],
         }
 
+    def list_task_plan_recovery_candidates(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """List pending task-plan dispatches for trusted operator reconciliation.
+
+        This is a read-only, bounded inventory. It deliberately omits payloads,
+        owner/session hashes, handler data, and checkpoint result contents.
+        """
+        limit = _positive_int(limit, "limit", maximum=1000)
+        now = _stamp()
+        with self._session() as db:
+            rows = db.execute(
+                """SELECT t.id,t.status,t.worker_id,t.lease_expires_at,
+                          c.version,c.checkpoint_json,c.digest,c.updated_at
+                   FROM agent_tasks t
+                   JOIN agent_task_checkpoints c ON c.task_id=t.id
+                   WHERE t.status NOT IN ('succeeded','failed','cancelled')
+                   ORDER BY c.updated_at,t.id LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        candidates = []
+        for row in rows:
+            encoded = row["checkpoint_json"]
+            digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(digest, row["digest"]):
+                raise ValueError("checkpoint integrity check failed during recovery inventory")
+            checkpoint = json.loads(encoded)
+            self._validate_checkpoint(checkpoint)
+            step_id = checkpoint.get("pending_step_id")
+            if step_id is None:
+                continue
+            working_state = checkpoint.get("working_state", {})
+            plan_digest = working_state.get("task_plan_digest")
+            if not isinstance(plan_digest, str) or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None:
+                raise ValueError("pending task-plan checkpoint has no valid plan digest")
+            lease_expires_at = row["lease_expires_at"]
+            candidates.append({
+                "task_id": row["id"],
+                "task_status": row["status"],
+                "worker_id": row["worker_id"],
+                "lease_expires_at": lease_expires_at,
+                "lease_expired": bool(lease_expires_at and lease_expires_at <= now),
+                "checkpoint_version": row["version"],
+                "checkpoint_updated_at": row["updated_at"],
+                "pending_step_id": step_id,
+                "plan_digest": plan_digest,
+            })
+        return candidates
+
     def events(self, task_id: str) -> list[dict[str, Any]]:
         with self._session() as db:
             rows = db.execute(
