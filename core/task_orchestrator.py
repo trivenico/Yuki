@@ -84,6 +84,16 @@ class TaskOrchestrator:
         if completed and stored_plan_digest is None:
             raise ValueError("task checkpoint is missing its immutable plan identity")
 
+        # A pending step means a prior worker crossed the dispatch boundary but
+        # did not durably commit completion. Its external outcome is unknowable:
+        # never invoke it again automatically, even with the same idempotency key.
+        pending_step_id = checkpoint.get("pending_step_id")
+        if pending_step_id is not None:
+            return {"status": "recovery_required", "step_id": pending_step_id,
+                    "reason": "interrupted_step_outcome_unknown",
+                    "completed_step_ids": list(completed),
+                    "executed_this_run": 0, "checkpoint_version": version}
+
         executed = 0
         while executed < self._max_steps:
             if cancel_check():
@@ -103,7 +113,28 @@ class TaskOrchestrator:
             prior_results = state.get("task_plan_step_results", {})
             if not isinstance(prior_results, dict):
                 raise ValueError("stored step results are malformed")
-            on_step_event("step_started", {"step_id": step["id"]})
+            # Persist the dispatch intent before calling extension code. If the
+            # process dies after this point, a replacement worker must reconcile
+            # the external effect rather than replay the handler.
+            pending_checkpoint = {
+                "schema_version": 1,
+                "completed_step_ids": list(checkpoint["completed_step_ids"]),
+                "pending_step_id": step["id"],
+                "working_state": json.loads(json.dumps(state, ensure_ascii=False,
+                    sort_keys=True, separators=(",", ":"), allow_nan=False)),
+            }
+            try:
+                pending_record = self._store.save_checkpoint(
+                    task_id, worker_id, pending_checkpoint, expected_version=version,
+                )
+            except Exception:
+                # No handler has run; let the worker's normal persistence
+                # recovery path handle a failed intent write.
+                raise
+            version, checkpoint = pending_record["version"], pending_record["checkpoint"]
+            state = checkpoint["working_state"]
+            on_step_event("step_started", {"step_id": step["id"],
+                                           "checkpoint_version": version})
             try:
                 safe_step = json.loads(json.dumps(step, ensure_ascii=False, sort_keys=True,
                                                   separators=(",", ":"), allow_nan=False))
@@ -112,11 +143,19 @@ class TaskOrchestrator:
                     separators=(",", ":"), allow_nan=False))
             except (TypeError, ValueError) as exc:
                 raise ValueError("stored task execution data is not valid JSON") from exc
-            outcome = handler(step=safe_step, context=json.loads(json.dumps(safe_context)),
-                              prior_results=safe_prior_results, cancel_check=cancel_check,
-                              task_id=task_id, idempotency_key=task_id + ":" + step["id"])
+            try:
+                outcome = handler(step=safe_step, context=json.loads(json.dumps(safe_context)),
+                                  prior_results=safe_prior_results, cancel_check=cancel_check,
+                                  task_id=task_id, idempotency_key=task_id + ":" + step["id"])
+            except Exception as exc:
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "step_handler_outcome_unknown",
+                        "error_type": type(exc).__name__,
+                        "completed_step_ids": list(completed),
+                        "executed_this_run": executed, "checkpoint_version": version}
             if not isinstance(outcome, Mapping) or outcome.get("status") != "completed":
-                return {"status": "step_not_completed", "step_id": step["id"],
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "step_handler_outcome_not_confirmed",
                         "completed_step_ids": list(completed),
                         "executed_this_run": executed, "checkpoint_version": version}
             try:
@@ -126,13 +165,24 @@ class TaskOrchestrator:
                 raise ValueError("step result must be finite JSON data") from exc
             if len(encoded.encode("utf-8")) > self._max_result_bytes:
                 raise ValueError("step result exceeds configured size limit")
+            # Once the handler returned, cancellation cannot erase its
+            # possible side effect. Keep the pending marker for reconciliation.
             if cancel_check():
-                return {"status": "cancelled", "completed_step_ids": list(completed),
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "cancelled_after_step_dispatch",
+                        "completed_step_ids": list(completed),
                         "executed_this_run": executed, "checkpoint_version": version}
 
-            advanced = self._store.complete_task_plan_step(
-                task_id, worker_id, canonical, step["id"],
-                expected_version=version, step_result=json.loads(encoded))
+            try:
+                advanced = self._store.complete_task_plan_step(
+                    task_id, worker_id, canonical, step["id"],
+                    expected_version=version, step_result=json.loads(encoded))
+            except Exception as exc:
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "step_completion_checkpoint_failed",
+                        "error_type": type(exc).__name__,
+                        "completed_step_ids": list(completed),
+                        "executed_this_run": executed, "checkpoint_version": version}
             version, checkpoint = advanced["version"], advanced["checkpoint"]
             state = checkpoint["working_state"]
             completed = state["task_plan_completed_step_ids"]
