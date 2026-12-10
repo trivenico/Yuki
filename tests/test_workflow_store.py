@@ -246,6 +246,22 @@ class WorkflowRunStoreTests(unittest.TestCase):
             self.assertEqual(events[-1].kind, "task.interrupted")
             self.assertFalse(events[-1].payload["automatic_replay"])
 
+    def test_legacy_recovery_quarantines_timezone_naive_lease(self):
+        run = self.create(key="legacy-naive-lease")
+        run = self.store.transition(
+            run.run_id, expected_version=run.version, to_state="running",
+            lease_owner="worker-legacy",
+        )
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                (datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), run.run_id),
+            )
+        recovered = self.store.mark_expired_running_as_interrupted()
+        self.assertEqual(len(recovered), 1)
+        self.assertEqual(recovered[0].error_code, "lease_invalid")
+        self.assertEqual(recovered[0].state, "interrupted")
+
     def test_lease_expiry_requires_timezone_aware_clock(self):
         with self.assertRaises(ValueError):
             self.store.mark_expired_running_as_interrupted(now=datetime.now())
