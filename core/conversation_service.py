@@ -8,6 +8,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 
 import json
+import re
 
 import threading
 import uuid
@@ -790,10 +791,21 @@ class ConversationService:
                         "Conversation continuity could not be safely resolved; no model request was sent."
                     ) from exc
             context_blocks.append(("conversation_continuity", continuity_text))
+            # Continuity selection may omit entire source messages under its
+            # relevance and character budget. Only reconcile claims whose exact
+            # message sequence is represented by a rendered excerpt.
+            continuity_sequences = (
+                {int(value) for value in re.findall(r";source:(\\d+);", continuity_text)}
+                if continuity_text is not None else set()
+            )
+            continuity_message_ids = [
+                item["message_id"] for item in older_messages
+                if item.get("sequence") in continuity_sequences
+            ]
             continuity_claims = self.store.list_message_claims(
                 owner_id=owner_id,
                 conversation_id=conversation_id,
-                message_ids=[item["message_id"] for item in older_messages],
+                message_ids=continuity_message_ids,
                 limit=32,
             )
             if continuity_text is not None or continuity_claims:
