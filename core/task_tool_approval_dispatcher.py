@@ -141,19 +141,22 @@ class TaskToolApprovalDispatcher:
                     tool_name=tool_name,
                     error_type=type(exc).__name__,
                 )
-            finally:
-                if (
-                    isinstance(exc, TaskToolApprovalDispatchError)
-                    and "cancellation arrived after durable start" in str(exc)
-                ):
-                    return {
-                        "status": "recovery_required",
-                        "execution_id": execution_id,
-                        "reason": "cancelled_after_tool_start",
-                    }
+            except Exception as audit_exc:
                 raise TaskToolApprovalDispatchError(
-                    "tool outcome is ambiguous; operator recovery is required"
-                ) from exc
+                    "tool outcome and audit persistence are ambiguous; recovery is required"
+                ) from audit_exc
+            if (
+                isinstance(exc, TaskToolApprovalDispatchError)
+                and "cancellation arrived after durable start" in str(exc)
+            ):
+                return {
+                    "status": "recovery_required",
+                    "execution_id": execution_id,
+                    "reason": "cancelled_after_tool_start",
+                }
+            raise TaskToolApprovalDispatchError(
+                "tool outcome is ambiguous; operator recovery is required"
+            ) from exc
 
         if len(results) != 1 or results[0].status not in {"completed", "completed_output_truncated"}:
             self._audit(
