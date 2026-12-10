@@ -375,6 +375,7 @@ class TaskResultContextProviderTests(unittest.TestCase):
         self.assertEqual(len(result.claims), 1)
         self.assertEqual(result.claims[0]["source"], "task_result")
         self.assertEqual(result.claims[0]["claim_key"], "deployment.region")
+        self.assertEqual(result.claims[0]["source_record_id"], "task-123")
         self.assertEqual(result.claims[0]["temporal_evidence"]["source"], "task_result")
         self.assertEqual(
             result.claims[0]["temporal_evidence"]["source_event_at"],
