@@ -58,6 +58,32 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             expected_version=current["version"],
         )
 
+    def test_recovery_service_rejects_resolution_while_host_unavailable(self):
+        service = TaskPlanRecoveryService(
+            task_store=self.store,
+            authorize=lambda **_: True,
+            verify_outcome=lambda **_: {
+                "verified": True,
+                "resolution": "confirmed_not_executed",
+            },
+        )
+        service.set_available(False)
+        with self.assertRaisesRegex(RuntimeError, "service is unavailable"):
+            service.resolve(
+                self.task["id"], "worker-a", self.plan, "publish",
+                actor_id="operator", expected_version=self.pending["version"],
+                resolution="confirmed_not_executed",
+                resolution_reference="incident-123",
+            )
+        service.set_available(True)
+        resolved = service.resolve(
+            self.task["id"], "worker-a", self.plan, "publish",
+            actor_id="operator", expected_version=self.pending["version"],
+            resolution="confirmed_not_executed",
+            resolution_reference="incident-123",
+        )
+        self.assertEqual(resolved["resolution"], "confirmed_not_executed")
+
     def test_resume_rejects_completed_step_without_result_before_dispatch(self):
         plan, task_id, _ = self._completed_checkpoint_for_resume_validation()
         self._rewrite_resume_checkpoint(
