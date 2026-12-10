@@ -98,6 +98,58 @@ class SpecialistWorkerTests(unittest.TestCase):
         # A repeated recovery pass remains idempotent.
         repeated = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
         self.assertEqual(repeated.subtasks[0].task_id, orphan.task_id)
+    def test_cancel_reconciles_enqueue_committed_before_task_id_projection(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-crash-window",
+            subtasks=[SubtaskSpec("implement", "Propose a safe patch", ("coding",),
+                                  requires_approval=False)],
+        )
+        orphan = self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:implement",
+            name="agent-code-review-implement",
+            steps=[{
+                "name": "implement", "action": "emit",
+                "argument": "Propose a safe patch",
+                "requires_approval": False,
+            }],
+        )
+        self.coordinator._set_subtask(plan.plan_id, "implement", status="cancelled")
+        cancelled = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(cancelled.subtasks[0].status, "cancelled")
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=orphan.task_id).state, "cancelled")
+        # Repeated cancellation is safe and continues to reconcile by the stable key.
+        self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=orphan.task_id).state, "cancelled")
+
+    def test_late_enqueue_is_compensated_when_cancellation_wins_projection_race(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-dispatch-race",
+            subtasks=[SubtaskSpec("implement", "Propose a safe patch", ("coding",),
+                                  requires_approval=False)],
+        )
+        self.coordinator._set_subtask(plan.plan_id, "implement", status="cancelled")
+        task = self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:implement",
+            name="agent-code-review-implement",
+            steps=[{
+                "name": "implement", "action": "emit",
+                "argument": "Propose a safe patch",
+                "requires_approval": False,
+            }],
+        )
+        attached = self.coordinator._set_subtask(
+            plan.plan_id, "implement", task_id=task.task_id, status=task.state,
+        )
+        self.assertFalse(attached)
+        # Exercise the same compensation path used by advance().
+        current = self.runtime.get(actor_id="alice", task_id=task.task_id)
+        cancelled = self.runtime.cancel(
+            actor_id="alice", task_id=task.task_id, expected_version=current.version,
+        )
+        self.assertEqual(cancelled.state, "cancelled")
+
     def test_stale_coordinator_reconciliation_cannot_resurrect_terminal_subtask(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="terminal-monotonicity",
