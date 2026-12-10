@@ -85,11 +85,23 @@ def build_readiness_report(
     executable_finder: Callable[[str], str | None] = shutil.which,
     module_finder: Callable[[str], object] = importlib.util.find_spec,
     ollama_probe: Callable[[str, float], Capability] = _probe_ollama,
+    knowledge_status: dict | None = None,
 ) -> ReadinessReport:
     """Build a deterministic, side-effect-free report of locally detectable features."""
     env = os.environ if environ is None else environ
     capabilities: dict[str, Capability] = {
         "python_runtime": Capability("detected", sys.version.split()[0]),
+        "knowledge_registry": (
+            Capability(
+                "healthy" if knowledge_status.get("status") == "healthy" else "degraded",
+                "Knowledge lifecycle: " + str(knowledge_status.get("status", "unknown"))
+                + "; sources=" + str(knowledge_status.get("sources", {}))
+                + "; orphaned_records=" + str(knowledge_status.get("orphaned_records", 0))
+                + "; backup=" + str(knowledge_status.get("backup", "unknown")),
+            )
+            if isinstance(knowledge_status, dict)
+            else Capability("not_checked", "Workspace knowledge registry was not inspected."),
+        ),
         "ollama_cli": (
             Capability("detected", "Ollama executable is on PATH; server/model not verified.")
             if executable_finder("ollama")
