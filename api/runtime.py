@@ -204,8 +204,12 @@ class ConversationRuntime:
         try:
             if self.incident_scheduler_deployment is not None:
                 self.incident_scheduler_deployment.stop()
-                self._incident_scheduler_stopped = True
-                self._incident_scheduler_shutdown_error = None
+                scheduler_health = self.incident_scheduler_deployment.health()
+                self._incident_scheduler_stopped = scheduler_health.get("status") == "stopped"
+                self._incident_scheduler_shutdown_error = (
+                    None if self._incident_scheduler_stopped
+                    else "incident_scheduler_shutdown_timeout"
+                )
         except Exception:
             self._incident_scheduler_stopped = False
             self._incident_scheduler_shutdown_error = "incident_scheduler_shutdown_failed"
