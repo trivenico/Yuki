@@ -133,6 +133,7 @@ class TaskExecutionRuntime:
         self._closed = False
         self._deployment_lock = threading.RLock()
         self._worker_deployment_ref = None
+        self._host_runtime_ref = None
         self._recovery_candidate_count: int | None = None
         self._task_plan_recovery_candidates: tuple[dict[str, Any], ...] | None = None
         self._task_plan_integrity_review_count: int | None = None
