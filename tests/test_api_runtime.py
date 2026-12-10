@@ -124,6 +124,32 @@ class ConversationRuntimeTests(unittest.TestCase):
             finally:
                 runtime.close()
 
+    def test_runtime_rejects_shared_usage_tracker_across_owner_loops(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            tracker = TokenUsageTracker(session_id="opaque-owner-scope")
+            class Provider:
+                def generate_chat(self, *, messages, tools, tool_choice):
+                    return {"text": "ok", "tool_calls": {"tool_calls": []}}
+            loops = {
+                owner: AgentExecutionLoop(
+                    ProviderAgentAdapter(Provider()),
+                    StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals())),
+                ) for owner in ("owner-a", "owner-b")
+            }
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_loop_for_owner=lambda owner_id: loops[owner_id],
+                token_usage_tracker_for_owner=lambda owner_id: tracker,
+            )
+            try:
+                runtime.application.conversations.agent_loop_for_owner("owner-a")
+                with self.assertRaisesRegex(ValueError, "must not be shared across owners"):
+                    runtime.application.conversations.agent_loop_for_owner("owner-b")
+            finally:
+                runtime.close()
+
     def test_runtime_rejects_shared_owner_loop_usage_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
