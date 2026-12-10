@@ -357,8 +357,14 @@ class KnowledgeIndexer:
             memory_id for record in registry["sources"].values()
             for memory_id in record.get("record_ids", [])
         }
+        orphan_history_ids = {
+            memory_id for event in registry["history"]
+            if event.get("event") == "orphaned_records"
+            for memory_id in event.get("record_ids", [])
+        }
         known_ids.update(
             memory_id for event in registry["history"]
+            if event.get("event") != "orphaned_records"
             for memory_id in event.get("record_ids", [])
         )
         counts = {"active": 0, "stale": 0, "removed": 0, "recovery_review": 0}
@@ -395,7 +401,7 @@ class KnowledgeIndexer:
                     state = "stale"
                     stale_sources.append(source[:160])
             counts[state] += 1
-        orphaned = len(imported_ids - known_ids)
+        orphaned = len((imported_ids - known_ids) | (imported_ids & orphan_history_ids))
         backup_state = "missing"
         if backup_path.is_file():
             try:
