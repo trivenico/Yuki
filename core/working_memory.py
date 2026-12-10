@@ -237,6 +237,8 @@ class WorkingMemory:
                         "interpretation": "age_and_remaining_ttl_describe_retention_not_truth",
                         "temporal_evidence": build_temporal_evidence("working_memory", elapsed_age_seconds=max(0, int(now - item.created_at))),
                     },
+                    "source_record_id": item.source_record_id,
+                    "source_sequence": item.source_sequence,
                 }
                 for item in stored_entries
             ]
@@ -278,6 +280,8 @@ class WorkingMemory:
                 "scope": scope_kind,
                 "lifecycle": lifecycle_by_content[item["text"]]["lifecycle"],
                 "entry_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
+                "source_record_id": lifecycle_by_content[item["text"]].get("source_record_id"),
+                "source_sequence": lifecycle_by_content[item["text"]].get("source_sequence"),
                 "content": item["text"],
             }
             candidate_records = rendered_records + [record]
@@ -293,6 +297,61 @@ class WorkingMemory:
         )
         return prefix + payload
 
+
+    def context_result(
+        self,
+        *,
+        owner_id: str,
+        conversation_id: str,
+        task_id: str | None = None,
+        query: str = "",
+        max_chars: int = 6000,
+    ):
+        """Return rendered notes and claims from precisely the admitted records.
+
+        Record identities are embedded in the rendered envelope. Claims are then
+        joined by those identities, never by independently enumerating the
+        current scope. If a record expires or is evicted between rendering and
+        joining, its claims are omitted (fail closed).
+        """
+        from core.context_provider_result import ContextProviderResult
+
+        rendered = self.render_context(
+            owner_id=owner_id, conversation_id=conversation_id,
+            task_id=task_id, query=query, max_chars=max_chars,
+        )
+        if rendered is None:
+            return None
+        try:
+            payload = json.loads(rendered.split("\\n", 1)[1])
+            admitted_ids = {
+                item["source_record_id"]
+                for item in payload
+                if isinstance(item, dict)
+                and isinstance(item.get("source_record_id"), str)
+                and item["source_record_id"]
+            }
+        except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+            raise RuntimeError("working-memory rendered record identity is invalid")
+        key = self._scope(owner_id, conversation_id, task_id)
+        with self._lock:
+            self._ensure_open()
+            now = self._clock()
+            self._prune_all(now)
+            entries = self._prune(key, now)
+            claims = tuple(
+                {
+                    **dict(claim),
+                    "source_record_id": entry.source_record_id,
+                    "source_sequence": entry.source_sequence,
+                }
+                for entry in entries
+                if entry.source_record_id in admitted_ids
+                for claim in entry.claims
+            )
+        return ContextProviderResult(
+            source="working_memory", rendered_text=rendered, claims=claims,
+        )
 
     def context_claims(
         self,
