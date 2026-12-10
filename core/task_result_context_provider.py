@@ -16,6 +16,7 @@ from core.task_result_context import build_task_result_context
 from core.temporal_evidence import build_temporal_evidence
 from core.structured_evidence import normalize_source_claims
 from core.context_provider_result import ContextProviderResult
+from core.task_plan_results import validate_step_result_projection
 
 
 class TaskResultContextError(RuntimeError):
@@ -215,6 +216,22 @@ class TaskResultContextProvider:
             raise TaskResultContextError(
                 "Selected task result failed strict JSON or resource validation; no model request should be sent."
             ) from exc
+        if isinstance(result_payload, dict) and (
+            "task_plan_step_results" in result_payload
+            or "task_plan_step_result_records_omitted" in result_payload
+        ):
+            try:
+                result_payload["task_plan_step_results"] = validate_step_result_projection(
+                    result_payload.get("task_plan_step_results", {}),
+                    task_id=task_id,
+                    omitted_step_ids=result_payload.get(
+                        "task_plan_step_result_records_omitted", [],
+                    ),
+                )
+            except (TypeError, ValueError) as exc:
+                raise TaskResultContextError(
+                    "Selected task contains invalid task-plan result provenance; no model request should be sent."
+                ) from exc
         step_results = {"task_result": result_payload}
         raw_claims = []
         provider_claims = []
