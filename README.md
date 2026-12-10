@@ -142,7 +142,7 @@ The interactive guarded agent runtime starts from the repository root with:
 python main.py
 ```
 
-After startup, **just type a message and press Enter** to continue the durable multi-turn Brain conversation. You do not need to prefix normal messages with a command. Optional shortcuts include `/chat YOUR MESSAGE` (same persistent conversation), `/ask YOUR QUESTION` (stateless provider response), `/brain` (component status), `/task YOUR GOAL` (bounded, approval-gated skill execution), `/task-runtime` (durable worker status), `/task-run-once` (process at most one already-approved durable task), `/help`, and `/quit`. Configure a supported provider and its credentials first; see [provider setup](docs/PROVIDER_SETUP.md). Yuki will not invent a model or download one automatically.
+After startup, **just type a message and press Enter** to continue the durable multi-turn Brain conversation. You do not need to prefix normal messages with a command. Optional shortcuts include `/chat YOUR MESSAGE` (same persistent conversation), `/ask YOUR QUESTION` (stateless provider response), `/brain` (component status), `/task YOUR GOAL` (bounded, approval-gated skill execution), `/task-runtime` (durable worker status), `/task-run-once` (process at most one already-approved durable task), `/task-durable GOAL` (persist and explicitly approve a model-only task), `/help`, and `/quit`. Configure a supported provider and its credentials first; see [provider setup](docs/PROVIDER_SETUP.md). Yuki will not invent a model or download one automatically.
 
 The installable CLI is a separate, newer persistent-chat entry point:
 
