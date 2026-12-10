@@ -92,11 +92,14 @@ class KnowledgeIndexer:
         root, registry_path = self._paths(workspace)
         backup_path = registry_path.with_name(registry_path.name + ".bak")
         with file_lock(registry_path):
-            try:
-                self._load_registry(registry_path)
-            except RuntimeError:
-                pass
-            else:
+            if registry_path.exists():
+                try:
+                    self._load_registry(registry_path)
+                except RuntimeError:
+                    pass
+                else:
+                    return {"status": "not_needed", "sources_quarantined": 0}
+            elif not backup_path.exists():
                 return {"status": "not_needed", "sources_quarantined": 0}
             if backup_path.is_symlink():
                 raise RuntimeError("Knowledge registry backup must not be a symbolic link.")
@@ -265,7 +268,7 @@ class KnowledgeIndexer:
                 "record_ids": previous.get("record_ids", []), "recorded_at": previous["removed_at"],
             })
             registry["history"] = registry["history"][-self.MAX_HISTORY:]
-            atomic_write_json(registry_path, registry)
+            self._save_registry(registry_path, registry)
         return {"source": source, "status": "removed",
                 "records_retained": len(previous.get("record_ids", []))}
 
@@ -275,6 +278,7 @@ class KnowledgeIndexer:
         with file_lock(registry_path):
             registry = self._load_registry(registry_path)
         active_ids: set[str] = set()
+        stored_ids = {item.get("id") for item in self.memory.store.export_all()}
         for source, record in registry["sources"].items():
             if record.get("status") != "active" or not isinstance(record.get("record_ids"), list):
                 continue
@@ -283,6 +287,8 @@ class KnowledgeIndexer:
                 current_digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
             except (OSError, ValueError):
                 continue
-            if canonical == source and current_digest == record.get("source_sha256"):
-                active_ids.update(value for value in record["record_ids"] if isinstance(value, str))
+            record_ids = record["record_ids"]
+            if (canonical == source and current_digest == record.get("source_sha256")
+                    and record_ids and all(value in stored_ids for value in record_ids)):
+                active_ids.update(record_ids)
         return retrieve_indexed_evidence(self.memory, goal, allowed_source_ids=active_ids)
