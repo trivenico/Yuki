@@ -311,6 +311,8 @@ def build_conversation_runtime(
         usage_lock = threading.RLock()
         owner_usage_trackers: dict[str, TokenUsageTracker] = {}
         owner_loop_scopes: dict[int, str] = {}
+        owner_usage_paths: dict[str, str] = {}
+        owner_usage_tracker_ids: dict[int, str] = {}
 
         def resolve_owner_loop(owner_id: str) -> AgentExecutionLoop:
             loop = wire_execution_ledger(owner_loop_resolver(owner_id))
@@ -325,6 +327,16 @@ def build_conversation_runtime(
                         tracker = token_usage_tracker_for_owner(owner_id)
                         if not isinstance(tracker, TokenUsageTracker):
                             raise TypeError("owner usage tracker factory must return TokenUsageTracker.")
+                        prior_tracker_owner = owner_usage_tracker_ids.get(id(tracker))
+                        if prior_tracker_owner is not None and prior_tracker_owner != owner_id:
+                            raise ValueError("token usage tracker instances must not be shared across owners.")
+                        if tracker.path is not None:
+                            path_key = str(tracker.path)
+                            prior_path_owner = owner_usage_paths.get(path_key)
+                            if prior_path_owner is not None and prior_path_owner != owner_id:
+                                raise ValueError("persistent token usage paths must be unique per owner.")
+                            owner_usage_paths[path_key] = owner_id
+                        owner_usage_tracker_ids[id(tracker)] = owner_id
                         owner_usage_trackers[owner_id] = tracker
                     adapter = loop.model
                     if not isinstance(adapter, ProviderAgentAdapter):
