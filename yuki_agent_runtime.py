@@ -300,6 +300,47 @@ class TaskStore:
                 db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             )
 
+    def _task_plan_recovery_state(self, db, task_row) -> tuple[bool, bool]:
+        """Return (pending_dispatch, invalid_checkpoint) from the durable plan state.
+
+        This shared classifier is used by lease reclamation, deadline handling,
+        and worker finalization so those lifecycle paths enforce one recovery
+        boundary. A missing checkpoint means plan initialization has not begun.
+        """
+        try:
+            payload = json.loads(task_row["payload_json"])
+            if not isinstance(payload, dict) or "task_plan" not in payload:
+                return False, False
+            checkpoint_row = db.execute(
+                "SELECT checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                (task_row["id"],),
+            ).fetchone()
+            if checkpoint_row is None:
+                return False, False
+            encoded = checkpoint_row["checkpoint_json"]
+            actual_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(actual_digest, checkpoint_row["digest"]):
+                raise ValueError("checkpoint digest mismatch")
+            checkpoint = json.loads(encoded)
+            self._validate_checkpoint(checkpoint)
+            from core.task_plan import validate_task_plan
+            plan = validate_task_plan(payload["task_plan"])
+            expected_plan_digest = hashlib.sha256(
+                json.dumps(plan, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
+            state = checkpoint["working_state"]
+            if state.get("task_plan_digest") != expected_plan_digest:
+                raise ValueError("checkpoint plan identity mismatch")
+            pending = (
+                checkpoint["pending_step_id"] is not None
+                or "task_plan_dispatch_nonce_sha256" in state
+            )
+            return pending, False
+        except (TypeError, ValueError, json.JSONDecodeError, KeyError,
+                UnicodeError, RecursionError):
+            return False, True
+
     def claim_next(self, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any] | None:
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError("worker_id must be non-empty text of at most 200 characters")
@@ -324,23 +365,7 @@ class TaskStore:
                 # Never let ordinary lease reclamation put it back on the queue:
                 # the raw dispatch nonce is intentionally process-local, so only
                 # the authenticated recovery workflow may reconcile this step.
-                pending_plan_step = False
-                invalid_plan_checkpoint = False
-                checkpoint_row = db.execute(
-                    "SELECT checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
-                    (row["id"],),
-                ).fetchone()
-                if checkpoint_row is not None:
-                    encoded_checkpoint = checkpoint_row["checkpoint_json"]
-                    checkpoint_digest = hashlib.sha256(encoded_checkpoint.encode("utf-8")).hexdigest()
-                    try:
-                        if not hmac.compare_digest(checkpoint_digest, checkpoint_row["digest"]):
-                            raise ValueError("checkpoint digest mismatch")
-                        checkpoint = json.loads(encoded_checkpoint)
-                        self._validate_checkpoint(checkpoint)
-                        pending_plan_step = checkpoint["pending_step_id"] is not None
-                    except (TypeError, ValueError, json.JSONDecodeError):
-                        invalid_plan_checkpoint = True
+                pending_plan_step, invalid_plan_checkpoint = self._task_plan_recovery_state(db, row)
 
                 requires_plan_recovery = pending_plan_step or invalid_plan_checkpoint
                 status = "failed" if (
@@ -430,23 +455,7 @@ class TaskStore:
                 unresolved_action = claimed_action and approval["completed_at"] is None
                 completed_action = claimed_action and approval["completed_at"] is not None
 
-                pending_plan_step = False
-                invalid_plan_checkpoint = False
-                checkpoint_row = db.execute(
-                    "SELECT checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
-                    (task_id,),
-                ).fetchone()
-                if checkpoint_row is not None:
-                    encoded_checkpoint = checkpoint_row["checkpoint_json"]
-                    actual_digest = hashlib.sha256(encoded_checkpoint.encode("utf-8")).hexdigest()
-                    try:
-                        if not hmac.compare_digest(actual_digest, checkpoint_row["digest"]):
-                            raise ValueError("checkpoint digest mismatch")
-                        checkpoint = json.loads(encoded_checkpoint)
-                        self._validate_checkpoint(checkpoint)
-                        pending_plan_step = checkpoint["pending_step_id"] is not None
-                    except (TypeError, ValueError, json.JSONDecodeError):
-                        invalid_plan_checkpoint = True
+                pending_plan_step, invalid_plan_checkpoint = self._task_plan_recovery_state(db, row)
 
                 requires_recovery = (
                     unresolved_action or (claimed_action and not row["cancel_requested"])
@@ -594,38 +603,7 @@ class TaskStore:
                             projected_bytes += len(terminal_json.encode("utf-8"))
                     if projected_bytes > 4_000:
                         raise ValueError("task plan terminal result projection exceeds its storage budget")
-            task_payload = json.loads(row["payload_json"])
-            is_task_plan = isinstance(task_payload, dict) and "task_plan" in task_payload
-            pending_plan_step = False
-            invalid_plan_checkpoint = False
-            if is_task_plan:
-                checkpoint_row = db.execute(
-                    "SELECT checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
-                    (task_id,),
-                ).fetchone()
-                if checkpoint_row is not None:
-                    encoded_checkpoint = checkpoint_row["checkpoint_json"]
-                    actual_digest = hashlib.sha256(encoded_checkpoint.encode("utf-8")).hexdigest()
-                    try:
-                        if not hmac.compare_digest(actual_digest, checkpoint_row["digest"]):
-                            raise ValueError("checkpoint digest mismatch")
-                        checkpoint = json.loads(encoded_checkpoint)
-                        self._validate_checkpoint(checkpoint)
-                        state = checkpoint["working_state"]
-                        from core.task_plan import validate_task_plan
-                        plan = validate_task_plan(task_payload["task_plan"])
-                        expected_plan_digest = hashlib.sha256(
-                            json.dumps(plan, ensure_ascii=False, sort_keys=True,
-                                       separators=(",", ":"), allow_nan=False).encode("utf-8")
-                        ).hexdigest()
-                        if state.get("task_plan_digest") != expected_plan_digest:
-                            raise ValueError("checkpoint plan identity mismatch")
-                        pending_plan_step = (
-                            checkpoint["pending_step_id"] is not None
-                            or "task_plan_dispatch_nonce_sha256" in state
-                        )
-                    except (TypeError, ValueError, json.JSONDecodeError, KeyError):
-                        invalid_plan_checkpoint = True
+            pending_plan_step, invalid_plan_checkpoint = self._task_plan_recovery_state(db, row)
 
             approval = db.execute(
                 "SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (task_id,)
