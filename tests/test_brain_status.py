@@ -27,8 +27,8 @@ class BrainStatusTests(unittest.TestCase):
         )
         self.assertEqual(report["status"], "composed")
         statuses = {item["key"]: item["status"] for item in report["components"]}
-        self.assertEqual(statuses["conversation_runtime"], "ready")
-        self.assertEqual(statuses["voice"], "ready")
+        self.assertEqual(statuses["conversation_runtime"], "composed")
+        self.assertEqual(statuses["voice"], "configured")
         self.assertEqual(statuses["wakeword"], "manual")
         self.assertEqual(statuses["network_security"], "configured")
         self.assertEqual(report["tool_execution"], "deny_all")
@@ -59,7 +59,7 @@ class BrainStatusTests(unittest.TestCase):
 
         report = build_brain_status({"task_runtime": Runtime()})
         statuses = {item["key"]: item["status"] for item in report["components"]}
-        self.assertEqual(statuses["task_plan_handlers"], "ready")
+        self.assertEqual(statuses["task_plan_handlers"], "composed")
         self.assertEqual(report["status"], "degraded")
 
 
