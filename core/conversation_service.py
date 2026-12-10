@@ -795,7 +795,7 @@ class ConversationService:
             # relevance and character budget. Only reconcile claims whose exact
             # message sequence is represented by a rendered excerpt.
             continuity_sequences = (
-                {int(value) for value in re.findall(r";source:(\\d+);", continuity_text)}
+                {int(value) for value in re.findall(r";source:(\d+);", continuity_text)}
                 if continuity_text is not None else set()
             )
             continuity_message_ids = [
