@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
+from collections.abc import Mapping
 
 
 def _provider(runtime: Any, *, conversation: bool = False) -> Any:
@@ -37,11 +38,26 @@ def build_brain_dependency_audit(
     embedding_provider = getattr(memory_factory, "_embedding_provider", None)
     if embedding_provider is not None:
         memory_factory_ok = memory_factory_ok and embedding_provider is provider
+    plan_capabilities = getattr(task_runtime, "task_plan_capabilities", {})
+    registered_step_ids = getattr(orchestrator, "registered_step_ids", frozenset())
     orchestrator_ok = (
         orchestrator is not None
         and getattr(handler, "_task_orchestrator", None) is orchestrator
         and getattr(handler, "_loop", None) is task_loop
         and getattr(handler, "_store", None) is store
+        and getattr(orchestrator, "_store", None) is store
+    )
+    plan_registry_ok = (
+        orchestrator is not None and isinstance(plan_capabilities, Mapping)
+        and bool(registered_step_ids)
+        and set(registered_step_ids) == set(plan_capabilities)
+    )
+    working_memory = getattr(task_runtime, "working_memory", None)
+    handler_working_memory = getattr(handler, "_working_memory", None)
+    working_memory_status = (
+        "disabled" if working_memory is None and handler_working_memory is None
+        else "connected" if working_memory is not None and handler_working_memory is working_memory
+        else "disconnected"
     )
     task_recovery_ok = (
         recovery is not None
@@ -75,7 +91,11 @@ def build_brain_dependency_audit(
         ("conversation_memory_factory", memory_factory_ok,
          "Conversation service and application runtime share the owner-memory factory; its embedding provider is shared when configured."),
         ("task_orchestrator", orchestrator_ok,
-         "Task handler uses the runtime's orchestrator, agent loop, and task store."),
+         "Task handler and orchestrator share the runtime's agent loop and durable task store."),
+        ("task_plan_registry", plan_registry_ok,
+         "Persisted task-plan steps are restricted to the exact trusted handler/capability registry."),
+        ("task_working_memory", working_memory_status == "connected",
+         "Task handler shares the runtime's process-local working-memory instance; absent memory is intentionally disabled."),
         ("task_provider", provider is not None and task_provider is provider,
          "Task model adapter shares the composition-root provider."),
         ("task_tool_protocol", task_loop is not None and protocol is not None
@@ -99,10 +119,17 @@ def build_brain_dependency_audit(
          "CLI recovery audit sink exposes durable record and read operations; it is recorded by the host after recovery."),
     ]
     rows = [
-        {"key": key, "status": "connected" if ok else "disconnected", "detail": detail}
+        {
+            "key": key,
+            "status": (
+                working_memory_status if key == "task_working_memory"
+                else "connected" if ok else "disconnected"
+            ),
+            "detail": detail,
+        }
         for key, ok, detail in checks
     ]
-    failures = sum(row["status"] != "connected" for row in rows)
+    failures = sum(row["status"] == "disconnected" for row in rows)
     return {
         "status": "connected" if failures == 0 else "degraded",
         "checks": rows,
