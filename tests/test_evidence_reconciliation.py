@@ -122,3 +122,41 @@ def test_newer_conflicting_evidence_never_becomes_an_automatic_winner():
             item["temporal_evidence"]["source"] for item in result
         } == {"owner_memory", "task_result"}
 
+
+def test_source_record_provenance_survives_reconciliation_without_affecting_conflicts():
+    records = [
+        {
+            "claim_key": "service.status",
+            "claim_value": "healthy",
+            "source": "conversation_continuity",
+            "text": "Historical explicit status.",
+            "source_record_id": "message-1",
+            "source_sequence": 7,
+        },
+        {
+            "claim_key": "service.status",
+            "claim_value": "degraded",
+            "source": "task_result",
+            "text": "Selected task result status.",
+        },
+    ]
+    result = reconcile_evidence(records)
+    historical = next(item for item in result if item["source"] == "conversation_continuity")
+    assert historical["source_record_id"] == "message-1"
+    assert historical["source_sequence"] == 7
+    assert historical["conflict_status"] == "conflicting"
+    assert historical["conflict_resolution"] == "none_selected"
+
+
+def test_source_record_provenance_requires_both_identifier_and_positive_sequence():
+    base = {
+        "claim_key": "service.status",
+        "claim_value": "healthy",
+        "source": "conversation_continuity",
+        "text": "Historical explicit status.",
+    }
+    with pytest.raises(ValueError, match="source record provenance"):
+        reconcile_evidence([{**base, "source_record_id": "message-1"}])
+    with pytest.raises(ValueError, match="source record provenance"):
+        reconcile_evidence([{**base, "source_record_id": "message-1", "source_sequence": 0}])
+
