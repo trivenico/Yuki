@@ -203,6 +203,21 @@ class StructuredToolProtocolTests(unittest.TestCase):
             self.assertEqual(second[0].call_digest, StructuredToolProtocol.call_digest(
                 StructuredToolCall("once", "echo", {"value": "persist"})
             ))
+            first_context = json.loads(self.protocol.format_results(
+                first, expected_calls=parse_tool_calls(envelope), execution_id=execution_id,
+            ))
+            recovered_context = json.loads(self.protocol.format_results(
+                second, expected_calls=parse_tool_calls(envelope), execution_id=execution_id,
+            ))
+            self.assertEqual(
+                first_context["tool_results"][0]["execution_origin"], "dispatched",
+            )
+            self.assertEqual(
+                recovered_context["tool_results"][0]["execution_origin"], "recovered",
+            )
+            self.assertEqual(
+                recovered_context["tool_results"][0]["trust"], "untrusted_tool_output",
+            )
             self.assertEqual(len(self.calls), 1)
             record = ledger.get(execution_id, "once")
             self.assertEqual(record["state"], "completed")
