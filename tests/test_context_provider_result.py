@@ -22,6 +22,14 @@ def test_provider_result_keeps_rendered_text_separate_from_claims():
     assert result.rendered_text.startswith("{")
     assert result.claims[0]["source"] == "owner_memory"
     assert result.claims[0]["claim_key"] == "response.style"
+    assert set(result.claims[0]) == {
+        "claim_key", "claim_value", "text", "source",
+    }
+    # Provider-local reconciliation annotations must not leak into the
+    # canonical claims passed to the cross-provider reconciliation boundary.
+    reconciled = reconcile_context_evidence([result])
+    assert len(reconciled) == 1
+    assert reconciled[0]["conflict_status"] == "consistent_with_supplied_evidence"
     assert result.metadata == {"temporal_status": "current_or_unspecified"}
 
 
