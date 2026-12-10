@@ -11,7 +11,7 @@ _COMPONENTS = (
     ("conversation_runtime", "Durable conversation service", True),
     ("task_runtime", "Durable task execution runtime", True),
     ("specialist_runtime", "Local specialist runtime", False),
-    ("memory", "Owner-scoped memory", True),
+    ("memory", "Opt-in owner-scoped memory", False),
     ("searchable_memory", "Searchable memory", False),
     ("planner", "Executive planner", True),
     ("knowledge_indexer", "Knowledge indexer", False),
