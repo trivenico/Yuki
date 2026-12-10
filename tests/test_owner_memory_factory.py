@@ -33,6 +33,8 @@ class OwnerMemoryFactoryTests(unittest.TestCase):
             first = factory("owner-a")
             second = factory("owner-b")
             self.assertIsNot(first, second)
+            self.assertEqual(first.owner_id, "owner-a")
+            self.assertEqual(second.owner_id, "owner-b")
             with self.assertRaises(MemoryConsentError):
                 first.remember("private owner A note")
             first.enable()
@@ -121,7 +123,8 @@ class OwnerMemoryFactoryTests(unittest.TestCase):
                 with self.subTest(owner=invalid_owner):
                     with self.assertRaises(ValueError):
                         factory(invalid_owner)
-            factory("sensitive-owner-id")
+            bound = factory("sensitive-owner-id")
+            self.assertEqual(bound.owner_id, "sensitive-owner-id")
             names = [path.name for path in Path(directory).glob("*.json")]
             self.assertEqual(len(names), 1)
             self.assertNotIn("sensitive-owner-id", names[0])
