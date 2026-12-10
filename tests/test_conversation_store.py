@@ -343,6 +343,8 @@ class ConversationStoreTests(unittest.TestCase):
                 "claim_key": "service.status",
                 "claim_value": "degraded",
                 "text": "Operator-confirmed degraded status.",
+                "source_record_id": message_id,
+                "source_sequence": 1,
             },),
         )
         with self.assertRaises(ConversationConflict):
