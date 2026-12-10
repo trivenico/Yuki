@@ -161,6 +161,18 @@ def test_context_assembly_preserves_source_priority_and_omits_empty_blocks():
     assert '"Owner memory (untrusted): preference"' in composed
 
 
+def test_context_assembly_preflights_oversized_trusted_and_provider_text():
+    with pytest.raises(ContextAssemblyError, match="Trusted system guidance"):
+        assemble_context_blocks("x" * 151, [], max_chars=150)
+
+    with pytest.raises(ContextAssemblyError, match="Context block exceeds"):
+        assemble_context_blocks(
+            "guidance",
+            [("owner_memory", "x" * 151)],
+            max_chars=150,
+        )
+
+
 def test_context_assembly_rejects_aggregate_overflow_without_truncation():
     with pytest.raises(ContextAssemblyError, match="no model request"):
         assemble_context_blocks(
