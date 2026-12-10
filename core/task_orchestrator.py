@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import hashlib
+import secrets
 from collections.abc import Callable, Mapping
 from typing import Any
 from core.task_plan import ready_task_steps, validate_task_plan
@@ -116,12 +117,17 @@ class TaskOrchestrator:
             # Persist the dispatch intent before calling extension code. If the
             # process dies after this point, a replacement worker must reconcile
             # the external effect rather than replay the handler.
+            dispatch_nonce = secrets.token_urlsafe(32)
+            pending_state = json.loads(json.dumps(state, ensure_ascii=False,
+                sort_keys=True, separators=(",", ":"), allow_nan=False))
+            pending_state["task_plan_dispatch_nonce_sha256"] = hashlib.sha256(
+                dispatch_nonce.encode("utf-8")
+            ).hexdigest()
             pending_checkpoint = {
                 "schema_version": 1,
                 "completed_step_ids": list(checkpoint["completed_step_ids"]),
                 "pending_step_id": step["id"],
-                "working_state": json.loads(json.dumps(state, ensure_ascii=False,
-                    sort_keys=True, separators=(",", ":"), allow_nan=False)),
+                "working_state": pending_state,
             }
             try:
                 pending_record = self._store.save_checkpoint(
@@ -191,7 +197,8 @@ class TaskOrchestrator:
             try:
                 advanced = self._store.complete_task_plan_step(
                     task_id, worker_id, canonical, step["id"],
-                    expected_version=version, step_result=json.loads(encoded))
+                    expected_version=version, dispatch_nonce=dispatch_nonce,
+                    step_result=json.loads(encoded))
             except Exception as exc:
                 return {"status": "recovery_required", "step_id": step["id"],
                         "reason": "step_completion_checkpoint_failed",
