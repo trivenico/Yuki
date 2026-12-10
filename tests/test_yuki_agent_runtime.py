@@ -905,5 +905,42 @@ class TaskStoreTests(unittest.TestCase):
         events = [event["event"] for event in self.store.events(task["id"])]
         self.assertIn("task_plan_checkpoint_invalid_worker_deadline_expired", events)
 
+
+    def test_deadline_heartbeat_rejects_checkpoint_with_wrong_pinned_plan_digest(self):
+        task_plan = {
+            "schema_version": 1,
+            "steps": [{"id": "research", "title": "Research", "depends_on": []}],
+        }
+        task = self.store.submit(
+            "agent", {"task_plan": task_plan}, approval_required=False,
+        )
+        self.store.claim_next("worker-a")
+        # The checkpoint is structurally valid and its storage digest is valid,
+        # but its immutable plan identity does not match the submitted plan.
+        self.store.save_checkpoint(
+            task["id"], "worker-a",
+            {
+                "schema_version": 1,
+                "completed_step_ids": [],
+                "pending_step_id": None,
+                "working_state": {"task_plan_digest": "a" * 64},
+            },
+            expected_version=0,
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET deadline_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+
+        expired = self.store.heartbeat(task["id"], "worker-a")
+
+        self.assertEqual(expired["status"], "failed")
+        self.assertEqual(
+            expired["error"], "task plan checkpoint integrity requires recovery"
+        )
+        events = [event["event"] for event in self.store.events(task["id"])]
+        self.assertIn("task_plan_checkpoint_invalid_worker_deadline_expired", events)
+
 if __name__ == "__main__":
     unittest.main()
