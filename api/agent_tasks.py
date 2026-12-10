@@ -86,6 +86,7 @@ class AuthenticatedAgentTaskAPI:
                         self.runtime.task_store.list_tasks_for_owner,
                         owner_id=user.user_id, session_id=session_token,
                         status=query.get("status"), limit=limit,
+                        task_type=self.runtime.agent_task_type,
                     )
                     return await self._respond(send, 200, {"tasks": [self._task(item) for item in tasks]})
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -100,6 +101,7 @@ class AuthenticatedAgentTaskAPI:
                 task = await asyncio.to_thread(
                     self.runtime.task_store.get_for_owner, task_id,
                     owner_id=user.user_id, session_id=session_token,
+                    task_type=self.runtime.agent_task_type,
                 )
                 return await self._respond(
                     send, 200 if task else 404,
@@ -115,6 +117,7 @@ class AuthenticatedAgentTaskAPI:
                     self.runtime.task_store.events_for_owner, task_id,
                     owner_id=user.user_id, session_id=session_token,
                     after_sequence=after, limit=limit + 1,
+                    task_type=self.runtime.agent_task_type,
                 )
                 if events is None:
                     return await self._respond(send, 404, {"error": "not_found"})
@@ -133,11 +136,13 @@ class AuthenticatedAgentTaskAPI:
                     task = await asyncio.to_thread(
                         self.runtime.task_store.approve_owner_task, task_id,
                         owner_id=user.user_id, session_id=session_token,
+                        task_type=self.runtime.agent_task_type,
                     )
                 else:
                     task = await asyncio.to_thread(
                         self.runtime.task_store.cancel_for_owner, task_id,
                         owner_id=user.user_id, session_id=session_token,
+                        task_type=self.runtime.agent_task_type,
                     )
                 return await self._respond(send, 200, {"task": self._task(task)})
             return await self._respond(send, 405, {"error": "method_not_allowed"})
