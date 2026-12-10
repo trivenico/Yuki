@@ -190,6 +190,81 @@ class TaskOrchestratorTests(unittest.TestCase):
         self.assertEqual(saved["checkpoint"]["pending_step_id"], "side_effect")
         self.assertEqual(self.calls, ["invoked"])
 
+    def test_recovery_can_commit_verified_completion_with_current_lease(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "publish", "title": "Publish", "depends_on": []}]}
+        self.claim("worker-a")
+        initialized = self.store.initialize_task_plan(self.task["id"], "worker-a", plan)
+        pending = dict(initialized["checkpoint"])
+        pending["pending_step_id"] = "publish"
+        record = self.store.save_checkpoint(self.task["id"], "worker-a", pending,
+                                            expected_version=initialized["version"])
+        resolved = self.store.resolve_task_plan_step_recovery(
+            self.task["id"], "worker-a", plan, "publish",
+            expected_version=record["version"], resolution="confirmed_completed",
+            resolution_reference="incident-42",
+            step_result={"status": "completed", "external_id": "obj-9"},
+        )
+        self.assertEqual(resolved["checkpoint"]["pending_step_id"], None)
+        self.assertEqual(
+            resolved["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
+            ["publish"],
+        )
+        self.assertEqual(
+            self.store.events(self.task["id"])[-1]["event"],
+            "task_plan_step_recovery_completed",
+        )
+
+    def test_recovery_confirmed_not_executed_clears_pending_without_completing(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "publish", "title": "Publish", "depends_on": []}]}
+        self.claim("worker-a")
+        initialized = self.store.initialize_task_plan(self.task["id"], "worker-a", plan)
+        pending = dict(initialized["checkpoint"])
+        pending["pending_step_id"] = "publish"
+        record = self.store.save_checkpoint(self.task["id"], "worker-a", pending,
+                                            expected_version=initialized["version"])
+        resolved = self.store.resolve_task_plan_step_recovery(
+            self.task["id"], "worker-a", plan, "publish",
+            expected_version=record["version"], resolution="confirmed_not_executed",
+            resolution_reference="incident-43",
+        )
+        self.assertIsNone(resolved["checkpoint"]["pending_step_id"])
+        self.assertEqual(
+            resolved["checkpoint"]["working_state"].get("task_plan_completed_step_ids", []),
+            [],
+        )
+
+    def test_recovery_rejects_stale_version_wrong_worker_and_changed_plan(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "publish", "title": "Publish", "depends_on": []}]}
+        self.claim("worker-a")
+        initialized = self.store.initialize_task_plan(self.task["id"], "worker-a", plan)
+        pending = dict(initialized["checkpoint"])
+        pending["pending_step_id"] = "publish"
+        record = self.store.save_checkpoint(self.task["id"], "worker-a", pending,
+                                            expected_version=initialized["version"])
+        with self.assertRaisesRegex(ValueError, "version conflict"):
+            self.store.resolve_task_plan_step_recovery(
+                self.task["id"], "worker-a", plan, "publish",
+                expected_version=record["version"] - 1,
+                resolution="confirmed_not_executed", resolution_reference="incident-44",
+            )
+        with self.assertRaisesRegex(ValueError, "not owned"):
+            self.store.resolve_task_plan_step_recovery(
+                self.task["id"], "worker-b", plan, "publish",
+                expected_version=record["version"],
+                resolution="confirmed_not_executed", resolution_reference="incident-45",
+            )
+        changed = {"schema_version": 1, "steps": [
+            {"id": "publish", "title": "Different", "depends_on": []}]}
+        with self.assertRaisesRegex(ValueError, "plan identity mismatch"):
+            self.store.resolve_task_plan_step_recovery(
+                self.task["id"], "worker-a", changed, "publish",
+                expected_version=record["version"],
+                resolution="confirmed_not_executed", resolution_reference="incident-46",
+            )
+
     def test_unknown_step_handler_fails_closed(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "unknown", "title": "Unknown", "depends_on": []}]}
