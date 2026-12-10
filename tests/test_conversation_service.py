@@ -1431,6 +1431,37 @@ class ConversationServiceTests(unittest.TestCase):
             conversation_id=self.conversation["conversation_id"],
         ), [])
 
+
+    def test_typed_task_result_provider_receives_reserved_payload_budget(self):
+        from core.task_result_context_provider import TaskResultContextError
+
+        observed = []
+
+        class Provider:
+            def get_context_result(self, task_id, *, owner_id, session_id, max_chars):
+                observed.append(max_chars)
+                return ContextProviderResult(
+                    source="task_result",
+                    rendered_text="x" * (max_chars + 1),
+                )
+
+        service = ConversationService(
+            self.store, self.loop,
+            task_result_context_for_owner=lambda owner_id: Provider(),
+        )
+        with self.assertRaisesRegex(TaskResultContextError, "invalid or oversized"):
+            service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Use the selected task",
+                request_id="typed-task-context-framing-reserve",
+                expected_version=0,
+                tools=[],
+                task_result_id="task-typed-framing-reserve",
+            )
+        self.assertEqual(observed, [6_000 - 512])
+        self.assertEqual(self.observed, [])
+
     def test_task_result_is_not_resolved_without_explicit_selection(self):
         selected = []
         service = ConversationService(
