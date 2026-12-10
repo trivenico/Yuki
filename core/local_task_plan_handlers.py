@@ -21,7 +21,7 @@ def retrieve_indexed_evidence(searchable_memory, goal: str, *, allowed_source_id
     for item in searchable_memory.search(goal, limit=20):
         if not isinstance(item, Mapping):
             continue
-        text_value = item.get("text")
+        if allowed_source_ids is not None and item.get("id") not in allowed_source_ids:\n            continue\n        text_value = item.get("text")
         if (
             item.get("category") != "lesson"
             or item.get("provenance") != "imported"
