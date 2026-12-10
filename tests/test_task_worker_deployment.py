@@ -41,6 +41,24 @@ class TaskWorkerDeploymentTests(unittest.TestCase):
     def tearDown(self):
         self.runtime.close()
 
+    def test_runtime_rejects_a_second_worker_deployment(self):
+        first = TaskWorkerDeployment(self.runtime, poll_interval=0.01)
+        self.assertIs(first.runtime, self.runtime)
+        with self.assertRaisesRegex(ValueError, "already_has_worker_deployment"):
+            TaskWorkerDeployment(self.runtime, poll_interval=0.01)
+
+    def test_runtime_cannot_close_while_supervised_worker_is_alive(self):
+        deployment = TaskWorkerDeployment(
+            self.runtime, poll_interval=0.01, shutdown_timeout=2,
+        )
+        deployment.start()
+        with self.assertRaisesRegex(RuntimeError, "must_stop_before_runtime_close"):
+            self.runtime.close()
+        self.assertEqual(self.runtime.health["status"], "ready")
+        self.assertTrue(deployment.stop(timeout=2))
+        self.runtime.close()
+        self.assertEqual(self.runtime.health["status"], "closed")
+
     def test_construction_is_inert_and_start_processes_tasks(self):
         task = self.store.submit(
             "agent", {"user_text": "run this task"}, approval_required=False,
