@@ -29,14 +29,16 @@ def build_brain_dependency_audit(provider: Any, conversation_runtime: Any, task_
          "Task model adapter shares the composition-root provider."),
         ("task_tool_protocol", task_loop is not None and protocol is not None
          and getattr(task_loop, "tool_protocol", None) is protocol
-         and getattr(handler, "dispatcher", None) is dispatcher,
+         and getattr(handler, "_dispatcher", None) is dispatcher
+         and getattr(dispatcher, "_protocol", None) is protocol,
          "Task loop and handler share the guarded protocol and dispatcher."),
-        ("task_store", store is not None and getattr(worker, "task_store", None) is store
-         and getattr(handler, "task_store", None) is store,
+        ("task_store", store is not None and getattr(worker, "_store", None) is store
+         and getattr(handler, "_store", None) is store
+         and getattr(dispatcher, "_tasks", None) is store,
          "Task worker and handler share the same task store."),
         ("task_audit_recovery", recovery is not None
-         and getattr(recovery, "audit_log", None) is getattr(task_runtime, "audit_log", None)
-         and getattr(recovery, "execution_ledger", None) is getattr(task_runtime, "execution_ledger", None),
+         and getattr(recovery, "_audit", None) is getattr(task_runtime, "audit_log", None)
+         and getattr(recovery, "_ledger", None) is getattr(task_runtime, "execution_ledger", None),
          "Recovery shares the configured audit log and execution ledger."),
     ]
     rows = [
