@@ -83,6 +83,11 @@ class ConversationRuntime:
         self._closed = False
         self._closing = False
         self.incident_scheduler_deployment = incident_scheduler_deployment
+        if task_plan_recovery_service is not None:
+            if task_execution_runtime is None:
+                raise ValueError("task-plan recovery requires the configured task execution runtime.")
+            if task_plan_recovery_service._store is not task_execution_runtime.task_store:
+                raise ValueError("task-plan recovery must use the task execution runtime's exact task store.")
         self.task_execution_runtime = task_execution_runtime
         self.task_plan_recovery_service = task_plan_recovery_service
         self.task_worker_deployment = task_worker_deployment
