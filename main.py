@@ -500,7 +500,12 @@ def main():
                 print(f"- {component['name']}: {component['status']} — {component['detail']}")
             print(f"- Tool execution: {report['tool_execution']} — {report['tool_execution_detail']}")
         elif command == "/brain dependencies":
-            audit = build_brain_dependency_audit(ai.provider, conversation_runtime, task_runtime)
+            audit = build_brain_dependency_audit(
+                ai.provider, conversation_runtime, task_runtime,
+                executive_planner=executive_planner, planner=planner,
+                knowledge_indexer=indexer, searchable_memory=searchable_memory,
+                recovery_engine=recovery, recovery_audit=recovery_audit,
+            )
             print(f"Yuki Brain dependency graph: {audit['status']} (side effects: {audit['side_effects']})")
             for check in audit["checks"]:
                 print(f"- {check['key']}: {check['status']} — {check['detail']}")
