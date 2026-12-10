@@ -10,8 +10,13 @@ def _provider(runtime: Any, *, conversation: bool = False) -> Any:
     return getattr(getattr(loop, "model", None), "provider", None)
 
 
-def build_brain_dependency_audit(provider: Any, conversation_runtime: Any, task_runtime: Any) -> dict[str, Any]:
-    """Verify actual object-identity edges without side effects."""
+def build_brain_dependency_audit(
+    provider: Any, conversation_runtime: Any, task_runtime: Any, *,
+    executive_planner: Any = None, planner: Any = None,
+    knowledge_indexer: Any = None, searchable_memory: Any = None,
+    recovery_engine: Any = None, recovery_audit: Any = None,
+) -> dict[str, Any]:
+    """Verify actual object-identity edges without side effects or runtime probes."""
     conversation_provider = _provider(conversation_runtime, conversation=True)
     task_provider = _provider(task_runtime)
     task_loop = getattr(task_runtime, "agent_loop", None)
@@ -25,7 +30,10 @@ def build_brain_dependency_audit(provider: Any, conversation_runtime: Any, task_
     memory_factory = getattr(conversation_runtime, "memory_provider", None)
     orchestrator = getattr(task_runtime, "task_orchestrator", None)
 
-    memory_factory_ok = memory_factory is getattr(conversation_service, "memory_for_owner", None)
+    memory_factory_ok = (
+        memory_factory is not None
+        and memory_factory is getattr(conversation_service, "memory_for_owner", None)
+    )
     embedding_provider = getattr(memory_factory, "_embedding_provider", None)
     if embedding_provider is not None:
         memory_factory_ok = memory_factory_ok and embedding_provider is provider
@@ -34,6 +42,31 @@ def build_brain_dependency_audit(provider: Any, conversation_runtime: Any, task_
         and getattr(handler, "_task_orchestrator", None) is orchestrator
         and getattr(handler, "_loop", None) is task_loop
         and getattr(handler, "_store", None) is store
+    )
+    task_recovery_ok = (
+        recovery is not None
+        and getattr(recovery, "_tasks", None) is store
+        and getattr(recovery, "_audit", None) is getattr(task_runtime, "audit_log", None)
+        and getattr(recovery, "_ledger", None) is getattr(task_runtime, "execution_ledger", None)
+    )
+    planner_ok = (
+        executive_planner is not None and planner is not None
+        and getattr(executive_planner, "planner", None) is planner
+    )
+    knowledge_ok = (
+        knowledge_indexer is not None and searchable_memory is not None
+        and getattr(knowledge_indexer, "memory", None) is searchable_memory
+    )
+    recovery_gate_ok = (
+        recovery_engine is not None
+        and callable(getattr(recovery_engine, "propose", None))
+        and callable(getattr(recovery_engine, "execute_approved", None))
+        and callable(getattr(recovery_engine, "_approve", None))
+    )
+    recovery_audit_ok = (
+        recovery_audit is not None
+        and callable(getattr(recovery_audit, "record", None))
+        and callable(getattr(recovery_audit, "recent", None))
     )
 
     checks = [
@@ -53,11 +86,17 @@ def build_brain_dependency_audit(provider: Any, conversation_runtime: Any, task_
         ("task_store", store is not None and getattr(worker, "_store", None) is store
          and getattr(handler, "_store", None) is store
          and getattr(dispatcher, "_tasks", None) is store,
-         "Task worker and handler share the same task store."),
-        ("task_audit_recovery", recovery is not None
-         and getattr(recovery, "_audit", None) is getattr(task_runtime, "audit_log", None)
-         and getattr(recovery, "_ledger", None) is getattr(task_runtime, "execution_ledger", None),
-         "Recovery shares the configured audit log and execution ledger."),
+         "Task worker, handler, dispatcher, and recovery service share the same task store."),
+        ("task_audit_recovery", task_recovery_ok,
+         "Task recovery shares the runtime task store, audit log, and execution ledger."),
+        ("executive_planner", planner_ok,
+         "Executive planner delegates to the planner composed by the CLI root."),
+        ("knowledge_memory", knowledge_ok,
+         "Knowledge indexer writes to the same searchable-memory instance exposed by the CLI."),
+        ("recovery_approval_gate", recovery_gate_ok,
+         "Recovery engine exposes proposal and execution entry points with a configured approval callback."),
+        ("recovery_audit_sink", recovery_audit_ok,
+         "CLI recovery audit sink exposes durable record and read operations; it is recorded by the host after recovery."),
     ]
     rows = [
         {"key": key, "status": "connected" if ok else "disconnected", "detail": detail}
