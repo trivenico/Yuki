@@ -89,6 +89,14 @@ normal task failure. Recovery must reconcile the ledger before any retry.
 
 ### Durable task-plan step dispatch and crash recovery
 
+Task-plan checkpoint initialization is transactionally bound to the immutable
+task submission. The store reloads and validates the submitted `task_plan`
+inside the same transaction that checks the worker lease and creates or
+resumes the checkpoint, then compares its canonical digest with the caller's
+plan. Generic tasks cannot acquire task-plan checkpoints, and a caller cannot
+initialize a different valid plan under an existing task ID. This check occurs
+before any handler can be invoked.
+
 Before invoking a trusted task-plan handler, the orchestrator now commits the
 step ID as the checkpoint's pending step using optimistic version control.
 A replacement worker that finds a pending step does not dispatch it again:
