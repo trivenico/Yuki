@@ -141,5 +141,27 @@ class TaskToolApprovalDispatcherTests(unittest.TestCase):
         self.assertEqual(rows[0]["state"], "unknown")
 
 
+    def test_truncated_durable_output_still_completes_approved_task(self):
+        task_id, worker = self._approved_task()
+        runtime = GuardedToolRuntime(
+            {"echo": lambda argument: "x" * 5_000},
+            _AllowPolicy(),
+        )
+        self.protocol = StructuredToolProtocol(runtime)
+        self.dispatcher = TaskToolApprovalDispatcher(
+            task_store=self.tasks,
+            tool_protocol=self.protocol,
+            execution_ledger=self.ledger,
+            audit=lambda **event: self.audit_events.append(event),
+        )
+        result = self.dispatcher.dispatch_claimed_action(task_id, worker)
+        self.assertEqual(result["status"], "completed")
+        record = self.ledger.get(result["execution_id"], "call-1")
+        stored = self.ledger.get_result(result["execution_id"], "call-1")
+        self.assertEqual(record["state"], "completed")
+        self.assertEqual(stored["result_status"], "completed_output_truncated")
+        self.assertLessEqual(len(stored["output"].encode("utf-8")), 3_600)
+
+
 if __name__ == "__main__":
     unittest.main()
