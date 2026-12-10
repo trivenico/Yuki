@@ -150,6 +150,7 @@ class ProviderAgentAdapterTests(unittest.TestCase):
                 }}
         provider = StreamingProvider()
         adapter = ProviderAgentAdapter(provider)
+        self.assertTrue(adapter.supports_streaming)
         events = list(adapter.stream_model(
             messages=[{"role": "user", "content": "Hello"}], tools=[]
         ))
@@ -177,6 +178,7 @@ class ProviderAgentAdapterTests(unittest.TestCase):
 
     def test_stream_model_fails_closed_when_provider_has_no_streaming(self):
         adapter = ProviderAgentAdapter(FakeChatProvider())
+        self.assertFalse(adapter.supports_streaming)
         with self.assertRaises(RuntimeError):
             list(adapter.stream_model(
                 messages=[{"role": "user", "content": "Hello"}], tools=[]
