@@ -124,6 +124,12 @@ class TaskWorkerCoordinator:
                     "status": persisted_after_handler["status"],
                     "task_id": task_id,
                 }
+            if isinstance(result, Mapping) and result.get("status") == "recovery_required":
+                return {
+                    "status": "recovery_required",
+                    "task_id": task_id,
+                    "reason": result.get("reason", "handler_requires_recovery"),
+                }
             if (
                 (isinstance(result, Mapping) and result.get("status") == "approval_pending")
                 or getattr(result, "status", None) == "approval_pending"
