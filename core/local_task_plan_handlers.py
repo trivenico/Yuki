@@ -11,7 +11,7 @@ from typing import Any
 
 
 
-def retrieve_indexed_evidence(searchable_memory, goal: str) -> list[dict[str, str]]:
+def retrieve_indexed_evidence(searchable_memory, goal: str, *, allowed_source_ids: set[str] | None = None) -> list[dict[str, str]]:
     """Retrieve only imported, hash-verified chunks created by KnowledgeIndexer."""
     if not isinstance(goal, str) or not goal.strip() or len(goal) > 2000:
         raise ValueError("goal must be non-empty bounded text")
