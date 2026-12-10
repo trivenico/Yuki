@@ -64,7 +64,7 @@ class TaskStoreTests(unittest.TestCase):
         task = self.store.submit("test", {}, approval_required=False)
         self.store.claim_next("worker")
         with self.assertRaisesRegex(ValueError, "strict UTF-8"):
-            self.store.complete(task["id"], "worker", {"value": "\\ud800"})
+            self.store.complete(task["id"], "worker", {"value": "\ud800"})
         stored = self.store.get(task["id"])
         self.assertEqual(stored["status"], "running")
         self.assertIsNone(stored["result"])
