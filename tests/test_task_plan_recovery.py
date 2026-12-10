@@ -325,6 +325,64 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertIsNone(resolved["checkpoint"]["pending_step_id"])
         self.assertEqual(self.store.claim_next("worker-next")["id"], self.task["id"])
 
+    def test_confirmed_completed_recovery_survives_resume_and_terminal_result(self):
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        self.assertIsNone(self.store.claim_next("ordinary-worker"))
+        recovery_claim = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker",
+            expected_version=self.pending["version"], step_id="publish",
+            actor_id="operator-reviewer",
+        )
+        service = TaskPlanRecoveryService(
+            task_store=self.store,
+            authorize=lambda **_: True,
+            verify_outcome=lambda **_: {
+                "verified": True,
+                "resolution": "confirmed_completed",
+                "step_result": {"external_receipt": "receipt-123", "status": "published"},
+            },
+        )
+        resolved = service.resolve(
+            self.task["id"], recovery_claim["worker_id"], self.plan, "publish",
+            actor_id="operator-reviewer", expected_version=self.pending["version"],
+            resolution="confirmed_completed", resolution_reference="incident-confirmed-publish",
+        )
+        self.assertIsNone(resolved["checkpoint"]["pending_step_id"])
+        queued = self.store.get(self.task["id"])
+        self.assertEqual(queued["status"], "queued")
+
+        resumed = self.store.claim_next("resume-worker")
+        self.assertEqual(resumed["id"], self.task["id"])
+        dispatched = []
+        orchestrator = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"publish": lambda **_: dispatched.append("publish")},
+        )
+        outcome = orchestrator.run(self.task["id"], "resume-worker", self.plan)
+        self.assertEqual(outcome["status"], "completed")
+        self.assertEqual(outcome["completed_step_ids"], ["publish"])
+        self.assertEqual(dispatched, [])
+
+        terminal_result = {
+            "status": "completed",
+            "task_plan_completed_step_ids": outcome["completed_step_ids"],
+            "task_plan_step_results": outcome["step_result_records"],
+            "task_plan_step_result_records_omitted": outcome["step_result_records_omitted"],
+        }
+        completed = self.store.complete(self.task["id"], "resume-worker", terminal_result)
+        durable_record = completed["result"]["task_plan_step_results"]["publish"]
+        self.assertEqual(durable_record["provenance"]["origin"], "operator_recovery")
+        self.assertEqual(durable_record["provenance"]["actor_id"], "operator-reviewer")
+        self.assertEqual(
+            durable_record["provenance"]["resolution_reference"],
+            "incident-confirmed-publish",
+        )
+        self.assertEqual(durable_record["result"]["external_receipt"], "receipt-123")
+
     def test_expired_pending_plan_step_is_quarantined_from_normal_claims(self):
         with self.store._session() as db:
             db.execute(
