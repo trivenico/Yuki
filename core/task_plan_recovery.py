@@ -26,15 +26,18 @@ class TaskPlanRecoveryService:
         task_store: TaskStore,
         authorize: Callable[..., bool],
         verify_outcome: Callable[..., Mapping[str, Any]],
+        available: bool = True,
     ) -> None:
         if not isinstance(task_store, TaskStore):
             raise TypeError("task_store must be a TaskStore")
         if not callable(authorize) or not callable(verify_outcome):
             raise TypeError("authorization and outcome verifier callbacks are required")
+        if type(available) is not bool:
+            raise TypeError("available must be a boolean")
         self._store = task_store
         self._authorize = authorize
         self._verify_outcome = verify_outcome
-        self._available = True
+        self._available = available
         self._lifecycle_lock = threading.RLock()
 
     def set_available(self, available: bool) -> None:
