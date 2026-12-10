@@ -267,6 +267,10 @@ The owner-approved `/knowledge index RELATIVE_PATH` command maintains a workspac
 
 Use `/knowledge remove RELATIVE_PATH` to revoke a source from active retrieval. This is a logical removal: indexed memory records are retained and the registry records the removal event and prior IDs. Registry updates are atomic and protected by a file lock. The registry is local operational metadata, not a tamper-proof audit log; protect the workspace and memory files accordingly. Indexing remains bounded to supported text files inside the workspace, with symlink paths rejected.
 
+## Brain composition status
+
+Run `/brain` from `main.py` to inspect the explicitly composed Brain services. The report distinguishes `composed` from `configured`, `disabled`, `not_configured`, and `unavailable`; it does not claim that remote providers, model inference, microphones, or external services were probed. A missing required Brain service marks the composition as degraded. Durable chat and durable task tool execution remain deny-all until a reviewed, owner-scoped tool registry is integrated. The report is read-only and starts no workers or background listeners.
+
 ## Knowledge lifecycle health
 
 Use `/knowledge status` for a read-only summary of registry validity, backup validity, active/stale/removed/recovery-review source counts, stale source names, and retained orphaned chunk counts. `/readiness` includes this workspace-specific knowledge capability when run from `main.py`; `/health` adds a knowledge-registry health check. These diagnostics do not repair, reindex, or delete anything. A stale source, invalid registry/backup, recovery-review source, or orphaned imported record is reported as degraded and requires an explicit owner action.
