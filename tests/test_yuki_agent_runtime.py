@@ -84,7 +84,6 @@ class TaskStoreTests(unittest.TestCase):
         self.store.claim_next("worker")
         plan = task["payload"]["task_plan"]
         checkpoint = self.store.initialize_task_plan(task["id"], "worker", plan)
-        import hashlib
         plan_digest = hashlib.sha256(json.dumps(
             plan, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
         ).encode("utf-8")).hexdigest()
