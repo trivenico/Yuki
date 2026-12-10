@@ -141,7 +141,7 @@ class ExecutivePlanner:
 
     def approve_proposal(
         self, proposal: ExecutiveProposal, *, coordinator,
-        actor_id: str, plan_id: str, max_dispatch: int = 20,
+        actor_id: str, plan_id: str, max_dispatch: int | None = None,
     ):
         """Approve and dispatch only the exact coordinator plan compiled from a proposal.
 
@@ -199,6 +199,7 @@ class ExecutivePlanner:
         # Dispatch permission is the explicit approval; no candidate metadata
         # is consulted and the coordinator revalidates its live registry.
         return coordinator.advance(
-            actor_id=actor_id, plan_id=plan_id, max_dispatch=max_dispatch,
+            actor_id=actor_id, plan_id=plan_id,
+            max_dispatch=coordinator.max_subtasks if max_dispatch is None else max_dispatch,
         )
 
