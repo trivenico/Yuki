@@ -225,6 +225,16 @@ task-plan recovery remains unavailable rather than falling back to permissive
 behavior.
 
 
+
+Terminal success validation also compares every returned task-plan result
+envelope against its independently validated durable checkpoint record. The
+terminal projection must partition all plan step IDs between included and
+explicitly omitted records, preserve exact task/step/plan identity and
+provenance, and remain within its 4 KB projection budget. A worker cannot
+substitute a different result envelope after checkpoint commit, even if the
+replacement envelope is structurally valid and claims the same completed
+step IDs.
+
 ### Task-plan execution composition
 
 Worker coordinator claims use a fresh opaque lease identity for every
