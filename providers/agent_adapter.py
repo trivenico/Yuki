@@ -14,10 +14,13 @@ class ProviderAgentAdapter:
     execution exclusively in StructuredToolProtocol.
     """
 
-    def __init__(self, provider: Any):
+    def __init__(self, provider: Any, *, usage_tracker=None):
         if provider is None or not callable(getattr(provider, "generate_chat", None)):
             raise TypeError("provider must implement generate_chat(messages, tools, tool_choice).")
+        if usage_tracker is not None and not callable(getattr(usage_tracker, "record", None)):
+            raise TypeError("usage_tracker must provide record().")
         self.provider = provider
+        self.usage_tracker = usage_tracker
 
     @property
     def supports_streaming(self) -> bool:
@@ -113,11 +116,12 @@ class ProviderAgentAdapter:
             if supports_timeout:
                 kwargs["timeout_seconds"] = float(timeout_seconds)
         response = self.provider.generate_chat(**kwargs)
-        if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
+        if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason", "usage"}:
             raise ValueError("provider returned an unsupported response envelope.")
         text = response.get("text", "")
         calls = response.get("tool_calls", {"tool_calls": []})
         finish_reason = response.get("finish_reason")
+        usage = response.get("usage")
         if not isinstance(text, str) or len(text) > 24_000:
             raise ValueError("provider response text is invalid or exceeds the 24000-character limit.")
         try:
@@ -129,6 +133,12 @@ class ProviderAgentAdapter:
         if finish_reason is not None and (
                 not isinstance(finish_reason, str) or len(finish_reason) > 64):
             raise ValueError("provider finish_reason is invalid.")
+        if usage is not None:
+            if not isinstance(usage, Mapping) or set(usage) != {"input_tokens", "output_tokens"}:
+                raise ValueError("provider usage metadata is invalid.")
+            if any(type(value) is not int or not 0 <= value <= 10_000_000
+                   for value in usage.values()):
+                raise ValueError("provider usage token counts are invalid.")
         try:
             from core.structured_tool_protocol import parse_tool_calls
             serialized_calls = json.dumps(
@@ -142,5 +152,16 @@ class ProviderAgentAdapter:
             raise ValueError("provider returned tool calls when tool_choice was none.")
         if tool_choice == "required" and not parsed_calls:
             raise ValueError("provider did not return a required tool call.")
-        return {"text": text, "tool_calls": dict(calls),
-                "finish_reason": finish_reason}
+        result = {"text": text, "tool_calls": dict(calls),
+                  "finish_reason": finish_reason}
+        if usage is not None:
+            result["usage"] = dict(usage)
+            if self.usage_tracker is not None:
+                self.usage_tracker.record(
+                    provider=type(self.provider).__name__,
+                    model=getattr(self.provider, "model", ""),
+                    input_tokens=usage["input_tokens"],
+                    output_tokens=usage["output_tokens"],
+                    estimated=False,
+                )
+        return result
