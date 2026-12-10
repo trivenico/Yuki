@@ -514,3 +514,8 @@ requires reconciliation.
 ### Task-plan recovery fences during worker finalization
 
 Worker finalization applies the same task-plan recovery boundary as heartbeat deadline handling and expired-lease reclamation. Before a failed or cancelled terminal transition, the store verifies an existing task-plan checkpoint digest, schema, and pinned plan identity. A pending step or dispatch capability is quarantined as a failed task requiring recovery; an invalid checkpoint is quarantined for integrity review. Neither condition is converted into ordinary cancellation or retry. This also applies to cooperative `finish_cancelled()` acknowledgements, so cancellation cannot erase an uncertain step outcome. Tasks that have not yet created a checkpoint can still be cancelled normally.
+
+
+### Shared task-plan recovery classification
+
+Lease reclamation, deadline heartbeat handling, and worker finalization now call the same TaskStore classifier for task-plan checkpoint state. It validates the checkpoint digest and schema, revalidates the canonical task plan, and checks the immutable plan digest before deciding whether a dispatch is pending or the checkpoint requires integrity review. A missing checkpoint remains valid before plan initialization; malformed or mismatched persisted checkpoint state is quarantined. This prevents lifecycle paths from drifting in how they interpret pending dispatch capabilities or plan identity.
