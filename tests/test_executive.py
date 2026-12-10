@@ -174,6 +174,22 @@ class ExecutivePlannerTests(unittest.TestCase):
                     idempotency_key="forged-proposal",
                 )
 
+            forged_hint = replace(
+                proposal,
+                tasks=(replace(
+                    proposal.tasks[0],
+                    candidate_capabilities=({
+                        "capability_id": "unregistered-privileged-capability",
+                        "dispatchable": True,
+                    },),
+                ), *proposal.tasks[1:]),
+            )
+            accepted = planner.submit_proposal(
+                forged_hint, coordinator=coordinator, actor_id="owner",
+                idempotency_key="candidate-hint-is-not-authority",
+            )
+            self.assertTrue(all(item.status == "pending" for item in accepted.subtasks))
+
 
 if __name__ == "__main__":
     unittest.main()
