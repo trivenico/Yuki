@@ -151,7 +151,11 @@ class AuthenticatedAgentTaskAPI:
         except KeyError:
             return await self._respond(send, 404, {"error": "not_found"})
         except ValueError as exc:
-            if "version" in str(exc).lower() or "state" in str(exc).lower():
+            message = str(exc).lower()
+            if any(marker in message for marker in (
+                "version", "state", "awaiting", "queued", "running",
+                "concurrently", "changed", "approved",
+            )):
                 return await self._respond(send, 409, {"error": "invalid_transition"})
             return await self._respond(send, 400, {"error": "invalid_request"})
         except (TypeError, UnicodeDecodeError, json.JSONDecodeError):
