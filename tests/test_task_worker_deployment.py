@@ -105,6 +105,17 @@ class TaskWorkerDeploymentTests(unittest.TestCase):
         self.assertNotIn("sensitive", str(health))
         self.assertLessEqual(health["consecutive_errors"], health["total_errors"])
 
+    def test_dead_worker_thread_is_not_mistaken_for_running(self):
+        deployment = TaskWorkerDeployment(self.runtime)
+        dead = threading.Thread(target=lambda: None)
+        dead.start()
+        dead.join()
+        deployment._thread = dead
+        deployment._state = "running"
+        with self.assertRaisesRegex(RuntimeError, "thread_exited"):
+            deployment.start()
+        self.assertEqual(deployment.health["status"], "degraded")
+
     def test_invalid_bounds_and_closed_runtime_fail_closed(self):
         with self.assertRaises(ValueError):
             TaskWorkerDeployment(self.runtime, poll_interval=0)
