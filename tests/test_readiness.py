@@ -38,6 +38,29 @@ class RuntimeReadinessTests(unittest.TestCase):
         )
         self.assertEqual(report.capabilities["ollama_model_config"].status, "unconfigured")
 
+    def test_report_includes_workspace_knowledge_health_when_supplied(self):
+        report = build_readiness_report(
+            environ={},
+            executable_finder=lambda name: None,
+            module_finder=lambda name: None,
+            knowledge_status={
+                "status": "degraded",
+                "sources": {"active": 2, "stale": 1, "removed": 0, "recovery_review": 1},
+                "orphaned_records": 3,
+                "backup": "invalid",
+            },
+        ).to_dict()
+        capability = report["capabilities"]["knowledge_registry"]
+        self.assertEqual(capability["status"], "degraded")
+        self.assertIn("orphaned_records=3", capability["detail"])
+        self.assertIn("backup=invalid", capability["detail"])
+
+    def test_report_marks_knowledge_not_checked_without_workspace_context(self):
+        report = build_readiness_report(
+            environ={}, executable_finder=lambda name: None, module_finder=lambda name: None,
+        )
+        self.assertEqual(report.capabilities["knowledge_registry"].status, "not_checked")
+
 
 if __name__ == "__main__":
     unittest.main()
