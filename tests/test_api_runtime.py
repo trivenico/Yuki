@@ -756,6 +756,50 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.health["incident_scheduler"]["status"], "stopped")
             self.assertIsNone(runtime.health["shutdown_error"])
 
+    def test_incident_scheduler_shutdown_timeout_remains_retryable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000,
+            )
+            audit = SpecialistToolAuditStore(str(Path(directory) / "audit.sqlite"))
+            worker = SpecialistIncidentSchedulerWorker(audit, worker_id="stuck-incident-scan")
+
+            class _StuckHandle:
+                def __init__(self):
+                    self.alive = True
+                def is_alive(self):
+                    return self.alive
+                def join(self, timeout):
+                    pass
+
+            class _StuckAdapter(_LifecycleAdapter):
+                def start(self, target, *, stop_event, ready_event, worker_id):
+                    self.started.append(worker_id)
+                    ready_event.set()
+                    self.handle = _StuckHandle()
+                    return self.handle
+
+            adapter = _StuckAdapter()
+            deployment = SpecialistIncidentSchedulerDeployment(worker, adapter)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth,
+                agent_loop=_loop(),
+                specialist_tool_audit_store=audit,
+                incident_scheduler_deployment=deployment,
+            )
+            deployment.start()
+            runtime.close()
+            self.assertFalse(runtime._closed)
+            self.assertEqual(
+                runtime.health["shutdown_error"],
+                "incident_scheduler_shutdown_timeout",
+            )
+            adapter.handle.alive = False
+            runtime.close()
+            self.assertTrue(runtime._closed)
+            self.assertIsNone(runtime.health["shutdown_error"])
+
     def test_runtime_rejects_incident_scheduler_without_matching_audit_store(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
