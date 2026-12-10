@@ -95,3 +95,17 @@ matches the durable pending step and the checkpoint version is current.
 This is an at-most-once automatic-dispatch boundary, not proof that an external
 effect completed; operators or an idempotent downstream system must reconcile
 the outcome before explicitly authorizing further progress.
+
+
+### Explicit task-plan recovery resolution
+
+A trusted recovery workflow can resolve a durable pending step in exactly one
+of two ways: `confirmed_completed` records a verified result and advances
+the plan, while `confirmed_not_executed` clears the pending marker without
+marking the step complete. Both require the active worker lease, exact pending
+step, immutable plan digest, expected checkpoint version, and a bounded
+resolution reference. The store emits a distinct audit event for each outcome.
+The recovery API enforces storage and identity invariants; it does not itself
+authenticate an operator, inspect an external system, or establish the truth
+of the supplied resolution. Those checks must occur in the authenticated
+application recovery service before calling it.
