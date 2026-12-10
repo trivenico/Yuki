@@ -496,3 +496,16 @@ step is already complete, reconstructs the bounded terminal projection from
 the durable checkpoint, and attempts only the task-level terminal commit. This
 is distinct from a checkpoint with a pending dispatch, which remains quarantined
 for authenticated outcome reconciliation and is never automatically replayed.
+
+
+### Deadline expiry while a worker heartbeat is active
+
+The heartbeat deadline path applies the same recovery fences as terminal
+completion and expired-lease reclamation. A deadline cannot turn an approved
+tool action with an unresolved dispatch outcome into an ordinary failure or
+cancellation, and it cannot hide a pending task-plan dispatch or an invalid
+checkpoint. Those states become failed-but-recovery-required with a sanitized
+event and no worker lease. A completed approved action without a cancellation
+request also requires continuation recovery. Cancellation is finalized at the
+heartbeat deadline only when no ambiguous side effect or task-plan checkpoint
+requires reconciliation.
