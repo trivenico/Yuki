@@ -1,8 +1,9 @@
 """Local, opt-in text knowledge index with size limits and explicit source paths."""
 from __future__ import annotations
 
-from pathlib import Path
 import hashlib
+from pathlib import Path
+
 from core.vector_memory import VectorMemory
 
 
@@ -29,6 +30,22 @@ class KnowledgeIndexer:
         content = resolved.read_text(encoding="utf-8", errors="replace").strip()
         if not content:
             raise ValueError("File is empty.")
+
+        relative_source = resolved.relative_to(root).as_posix()
         chunks = [content[i:i + 3000] for i in range(0, min(len(content), 30000), 3000)]
-        ids = [self.memory.remember(f"Source: {resolved.name}\n{chunk}", category="lesson")["id"] for chunk in chunks]
-        return {"source": resolved.name, "chunks_indexed": len(ids), "memory_ids": ids}
+        records = []
+        for chunk in chunks:
+            digest = hashlib.sha256(chunk.encode("utf-8")).hexdigest()
+            item = self.memory.remember(
+                f"Source: {relative_source}\\n{chunk}",
+                category="lesson",
+                provenance="imported",
+                claim_key="knowledge_chunk_sha256",
+                claim_value=digest,
+            )
+            records.append({"memory_id": item["id"], "content_sha256": digest})
+        return {
+            "source": relative_source,
+            "chunks_indexed": len(records),
+            "records": records,
+        }
