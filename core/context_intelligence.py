@@ -184,6 +184,10 @@ def assemble_context_blocks(
         raise TypeError("system_text must be a string")
     if type(max_chars) is not int or not 1 <= max_chars <= 100_000:
         raise ValueError("max_chars must be between 1 and 100000")
+    if len(system_text) > max_chars:
+        raise ContextAssemblyError(
+            "Trusted system guidance exceeds the system limit; no model request should be sent."
+        )
     if not isinstance(blocks, (list, tuple)):
         raise TypeError("blocks must be a list or tuple")
     # The application has a small, explicit set of context sources. Bound the
@@ -222,6 +226,12 @@ def assemble_context_blocks(
             continue
         if not isinstance(content, str) or not content.strip():
             raise ValueError("context block content must be non-empty text or None")
+        # JSON escaping can only increase payload size. Reject raw content
+        # already larger than the entire assembly budget before serialization.
+        if len(content) > max_chars:
+            raise ContextAssemblyError(
+                "Context block exceeds the system limit; no model request should be sent."
+            )
         serialized_content = json.dumps(content, ensure_ascii=False)
         if source_limits is not None:
             if source not in source_limits:
