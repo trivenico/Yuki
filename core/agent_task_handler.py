@@ -140,13 +140,14 @@ class AgentTaskHandler:
                         "depends_on", "requires_approval",
                     }:
                         raise ValueError("executive proposal task graph item is malformed")
+                    if (not isinstance(item["required_capabilities"], (list, tuple))
+                            or not isinstance(item["depends_on"], (list, tuple))):
+                        raise ValueError("executive proposal task graph arrays are malformed")
                     proposal_tasks.append(PlanTask(
                         task_id=item["task_id"],
                         description=item["description"],
-                        required_capabilities=tuple(item["required_capabilities"])
-                        if isinstance(item["required_capabilities"], (list, tuple)) else (),
-                        depends_on=tuple(item["depends_on"])
-                        if isinstance(item["depends_on"], (list, tuple)) else (),
+                        required_capabilities=tuple(item["required_capabilities"]),
+                        depends_on=tuple(item["depends_on"]),
                         requires_approval=item["requires_approval"],
                     ))
                 proposal_tasks = Planner.validate_tasks(tuple(proposal_tasks), max_steps=10)
