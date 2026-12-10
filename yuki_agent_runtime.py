@@ -1509,11 +1509,13 @@ class TaskStore:
                 checkpoint = json.loads(encoded)
                 self._validate_checkpoint(checkpoint)
                 state = checkpoint["working_state"]
+                schema_upgraded = False
                 if "task_plan_schema_version" not in state:
                     if (state.get("task_plan_completed_step_ids")
                             or state.get("task_plan_step_results")):
                         raise ValueError("task checkpoint is missing its plan schema identity")
                     state["task_plan_schema_version"] = 1
+                    schema_upgraded = True
                 stored = state.get("task_plan_digest")
                 if stored is None:
                     if state.get("task_plan_completed_step_ids"):
@@ -1521,7 +1523,7 @@ class TaskStore:
                     state["task_plan_digest"] = plan_digest
                 elif not hmac.compare_digest(stored, plan_digest):
                     raise ValueError("task plan changed after progress was recorded")
-                else:
+                elif not schema_upgraded:
                     return {"task_id": task_id, "version": row["version"],
                             "checkpoint": checkpoint, "digest": row["digest"]}
                 encoded, checkpoint_digest = self._validate_checkpoint(checkpoint)
@@ -1616,7 +1618,10 @@ class TaskStore:
                 current = {
                     "schema_version": 1, "completed_step_ids": [],
                     "pending_step_id": step_id,
-                    "working_state": {"task_plan_digest": plan_digest},
+                    "working_state": {
+                        "task_plan_digest": plan_digest,
+                        "task_plan_schema_version": 1,
+                    },
                 }
             else:
                 encoded = row["bounded_checkpoint_json"]
