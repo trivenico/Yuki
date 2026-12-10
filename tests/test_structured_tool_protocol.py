@@ -197,6 +197,12 @@ class StructuredToolProtocolTests(unittest.TestCase):
             )
             self.assertEqual(first[0].status, "completed")
             self.assertEqual(second[0].status, "ledger_conflict")
+            self.assertEqual(second[0].execution_state, "completed")
+            self.assertEqual(second[0].execution_id, execution_id)
+            self.assertEqual(second[0].call_digest, StructuredToolProtocol.call_digest(
+                StructuredToolCall("once", "echo", {"value": "persist"})
+            ))
+            self.assertIn("original result is not available", second[0].output)
             self.assertEqual(len(self.calls), 1)
             record = ledger.get(execution_id, "once")
             self.assertEqual(record["state"], "completed")
@@ -222,6 +228,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
             )
             self.assertEqual(first[0].status, "failed")
             self.assertEqual(second[0].status, "ledger_conflict")
+            self.assertEqual(second[0].execution_state, "unknown")
             self.assertEqual(ledger.get(execution_id, "uncertain")["state"], "unknown")
 
     def test_execution_ledger_requires_execution_identity(self):
