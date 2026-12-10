@@ -658,31 +658,29 @@ class ConversationService:
                 context_blocks.append(("owner_memory", memory_text))
             # Working memory is process-local and conversation/task scoped.
             # It is populated only through explicit application calls.
-            working_text = None
+            working_result = None
             if context_budget.working_memory_chars >= 256:
                 try:
-                    working_text = self.working_memory.render_context(
+                    working_result = self.working_memory.context_result(
                         owner_id=owner_id, conversation_id=conversation_id,
                         task_id=working_memory_task_id, query=user_text,
                         max_chars=context_budget.working_memory_chars,
                     )
-                    working_text = validate_context_source_block(
-                        "working_memory", working_text,
-                        max_chars=context_budget.working_memory_chars,
-                    )
+                    if working_result is not None:
+                        validated_text = validate_context_source_block(
+                            "working_memory", working_result.rendered_text,
+                            max_chars=context_budget.working_memory_chars,
+                        )
+                        if validated_text != working_result.rendered_text:
+                            raise ValueError("working-memory provider text changed during validation")
                 except Exception as exc:
                     raise MemoryContextError(
                         "Working-memory context could not be safely resolved; no model request was sent."
                     ) from exc
+            working_text = working_result.rendered_text if working_result is not None else None
             context_blocks.append(("working_memory", working_text))
-            if working_text is not None:
-                provider_results.append(ContextProviderResult(
-                    source="working_memory", rendered_text=working_text,
-                    claims=self.working_memory.context_claims(
-                        owner_id=owner_id, conversation_id=conversation_id,
-                        task_id=working_memory_task_id,
-                    ),
-                ))
+            if working_result is not None:
+                provider_results.append(working_result)
 
             # Task results are never discovered or injected implicitly. A caller
             # must select one explicitly; the provider enforces exact owner/session
