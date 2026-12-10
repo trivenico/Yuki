@@ -24,7 +24,7 @@ class TaskOrchestratorTests(unittest.TestCase):
             return {"status": "completed", "evidence": "source-1"}
         def draft(**kwargs):
             self.calls.append("draft")
-            self.assertEqual(kwargs["prior_results"]["research"]["evidence"], "source-1")
+            self.assertEqual(kwargs["prior_results"]["research"]["result"]["evidence"], "source-1")
             return {"status": "completed", "artifact": "draft-1"}
         runner = TaskOrchestrator(task_store=self.store,
                                   handlers={"research": research, "draft": draft})
@@ -36,9 +36,63 @@ class TaskOrchestratorTests(unittest.TestCase):
         self.assertEqual(saved["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
                          ["research", "draft"])
         self.assertEqual(
-            saved["checkpoint"]["working_state"]["task_plan_step_results"]["research"]["evidence"],
+            saved["checkpoint"]["working_state"]["task_plan_step_results"]["research"]["result"]["evidence"],
             "source-1",
         )
+
+    def test_dependent_step_receives_only_declared_dependency_results_with_provenance(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "source", "title": "Source", "depends_on": []},
+            {"id": "unrelated", "title": "Unrelated", "depends_on": []},
+            {"id": "consumer", "title": "Consumer", "depends_on": ["source"]},
+        ]}
+        observed = {}
+        def consumer(**kwargs):
+            observed.update(kwargs["prior_results"])
+            return {"status": "completed"}
+        self.claim("worker-a")
+        runner = TaskOrchestrator(task_store=self.store, handlers={
+            "source": lambda **_: {"status": "completed", "value": "trusted-source"},
+            "unrelated": lambda **_: {"status": "completed", "value": "private-unrelated"},
+            "consumer": consumer,
+        })
+        result = runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(set(observed), {"source"})
+        self.assertEqual(observed["source"]["provenance"], {
+            "origin": "handler_execution", "trust": "untrusted_data",
+        })
+        self.assertEqual(observed["source"]["result"]["value"], "trusted-source")
+
+    def test_corrupt_dependency_result_digest_fails_before_dependent_handler(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "source", "title": "Source", "depends_on": []},
+            {"id": "consumer", "title": "Consumer", "depends_on": ["source"]},
+        ]}
+        self.claim("worker-a")
+        runner = TaskOrchestrator(task_store=self.store, handlers={
+            "source": lambda **_: {"status": "completed", "value": "original"},
+            "consumer": lambda **_: self.calls.append("consumer") or {"status": "completed"},
+        }, max_steps_per_run=1)
+        first = runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(first["status"], "yielded")
+        checkpoint = self.store.get_checkpoint(self.task["id"], "worker-a")
+        state = dict(checkpoint["checkpoint"]["working_state"])
+        results = dict(state["task_plan_step_results"])
+        record = dict(results["source"])
+        record["result"] = {"status": "completed", "value": "tampered"}
+        results["source"] = record
+        state["task_plan_step_results"] = results
+        tampered = dict(checkpoint["checkpoint"])
+        tampered["working_state"] = state
+        self.store.save_checkpoint(
+            self.task["id"], "worker-a", tampered,
+            expected_version=checkpoint["version"],
+        )
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(self.calls, [])
+
     def test_resume_after_step_budget_yield(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "a", "title": "A", "depends_on": []},
@@ -124,7 +178,7 @@ class TaskOrchestratorTests(unittest.TestCase):
         def second(**kwargs):
             self.assertEqual(kwargs["step"]["depends_on"], ["a"])
             self.assertEqual(kwargs["context"]["nested"]["value"], "original")
-            self.assertEqual(kwargs["prior_results"]["a"]["nested"]["value"], "committed")
+            self.assertEqual(kwargs["prior_results"]["a"]["result"]["nested"]["value"], "committed")
             kwargs["prior_results"]["a"]["nested"]["value"] = "tampered"
             return {"status": "completed"}
 
@@ -135,7 +189,7 @@ class TaskOrchestratorTests(unittest.TestCase):
         self.assertEqual(context["nested"]["value"], "original")
         saved = self.store.get_checkpoint(self.task["id"], "worker-a")
         self.assertEqual(
-            saved["checkpoint"]["working_state"]["task_plan_step_results"]["a"]["nested"]["value"],
+            saved["checkpoint"]["working_state"]["task_plan_step_results"]["a"]["result"]["nested"]["value"],
             "committed",
         )
 
