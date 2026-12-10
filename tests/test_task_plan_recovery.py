@@ -98,7 +98,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             step_id="publish", actor_id="operator-lease", lease_seconds=120,
         )
         self.assertEqual(claimed["status"], "running")
-        self.assertEqual(claimed["worker_id"], "recovery-worker")
+        self.assertTrue(claimed["worker_id"].startswith("recovery-worker:"))
         self.assertEqual(claimed["attempts"], task["attempts"])
         claim_event = self.store.events(self.task["id"])[-1]
         self.assertEqual(claim_event["event"], "task_plan_recovery_claimed")
@@ -226,7 +226,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
         )
         self.assertEqual(second["status"], "running")
-        self.assertEqual(second["worker_id"], "recovery-worker-b")
+        self.assertTrue(second["worker_id"].startswith("recovery-worker-b:"))
         self.assertEqual(second["attempts"], 1)
 
     def test_invalid_checkpoint_is_surfaced_as_sanitized_integrity_review(self):
