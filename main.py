@@ -79,8 +79,13 @@ def _reply_to_brain(conversation_runtime, prompt):
         print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
 
 
-def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, goal):
-    """Submit and execute a local evidence-only plan after two explicit approvals."""
+def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, goal, searchable_memory):
+    """Submit and execute a local evidence-only plan after two explicit approvals.
+
+    Only explicitly indexed workspace files are eligible as research evidence.
+    Retrieval is performed by the local host and copied into a bounded,
+    owner/session-bound task context; workers never browse or read files.
+    """
     if task_runtime is None or conversation_runtime is None:
         print("Yuki > Executive plan execution requires the durable Brain and task runtimes.")
         return
@@ -96,6 +101,25 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
         items = conversations.list(owner_id=owner_id, limit=1)
         current = items[0] if items else conversations.create(owner_id=owner_id)
         session_id = current["conversation_id"]
+        evidence = []
+        if searchable_memory is not None:
+            for item in searchable_memory.search(goal, limit=20):
+                text_value = item.get("text")
+                if item.get("category") != "lesson" or not isinstance(text_value, str):
+                    continue
+                if not text_value.startswith("Source: ") or "\\n" not in text_value:
+                    continue
+                source_line, content = text_value.split("\\n", 1)
+                source_name = source_line[len("Source: "):].strip()
+                if not source_name or not content.strip():
+                    continue
+                evidence.append({
+                    "source": "workspace-index:" + source_name[:140],
+                    "content": content.strip()[:1200],
+                })
+                if len(evidence) >= 12:
+                    break
+        print(f"Yuki > Approved local knowledge evidence selected: {len(evidence)} item(s).")
         proposal = executive_planner.propose(goal)
         print(f"Yuki > Proposed plan: {proposal.proposal_digest}")
         for item in proposal.tasks:
@@ -109,7 +133,7 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
             authorize=lambda actor, action, digest: _confirm(
                 action, f"Submit this exact Executive Planner proposal ({digest})?", "medium",
             ),
-            task_context={"evidence": []},
+            task_context={"evidence": evidence},
             max_attempts=1,
         )
         task_id = task["id"]
@@ -424,7 +448,7 @@ def main():
             for skill in agent.available_skills():
                 print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
         elif command.startswith("/plan-run "):
-            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip())
+            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip(), searchable_memory)
         elif command.startswith("/plan "):
             goal = command[len("/plan "):].strip()
             if not goal:
