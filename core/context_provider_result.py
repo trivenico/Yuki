@@ -134,7 +134,8 @@ class ContextProviderResult:
                 canonical["temporal_evidence"] = claim["temporal_evidence"]
             if "source_record_id" in claim:
                 canonical["source_record_id"] = claim["source_record_id"]
-                canonical["source_sequence"] = claim["source_sequence"]
+                if "source_sequence" in claim:
+                    canonical["source_sequence"] = claim["source_sequence"]
             canonical_claims.append(canonical)
         object.__setattr__(self, "claims", tuple(_freeze_json(claim) for claim in canonical_claims))
         if self.metadata is not None:
@@ -214,6 +215,8 @@ def reconcile_context_evidence(
         "conflict_status": item["conflict_status"],
         "conflict_alternative_count": item["conflict_alternative_count"],
         "conflict_resolution": item["conflict_resolution"],
+        **({"source_record_id": item["source_record_id"]} if "source_record_id" in item else {}),
+        **({"source_sequence": item["source_sequence"]} if "source_sequence" in item else {}),
     } for item in reconciled]
     encoded = json.dumps(compact, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     if len(encoded) > max_output_chars:
