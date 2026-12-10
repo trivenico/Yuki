@@ -116,9 +116,11 @@ capability material are never included.
 
 `TaskExecutionRuntime.refresh_recovery()` refreshes both the existing
 approved-tool recovery scan and this task-plan inventory. Its health summary
-reports only whether review is required and the candidate counts; detailed
-candidate records are available through the trusted host method
-`get_task_plan_recovery_candidates()`, not the public health projection.
+reports whether review is required, candidate counts, and a separate count of
+invalid checkpoints requiring integrity review; it never exposes checkpoint
+bytes or task payloads. Detailed sanitized candidate records are available
+through the trusted host method `get_task_plan_recovery_candidates()`, not the
+public health projection.
 The inventory is bounded to the latest 1,000 checkpointed non-terminal tasks.
 A listed task is not automatically resumed or resolved: an operator workflow
 must still authenticate the actor, verify the downstream outcome, and invoke
