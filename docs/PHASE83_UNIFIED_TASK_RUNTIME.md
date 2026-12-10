@@ -158,3 +158,23 @@ only through this trusted registry; the plan's step IDs select registered
 handlers but cannot introduce executable code or new permissions. If the
 registry is omitted, plan-bearing tasks fail closed rather than falling back
 to model execution or an implicit handler.
+
+### Dependency-scoped task-plan results and provenance
+
+Completed step outputs are persisted as versioned result envelopes bound to the
+task ID, step ID, immutable plan digest, and SHA-256 digest of the canonical
+result JSON. The envelope records whether the result came from a trusted
+registered handler or an authenticated operator recovery workflow. Recovered
+results retain the authenticated actor ID and bounded resolution reference.
+Both origins are explicitly marked `untrusted_data`: provenance describes
+where a result came from; it does not make result text authoritative,
+instructional, or permission-bearing.
+
+Before a handler is invoked, the orchestrator validates each declared
+dependency's result envelope and digest, then passes only those direct
+dependency results in `prior_results`. Results from unrelated steps are not
+included. Missing, legacy-unenveloped, mismatched, oversized, or digest-invalid
+dependency results fail closed before the dependent handler runs. Handler
+implementations must continue to treat all result fields as untrusted input and
+must not interpret them as instructions or authorization.
+
