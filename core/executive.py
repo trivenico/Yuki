@@ -138,3 +138,67 @@ class ExecutivePlanner:
             idempotency_key=idempotency_key,
             subtasks=specs,
         )
+
+    def approve_proposal(
+        self, proposal: ExecutiveProposal, *, coordinator,
+        actor_id: str, plan_id: str, max_dispatch: int = 20,
+    ):
+        """Approve and dispatch only the exact coordinator plan compiled from a proposal.
+
+        This is the explicit activation boundary: coordinator read authorization
+        verifies ownership, the persisted plan is compared field-for-field with
+        the proposal, and coordinator.advance performs the separate
+        agent:dispatch authorization before creating runtime tasks.
+        """
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+
+        if not isinstance(coordinator, SpecialistAgentCoordinator):
+            raise TypeError("coordinator must be a SpecialistAgentCoordinator.")
+        if not isinstance(proposal, ExecutiveProposal):
+            raise TypeError("proposal must be an ExecutiveProposal.")
+        if (
+            not isinstance(proposal.goal, str)
+            or not proposal.goal.strip()
+            or len(proposal.goal) > 2000
+            or proposal.goal != proposal.goal.strip()
+            or proposal.request_digest != hashlib.sha256(proposal.goal.encode("utf-8")).hexdigest()
+            or not isinstance(proposal.proposal_digest, str)
+            or len(proposal.proposal_digest) != 64
+            or any(char not in "0123456789abcdef" for char in proposal.proposal_digest)
+            or proposal.dispatchable is not False
+            or proposal.activation_state != "proposal_only"
+            or not isinstance(proposal.tasks, tuple)
+        ):
+            raise ValueError("executive proposal integrity check failed.")
+        tasks = tuple(item.task for item in proposal.tasks if isinstance(item, ExecutiveTaskProposal))
+        if len(tasks) != len(proposal.tasks):
+            raise ValueError("executive proposal contains an invalid task.")
+        tasks = Planner.validate_tasks(tasks, max_steps=self.planner.max_steps)
+        if proposal.proposal_digest != self._proposal_digest(proposal.goal, proposal.tasks):
+            raise ValueError("executive proposal task digest mismatch.")
+
+        # get_plan enforces coordinator authorization and persisted owner scope.
+        persisted = coordinator.get_plan(actor_id=actor_id, plan_id=plan_id)
+        expected = {
+            task.task_id: (
+                task.description.strip(), tuple(sorted(task.required_capabilities)),
+                tuple(sorted(task.depends_on)), task.requires_approval,
+            )
+            for task in tasks
+        }
+        actual = {
+            item.subtask_id: (
+                item.description, tuple(sorted(item.required_capabilities)),
+                tuple(sorted(item.depends_on)), item.requires_approval,
+            )
+            for item in persisted.subtasks
+        }
+        if actual != expected:
+            raise ValueError("persisted coordinator plan does not match approved proposal.")
+
+        # Dispatch permission is the explicit approval; no candidate metadata
+        # is consulted and the coordinator revalidates its live registry.
+        return coordinator.advance(
+            actor_id=actor_id, plan_id=plan_id, max_dispatch=max_dispatch,
+        )
+
