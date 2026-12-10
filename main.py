@@ -1,5 +1,6 @@
 """Integrated guarded Yuki runtime. Optional capabilities require separate dependencies and opt-in."""
 from datetime import datetime, timezone
+import hashlib
 import uuid
 from pathlib import Path
 import shlex
@@ -105,17 +106,32 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
         if searchable_memory is not None:
             for item in searchable_memory.search(goal, limit=20):
                 text_value = item.get("text")
-                if item.get("category") != "lesson" or not isinstance(text_value, str):
-                    continue
-                if not text_value.startswith("Source: ") or "\n" not in text_value:
+                if (
+                    item.get("category") != "lesson"
+                    or item.get("provenance") != "imported"
+                    or item.get("claim_key") != "knowledge_chunk_sha256"
+                    or not isinstance(text_value, str)
+                    or not text_value.startswith("Source: ")
+                    or "\n" not in text_value
+                ):
                     continue
                 source_line, content = text_value.split("\n", 1)
                 source_name = source_line[len("Source: "):].strip()
-                if not source_name or not content.strip():
+                source_id = item.get("id")
+                expected_hash = item.get("claim_value")
+                if (
+                    not source_name or not content.strip()
+                    or not isinstance(source_id, str) or not source_id
+                    or not isinstance(expected_hash, str)
+                    or len(expected_hash) != 64
+                    or hashlib.sha256(content.encode("utf-8")).hexdigest() != expected_hash
+                ):
                     continue
                 evidence.append({
                     "source": "workspace-index:" + source_name[:140],
+                    "source_id": source_id,
                     "content": content.strip()[:1200],
+                    "content_sha256": expected_hash,
                 })
                 if len(evidence) >= 12:
                     break
