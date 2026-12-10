@@ -157,6 +157,35 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertEqual(stored["status"], "cancelled")
         self.assertFalse(stored["awaiting_tool_approval"])
 
+    def test_heartbeat_failure_prevents_retryable_handler_requeue(self):
+        task = self._task()
+        original_heartbeat = self.store.heartbeat
+
+        def failed_heartbeat(*_args, **_kwargs):
+            raise RuntimeError("simulated transient heartbeat failure")
+
+        self.store.heartbeat = failed_heartbeat
+
+        def handler(_claimed, *, cancel_check, on_event):
+            time.sleep(0.45)
+            self.assertTrue(cancel_check())
+            raise RetryableTaskError("handler outcome may be ambiguous")
+
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a",
+            handlers={"read_only": handler}, lease_seconds=1,
+        )
+        try:
+            result = worker.run_once()
+        finally:
+            self.store.heartbeat = original_heartbeat
+
+        stored = self.store.get(task["id"])
+        self.assertEqual(result["status"], "recovery_required")
+        self.assertEqual(result["reason"], "worker_lost_lease")
+        self.assertEqual(stored["status"], "running")
+        self.assertEqual(stored["attempts"], 1)
+
     def test_explicit_retryable_failure_requeues_with_bounded_attempts(self):
         task = self.store.submit(
             "read_only", {"value": "payload"}, approval_required=False,
