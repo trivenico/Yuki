@@ -392,8 +392,17 @@ def main():
                 print("Yuki > Durable task runtime is unavailable.")
             else:
                 try:
-                    result = task_runtime.run_once()
-                    print("Yuki > No approved durable task was available." if result is None else f"Yuki > Durable task processed: {result}")
+                    if conversation_runtime is None:
+                        print("Yuki > An active local Brain session is required for scoped task execution.")
+                        continue
+                    owner_id = conversation_runtime.owner_id
+                    conversations = conversation_runtime.conversations
+                    items = conversations.list(owner_id=owner_id, limit=1)
+                    current = items[0] if items else conversations.create(owner_id=owner_id)
+                    result = task_runtime.run_once(
+                        owner_id=owner_id, session_id=current["conversation_id"],
+                    )
+                    print("Yuki > No approved durable task was available in this conversation." if result is None else f"Yuki > Durable task processed: {result}")
                 except Exception as exc:
                     print(f"Yuki > Durable task execution failed safely ({type(exc).__name__}).")
         elif command.startswith("/chat "):
