@@ -50,12 +50,21 @@ class HybridMemoryRetriever:
     def _cosine(left: list[float], right: list[float]) -> float:
         if len(left) != len(right) or not left:
             raise ValueError("embedding dimensions do not match.")
-        dot = sum(a * b for a, b in zip(left, right))
-        left_norm = math.sqrt(sum(value * value for value in left))
-        right_norm = math.sqrt(sum(value * value for value in right))
+        left_scale = max(abs(value) for value in left)
+        right_scale = max(abs(value) for value in right)
+        if left_scale == 0.0 or right_scale == 0.0:
+            return 0.0
+        left_unit = [value / left_scale for value in left]
+        right_unit = [value / right_scale for value in right]
+        dot = math.fsum(a * b for a, b in zip(left_unit, right_unit))
+        left_norm = math.sqrt(math.fsum(value * value for value in left_unit))
+        right_norm = math.sqrt(math.fsum(value * value for value in right_unit))
         if left_norm == 0.0 or right_norm == 0.0:
             return 0.0
-        return max(-1.0, min(1.0, dot / (left_norm * right_norm)))
+        similarity = dot / (left_norm * right_norm)
+        if not math.isfinite(similarity):
+            raise ValueError("embedding similarity is non-finite.")
+        return max(-1.0, min(1.0, similarity))
 
     @staticmethod
     def _validate_vectors(vectors: Any, expected: int) -> list[list[float]]:
