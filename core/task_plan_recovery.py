@@ -117,4 +117,5 @@ class TaskPlanRecoveryService:
             resolution=resolution,
             resolution_reference=resolution_reference,
             step_result=step_result,
+            actor_id=actor_id,
         )
