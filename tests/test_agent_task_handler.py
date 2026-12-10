@@ -427,5 +427,69 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(self.store.get(task["id"])["status"], "failed")
 
 
+    def test_capability_bound_task_plan_requires_integrity_binding_before_handler(self):
+        calls = []
+        orchestrator = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"prepare": lambda **kwargs: calls.append(True) or {
+                "status": "completed"
+            }},
+        )
+        handler = AgentTaskHandler(
+            task_store=self.store,
+            agent_loop=self.loop,
+            tool_definitions=[],
+            task_orchestrator=orchestrator,
+            task_plan_capabilities={"prepare": ("research",)},
+        )
+        task = self.store.submit(
+            "agent",
+            {"task_plan": {"schema_version": 1, "steps": [
+                {"id": "prepare", "title": "Prepare", "depends_on": []}
+            ]}},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+        claimed = self.store.claim_next("worker-bound-plan")
+        with self.assertRaisesRegex(PermissionError, "requires an executive proposal binding"):
+            handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(calls, [])
+        self.store.fail(task["id"], "worker-bound-plan", "test cleanup", retryable=False)
+
+    def test_capability_bound_task_plan_rejects_mismatched_compiled_digest(self):
+        calls = []
+        orchestrator = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"prepare": lambda **kwargs: calls.append(True) or {
+                "status": "completed"
+            }},
+        )
+        handler = AgentTaskHandler(
+            task_store=self.store,
+            agent_loop=self.loop,
+            tool_definitions=[],
+            task_orchestrator=orchestrator,
+            task_plan_capabilities={"prepare": ("research",)},
+        )
+        plan = {"schema_version": 1, "steps": [
+            {"id": "prepare", "title": "Prepare", "depends_on": []}
+        ]}
+        task = self.store.submit(
+            "agent",
+            {"task_plan": plan, "executive_proposal_binding": {
+                "schema_version": 1,
+                "request_digest": "0" * 64,
+                "proposal_digest": "1" * 64,
+                "task_plan_digest": "2" * 64,
+                "required_capabilities": {"prepare": ["research"]},
+            }},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+        claimed = self.store.claim_next("worker-bound-digest")
+        with self.assertRaisesRegex(ValueError, "task-plan digest mismatch"):
+            handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
+        self.assertEqual(calls, [])
+        self.store.fail(task["id"], "worker-bound-digest", "test cleanup", retryable=False)
+
+
 if __name__ == "__main__":
     unittest.main()
