@@ -127,7 +127,7 @@ class TaskToolApprovalDispatcher:
                     "tool outcome is ambiguous; operator recovery is required"
                 ) from exc
 
-        if len(results) != 1 or results[0].status != "completed":
+        if len(results) != 1 or results[0].status not in {"completed", "completed_output_truncated"}:
             self._audit(
                 event="task_tool_execution_unknown",
                 task_id=task_id,
