@@ -148,6 +148,22 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertEqual(registry["sources"]["partial.md"]["status"], "stale")
         self.assertEqual(evidence, [])
 
+    def test_retrieval_rejects_entire_source_when_one_chunk_is_tampered(self):
+        source = self.workspace / "tampered.md"
+        source.write_text("A chunked source with enough repeated content. " * 180, encoding="utf-8")
+        indexed = self.indexer.index_file("tampered.md", workspace=self.workspace)
+        self.assertGreater(len(indexed["records"]), 1)
+        entries = self.memory.store.export_all()
+        target_id = indexed["records"][0]["memory_id"]
+        for entry in entries:
+            if entry["id"] == target_id:
+                entry["text"] += " tampered"
+        self.memory.store._save(entries)
+
+        evidence = self.indexer.retrieve_evidence("chunked source repeated content", workspace=self.workspace)
+
+        self.assertEqual(evidence, [])
+
 
 if __name__ == "__main__":
     unittest.main()
