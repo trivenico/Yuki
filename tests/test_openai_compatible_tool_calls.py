@@ -305,6 +305,22 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
         self.assertEqual(events[-1]["response"]["text"], "Hello Yuki")
         self.assertTrue(json.loads(self.requests[0][0].data)["stream"])
 
+    def test_sse_stream_preserves_provider_reported_usage(self):
+        chunks = [
+            {"choices": [{"delta": {"content": "Hello"}, "finish_reason": None}]},
+            {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+            {"choices": [], "usage": {"prompt_tokens": 19, "completion_tokens": 3}},
+        ]
+        lines = ["data: " + json.dumps(item) + "\n" for item in chunks] + ["data: [DONE]\n"]
+        opener = FakeStreamOpener(lines, self.requests)
+        with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
+            events = list(self.provider.generate_chat_stream(
+                messages=[{"role": "user", "content": "Hi"}], tools=self.tools))
+        self.assertEqual(events[-1]["response"]["usage"], {
+            "input_tokens": 19, "output_tokens": 3,
+        })
+        self.assertTrue(json.loads(self.requests[0][0].data)["stream_options"]["include_usage"])
+
     def test_native_sse_stream_reassembles_tool_call_fragments(self):
         chunks = [
             {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_stream", "function": {"name": "lookup", "arguments": "{\"key\":"}}]}, "finish_reason": None}]},
