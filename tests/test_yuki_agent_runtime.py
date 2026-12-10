@@ -262,6 +262,22 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.claim_next("worker-c"))
         self.assertEqual(self.store.get(task["id"])["status"], "failed")
 
+    def test_invalid_timezone_naive_worker_lease_is_quarantined_without_replay(self):
+        task = self.store.submit("agent", {}, approval_required=False, max_attempts=3)
+        claimed = self.store.claim_next("worker-a", lease_seconds=60)
+        self.assertEqual(claimed["id"], task["id"])
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2099-01-01T00:00:00", task["id"]),
+            )
+        self.assertIsNone(self.store.claim_next("worker-b"))
+        current = self.store.get(task["id"])
+        self.assertEqual(current["status"], "failed")
+        self.assertEqual(current["attempts"], 1)
+        self.assertIsNone(current["worker_id"])
+        self.assertEqual(self.store.events(task["id"])[-1]["event"], "worker_lease_invalid")
+
     def test_expired_cancel_requested_task_is_never_requeued(self):
         task = self.store.submit("agent", {}, approval_required=False, max_attempts=3)
         self.store.claim_next("worker-a", lease_seconds=1)
