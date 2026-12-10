@@ -926,7 +926,7 @@ class TaskStore:
                     raise ValueError("checkpoint integrity check failed")
                 current_checkpoint = json.loads(current_json)
                 self._validate_checkpoint(current_checkpoint)
-                if current_checkpoint["pending_step_id"] != checkpoint["pending_step_id"]:
+                if current_checkpoint["pending_step_id"] is not None:
                     raise ValueError(
                         "pending task-plan step can only be resolved through the recovery service"
                     )
