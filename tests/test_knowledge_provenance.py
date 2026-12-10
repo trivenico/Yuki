@@ -24,7 +24,7 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         source.write_text("Yuki task orchestration uses owner scoped durable execution.", encoding="utf-8")
 
         result = self.indexer.index_file("docs/architecture.md", workspace=self.workspace)
-        evidence = retrieve_indexed_evidence(self.memory, "owner scoped task orchestration")
+        evidence = self.indexer.retrieve_evidence("owner scoped task orchestration", workspace=self.workspace)
 
         self.assertEqual(result["source"], "docs/architecture.md")
         self.assertEqual(result["chunks_indexed"], 1)
@@ -39,7 +39,7 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
             category="lesson",
         )
 
-        evidence = retrieve_indexed_evidence(self.memory, "Yuki task orchestration owner scoped execution")
+        evidence = self.indexer.retrieve_evidence("Yuki task orchestration owner scoped execution", workspace=self.workspace)
 
         self.assertEqual(evidence, [])
 
@@ -51,7 +51,7 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         entries[0]["text"] += " tampered"
         self.memory.store._save(entries)
 
-        evidence = retrieve_indexed_evidence(self.memory, "Yuki secure execution evidence")
+        evidence = self.indexer.retrieve_evidence("Yuki secure execution evidence", workspace=self.workspace)
 
         self.assertEqual(evidence, [])
 
