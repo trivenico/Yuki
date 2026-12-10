@@ -1331,7 +1331,7 @@ class TaskStore:
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute(
-                "SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?",
+                "SELECT status,worker_id,lease_expires_at,payload_json FROM agent_tasks WHERE id=?",
                 (task_id,),
             ).fetchone()
             if task is None:
@@ -1340,6 +1340,22 @@ class TaskStore:
                 raise ValueError("task is not owned by this running worker")
             if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
                 raise ValueError("worker lease has expired")
+            # Bind initialization to the immutable plan submitted with the task.
+            # A valid caller-supplied plan is not sufficient authorization to
+            # initialize or resume a different plan under this task ID.
+            try:
+                submitted_payload = json.loads(task["payload_json"])
+                if not isinstance(submitted_payload, dict) or "task_plan" not in submitted_payload:
+                    raise ValueError("submitted task has no task plan")
+                submitted_plan = validate_task_plan(submitted_payload["task_plan"])
+                submitted_digest = hashlib.sha256(
+                    json.dumps(submitted_plan, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+                ).hexdigest()
+            except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+                raise ValueError("submitted task plan is invalid") from exc
+            if not hmac.compare_digest(plan_digest, submitted_digest):
+                raise ValueError("task plan does not match the submitted task plan")
             uncertain_approval = db.execute(
                 "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
                 "WHERE task_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL)",
