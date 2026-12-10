@@ -191,69 +191,124 @@ class ExecutivePlannerTests(unittest.TestCase):
             self.assertTrue(all(item.status == "pending" for item in accepted.subtasks))
 
 
-    def test_approval_dispatches_only_the_exact_persisted_proposal(self):
+    def _task_runtime(self, root, capabilities=None):
+        from core.agent_execution_loop import AgentExecutionLoop
+        from core.guarded_tool_runtime import GuardedToolRuntime
+        from core.structured_tool_protocol import StructuredToolProtocol
+        from core.task_execution_runtime import TaskExecutionRuntime
+        from core.task_tool_audit import SQLiteTaskToolAuditLog
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+        from yuki_agent_runtime import TaskStore
+
+        class NoApprovals:
+            def authorize_tool(self, name):
+                return False
+
+        protocol = StructuredToolProtocol(GuardedToolRuntime({}, NoApprovals()))
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            protocol,
+        )
+        handlers = {
+            "research": lambda **kwargs: {"status": "completed", "result": "research done"},
+            "summary": lambda **kwargs: {"status": "completed", "result": "summary done"},
+        }
+        return TaskExecutionRuntime(
+            task_store=TaskStore(root / "tasks.sqlite"),
+            execution_ledger=SQLiteToolExecutionLedger(str(root / "ledger.sqlite")),
+            audit_log=SQLiteTaskToolAuditLog(str(root / "audit.sqlite")),
+            tool_protocol=protocol,
+            agent_loop=loop,
+            tool_definitions=[],
+            worker_id="executive-worker",
+            task_plan_handlers=handlers,
+            task_plan_capabilities=capabilities or {
+                "research": ("research",),
+                "summary": ("reporting",),
+            },
+        )
+
+    def test_compiler_requires_registered_handlers_and_trusted_capability_manifest(self):
         import tempfile
         from pathlib import Path
-        from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
-        from automation.task_runtime import TaskRuntime
-        from automation.workflow_store import WorkflowRunStore
 
         with tempfile.TemporaryDirectory() as tmp:
-            database = str(Path(tmp) / "yuki.sqlite3")
-            runtime = TaskRuntime(
-                WorkflowRunStore(database),
-                authorize=lambda actor, action, task: actor == "owner" and action in {
-                    "task:create", "task:read", "task:cancel"
-                },
+            runtime = self._task_runtime(Path(tmp))
+            proposal = ExecutivePlanner().propose("Research an unfamiliar topic")
+            plan = ExecutivePlanner().compile_task_plan(
+                proposal, task_execution_runtime=runtime,
             )
-            coordinator = SpecialistAgentCoordinator(
-                runtime, database,
-                [SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit")],
-                authorize=lambda actor, action, resource: actor == "owner" and action in {
-                    "agent:plan", "agent:dispatch", "agent:read"
-                },
+            self.assertEqual(
+                [step["id"] for step in plan["steps"]],
+                ["research", "summary"],
             )
+            self.assertEqual(plan["steps"][1]["depends_on"], ["research"])
+
+    def test_submission_is_owner_bound_and_remains_pending_explicit_task_approval(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = self._task_runtime(Path(tmp))
             planner = ExecutivePlanner()
             proposal = planner.propose("Research an unfamiliar topic")
-            pending = planner.submit_proposal(
-                proposal, coordinator=coordinator, actor_id="owner",
-                idempotency_key="proposal-approval-success",
+            calls = []
+            task = planner.submit_proposal_for_approval(
+                proposal,
+                task_execution_runtime=runtime,
+                actor_id="owner-a",
+                session_id="session-a",
+                idempotency_key="executive-task-1",
+                authorize=lambda actor, action, resource: (
+                    calls.append((actor, action, resource)) or
+                    actor == "owner-a" and action == "agent:plan"
+                ),
             )
-            self.assertTrue(all(item.task_id is None for item in pending.subtasks))
-
-            activated = planner.approve_proposal(
-                proposal, coordinator=coordinator, actor_id="owner",
-                plan_id=pending.plan_id,
+            self.assertEqual(task["status"], "queued")
+            self.assertFalse(task["approved"])
+            self.assertEqual(task["owner_hash"], runtime.task_store.owner_digest("owner-a"))
+            self.assertEqual(task["session_hash"], __import__("hashlib").sha256(b"session-a").hexdigest())
+            self.assertEqual(calls, [("owner-a", "agent:plan", proposal.proposal_digest)])
+            self.assertEqual(
+                task["payload"]["executive_proposal_binding"]["proposal_digest"],
+                proposal.proposal_digest,
             )
-            self.assertTrue(all(item.task_id is not None for item in activated.subtasks))
+            self.assertEqual(runtime.run_once(), None)
+            approved = runtime.task_store.approve(task["id"], approved_by="owner-a")
+            self.assertTrue(approved["approved"])
 
-    def test_approval_rejects_a_different_proposal_for_the_persisted_plan(self):
+    def test_compiler_rejects_unregistered_capability_or_handler(self):
         import tempfile
         from pathlib import Path
-        from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
-        from automation.task_runtime import TaskRuntime
-        from automation.workflow_store import WorkflowRunStore
 
         with tempfile.TemporaryDirectory() as tmp:
-            database = str(Path(tmp) / "yuki.sqlite3")
-            runtime = TaskRuntime(WorkflowRunStore(database), authorize=lambda *_: True)
-            coordinator = SpecialistAgentCoordinator(
-                runtime, database,
-                [SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit")],
-                authorize=lambda *_: True,
-            )
-            planner = ExecutivePlanner()
-            original = planner.propose("Research an unfamiliar topic")
-            other = planner.propose("Research a completely different topic")
-            pending = planner.submit_proposal(
-                original, coordinator=coordinator, actor_id="owner",
-                idempotency_key="proposal-approval-mismatch",
-            )
-            with self.assertRaisesRegex(ValueError, "does not match approved proposal"):
-                planner.approve_proposal(
-                    other, coordinator=coordinator, actor_id="owner",
-                    plan_id=pending.plan_id,
+            runtime = self._task_runtime(Path(tmp), capabilities={
+                "research": ("research",),
+                "summary": ("analytics",),
+            })
+            proposal = ExecutivePlanner().propose("Research an unfamiliar topic")
+            with self.assertRaisesRegex(PermissionError, "does not declare"):
+                ExecutivePlanner().compile_task_plan(
+                    proposal, task_execution_runtime=runtime,
                 )
+
+    def test_submission_fails_closed_when_host_authorization_denies(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = self._task_runtime(Path(tmp))
+            proposal = ExecutivePlanner().propose("Research an unfamiliar topic")
+            with self.assertRaises(PermissionError):
+                ExecutivePlanner().submit_proposal_for_approval(
+                    proposal,
+                    task_execution_runtime=runtime,
+                    actor_id="owner-a",
+                    session_id="session-a",
+                    idempotency_key="denied-executive-task",
+                    authorize=lambda *_: False,
+                )
+
 
 
 if __name__ == "__main__":
