@@ -129,6 +129,7 @@ class AgentTaskHandler:
                 # Structured result records retain provenance for the normal
                 # TaskStore result/context pipeline; they remain untrusted data.
                 "task_plan_step_results": outcome["step_result_records"],
+                "task_plan_step_result_records_omitted": outcome["step_result_records_omitted"],
             }
 
         working_owner = task.get("memory_owner_scope")
