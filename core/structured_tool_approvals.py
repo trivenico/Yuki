@@ -144,13 +144,9 @@ class StructuredToolApprovalService:
                 execution_id, action["call_id"], action["tool_name"],
                 action["arguments"], idempotency_supported=supports_idempotency,
             )
-        if self.execution_ledger is not None:
-            if self.execution_ledger.claim(execution_id, action["call_id"]) is None:
-                return StructuredApprovalOutcome(
-                    False, "recovery_required", pending_id=pending_id,
-                    result={"execution_ledger": "claim_unavailable"},
-                )
-        # The protocol advances claimed -> started immediately before invocation.
+        # StructuredToolProtocol owns the claimed -> started transition.
+        # Pre-claiming here would consume the one-shot lease and make dispatch
+        # conservatively report recovery_required without invoking the tool.
         envelope = json.dumps({"tool_calls": [{
             "id": action["call_id"], "name": action["tool_name"],
             "arguments": action["arguments"],
