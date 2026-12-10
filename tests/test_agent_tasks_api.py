@@ -114,6 +114,19 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         task_id = body["task"]["id"]
         self.assertEqual(body["task"]["status"], "queued")
         self.assertFalse(body["task"]["approved"])
+        self.assertEqual(
+            [item["task_id"] for item in body["task"]["proposal"]["tasks"]],
+            ["research", "summary"],
+        )
+        status, detail = self.request(
+            "GET", f"/v1/agent/tasks/{task_id}", token=self.one_session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            detail["task"]["proposal"]["proposal_digest"],
+            body["task"]["proposal"]["proposal_digest"],
+        )
+        self.assertNotIn("payload", detail["task"])
         self.assertEqual(self.request("GET", "/v1/agent/tasks", token=self.one_session.token)[0], 200)
         self.assertEqual(
             self.request("GET", f"/v1/agent/tasks/{task_id}", token=self.two_session.token),
