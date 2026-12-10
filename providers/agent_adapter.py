@@ -27,7 +27,7 @@ class ProviderAgentAdapter:
     def stream_model(
         self, *, messages: Sequence[Mapping[str, str]],
         tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
-        cancellation_requested=None,
+        cancellation_requested=None, timeout_seconds=None,
     ):
         """Expose provider streaming through the agent loop's normalized event contract."""
         stream = getattr(self.provider, "generate_chat_stream", None)
@@ -36,6 +36,16 @@ class ProviderAgentAdapter:
         # Reuse the same strict, detached input snapshot as non-streaming calls.
         normalized_messages, normalized_tools = self._validate_inputs(messages, tools, tool_choice)
         kwargs = {"messages": normalized_messages, "tools": normalized_tools, "tool_choice": tool_choice}
+        if timeout_seconds is not None:
+            if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0 < timeout_seconds <= 3600:
+                raise ValueError("timeout_seconds must be between 0 and 3600 seconds.")
+            try:
+                parameters = inspect.signature(stream).parameters.values()
+                supports_timeout = any(item.name == "timeout_seconds" or item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters)
+            except (TypeError, ValueError):
+                supports_timeout = False
+            if supports_timeout:
+                kwargs["timeout_seconds"] = float(timeout_seconds)
         if cancellation_requested is not None:
             try:
                 parameters = inspect.signature(stream).parameters.values()
@@ -88,11 +98,21 @@ class ProviderAgentAdapter:
     def __call__(
         self, *, messages: Sequence[Mapping[str, str]],
         tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
+        timeout_seconds: float | None = None,
     ) -> Mapping[str, Any]:
         normalized, normalized_tools = self._validate_inputs(messages, tools, tool_choice)
-        response = self.provider.generate_chat(
-            messages=normalized, tools=normalized_tools, tool_choice=tool_choice,
-        )
+        kwargs = {"messages": normalized, "tools": normalized_tools, "tool_choice": tool_choice}
+        if timeout_seconds is not None:
+            if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0 < timeout_seconds <= 3600:
+                raise ValueError("timeout_seconds must be between 0 and 3600 seconds.")
+            try:
+                parameters = inspect.signature(self.provider.generate_chat).parameters.values()
+                supports_timeout = any(item.name == "timeout_seconds" or item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters)
+            except (TypeError, ValueError):
+                supports_timeout = False
+            if supports_timeout:
+                kwargs["timeout_seconds"] = float(timeout_seconds)
+        response = self.provider.generate_chat(**kwargs)
         if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
             raise ValueError("provider returned an unsupported response envelope.")
         text = response.get("text", "")
