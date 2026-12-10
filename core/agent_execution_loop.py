@@ -6,6 +6,7 @@ GuardedToolRuntime remain the only execution and authorization boundary.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import secrets
 from contextlib import nullcontext
@@ -83,6 +84,15 @@ def validate_model_request_budget(
     if request_bytes > max_request_bytes:
         raise ValueError("complete model request exceeds its serialized byte budget")
     return request_bytes
+
+
+def _supports_keyword(callable_obj, keyword: str) -> bool:
+    """Return whether a callable accepts a keyword or **kwargs."""
+    try:
+        parameters = inspect.signature(callable_obj).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(item.name == keyword or item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters)
 
 
 class AgentExecutionLoop:
@@ -298,10 +308,12 @@ class AgentExecutionLoop:
                     stream_finished = False
                     first_stream_event_pending = False
                     with dispatch_guard:
-                        stream_source = self.stream_model(
-                            messages=list(messages), tools=list(tools), tool_choice="auto",
-                            cancellation_requested=cancel_check,
-                        )
+                        stream_kwargs = {"messages": list(messages), "tools": list(tools),
+                                         "tool_choice": "auto", "cancellation_requested": cancel_check}
+                        remaining_seconds = max(0.0, self.max_duration_seconds - (self.clock() - started))
+                        if _supports_keyword(self.stream_model, "timeout_seconds"):
+                            stream_kwargs["timeout_seconds"] = remaining_seconds
+                        stream_source = self.stream_model(**stream_kwargs)
                         stream_events = iter(stream_source)
                         # Generator-backed adapters may defer the actual HTTP
                         # request until first iteration. Pull one event while the
@@ -368,9 +380,11 @@ class AgentExecutionLoop:
                             response = {**response, "text": streamed_answer}
                 else:
                     with dispatch_guard:
-                        response = self.model(
-                            messages=list(messages), tools=list(tools), tool_choice="auto",
-                        )
+                        model_kwargs = {"messages": list(messages), "tools": list(tools), "tool_choice": "auto"}
+                        remaining_seconds = max(0.0, self.max_duration_seconds - (self.clock() - started))
+                        if _supports_keyword(self.model, "timeout_seconds"):
+                            model_kwargs["timeout_seconds"] = remaining_seconds
+                        response = self.model(**model_kwargs)
             except (AgentExecutionError, MemoryContextError):
                 raise
             except Exception as exc:
