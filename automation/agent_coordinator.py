@@ -648,9 +648,29 @@ class SpecialistAgentCoordinator:
                     "requires_approval": bool(row["requires_approval"]),
                 }],
             )
-            self._set_subtask(plan_id, row["subtask_id"], task_id=task.task_id, status=task.state)
-            row["task_id"] = task.task_id
-            row["status"] = task.state
+            attached = self._set_subtask(
+                plan_id, row["subtask_id"], task_id=task.task_id, status=task.state,
+            )
+            if not attached:
+                # Cancellation may have won after enqueue committed. Compensate
+                # through TaskRuntime; never leave a late task executable.
+                current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+                if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+                    try:
+                        self.runtime.cancel(
+                            actor_id=actor_id, task_id=task.task_id,
+                            expected_version=current.version,
+                        )
+                    except WorkflowConflict:
+                        current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+                row["status"] = (
+                    "succeeded" if current.state == "succeeded"
+                    else "failed" if current.state in {"failed", "interrupted"}
+                    else "cancelled"
+                )
+            else:
+                row["task_id"] = task.task_id
+                row["status"] = task.state
             dispatched_count += 1
 
         # Refresh runtime states outside coordinator DB transactions.
@@ -683,22 +703,44 @@ class SpecialistAgentCoordinator:
             raise PermissionError("agent plan cancellation is not authorized.")
         with self._connect() as db:
             plan = db.execute(
-                "SELECT plan_id FROM agent_plans WHERE plan_id=?", (plan_id,)
+                "SELECT plan_id, idempotency_key FROM agent_plans WHERE plan_id=?", (plan_id,)
             ).fetchone()
             if plan is None:
                 raise KeyError("agent plan not found.")
+            plan_key = plan["idempotency_key"]
             rows = [dict(row) for row in db.execute(
                 "SELECT * FROM agent_plan_subtasks WHERE plan_id=? ORDER BY subtask_id",
                 (plan_id,),
             ).fetchall()]
 
         for row in rows:
-            if row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
-                continue
             task_id = row["task_id"]
-            if task_id is None:
-                self._set_subtask(plan_id, row["subtask_id"], status="cancelled")
+            # A cancelled projection with no task ID may still have an enqueue
+            # committed just before the prior coordinator process stopped.
+            if task_id is None and row["status"] == "cancelled":
+                recovered = self.runtime.get_by_idempotency_key(
+                    actor_id=actor_id,
+                    idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
+                )
+                if recovered is None:
+                    continue
+                task_id = recovered.task_id
+            elif row["status"] in {"succeeded", "failed", "blocked"}:
                 continue
+
+            if task_id is None:
+                # Persist cancellation before looking for the enqueue. If a
+                # dispatcher races after this point, its failed projection CAS
+                # compensates by cancelling the task it just created.
+                self._set_subtask(plan_id, row["subtask_id"], status="cancelled")
+                recovered = self.runtime.get_by_idempotency_key(
+                    actor_id=actor_id,
+                    idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
+                )
+                if recovered is None:
+                    continue
+                task_id = recovered.task_id
+
             try:
                 task = self.runtime.get(actor_id=actor_id, task_id=task_id)
                 if task.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
@@ -712,15 +754,15 @@ class SpecialistAgentCoordinator:
                     else "cancelled"
                 )
             except WorkflowConflict:
-                # A worker may have completed concurrently. Never overwrite its
-                # terminal result; reconcile from the authoritative task record.
                 task = self.runtime.get(actor_id=actor_id, task_id=task_id)
                 state = (
                     "succeeded" if task.state == "succeeded"
                     else "failed" if task.state in {"failed", "interrupted"}
                     else "cancelled" if task.state == "cancelled"
-                    else row["status"]
+                    else "cancelled"
                 )
+            # Terminal plan states stay monotonic; this only updates a still
+            # non-terminal row and is intentionally allowed to be a no-op.
             self._set_subtask(plan_id, row["subtask_id"], status=state)
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
@@ -728,7 +770,7 @@ class SpecialistAgentCoordinator:
     def _set_subtask(
         self, plan_id: str, subtask_id: str, *, status: str,
         task_id: str | None = None, agent_id: str | None = None,
-    ) -> None:
+    ) -> bool:
         """Apply a monotonic projection update without resurrecting terminal work.
 
         Multiple coordinator processes may reconcile/cancel the same plan from
@@ -744,9 +786,9 @@ class SpecialistAgentCoordinator:
                 (plan_id, subtask_id),
             ).fetchone()
             if current is None or current["status"] in terminal:
-                return
+                return False
             if task_id is not None:
-                db.execute(
+                cursor = db.execute(
                     "UPDATE agent_plan_subtasks SET task_id=?, status=? "
                     "WHERE plan_id=? AND subtask_id=? AND status NOT IN "
                     "('succeeded','failed','cancelled','blocked') "
@@ -754,19 +796,20 @@ class SpecialistAgentCoordinator:
                     (task_id, status, plan_id, subtask_id, task_id),
                 )
             elif agent_id is not None:
-                db.execute(
+                cursor = db.execute(
                     "UPDATE agent_plan_subtasks SET agent_id=?, status=? "
                     "WHERE plan_id=? AND subtask_id=? AND task_id IS NULL "
                     "AND status='pending'",
                     (agent_id, status, plan_id, subtask_id),
                 )
             else:
-                db.execute(
+                cursor = db.execute(
                     "UPDATE agent_plan_subtasks SET status=? "
                     "WHERE plan_id=? AND subtask_id=? AND status NOT IN "
                     "('succeeded','failed','cancelled','blocked')",
                     (status, plan_id, subtask_id),
                 )
+            return cursor.rowcount == 1
 
     def get_plan(self, *, actor_id: str, plan_id: str) -> AgentPlan:
         if not self._plan_allowed(actor_id, "agent:read", plan_id):
