@@ -37,20 +37,30 @@ def _stamp(value: datetime | None = None) -> str:
     return value.astimezone(timezone.utc).isoformat()
 
 
+def _parse_aware_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
 def _lease_expired(value: Any, now: str | datetime) -> bool:
     """Fail closed for missing, malformed, or timezone-naive persisted leases."""
-    if not isinstance(value, str) or not value.strip():
+    expiry = _parse_aware_timestamp(value)
+    if expiry is None:
         return True
     try:
-        expiry = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
         current = now if isinstance(now, datetime) else datetime.fromisoformat(now)
     except (TypeError, ValueError, OverflowError):
-        return True
-    if expiry.tzinfo is None or expiry.utcoffset() is None:
-        return True
+        raise ValueError("lease comparison clock must be a valid timestamp")
     if current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("lease comparison clock must be timezone-aware")
-    return expiry.astimezone(timezone.utc) <= current.astimezone(timezone.utc)
+    return expiry <= current.astimezone(timezone.utc)
 
 
 def _positive_int(value: int, field: str, *, maximum: int) -> int:
@@ -416,6 +426,7 @@ class TaskStore:
                 (now_text,),
             ).fetchall()
             for row in expired:
+                lease_invalid = _parse_aware_timestamp(row["lease_expires_at"]) is None
                 if not _lease_expired(row["lease_expires_at"], now):
                     continue
                 approval = db.execute("SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (row["id"],)).fetchone()
@@ -431,7 +442,8 @@ class TaskStore:
 
                 requires_plan_recovery = pending_plan_step or invalid_plan_checkpoint
                 status = "failed" if (
-                    unresolved_action
+                    (lease_invalid and not row["cancel_requested"])
+                    or unresolved_action
                     or (claimed_action and not row["cancel_requested"])
                     or requires_plan_recovery
                 ) else (
@@ -445,6 +457,7 @@ class TaskStore:
                     UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
                         updated_at=?,error=? WHERE id=?
                 """, (status, now_text,
+                      "worker lease is invalid; execution quarantined" if lease_invalid and status != "cancelled" else
                       "approved tool action outcome requires recovery" if unresolved_action else
                       "cancelled by request" if status == "cancelled" else
                       "approved tool action completed; task continuation requires recovery" if completed_action else
@@ -452,8 +465,9 @@ class TaskStore:
                       "pending task-plan step requires recovery" if pending_plan_step else
                       "worker lease expired",
                       row["id"]))
-                event_name = ("tool_action_claimed_worker_lease_expired" if unresolved_action else
-                              "cancellation_finalized_after_lease_expiry" if status == "cancelled" else
+                event_name = ("cancellation_finalized_after_lease_expiry" if status == "cancelled" else
+                              "worker_lease_invalid" if lease_invalid else
+                              "tool_action_claimed_worker_lease_expired" if unresolved_action else
                               "tool_action_completed_worker_lease_expired" if completed_action else
                               "task_plan_checkpoint_invalid_worker_lease_expired" if invalid_plan_checkpoint else
                               "task_plan_step_worker_lease_expired" if pending_plan_step else
