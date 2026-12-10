@@ -1655,7 +1655,7 @@ class TaskStore:
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute(
-                "SELECT status,worker_id,lease_expires_at,cancel_requested FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status,worker_id,lease_expires_at,cancel_requested,payload_json FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
