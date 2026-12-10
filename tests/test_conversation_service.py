@@ -8,6 +8,7 @@ from core.conversation_service import (
     _validate_memory_owner_binding, _validate_task_result_provider_owner,
 )
 from core.memory_context import MemoryContextError
+from core.task_result_context_provider import TaskResultContextError
 from core.conversation_store import ConversationConflict, ConversationNotFound, ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
