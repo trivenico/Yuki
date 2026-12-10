@@ -419,11 +419,67 @@ class TaskStore:
             if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
                 raise ValueError("worker lease has expired")
             if row["deadline_at"] and row["deadline_at"] <= now:
-                next_status = "cancelled" if row["cancel_requested"] else "failed"
-                error = "cancelled by request" if row["cancel_requested"] else "task deadline expired"
-                db.execute("UPDATE agent_tasks SET status=?,updated_at=?,error=?,worker_id=NULL,lease_expires_at=NULL WHERE id=?",
-                           (next_status, now, error, task_id))
-                self._event(db, task_id, "cancellation_finalized" if row["cancel_requested"] else "deadline_expired")
+                approval = db.execute(
+                    "SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?",
+                    (task_id,),
+                ).fetchone()
+                claimed_action = (
+                    approval is not None and approval["status"] == "approved"
+                    and approval["claimed_at"] is not None
+                )
+                unresolved_action = claimed_action and approval["completed_at"] is None
+                completed_action = claimed_action and approval["completed_at"] is not None
+
+                pending_plan_step = False
+                invalid_plan_checkpoint = False
+                checkpoint_row = db.execute(
+                    "SELECT checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                    (task_id,),
+                ).fetchone()
+                if checkpoint_row is not None:
+                    encoded_checkpoint = checkpoint_row["checkpoint_json"]
+                    actual_digest = hashlib.sha256(encoded_checkpoint.encode("utf-8")).hexdigest()
+                    try:
+                        if not hmac.compare_digest(actual_digest, checkpoint_row["digest"]):
+                            raise ValueError("checkpoint digest mismatch")
+                        checkpoint = json.loads(encoded_checkpoint)
+                        self._validate_checkpoint(checkpoint)
+                        pending_plan_step = checkpoint["pending_step_id"] is not None
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        invalid_plan_checkpoint = True
+
+                requires_recovery = (
+                    unresolved_action or (claimed_action and not row["cancel_requested"])
+                    or pending_plan_step or invalid_plan_checkpoint
+                )
+                if requires_recovery:
+                    next_status = "failed"
+                    if unresolved_action:
+                        error = "approved tool action outcome requires recovery"
+                        event_name = "approved_tool_action_deadline_expired_recovery_required"
+                    elif invalid_plan_checkpoint:
+                        error = "task plan checkpoint integrity requires recovery"
+                        event_name = "task_plan_checkpoint_invalid_worker_deadline_expired"
+                    else:
+                        error = "task plan step outcome requires recovery"
+                        event_name = "task_plan_step_worker_deadline_expired"
+                elif row["cancel_requested"]:
+                    next_status = "cancelled"
+                    error = "cancelled by request"
+                    event_name = "cancellation_finalized"
+                else:
+                    next_status = "failed"
+                    error = (
+                        "approved tool action completed; task continuation requires recovery"
+                        if completed_action else "task deadline expired"
+                    )
+                    event_name = "deadline_expired"
+                db.execute(
+                    "UPDATE agent_tasks SET status=?,updated_at=?,error=?,worker_id=NULL,"
+                    "lease_expires_at=NULL,result_json=NULL WHERE id=?",
+                    (next_status, now, error, task_id),
+                )
+                self._event(db, task_id, event_name)
                 return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
             db.execute("UPDATE agent_tasks SET lease_expires_at=?,updated_at=? WHERE id=?", (lease, now, task_id))
             self._event(db, task_id, "heartbeat", {"worker_id": worker_id.strip()})
