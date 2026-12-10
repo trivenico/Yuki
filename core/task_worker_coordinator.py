@@ -149,6 +149,12 @@ class TaskWorkerCoordinator:
             finished = self._store.complete(task_id, self.worker_id, result)
             return {"status": finished["status"], "task_id": task_id}
         except RetryableTaskError:
+            # A failed heartbeat makes ownership uncertain. Even an explicitly
+            # retryable handler error must not requeue work while lease state is
+            # uncertain; a handler may already have produced external effects.
+            if lease_lost.is_set():
+                return {"status": "recovery_required", "task_id": task_id,
+                        "reason": "worker_lost_lease"}
             # Retry is opt-in and bounded by TaskStore's attempt/deadline policy.
             try:
                 failed = self._store.fail(
@@ -162,6 +168,12 @@ class TaskWorkerCoordinator:
                 return {"status": "recovery_required", "task_id": task_id,
                         "reason": "worker_lost_ownership"}
         except Exception as exc:
+            # Do not mutate task state after a heartbeat failure: the worker may
+            # no longer own the lease, and retry/failure transitions could race
+            # a replacement worker or hide an ambiguous external side effect.
+            if lease_lost.is_set():
+                return {"status": "recovery_required", "task_id": task_id,
+                        "reason": "worker_lost_lease"}
             # Unclassified failures may follow partial external effects.
             try:
                 failed = self._store.fail(
