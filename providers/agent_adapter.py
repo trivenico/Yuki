@@ -22,6 +22,12 @@ class ProviderAgentAdapter:
         self.provider = provider
         self.usage_tracker = usage_tracker
 
+    def set_usage_tracker(self, usage_tracker) -> None:
+        """Attach an explicitly owner-scoped tracker before the loop is used."""
+        if usage_tracker is not None and not callable(getattr(usage_tracker, "record", None)):
+            raise TypeError("usage_tracker must provide record().")
+        self.usage_tracker = usage_tracker
+
     @property
     def supports_streaming(self) -> bool:
         """Report native streaming support from the selected provider instance."""
