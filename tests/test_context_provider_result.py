@@ -25,6 +25,19 @@ def test_provider_result_keeps_rendered_text_separate_from_claims():
     assert result.metadata == {"temporal_status": "current_or_unspecified"}
 
 
+def test_provider_claims_enforce_aggregate_character_budget_at_construction():
+    claims = [
+        {
+            "claim_key": f"fact.{index}",
+            "claim_value": "value",
+            "text": "x" * 32_000,
+        }
+        for index in range(3)
+    ]
+    with pytest.raises(ValueError, match="aggregate character budget"):
+        ContextProviderResult("owner_memory", "reference", claims=claims)
+
+
 def test_provider_result_rejects_noncanonical_source():
     with pytest.raises(ValueError):
         ContextProviderResult("Owner Memory", "reference text")
