@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from core.task_plan_recovery import TaskPlanRecoveryService
+from core.task_orchestrator import TaskOrchestrator
 from yuki_agent_runtime import TaskStore
 
 
@@ -292,6 +293,16 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(stored["provenance"]["trust"], "untrusted_data")
         self.assertEqual(stored["provenance"]["actor_id"], "operator-1")
         self.assertEqual(stored["provenance"]["resolution_reference"], "incident-3")
+
+        dispatches = []
+        orchestrator = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"publish": lambda **kwargs: dispatches.append(kwargs) or {"unexpected": True}},
+        )
+        resumed = orchestrator.run(self.task["id"], "worker-a", self.plan)
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(resumed["executed_this_run"], 0)
+        self.assertEqual(dispatches, [])
 
 
 if __name__ == "__main__":
