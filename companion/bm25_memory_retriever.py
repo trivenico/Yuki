@@ -1,7 +1,7 @@
 """Optional local BM25 retriever for consented owner memory.
 
-Uses the open-source rank-bm25 implementation in-process. It receives only
-active snapshot records and returns IDs; CompanionMemory materializes all
+Uses the open-source BM25S sparse-ranking implementation in-process. It receives
+only active snapshot records and returns IDs; CompanionMemory materializes all
 returned content from its canonical store snapshot.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 
-_TOKEN = re.compile(r"[^\\W_]{2,}", re.UNICODE)
+_TOKEN = re.compile(r"[^\W_]{2,}", re.UNICODE)
 
 
 def _tokens(value: str) -> list[str]:
@@ -23,11 +23,10 @@ def _tokens(value: str) -> list[str]:
 class BM25MemoryRetriever:
     """Rank an already-authorized memory snapshot without network access."""
 
-    def __init__(self, *, k1: float = 1.5, b: float = 0.75, epsilon: float = 0.25):
+    def __init__(self, *, k1: float = 1.5, b: float = 0.75):
         for name, value, minimum, maximum in (
             ("k1", k1, 0.0, 3.0),
             ("b", b, 0.0, 1.0),
-            ("epsilon", epsilon, 0.0, 1.0),
         ):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"{name} must be a finite number in range")
@@ -35,7 +34,6 @@ class BM25MemoryRetriever:
                 raise ValueError(f"{name} must be a finite number in range")
         self.k1 = float(k1)
         self.b = float(b)
-        self.epsilon = float(epsilon)
 
     def search(self, query: str, *, entries: Sequence[Mapping[str, Any]], limit: int) -> list[dict[str, str]]:
         """Return ranked IDs only; never return provider-authored memory text."""
