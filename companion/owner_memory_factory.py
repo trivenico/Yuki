@@ -80,7 +80,7 @@ class OwnerMemoryFactory:
                 HybridMemoryRetriever(self._embedding_provider)
                 if self._semantic else None
             )
-            memory = CompanionMemory(store, retriever=retriever)
+            memory = CompanionMemory(store, retriever=retriever, owner_id=owner_id)
             self._instances[key] = memory
             return memory
 
