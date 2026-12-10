@@ -96,7 +96,7 @@ def test_provider_claim_binding_rejects_nested_spoofed_record_identity():
     detached_memory = ContextProviderResult(
         source="owner_memory",
         rendered_text=(
-            "The following JSON contains user-saved memory notes.\\n"
+            "The following JSON contains user-saved memory notes.\n"
             '[{"id":"different-record","structured_claim":{"id":"memory-7"}}]'
         ),
         claims=[{
