@@ -77,8 +77,11 @@ def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) 
             if sequence is not None:
                 if type(sequence) is not int or sequence < 1:
                     raise ValueError("provider claim source sequence is invalid")
-                marker = f";source:{sequence};"
-                if marker not in rendered:
+                markers = (
+                    f";source:{sequence};",
+                    f'"source_sequence":{sequence}',
+                )
+                if not any(marker in rendered for marker in markers):
                     raise ValueError("provider claim source sequence is absent from rendered context")
             elif json.dumps(record_id, ensure_ascii=False) not in rendered:
                 raise ValueError("provider claim source record is absent from rendered context")
