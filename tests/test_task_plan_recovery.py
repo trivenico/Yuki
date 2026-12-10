@@ -1,6 +1,8 @@
 import hashlib
 import json
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -146,6 +148,44 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "completed checkpoint order"):
             self.store.complete(task_id, "terminal-validation-worker", terminal_result)
         self.assertEqual(self.store.get(task_id)["status"], "running")
+
+    def test_completion_rechecks_lease_after_waiting_for_write_lock(self):
+        task = self.store.submit(
+            "agent", {"goal": "lease boundary"}, approval_required=False,
+        )
+        claimed = self.store.claim_next("lease-boundary-worker", lease_seconds=1)
+        self.assertEqual(claimed["id"], task["id"])
+
+        blocker = self.store._connect()
+        blocker.execute("BEGIN IMMEDIATE")
+        started = threading.Event()
+        finished = threading.Event()
+        outcome = []
+
+        def complete():
+            started.set()
+            try:
+                outcome.append(self.store.complete(
+                    task["id"], "lease-boundary-worker", {"status": "completed"},
+                ))
+            except Exception as exc:
+                outcome.append(exc)
+            finally:
+                finished.set()
+
+        worker = threading.Thread(target=complete)
+        worker.start()
+        self.assertTrue(started.wait(timeout=1))
+        time.sleep(1.1)
+        blocker.rollback()
+        blocker.close()
+        self.assertTrue(finished.wait(timeout=5))
+        worker.join(timeout=1)
+
+        self.assertEqual(len(outcome), 1)
+        self.assertIsInstance(outcome[0], ValueError)
+        self.assertIn("lease has expired", str(outcome[0]))
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
 
     def test_checkpoint_rejects_boolean_schema_version(self):
         checkpoint = {
