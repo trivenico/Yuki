@@ -844,7 +844,7 @@ class ConversationService:
                     or task_result_result.source != "task_result"
                     or not isinstance(task_result_result.rendered_text, str)
                     or not task_result_result.rendered_text.strip()
-                    or len(task_result_result.rendered_text) > context_budget.task_result_chars
+                    or len(task_result_result.rendered_text) > task_result_payload_budget
                 ):
                     raise TaskResultContextError(
                         "Selected task provider returned invalid or oversized reference data; no model request was sent."
