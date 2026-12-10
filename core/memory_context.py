@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timezone
 import json
+import unicodedata
 from collections import defaultdict, deque
 from collections.abc import Mapping
 from typing import Any
@@ -246,7 +247,7 @@ def build_memory_context_provider_result(
                 + (round(confidence * 5) if confidence is not None else 0)
             ),
             "content_sha256": hashlib.sha256(
-                " ".join(text.casefold().split()).encode("utf-8")
+                " ".join(unicodedata.normalize("NFC", text).casefold().split()).encode("utf-8")
             ).hexdigest(),
             "text": text,
             "structured_claim": normalized_claim,
