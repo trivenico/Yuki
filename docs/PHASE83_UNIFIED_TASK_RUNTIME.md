@@ -656,3 +656,12 @@ Owner-scoped event pagination reads the task ownership record and event page
 inside one SQLite read transaction. This gives each page a consistent snapshot:
 the authorization check and returned sequence range cannot observe different
 committed database states while another worker appends events.
+
+
+Worker shutdown is cooperative and bounded. If an in-flight `run_once()` call
+outlives the deployment shutdown timeout, `stop()` returns false and the
+deployment remains in `stopping` while its worker thread is alive. The host
+must not close the task execution runtime in that case. Once the in-flight
+poll exits, the deployment transitions to `stopped`; a cleanly stopped
+deployment may then be started again. A timed-out shutdown is not evidence
+that the in-flight task was cancelled or rolled back.
