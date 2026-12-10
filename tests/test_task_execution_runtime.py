@@ -70,6 +70,36 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual(self.store.get(task["id"])["result"]["text"], "Task completed")
 
+    def test_runtime_composes_and_executes_trusted_task_plan_handlers(self):
+        calls = []
+        runtime = TaskExecutionRuntime(
+            task_store=self.store,
+            execution_ledger=self.ledger,
+            audit_log=self.audit,
+            tool_protocol=self.protocol,
+            agent_loop=self.loop,
+            tool_definitions=[],
+            worker_id="task-worker-plan",
+            task_plan_handlers={
+                "prepare": lambda **kwargs: calls.append(kwargs["idempotency_key"]) or {
+                    "status": "completed", "artifact": "prepared"
+                }
+            },
+        )
+        self.assertIsNotNone(runtime.task_orchestrator)
+        task = self.store.submit(
+            "agent",
+            {"task_plan": {"schema_version": 1, "steps": [
+                {"id": "prepare", "title": "Prepare", "depends_on": []}
+            ]}},
+            approval_required=False,
+        )
+        result = runtime.run_once()
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(calls, [task["id"] + ":prepare"])
+        checkpoint = self.store.get_checkpoint(task["id"], "task-worker-plan")
+        self.assertEqual(checkpoint["checkpoint"]["completed_step_ids"], ["prepare"])
+
     def test_runtime_rejects_agent_loop_with_a_different_tool_protocol(self):
         other_loop, _ = _loop()
         with self.assertRaisesRegex(ValueError, "configured tool_protocol"):
