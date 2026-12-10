@@ -42,8 +42,15 @@ class TaskToolApprovalDispatcher:
         self._ledger = execution_ledger
         self._audit = audit
 
-    def dispatch_claimed_action(self, task_id: str, worker_id: str) -> dict[str, Any]:
-        """Consume and execute the task's approved action once; never auto-replay."""
+    def dispatch_claimed_action(
+        self, task_id: str, worker_id: str, *,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Consume one approved action, honoring cancellation before side effects."""
+        if cancel_check is not None and not callable(cancel_check):
+            raise TypeError("cancel_check must be callable")
+        if cancel_check is not None and cancel_check():
+            return {"status": "cancelled"}
         claimed = self._tasks.get_approved_tool_action(task_id, worker_id)
         if claimed is None:
             return {"status": "no_claimable_action"}
@@ -64,6 +71,8 @@ class TaskToolApprovalDispatcher:
         ):
             raise TaskToolApprovalDispatchError("claimed task action is malformed")
 
+        if cancel_check is not None and cancel_check():
+            return {"status": "cancelled"}
         tool_name = action["tool_name"]
         call_id = action["call_id"]
         arguments = action["arguments"]
@@ -95,19 +104,29 @@ class TaskToolApprovalDispatcher:
         # StructuredToolProtocol owns the single claim -> started transition.
         # Claiming here as well would make the protocol reject its own second claim.
 
+        def on_call_started(_call):
+            self._audit(
+                event="task_tool_execution_started",
+                task_id=task_id,
+                worker_id=worker_id,
+                execution_id=execution_id,
+                action_digest=digest,
+                tool_name=tool_name,
+            )
+            # The ledger is already durably marked started at this boundary.
+            # Raising here makes the protocol mark the outcome unknown without
+            # invoking the handler; recovery must explicitly resolve the record.
+            if cancel_check is not None and cancel_check():
+                raise TaskToolApprovalDispatchError(
+                    "cancellation arrived after durable start; recovery is required"
+                )
+
         try:
             results = self._protocol.dispatch(
                 envelope,
                 execution_id=execution_id,
                 execution_ledger=self._ledger,
-                on_call_started=lambda _call: self._audit(
-                    event="task_tool_execution_started",
-                    task_id=task_id,
-                    worker_id=worker_id,
-                    execution_id=execution_id,
-                    action_digest=digest,
-                    tool_name=tool_name,
-                ),
+                on_call_started=on_call_started,
             )
         except Exception as exc:
             # StructuredToolProtocol marks a started ledger row unknown when
