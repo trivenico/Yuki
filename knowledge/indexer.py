@@ -86,6 +86,8 @@ class KnowledgeIndexer:
         with file_lock(registry_path):
             registry = self._load_registry(registry_path)
             previous = registry["sources"].get(relative_source)
+            if previous is None and len(registry["sources"]) >= self.MAX_FILES:
+                raise ValueError("Knowledge source registry reached its 200-file limit.")
             if previous and previous.get("status") == "active" and previous.get("source_sha256") == source_digest:
                 return {"source": relative_source, "status": "unchanged",
                         "chunks_indexed": 0, "active_record_ids": previous.get("record_ids", [])}
