@@ -317,3 +317,92 @@ class ConversationStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_explicit_message_claims_require_exact_owned_message_and_are_immutable(self):
+        conversation_id = self.conversation["conversation_id"]
+        user = self.append("user", "The service may be degraded.", "claim-source", 0)
+        message_id = user["message"]["message_id"]
+        claims = [{
+            "claim_key": "service.status",
+            "claim_value": "degraded",
+            "text": "Operator-confirmed degraded status.",
+        }]
+        created = self.store.record_message_claims(
+            owner_id=self.owner, conversation_id=conversation_id,
+            message_id=message_id, claims=claims,
+        )
+        self.assertTrue(created["created"])
+        replay = self.store.record_message_claims(
+            owner_id=self.owner, conversation_id=conversation_id,
+            message_id=message_id, claims=claims,
+        )
+        self.assertFalse(replay["created"])
+        self.assertEqual(
+            self.store.list_message_claims(
+                owner_id=self.owner, conversation_id=conversation_id,
+                message_ids=[message_id],
+            ),
+            ({
+                "claim_key": "service.status",
+                "claim_value": "degraded",
+                "text": "Operator-confirmed degraded status.",
+            },),
+        )
+        with self.assertRaises(ConversationConflict):
+            self.store.record_message_claims(
+                owner_id=self.owner, conversation_id=conversation_id,
+                message_id=message_id,
+                claims=[{
+                    "claim_key": "service.status",
+                    "claim_value": "healthy",
+                    "text": "Changed claim must not overwrite provenance.",
+                }],
+            )
+
+    def test_explicit_message_claims_reject_cross_owner_and_cross_conversation_reads(self):
+        conversation_id = self.conversation["conversation_id"]
+        user = self.append("user", "The service may be degraded.", "claim-source", 0)
+        message_id = user["message"]["message_id"]
+        claims = [{
+            "claim_key": "service.status", "claim_value": "degraded",
+            "text": "Operator-confirmed degraded status.",
+        }]
+        with self.assertRaises(ConversationNotFound):
+            self.store.record_message_claims(
+                owner_id=self.other_owner, conversation_id=conversation_id,
+                message_id=message_id, claims=claims,
+            )
+        other_conversation = self.store.create_conversation(owner_id=self.owner)
+        with self.assertRaises(ConversationNotFound):
+            self.store.record_message_claims(
+                owner_id=self.owner,
+                conversation_id=other_conversation["conversation_id"],
+                message_id=message_id, claims=claims,
+            )
+        self.assertEqual(
+            self.store.list_message_claims(
+                owner_id=self.other_owner, conversation_id=conversation_id,
+                message_ids=[message_id],
+            ),
+            (),
+        )
+
+    def test_explicit_message_claims_reject_untrusted_metadata_and_bound_reads(self):
+        conversation_id = self.conversation["conversation_id"]
+        user = self.append("user", "The service may be degraded.", "claim-source", 0)
+        message_id = user["message"]["message_id"]
+        with self.assertRaises(ValueError):
+            self.store.record_message_claims(
+                owner_id=self.owner, conversation_id=conversation_id,
+                message_id=message_id,
+                claims=[{
+                    "claim_key": "service.status", "claim_value": "degraded",
+                    "text": "status", "source": "owner_memory",
+                }],
+            )
+        with self.assertRaises(ValueError):
+            self.store.list_message_claims(
+                owner_id=self.owner, conversation_id=conversation_id,
+                message_ids=[message_id] * 201,
+            )
+
