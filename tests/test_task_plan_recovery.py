@@ -1,3 +1,5 @@
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,10 +13,12 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.store = TaskStore(Path(self.temp.name) / "tasks.sqlite3")
-        self.task = self.store.submit("agent", {}, approval_required=False)
-        self.store.claim_next("worker-a")
         self.plan = {"schema_version": 1, "steps": [
             {"id": "publish", "title": "Publish", "depends_on": []}]}
+        self.task = self.store.submit(
+            "agent", {"task_plan": self.plan}, approval_required=False,
+        )
+        self.store.claim_next("worker-a")
         initial = self.store.initialize_task_plan(self.task["id"], "worker-a", self.plan)
         checkpoint = dict(initial["checkpoint"])
         checkpoint["pending_step_id"] = "publish"
@@ -243,6 +247,27 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertIsNone(candidate["plan_digest"])
         self.assertNotIn("checkpoint_json", candidate)
         self.assertNotIn("owner_hash", candidate)
+
+    def test_inventory_quarantines_validly_hashed_checkpoint_with_wrong_plan_identity(self):
+        checkpoint = dict(self.pending["checkpoint"])
+        checkpoint["working_state"] = dict(checkpoint["working_state"])
+        checkpoint["working_state"]["task_plan_digest"] = "0" * 64
+        encoded, digest = self.store._validate_checkpoint(checkpoint)
+        self.assertEqual(
+            hashlib.sha256(encoded.encode("utf-8")).hexdigest(), digest,
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET checkpoint_json=?,digest=? WHERE task_id=?",
+                (encoded, digest, self.task["id"]),
+            )
+
+        candidates = self.store.list_task_plan_recovery_candidates()
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["integrity_status"], "invalid")
+        self.assertIsNone(candidates[0]["pending_step_id"])
+        self.assertIsNone(candidates[0]["plan_digest"])
+        self.assertNotIn("payload_json", candidates[0])
 
     def test_expired_deadline_allows_reconciliation_but_never_requeues_execution(self):
         with self.store._session() as db:
