@@ -1,6 +1,7 @@
 import unittest
 
-from core.task_plan_results import build_step_result_record, validate_step_result_record
+from core.task_plan_results import (build_step_result_record, validate_step_result_record,
+                                    validate_step_result_projection)
 
 
 class TaskPlanResultTests(unittest.TestCase):
@@ -28,6 +29,25 @@ class TaskPlanResultTests(unittest.TestCase):
             actor_id="operator-1", resolution_reference="incident-1",
         )
         self.assertEqual(record["provenance"]["actor_id"], "operator-1")
+
+
+    def test_projection_enforces_common_plan_identity_and_aggregate_budget(self):
+        first = build_step_result_record(
+            task_id="task-1", step_id="a", plan_digest="a" * 64,
+            result={"summary": "one"}, origin="handler_execution",
+        )
+        second = build_step_result_record(
+            task_id="task-1", step_id="b", plan_digest="b" * 64,
+            result={"summary": "two"}, origin="handler_execution",
+        )
+        with self.assertRaisesRegex(ValueError, "mixes plan identities"):
+            validate_step_result_projection(
+                {"a": first, "b": second}, task_id="task-1", omitted_step_ids=[],
+            )
+        with self.assertRaisesRegex(ValueError, "aggregate budget"):
+            validate_step_result_projection(
+                {"a": first}, task_id="task-1", omitted_step_ids=[], max_total_bytes=1,
+            )
 
     def test_digest_identity_and_result_size_are_enforced(self):
         record = build_step_result_record(
