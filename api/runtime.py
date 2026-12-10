@@ -127,7 +127,7 @@ class ConversationRuntime:
                 self._incident_scheduler_shutdown_error or self._task_worker_shutdown_error
                 or self.application.recovery_candidates
                 or (self.task_worker_deployment is not None
-                    and self.task_worker_deployment.health["status"] == "degraded")
+                    and self.task_worker_deployment.health["status"] != "ready")
             ) else "ready",
             "incident_scheduler": scheduler,
             "task_worker": (
@@ -143,17 +143,21 @@ class ConversationRuntime:
                 "candidate_count": len(self.application.recovery_candidates),
             },
             "shutdown_error": self._incident_scheduler_shutdown_error,
+            "task_worker_shutdown_error": self._task_worker_shutdown_error,
         }
 
     def close(self) -> None:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
             return
+        task_worker_stopped = True
         try:
             if self.task_worker_deployment is not None:
-                if not self.task_worker_deployment.stop():
+                task_worker_stopped = self.task_worker_deployment.stop()
+                if not task_worker_stopped:
                     self._task_worker_shutdown_error = "task_worker_shutdown_timeout"
         except Exception:
+            task_worker_stopped = False
             self._task_worker_shutdown_error = "task_worker_shutdown_failed"
         try:
             if self.incident_scheduler_deployment is not None:
@@ -162,7 +166,7 @@ class ConversationRuntime:
             self._incident_scheduler_shutdown_error = "incident_scheduler_shutdown_failed"
         finally:
             try:
-                if self.task_execution_runtime is not None:
+                if self.task_execution_runtime is not None and task_worker_stopped:
                     self.task_execution_runtime.close()
             finally:
                 self.application.close()
