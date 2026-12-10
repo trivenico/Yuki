@@ -165,6 +165,25 @@ class RetrievalBenchmarkTests(unittest.TestCase):
                 report, cases=(changed_case, *report.cases[1:]),
             ))
 
+    def test_report_integrity_verifier_rejects_impossible_ranking_credit(self):
+        report = evaluate_retriever(
+            self.cases,
+            lambda query, limit: [{"id": "doc-deploy"}] if "deployment" in query
+            else [{"id": "doc-security"}],
+            benchmark_id="knowledge-core", retriever_id="lexical-v1", k=3,
+            evaluated_at="2026-12-07T10:00:00+00:00",
+        )
+        hit_case = report.cases[0]
+        self.assertGreater(hit_case.reciprocal_rank, 0.0)
+        with self.assertRaisesRegex(RetrievalEvaluationError, "ranking credit"):
+            validate_retrieval_report(replace(
+                report, cases=(replace(hit_case, reciprocal_rank=0.0), *report.cases[1:]),
+            ))
+        with self.assertRaisesRegex(RetrievalEvaluationError, "per-case metric"):
+            validate_retrieval_report(replace(
+                report, cases=(replace(hit_case, ndcg_at_k=float("nan")), *report.cases[1:]),
+            ))
+
     def test_report_integrity_verifier_rejects_digest_and_provenance_tampering(self):
         report = evaluate_retriever(
             self.cases, lambda query, limit: [],
