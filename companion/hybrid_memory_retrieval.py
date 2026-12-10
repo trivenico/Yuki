@@ -157,7 +157,7 @@ class HybridMemoryRetriever:
             semantic_available = True
 
         query_tokens = self._tokens(query)
-        ranked: list[tuple[float, str, dict[str, Any]]] = []
+        ranked: list[tuple[float, int, dict[str, Any]]] = []
         for position, (entry, semantic) in enumerate(zip(snapshot, semantic_scores)):
             lexical = lexical_scores.get(entry["id"])
             if lexical is None:
