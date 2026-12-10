@@ -288,26 +288,44 @@ def build_memory_context_provider_result(
 
     # Detect cycles in the retrieved lineage graph. Cyclic records are never
     # eligible for current context, even if one edge is outside this retrieval.
-    visiting: set[str] = set()
-    visited: set[str] = set()
+    # Use an explicit DFS stack: a valid correction chain can contain up to
+    # the full retrieval limit, which is deeper than Python's call stack.
+    # Recursive traversal would turn ordinary large histories into an
+    # unhandled RecursionError before the context budget is applied.
+    lineage_state: dict[str, int] = {}  # 1 = active, 2 = complete
     cyclic_ids: set[str] = set()
-    def visit_lineage(node: str, trail: list[str]) -> None:
-        if node in visiting:
-            if node in trail:
-                cyclic_ids.update(trail[trail.index(node):])
-            return
-        if node in visited:
-            return
-        visiting.add(node)
-        trail.append(node)
-        for child in successors.get(node, set()):
-            if child in by_id:
-                visit_lineage(child, trail)
-        trail.pop()
-        visiting.remove(node)
-        visited.add(node)
-    for record_id in by_id:
-        visit_lineage(record_id, [])
+    for root in by_id:
+        if lineage_state.get(root) == 2:
+            continue
+        path: list[str] = [root]
+        path_positions = {root: 0}
+        lineage_state[root] = 1
+        stack = [(root, iter(child for child in successors.get(root, set()) if child in by_id))]
+        while stack:
+            node, children = stack[-1]
+            try:
+                child = next(children)
+            except StopIteration:
+                stack.pop()
+                path_positions.pop(node, None)
+                path.pop()
+                lineage_state[node] = 2
+                continue
+            state = lineage_state.get(child, 0)
+            if state == 1:
+                cycle_start = path_positions.get(child)
+                if cycle_start is not None:
+                    cyclic_ids.update(path[cycle_start:])
+                continue
+            if state == 2:
+                continue
+            lineage_state[child] = 1
+            path_positions[child] = len(path)
+            path.append(child)
+            stack.append((child, iter(
+                successor for successor in successors.get(child, set())
+                if successor in by_id
+            )))
 
     conflicted_ids: set[str] = set()
     for predecessor_id, successor_ids in successors.items():
