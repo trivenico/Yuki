@@ -229,13 +229,28 @@ class StructuredToolProtocol:
                     results.append(recovery_result(
                         "A prior execution exists; its original result is not available for safe replay."
                     ))
-                    continue
+                    # An unresolved call is a hard batch boundary. Do not dispatch
+                    # later calls: they may depend on this call or duplicate a
+                    # partially completed multi-call operation.
+                    for remaining in calls[len(results):]:
+                        results.append(StructuredToolResult(
+                            remaining.call_id, remaining.name,
+                            "Not dispatched because an earlier call requires recovery.",
+                            "not_dispatched", execution_id, self.call_digest(remaining),
+                        ))
+                    break
                 started = execution_ledger.mark_started(execution_id, call.call_id)
                 if started is None:
                     results.append(recovery_result(
                         "Execution could not start because its recovery state changed."
                     ))
-                    continue
+                    for remaining in calls[len(results):]:
+                        results.append(StructuredToolResult(
+                            remaining.call_id, remaining.name,
+                            "Not dispatched because an earlier call requires recovery.",
+                            "not_dispatched", execution_id, self.call_digest(remaining),
+                        ))
+                    break
             try:
                 if on_call_started is not None:
                     on_call_started(call)
@@ -284,7 +299,7 @@ class StructuredToolProtocol:
             raise ToolProtocolError("tool result batch identity is invalid.")
         allowed_statuses = {
             "completed", "invalid", "not_found", "denied", "failed", "ledger_conflict",
-            "completed_output_truncated", "invalid_output_truncated",
+            "completed_output_truncated", "not_dispatched", "invalid_output_truncated",
             "not_found_output_truncated", "denied_output_truncated",
             "failed_output_truncated", "ledger_conflict_output_truncated",
         }
