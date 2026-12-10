@@ -373,3 +373,50 @@ def test_explicit_same_value_across_four_sources_is_consistent_not_conflicting()
     }
     assert {item["conflict_alternative_count"] for item in reconciled} == {0}
     assert {item["conflict_resolution"] for item in reconciled} == {"not_required"}
+
+
+
+def test_four_provider_record_identity_survives_compact_evidence_index():
+    providers = [
+        ContextProviderResult("owner_memory", "memory", claims=[{
+            "claim_key": "service.status", "claim_value": "healthy",
+            "text": "Saved status.", "source_record_id": "memory-42",
+        }]),
+        ContextProviderResult("task_result", "task", claims=[{
+            "claim_key": "service.status", "claim_value": "degraded",
+            "text": "Task observation.", "source_record_id": "task-17",
+        }]),
+        ContextProviderResult("working_memory", "working", claims=[{
+            "claim_key": "service.status", "claim_value": "unknown",
+            "text": "Scratchpad observation.", "source_record_id": "working-memory:abc",
+            "source_sequence": 3,
+        }]),
+        ContextProviderResult("conversation_continuity", "continuity", claims=[{
+            "claim_key": "service.status", "claim_value": "healthy",
+            "text": "Earlier explicit statement.", "source_record_id": "message-9",
+            "source_sequence": 12,
+        }]),
+    ]
+
+    forward = reconcile_context_evidence(providers)
+    reverse = reconcile_context_evidence(list(reversed(providers)))
+
+    assert {item["source"]: item["source_record_id"] for item in forward} == {
+        "owner_memory": "memory-42",
+        "task_result": "task-17",
+        "working_memory": "working-memory:abc",
+        "conversation_continuity": "message-9",
+    }
+    assert {item["source"]: item.get("source_sequence") for item in forward} == {
+        "owner_memory": None, "task_result": None,
+        "working_memory": 3, "conversation_continuity": 12,
+    }
+    assert {
+        (item["source"], item["claim_value"], item["conflict_status"], item["conflict_resolution"])
+        for item in forward
+    } == {
+        (item["source"], item["claim_value"], item["conflict_status"], item["conflict_resolution"])
+        for item in reverse
+    }
+    assert {item["conflict_status"] for item in forward} == {"conflicting"}
+    assert {item["conflict_resolution"] for item in forward} == {"none_selected"}
