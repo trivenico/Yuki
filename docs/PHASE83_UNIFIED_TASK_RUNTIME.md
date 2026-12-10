@@ -509,3 +509,8 @@ event and no worker lease. A completed approved action without a cancellation
 request also requires continuation recovery. Cancellation is finalized at the
 heartbeat deadline only when no ambiguous side effect or task-plan checkpoint
 requires reconciliation.
+
+
+### Task-plan recovery fences during worker finalization
+
+Worker finalization applies the same task-plan recovery boundary as heartbeat deadline handling and expired-lease reclamation. Before a failed or cancelled terminal transition, the store verifies an existing task-plan checkpoint digest, schema, and pinned plan identity. A pending step or dispatch capability is quarantined as a failed task requiring recovery; an invalid checkpoint is quarantined for integrity review. Neither condition is converted into ordinary cancellation or retry. This also applies to cooperative `finish_cancelled()` acknowledgements, so cancellation cannot erase an uncertain step outcome. Tasks that have not yet created a checkpoint can still be cancelled normally.
