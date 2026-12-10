@@ -1008,16 +1008,20 @@ class TaskStore:
         if len(arguments_json.encode('utf-8')) > 8000 or len(action_json.encode('utf-8')) > 12000:
             raise ValueError('action snapshot exceeds the size limit')
         digest = hashlib.sha256(action_json.encode('utf-8')).hexdigest()
-        now_dt = _now()
-        now = _stamp(now_dt)
-        expires = _stamp(now_dt + timedelta(seconds=expires_in_seconds))
         with self._session() as db:
             db.execute('BEGIN IMMEDIATE')
+            now_dt = _now()
+            now = _stamp(now_dt)
+            expires = _stamp(now_dt + timedelta(seconds=expires_in_seconds))
             task = db.execute('SELECT * FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
                 raise ValueError('task is not owned by this running worker')
+            if not task['lease_expires_at'] or task['lease_expires_at'] <= now:
+                raise ValueError('worker lease has expired')
+            if task['deadline_at'] and task['deadline_at'] <= now:
+                raise ValueError('task deadline has expired')
             if task['cancel_requested']:
                 raise ValueError('task cancellation has been requested')
             if task['owner_hash'] is None or task['session_hash'] is None:
@@ -1051,9 +1055,9 @@ class TaskStore:
             raise ValueError('approved_by must be non-empty text of at most 256 characters')
         if not hmac.compare_digest(approved_by.strip(), owner_id.strip()):
             raise ValueError('approved_by must match the authenticated owner identity')
-        now = _stamp()
         with self._session() as db:
             db.execute('BEGIN IMMEDIATE')
+            now = _stamp()
             task = db.execute('SELECT * FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
@@ -1084,9 +1088,9 @@ class TaskStore:
         '''
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError('worker_id must be non-empty text')
-        now = _stamp()
         with self._session() as db:
             db.execute('BEGIN IMMEDIATE')
+            now = _stamp()
             task = db.execute('SELECT status,worker_id,cancel_requested,deadline_at,lease_expires_at FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
@@ -1174,12 +1178,13 @@ class TaskStore:
             raise TypeError('execution_ledger must be a SQLiteToolExecutionLedger')
         with self._session() as db:
             db.execute('BEGIN IMMEDIATE')
+            now = _stamp()
             task = db.execute('SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
                 raise ValueError('task is not owned by this running worker')
-            if not task['lease_expires_at'] or task['lease_expires_at'] <= _stamp():
+            if not task['lease_expires_at'] or task['lease_expires_at'] <= now:
                 raise ValueError('worker lease has expired')
             approval = db.execute('SELECT status,action_json,action_digest,claimed_by,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
             if approval is None or approval['status'] != 'approved' or approval['claimed_at'] is None or approval['claimed_by'] != worker_id.strip():
@@ -1258,6 +1263,7 @@ class TaskStore:
                 raise ValueError("execution_event_value_invalid")
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
             row = db.execute(
                 "SELECT status, worker_id, lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
@@ -1265,7 +1271,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not row["lease_expires_at"] or row["lease_expires_at"] <= _stamp():
+            if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
                 raise ValueError("worker lease has expired")
             self._event(db, task_id, event, details)
 
