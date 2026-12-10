@@ -227,6 +227,15 @@ behavior.
 
 ### Task-plan execution composition
 
+Worker coordinator claims use a fresh opaque lease identity for every
+claim, derived from the configured worker label plus cryptographically random
+claim material. The task store's existing worker-ownership checks therefore
+fence stale handlers, heartbeats, checkpoint writes, and terminal transitions
+even when a replacement process reuses the same configured worker label. The
+lease identity is passed only through the claimed worker task and its internal
+execution path; it is not used as an authenticated user identity.
+
+
 The terminal success transition is guarded inside the same SQLite write
 transaction as the result and success event. For task-plan payloads, the store
 revalidates the canonical plan digest and checkpoint digest, requires no pending
