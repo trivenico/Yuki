@@ -140,7 +140,7 @@ class TaskResultContextProvider:
         try:
             task = self._task_store.get_for_owner(
                 task_id, owner_id=owner_id, session_id=session_id,
-                max_result_bytes=max_chars,
+                max_result_bytes=max_chars, include_payload=False,
             )
         except Exception as exc:
             raise TaskResultContextError(
