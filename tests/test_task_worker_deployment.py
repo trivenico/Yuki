@@ -105,6 +105,38 @@ class TaskWorkerDeploymentTests(unittest.TestCase):
         self.assertNotIn("sensitive", str(health))
         self.assertLessEqual(health["consecutive_errors"], health["total_errors"])
 
+    def test_shutdown_timeout_keeps_runtime_open_until_inflight_poll_exits(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def blocked_poll():
+            entered.set()
+            release.wait(2)
+            return None
+
+        self.runtime.run_once = blocked_poll
+        deployment = TaskWorkerDeployment(
+            self.runtime, poll_interval=0.01, shutdown_timeout=0.1,
+        )
+        deployment.start()
+        self.assertTrue(entered.wait(1))
+
+        self.assertFalse(deployment.stop(timeout=0.01))
+        self.assertEqual(deployment.health["state"], "stopping")
+        self.assertTrue(deployment.health["thread_alive"])
+        self.assertEqual(self.runtime.health["status"], "ready")
+
+        release.set()
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline and deployment.health["thread_alive"]:
+            time.sleep(0.01)
+        self.assertEqual(deployment.health["status"], "stopped")
+        self.assertFalse(deployment.health["thread_alive"])
+        self.assertEqual(self.runtime.health["status"], "ready")
+
+        deployment.start()
+        self.assertTrue(deployment.stop(timeout=1))
+
     def test_dead_worker_thread_is_not_mistaken_for_running(self):
         deployment = TaskWorkerDeployment(self.runtime)
         dead = threading.Thread(target=lambda: None)
