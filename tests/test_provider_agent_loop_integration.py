@@ -56,7 +56,7 @@ class ProviderAgentLoopIntegrationTests(unittest.TestCase):
 
 
 
-    def test_native_provider_stream_flows_through_agent_loop(self):
+    def test_native_provider_stream_is_composed_automatically(self):
         class StreamingProvider:
             def generate_chat(self, **kwargs):
                 return {"text": "fallback", "tool_calls": {"tool_calls": []}}
@@ -71,7 +71,7 @@ class ProviderAgentLoopIntegrationTests(unittest.TestCase):
         adapter = ProviderAgentAdapter(StreamingProvider())
         deltas = []
         result = AgentExecutionLoop(
-            adapter, protocol, stream_model=adapter.stream_model,
+            adapter, protocol,
         ).run("Hello", tools=[], on_text_delta=deltas.append)
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.text, "Yuki streams")
