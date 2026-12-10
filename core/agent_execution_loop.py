@@ -310,7 +310,11 @@ class AgentExecutionLoop:
                     with dispatch_guard:
                         stream_kwargs = {"messages": list(messages), "tools": list(tools),
                                          "tool_choice": "auto", "cancellation_requested": cancel_check}
-                        remaining_seconds = max(0.0, self.max_duration_seconds - (self.clock() - started))
+                        remaining_seconds = self.max_duration_seconds - (self.clock() - started)
+                        if remaining_seconds <= 0:
+                            self._event("agent.stopped", reason="limit_reached", model_turns=turns, tool_calls=calls_total)
+                            return AgentExecutionResult("limit_reached", "", turns, calls_total,
+                                                        max(0.0, self.clock() - started))
                         if _supports_keyword(self.stream_model, "timeout_seconds"):
                             stream_kwargs["timeout_seconds"] = remaining_seconds
                         stream_source = self.stream_model(**stream_kwargs)
@@ -381,7 +385,11 @@ class AgentExecutionLoop:
                 else:
                     with dispatch_guard:
                         model_kwargs = {"messages": list(messages), "tools": list(tools), "tool_choice": "auto"}
-                        remaining_seconds = max(0.0, self.max_duration_seconds - (self.clock() - started))
+                        remaining_seconds = self.max_duration_seconds - (self.clock() - started)
+                        if remaining_seconds <= 0:
+                            self._event("agent.stopped", reason="limit_reached", model_turns=turns, tool_calls=calls_total)
+                            return AgentExecutionResult("limit_reached", "", turns, calls_total,
+                                                        max(0.0, self.clock() - started))
                         if _supports_keyword(self.model, "timeout_seconds"):
                             model_kwargs["timeout_seconds"] = remaining_seconds
                         response = self.model(**model_kwargs)
