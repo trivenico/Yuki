@@ -66,3 +66,14 @@ An explicit `stream_model` still takes precedence. Providers without native
 streaming remain on the non-streaming path, and requesting streaming directly
 from such an adapter still fails closed. Cancellation remains cooperative and
 provider/network timeouts remain the hard bound for a blocked synchronous read.
+
+
+## Streaming resource cleanup
+
+The executive loop closes provider stream iterators in a `finally` path, not
+only on cooperative cancellation. Invalid event envelopes, consumer callback
+failures, provider exceptions, and normal completion all release generator-
+backed response streams. Provider socket reads remain bounded by each adapter's
+configured request timeout; synchronous cancellation cannot forcibly interrupt
+a currently blocked socket read, so late responses are discarded before tool
+execution or persistence.
