@@ -2028,6 +2028,12 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(recovery["recoverable_result_count"], 1)
         self.assertFalse(recovery["automatic_replay"])
         self.assertEqual(self.observed, [])
+        persisted = service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+        )
+        self.assertEqual([item["role"] for item in persisted], ["user", "assistant"])
+        self.assertIn("response was interrupted", persisted[-1]["content"].lower())
+        self.assertNotIn("charge accepted", persisted[-1]["content"].lower())
 
     def test_interrupted_generation_fails_closed_when_completed_result_is_corrupt(self):
         import hashlib
