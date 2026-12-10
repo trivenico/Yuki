@@ -356,3 +356,6 @@ yuki chat
 ```
 
 The installed CLI creates a user-owned configuration from packaged safe defaults on first use. See [installation and provider setup](docs/INSTALLATION.md). This packaging milestone provides the stable CLI entry point; it does not make the broader agent runtime, desktop application, or product production-ready.
+
+
+The `/brain dependencies` command also audits the CLI's Executive Planner-to-Planner identity, KnowledgeIndexer-to-searchable-memory identity, and the configured recovery approval/audit interfaces. These checks are read-only object-wiring checks: they do not execute recovery, inspect remote provider health, or enable tools. A disconnected optional component is reported as disconnected rather than silently treated as healthy.
