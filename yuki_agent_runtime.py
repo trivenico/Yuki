@@ -521,7 +521,7 @@ class TaskStore:
                     "WHERE task_id=? AND status='pending'",
                     (now, task_id),
                 )
-                self._event(db, task_id, "cancelled", {"requested_by_owner_hash": owner_hash})
+                self._event(db, task_id, "cancelled", {"requested_by": "authenticated_owner"})
             return self._decode(
                 db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             )
