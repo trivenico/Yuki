@@ -677,7 +677,21 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["plan_proposal"]["schema"], "yuki.capability-plan-proposal.v1")
         self.assertEqual(result["plan_proposal"]["status"], "proposed")
         self.assertFalse(result["plan_proposal"]["execution_started"])
+        self.assertFalse(result["plan_proposal"]["dispatchable"])
+        self.assertEqual(result["plan_proposal"]["activation_state"], "proposal_only")
+        self.assertEqual(
+            result["plan_proposal"]["request_digest"],
+            __import__("hashlib").sha256(
+                result["plan_proposal"]["goal"].encode("utf-8")
+            ).hexdigest(),
+        )
         self.assertEqual(result["plan_proposal"]["tasks"], result["proposed_tasks"])
+        for task in result["proposed_tasks"]:
+            self.assertIn("candidate_capabilities", task)
+            self.assertTrue(all(
+                candidate["dispatchable"] is False
+                for candidate in task["candidate_capabilities"]
+            ))
         self.assertEqual(result["memory_status"], "not_accessed")
         # Planning returns before model invocation, memory access, or tool dispatch.
         self.assertEqual(result["model_turns"], 0)
