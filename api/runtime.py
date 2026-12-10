@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 import threading
+import weakref
 
 from api.conversations import YukiConversationAPI
 from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
