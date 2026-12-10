@@ -141,9 +141,10 @@ class OpenAICompatibleToolCallTests(unittest.TestCase):
             {"role": "assistant", "content": "I will look it up"},
         ]
         with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
-            result = self.provider.generate_chat(messages=messages, tools=self.tools)
+            result = self.provider.generate_chat(messages=messages, tools=self.tools, timeout_seconds=3)
         payload = json.loads(self.requests[0][0].data)
         self.assertEqual(payload["messages"], messages)
+        self.assertEqual(self.requests[0][1], 3)
         self.assertEqual(result["tool_calls"]["tool_calls"][0]["arguments"], {"key": "from-chat"})
         self.assertEqual(result["text"], "")
 
