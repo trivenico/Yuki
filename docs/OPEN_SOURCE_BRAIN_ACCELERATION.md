@@ -13,7 +13,7 @@ Reuse mature, narrow libraries behind Yuki-owned interfaces. Do not replace Yuki
 - Adapter: `companion/bm25_memory_retriever.py`
 - Runtime composition: set `memory_enabled: true` and `memory_bm25_retrieval: true` in the private Yuki configuration; `OwnerMemoryFactory` creates one retriever per owner. The lower-level `OwnerScopedMemoryProvider` also accepts a `retriever_factory` for alternate compositions.
 
-BM25S provides fast sparse lexical retrieval. The adapter receives only the already-filtered, consented active snapshot and returns opaque memory IDs. `CompanionMemory` resolves those IDs against its canonical snapshot; retriever-returned text and metadata are never trusted. If the optional package is absent or the retrieval implementation fails, the existing bounded local lexical fallback remains available. Malformed IDs remain an integrity error and fail closed.
+BM25S provides fast sparse lexical retrieval. The adapter receives only the already-filtered, consented active snapshot and returns opaque memory IDs with normalized relevance scores, never memory text. `CompanionMemory` resolves those IDs against its canonical snapshot; retriever-returned text and metadata are never trusted. If the optional package is absent or the retrieval implementation fails, the existing bounded local lexical fallback remains available. Malformed IDs remain an integrity error and fail closed.
 
 The adapter builds an in-memory index from the bounded snapshot for each query. This is deliberately simple for Yuki's current maximum of 200 candidate memories. When semantic retrieval is also enabled, BM25S supplies normalized lexical scores to Yuki's hybrid retriever and the configured embedding provider supplies cosine similarity. The current weighted fusion is deterministic and keeps ties in canonical snapshot order. A persistent per-owner index, incremental updates, multilingual stemming, and Numba acceleration are follow-up optimizations only after the Brain benchmark suite demonstrates a need.
 
@@ -31,7 +31,7 @@ The adapter builds an in-memory index from the bounded snapshot for each query. 
 ## Brain completion sequence
 
 1. Finish provider composition, source identity, evidence provenance, temporal metadata, and prompt-boundary validation.
-2. Complete memory retrieval: lexical baseline, optional BM25S, later optional dense retrieval and hybrid fusion behind the same ID-only interface.
+2. Complete memory retrieval: lexical baseline, optional BM25S, later optional dense retrieval and hybrid fusion behind the same ranked-ID interface.
 3. Complete context selection and budget accounting; preserve source attribution and conflict states.
 4. Finish task planning/execution integration with idempotency, approvals, cancellation, and crash recovery.
 5. Integrate model adapters without allowing provider responses to become policy or authorization.
