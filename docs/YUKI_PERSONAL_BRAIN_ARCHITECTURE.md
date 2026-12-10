@@ -173,6 +173,26 @@ Contracts must be typed, versioned, bounded, and testable with fake adapters. Av
 This document describes the target architecture. Existing Yuki code already provides pieces of memory, context assembly, specialist manifests, durable workflows, guarded tools, audit, cancellation and recovery. Those pieces are not yet proof of a complete integrated personal brain. The next work should close measurable gaps in small PRs rather than add more disconnected modules.
 
 
+
+## Durable model/tool context reconstruction
+
+A validated completed tool result may be recovered from the execution ledger after
+a process interruption. Recovery does not invoke the handler again. When that
+result is returned to the model, its bounded tool-result envelope labels
+`execution_origin` as `recovered`; a result from the current dispatch is
+labelled `dispatched`. Both remain untrusted evidence and carry no authorization
+or policy authority.
+
+If a call's completed output is missing, corrupt, or fails identity/checksum
+validation, the batch stops at that call. Later calls are marked
+`not_dispatched`; they are not invoked. The agent does not send a subsequent
+model request for an unresolved batch. Conversation recovery records only
+diagnostic ledger-state metadata and a generic interrupted-turn notice; it
+never reconstructs a partial assistant/tool transcript as a completed answer.
+A recovered conversation is not automatically resumed. A new explicit request
+may use validated durable results only through the normal execution identity,
+context validation, and guarded dispatch path.
+
 ## Owner-scoped memory integration status
 
 The conversation service now accepts an explicit `memory_for_owner(owner_id)`
