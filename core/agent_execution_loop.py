@@ -455,6 +455,27 @@ class AgentExecutionLoop:
                     execution_id=batch_execution_id,
                     execution_ledger=tool_execution_ledger,
                 )
+                self.tool_protocol.validate_results(
+                    results, parsed, execution_id=batch_execution_id,
+                )
+                if any(item.status == "ledger_conflict" for item in results):
+                    states = sorted({
+                        item.execution_state for item in results
+                        if item.status == "ledger_conflict" and item.execution_state is not None
+                    })
+                    self._event(
+                        "agent.recovery_required",
+                        model_turns=turns,
+                        tool_calls=len(parsed),
+                        ledger_states=states,
+                    )
+                    return AgentExecutionResult(
+                        "recovery_required",
+                        "A previous tool action is already recorded, but its original result cannot be safely restored. "
+                        "Yuki did not replay the action or continue with another model turn. Review the action's status "
+                        "before requesting it again.",
+                        turns, calls_total + len(parsed), max(0.0, self.clock() - started),
+                    )
                 formatted = self.tool_protocol.format_results(
                     results, expected_calls=parsed, execution_id=batch_execution_id,
                 )
