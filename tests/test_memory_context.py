@@ -295,6 +295,19 @@ class MemoryContextTests(unittest.TestCase):
         self.assertIn("Office is in Manchester", result)
         self.assertNotIn("Office is in London", result)
 
+    def test_long_supersession_chain_does_not_depend_on_python_recursion_depth(self):
+        entries = [{
+            "id": f"mem-{index}", "category": "note",
+            "text": f"Office location history record {index}",
+            **({"supersedes": f"mem-{index - 1}"} if index else {}),
+        } for index in range(1_200)]
+        result = build_memory_context_system_text(
+            self.Memory(entries), "Office location history", max_chars=6000,
+        )
+        self.assertIsNotNone(result)
+        self.assertIn('"id":"mem-1199"', result)
+        self.assertNotIn('"id":"mem-0"', result)
+
     def test_unresolved_supersession_never_revives_the_old_fact(self):
         memory = self.Memory([{
             "id": "mem-old", "category": "note",
