@@ -50,6 +50,25 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual([e["event"] for e in self.store.events(task["id"])],
                          ["submitted", "claimed", "succeeded"])
 
+    def test_completion_rejects_oversized_result_at_storage_boundary(self):
+        task = self.store.submit("test", {}, approval_required=False)
+        self.store.claim_next("worker")
+        with self.assertRaisesRegex(ValueError, "durable storage limit"):
+            self.store.complete(task["id"], "worker", {"value": "x" * 1_000_001})
+        stored = self.store.get(task["id"])
+        self.assertEqual(stored["status"], "running")
+        self.assertIsNone(stored["result"])
+        self.assertNotIn("succeeded", [event["event"] for event in self.store.events(task["id"])])
+
+    def test_completion_rejects_invalid_utf8_surrogate_without_finishing_task(self):
+        task = self.store.submit("test", {}, approval_required=False)
+        self.store.claim_next("worker")
+        with self.assertRaisesRegex(ValueError, "strict UTF-8"):
+            self.store.complete(task["id"], "worker", {"value": "\\ud800"})
+        stored = self.store.get(task["id"])
+        self.assertEqual(stored["status"], "running")
+        self.assertIsNone(stored["result"])
+
     def test_task_result_lookup_requires_exact_owner_and_session(self):
         task = self.store.submit(
             "research", {"goal": "private"},
