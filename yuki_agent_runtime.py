@@ -292,7 +292,7 @@ class TaskStore:
             if updated.rowcount != 1:
                 raise ValueError("task approval state changed concurrently")
             self._event(db, task_id, "owner_approved", {
-                "owner_hash": owner_hash, "session_hash": session_hash,
+                "approval_scope": "authenticated_owner_session",
             })
             return self._decode(
                 db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
