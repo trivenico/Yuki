@@ -269,6 +269,48 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertIsNone(candidates[0]["plan_digest"])
         self.assertNotIn("payload_json", candidates[0])
 
+    def test_recovery_claim_rejects_checkpoint_with_wrong_submitted_plan_identity(self):
+        checkpoint = dict(self.pending["checkpoint"])
+        checkpoint["working_state"] = dict(checkpoint["working_state"])
+        checkpoint["working_state"]["task_plan_digest"] = "0" * 64
+        encoded, digest = self.store._validate_checkpoint(checkpoint)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET checkpoint_json=?,digest=? WHERE task_id=?",
+                (encoded, digest, self.task["id"]),
+            )
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+
+        with self.assertRaisesRegex(ValueError, "plan identity"):
+            self.store.claim_task_plan_recovery(
+                self.task["id"], "recovery-worker",
+                expected_version=self.pending["version"], step_id="publish",
+                actor_id="operator-identity",
+            )
+        self.assertEqual(self.store.get(self.task["id"])["worker_id"], "worker-a")
+
+    def test_recovery_resolution_rejects_plan_not_bound_to_submission(self):
+        claimed = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker",
+            expected_version=self.pending["version"], step_id="publish",
+            actor_id="operator-identity",
+        )
+        altered_plan = {"schema_version": 1, "steps": [
+            {"id": "publish", "title": "Different submitted intent", "depends_on": []}]}
+        with self.assertRaisesRegex(ValueError, "submitted task plan"):
+            self.store.resolve_task_plan_step_recovery(
+                self.task["id"], claimed["worker_id"], altered_plan, "publish",
+                expected_version=self.pending["version"],
+                resolution="confirmed_not_executed",
+                resolution_reference="plan-binding-review",
+                actor_id="operator-identity",
+            )
+        current = self.store.get_checkpoint(self.task["id"], claimed["worker_id"])
+        self.assertEqual(current["checkpoint"]["pending_step_id"], "publish")
+
     def test_expired_deadline_allows_reconciliation_but_never_requeues_execution(self):
         with self.store._session() as db:
             db.execute(
