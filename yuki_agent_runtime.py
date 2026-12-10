@@ -1368,8 +1368,10 @@ class TaskStore:
                 raise KeyError("task not found")
             if not task["approved"] or task["awaiting_tool_approval"]:
                 raise ValueError("task is not approved and ready for recovery")
-            if task["deadline_at"] and task["deadline_at"] <= now_text:
-                raise ValueError("task deadline expired; recovery may inspect but cannot resume execution")
+            # Recovery is outcome reconciliation, not task execution. Even after
+            # the deadline, an operator must establish whether the interrupted
+            # side effect happened; resolution will leave the task failed (or
+            # cancelled) and never requeue it for execution.
             if task["status"] == "running":
                 if task["lease_expires_at"] and task["lease_expires_at"] > now_text:
                     raise ValueError("task still has an active worker lease")
