@@ -83,6 +83,60 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
                 resolution_reference="incident-2",
             )
 
+    def test_expired_worker_lease_can_be_claimed_for_recovery_without_attempt(self):
+        task = self.store.get(self.task["id"])
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        claimed = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker",
+            expected_version=self.pending["version"],
+            step_id="publish", lease_seconds=120,
+        )
+        self.assertEqual(claimed["status"], "running")
+        self.assertEqual(claimed["worker_id"], "recovery-worker")
+        self.assertEqual(claimed["attempts"], task["attempts"])
+
+    def test_recovery_resolution_releases_lease_and_requeues_task(self):
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        claimed = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker",
+            expected_version=self.pending["version"],
+            step_id="publish",
+        )
+        service = TaskPlanRecoveryService(
+            task_store=self.store,
+            authorize=lambda **_: True,
+            verify_outcome=lambda **_: {
+                "verified": True, "resolution": "confirmed_not_executed",
+            },
+        )
+        resolved = service.resolve(
+            self.task["id"], "recovery-worker", self.plan, "publish",
+            actor_id="operator-2", expected_version=self.pending["version"],
+            resolution="confirmed_not_executed", resolution_reference="incident-lease-expiry",
+        )
+        current = self.store.get(self.task["id"])
+        self.assertEqual(current["status"], "queued")
+        self.assertIsNone(current["worker_id"])
+        self.assertIsNone(current["lease_expires_at"])
+        self.assertIsNone(resolved["checkpoint"]["pending_step_id"])
+        self.assertEqual(self.store.claim_next("worker-next")["id"], self.task["id"])
+
+    def test_recovery_claim_rejects_active_lease(self):
+        with self.assertRaisesRegex(ValueError, "active worker lease"):
+            self.store.claim_task_plan_recovery(
+                self.task["id"], "recovery-worker",
+                expected_version=self.pending["version"],
+                step_id="publish",
+            )
+
     def test_verified_resolution_commits_through_store(self):
         authorized_actors = []
         service = TaskPlanRecoveryService(
