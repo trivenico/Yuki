@@ -169,6 +169,25 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
             for item in events["events"]
         ))
 
+    def test_owner_api_rejects_tampered_durable_step_result(self):
+        status, body = self.submit()
+        task_id = body["task"]["id"]
+        self.request("POST", f"/v1/agent/tasks/{task_id}/approve", {},
+                     self.one_session.token)
+        self.runtime.run_once()
+        with self.store._session() as db:
+            row = db.execute("SELECT result_json FROM agent_tasks WHERE id=?",
+                             (task_id,)).fetchone()
+            result = json.loads(row["result_json"])
+            result["task_plan_step_results"]["research"]["result"]["evidence"] = "tampered"
+            db.execute("UPDATE agent_tasks SET result_json=? WHERE id=?",
+                       (json.dumps(result, separators=(",", ":"), sort_keys=True), task_id))
+        status, response = self.request(
+            "GET", f"/v1/agent/tasks/{task_id}", token=self.one_session.token,
+        )
+        self.assertEqual(status, 500)
+        self.assertEqual(response, {"error": "internal_error"})
+
     def test_cross_owner_approval_and_cancel_are_not_found(self):
         status, body = self.submit()
         task_id = body["task"]["id"]
