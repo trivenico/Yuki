@@ -703,6 +703,12 @@ class AgentExecutionLoopTests(unittest.TestCase):
             (valid[0], valid[0]),
             tuple(reversed(valid)),
             (valid[0], StructuredToolResult("second", "echo", "two", "completed", execution_id, "f" * 64)),
+            (valid[0], StructuredToolResult(
+                "second", "echo", "two", "completed", execution_id,
+                StructuredToolProtocol.call_digest(
+                    StructuredToolCall("second", "echo", {"value": "tampered"})
+                ),
+            )),
             (valid[0], StructuredToolResult("extra", "echo", "two", "completed", execution_id, digests[1])),
             (valid[0], StructuredToolResult("second", "other", "two", "completed", execution_id, digests[1])),
             (valid[0], StructuredToolResult("second", "echo", "two", "unknown", execution_id, digests[1])),
