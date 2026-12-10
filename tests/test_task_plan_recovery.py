@@ -373,8 +373,10 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             "task_plan_step_results": outcome["step_result_records"],
             "task_plan_step_result_records_omitted": outcome["step_result_records_omitted"],
         }
-        completed = self.store.complete(self.task["id"], "resume-worker", terminal_result)
-        durable_record = completed["result"]["task_plan_step_results"]["publish"]
+        self.store.complete(self.task["id"], "resume-worker", terminal_result)
+        retrieved = self.store.get(self.task["id"])
+        self.assertEqual(retrieved["status"], "succeeded")
+        durable_record = retrieved["result"]["task_plan_step_results"]["publish"]
         self.assertEqual(durable_record["provenance"]["origin"], "operator_recovery")
         self.assertEqual(durable_record["provenance"]["actor_id"], "operator-reviewer")
         self.assertEqual(
