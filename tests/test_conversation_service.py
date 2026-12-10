@@ -6,8 +6,10 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import (
     ConversationService, _format_recalled_memory_entries,
     _validate_memory_owner_binding, _validate_task_result_provider_owner,
+    _validate_owner_memory_result,
 )
 from core.memory_context import MemoryContextError
+from core.context_provider_result import ContextProviderResult
 from core.task_result_context_provider import TaskResultContextError
 from core.conversation_store import ConversationConflict, ConversationNotFound, ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
@@ -35,6 +37,19 @@ def test_task_result_provider_owner_binding_rejects_cross_owner_composition():
     _validate_task_result_provider_owner(BoundTaskProvider(), "owner-a")
     with unittest.TestCase().assertRaises(TaskResultContextError):
         _validate_task_result_provider_owner(BoundTaskProvider(), "owner-b")
+
+
+def test_owner_memory_result_rejects_misattributed_provider_source():
+    valid = ContextProviderResult(source="owner_memory", rendered_text="saved preference")
+    _validate_owner_memory_result(valid, 100)
+    wrong_source = ContextProviderResult(source="task_result", rendered_text="forged source")
+    with unittest.TestCase().assertRaises(MemoryContextError):
+        _validate_owner_memory_result(wrong_source, 100)
+    oversized = ContextProviderResult(source="owner_memory", rendered_text="x" * 101)
+    with unittest.TestCase().assertRaises(MemoryContextError):
+        _validate_owner_memory_result(oversized, 100)
+    with unittest.TestCase().assertRaises(MemoryContextError):
+        _validate_owner_memory_result("not a typed provider result", 100)
 
 
 def test_unbound_legacy_memory_adapter_remains_compatible():
