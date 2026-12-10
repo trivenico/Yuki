@@ -41,8 +41,8 @@ class BM25MemoryRetriever:
             raise ValueError("query must be non-empty bounded text")
         if not isinstance(entries, (list, tuple)) or len(entries) > 200:
             raise ValueError("entries must be a bounded snapshot")
-        if type(limit) is not int or not 1 <= limit <= 10:
-            raise ValueError("limit must be between 1 and 10")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
 
         corpus = []
         identifiers = []
@@ -100,7 +100,9 @@ class BM25MemoryRetriever:
         # BM25S already returns score order; stable sorting preserves its
         # deterministic order for equal scores.
         ranked.sort(key=lambda item: -item[0])
-        return [{"id": memory_id} for _, _, memory_id in ranked[:limit]]
+        selected = ranked[:limit]
+        maximum = max((score for score, _, _ in selected), default=0.0)
+        return [{"id": memory_id, "score": score / maximum if maximum > 0 else 0.0} for score, _, memory_id in selected]
 
 
 __all__ = ["BM25MemoryRetriever"]
