@@ -52,7 +52,7 @@ class TaskWorkerDeployment:
         self._consecutive_errors = 0
         self._total_errors = 0
         self._last_error = None
-        self._last_activity_at = None
+        self._last_poll_at = None
         self._last_result_status = None
 
     def start(self, *, ready_timeout: float = 5.0) -> None:
@@ -104,7 +104,7 @@ class TaskWorkerDeployment:
                 with self._lock:
                     self._consecutive_errors = 0
                     self._last_error = None
-                    self._last_activity_at = _utc_now()
+                    self._last_poll_at = _utc_now()
                     if result is None:
                         self._idle_polls += 1
                         delay = self.poll_interval
@@ -172,7 +172,7 @@ class TaskWorkerDeployment:
                 "total_errors": self._total_errors,
                 "consecutive_errors": self._consecutive_errors,
                 "last_error_type": self._last_error,
-                "last_activity_at": self._last_activity_at,
+                "last_poll_at": self._last_poll_at,
                 "last_result_status": self._last_result_status,
                 "poll_interval_seconds": self.poll_interval,
                 "max_error_backoff_seconds": self.max_error_backoff,
