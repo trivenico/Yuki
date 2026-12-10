@@ -383,6 +383,40 @@ class TaskResultContextProviderTests(unittest.TestCase):
         )
         self.assertEqual(result.metadata["task_id"], "task-123")
 
+
+    def test_task_plan_result_provenance_survives_task_context_projection(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {
+                "status": "completed",
+                "task_plan_step_results": {
+                    "publish": {
+                        "schema_version": 1,
+                        "task_id": "task-123",
+                        "step_id": "publish",
+                        "plan_digest": "a" * 64,
+                        "result_sha256": "b" * 64,
+                        "provenance": {
+                            "origin": "operator_recovery",
+                            "trust": "untrusted_data",
+                            "actor_id": "operator-1",
+                            "resolution_reference": "incident-7",
+                        },
+                        "result": {"external_id": "artifact-9"},
+                    }
+                },
+            },
+        }))
+        result = provider.get_context_result(
+            "task-123", owner_id="owner-a", session_id="conversation-a",
+        )
+        self.assertIn("operator_recovery", result.rendered_text)
+        self.assertIn("untrusted_data", result.rendered_text)
+        self.assertIn("incident-7", result.rendered_text)
+        self.assertIn("artifact-9", result.rendered_text)
+
     def test_legacy_get_context_remains_rendered_text_only(self):
         provider = TaskResultContextProvider(FakeTaskStore({
             "status": "succeeded",
