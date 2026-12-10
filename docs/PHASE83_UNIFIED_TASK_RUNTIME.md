@@ -46,3 +46,16 @@ Use `record_progress`, `record_artifact`, `complete`, `fail`, `cancel`, `get`, a
 ## CI
 
 The Phase 83 workflow runs the new task runtime tests and existing workflow-store/engine regression suites on Ubuntu, Windows, and macOS with Python 3.11, and checks dependency consistency.
+
+
+### Cancellation at approval handoff
+
+The agent loop checks cancellation again after receiving and validating a model-proposed
+structured tool call and immediately before creating a task approval handoff. This
+prevents a cancellation observed at that boundary from persisting a stale approval.
+The task worker also re-reads the durable task state after an approval-pending
+handler result; if cancellation won the race and the task is already terminal,
+the worker reports `cancelled` rather than reporting a pending approval. The
+TaskStore approval transaction independently rejects requests after cancellation,
+and cancellation expires pending approval records. These checks do not undo or
+replay a tool action that has already crossed the durable execution-start boundary.
