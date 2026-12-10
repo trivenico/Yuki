@@ -83,6 +83,10 @@ class HybridMemoryRetrieverTests(unittest.TestCase):
         self.assertEqual(rows[0]["id"], "a")
         self.assertGreater(rows[0]["lexical_score"], rows[1]["lexical_score"])
 
+    def test_cosine_similarity_remains_finite_for_large_finite_vectors(self):
+        similarity = HybridMemoryRetriever._cosine([1e308, 1e308], [1e308, 0.0])
+        self.assertAlmostEqual(similarity, 2 ** -0.5)
+
     def test_rejects_malformed_embeddings_and_duplicate_dimensions(self):
         class InvalidEmbedder:
             def generate_embeddings(self, *, inputs):
