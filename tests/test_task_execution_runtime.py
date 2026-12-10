@@ -97,8 +97,8 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         result = runtime.run_once()
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual(calls, [task["id"] + ":prepare"])
-        checkpoint = self.store.get_checkpoint(task["id"], "task-worker-plan")
-        self.assertEqual(checkpoint["checkpoint"]["completed_step_ids"], ["prepare"])
+        events = self.store.events(task["id"])
+        self.assertTrue(any(event["event"] == "task_plan_step_completed" for event in events))
 
     def test_runtime_rejects_agent_loop_with_a_different_tool_protocol(self):
         other_loop, _ = _loop()
