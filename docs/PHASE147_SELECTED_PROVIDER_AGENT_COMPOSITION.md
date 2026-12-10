@@ -54,3 +54,15 @@ through Yuki's structured tool parser, and enforces `tool_choice` semantics
 for both required and prohibited calls. The executive loop retains its own
 independent validation before any dispatch; the adapter check is an earlier
 defense-in-depth boundary, not an authorization decision.
+
+
+## Native streaming composition
+
+`ProviderAgentAdapter` exposes whether the selected provider instance has a
+native `generate_chat_stream` implementation. `AgentExecutionLoop` now detects
+that advertised capability and composes the adapter's normalized stream method
+automatically; applications no longer need to wire `stream_model` separately.
+An explicit `stream_model` still takes precedence. Providers without native
+streaming remain on the non-streaming path, and requesting streaming directly
+from such an adapter still fails closed. Cancellation remains cooperative and
+provider/network timeouts remain the hard bound for a blocked synchronous read.
