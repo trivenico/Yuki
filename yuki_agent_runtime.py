@@ -1767,7 +1767,7 @@ class TaskStore:
         now = _stamp()
         with self._session() as db:
             rows = db.execute(
-                """SELECT t.id,t.status,t.worker_id,t.lease_expires_at,
+                """SELECT t.id,t.status,t.worker_id,t.lease_expires_at,t.payload_json,
                           c.version,c.checkpoint_json,c.digest,c.updated_at
                    FROM agent_tasks t
                    JOIN agent_task_checkpoints c ON c.task_id=t.id
@@ -1794,13 +1794,26 @@ class TaskStore:
                     raise ValueError("checkpoint digest mismatch")
                 checkpoint = json.loads(encoded)
                 self._validate_checkpoint(checkpoint)
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict) or "task_plan" not in payload:
+                    raise ValueError("recovery candidate has no submitted task plan")
+                from core.task_plan import validate_task_plan
+                canonical_plan = validate_task_plan(payload["task_plan"])
+                expected_plan_digest = hashlib.sha256(
+                    json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+                ).hexdigest()
                 step_id = checkpoint.get("pending_step_id")
-                if step_id is None:
-                    continue
                 working_state = checkpoint.get("working_state", {})
                 plan_digest = working_state.get("task_plan_digest")
-                if not isinstance(plan_digest, str) or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None:
-                    raise ValueError("pending task-plan checkpoint has no valid plan digest")
+                if (not isinstance(plan_digest, str)
+                        or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None
+                        or not hmac.compare_digest(plan_digest, expected_plan_digest)):
+                    raise ValueError("pending task-plan checkpoint identity is invalid")
+                if step_id is None:
+                    if "task_plan_dispatch_nonce_sha256" in working_state:
+                        raise ValueError("dispatch capability exists without a pending step")
+                    continue
             except (TypeError, ValueError, KeyError, UnicodeError, RecursionError):
                 # Inventory is a review surface, not a repair path. Surface a
                 # sanitized integrity marker without exposing corrupt bytes.
