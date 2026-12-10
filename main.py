@@ -296,7 +296,7 @@ def main():
                     expected_version=current["version"],
                     tools=[],
                 )
-                print("Yuki > " + result.get("text", ""))
+                print("Yuki > " + result.get("answer", ""))
                 print(f"Yuki > Conversation status: {result.get('status', 'unknown')}")
             except Exception as exc:
                 print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
