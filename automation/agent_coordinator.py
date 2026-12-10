@@ -657,16 +657,29 @@ class SpecialistAgentCoordinator:
                 current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
                 if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
                     try:
-                        self.runtime.cancel(
+                        current = self.runtime.cancel(
                             actor_id=actor_id, task_id=task.task_id,
                             expected_version=current.version,
                         )
                     except WorkflowConflict:
+                        # A worker may have renewed or advanced the task between
+                        # the read and cancellation. Re-read and make one bounded
+                        # retry; never project cancellation while runtime work is
+                        # still active.
                         current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+                        if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+                            try:
+                                current = self.runtime.cancel(
+                                    actor_id=actor_id, task_id=task.task_id,
+                                    expected_version=current.version,
+                                )
+                            except WorkflowConflict:
+                                current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
                 row["status"] = (
                     "succeeded" if current.state == "succeeded"
                     else "failed" if current.state in {"failed", "interrupted"}
-                    else "cancelled"
+                    else "cancelled" if current.state == "cancelled"
+                    else current.state
                 )
             else:
                 row["task_id"] = task.task_id
