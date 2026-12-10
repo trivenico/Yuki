@@ -250,7 +250,7 @@ class ConversationRuntime:
         # a bounded stop timeout. Keep it open and retry on a later close call.
         try:
             if task_worker_stopped and not self._task_execution_closed:
-                self.task_execution_runtime.close()
+                self.task_execution_runtime.close(owner=self)
                 self._task_execution_closed = True
         finally:
             if not self._application_closed:
