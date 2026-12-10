@@ -134,7 +134,15 @@ class AgentExecutionLoop:
         if stream_model is not None and not callable(stream_model):
             raise TypeError("stream_model must be callable.")
         self.model = model
-        self.stream_model = stream_model
+        # Provider adapters may advertise a native streaming implementation.
+        # Compose it automatically while preserving an explicit caller override.
+        advertised_stream = getattr(model, "stream_model", None)
+        supports_streaming = getattr(model, "supports_streaming", False) is True
+        self.stream_model = (
+            stream_model if stream_model is not None
+            else advertised_stream if supports_streaming and callable(advertised_stream)
+            else None
+        )
         self.tool_protocol = tool_protocol
         self.approval_service = approval_service
         self.max_model_turns = max_model_turns
