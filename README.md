@@ -359,3 +359,6 @@ The installed CLI creates a user-owned configuration from packaged safe defaults
 
 
 The `/brain dependencies` command also audits the CLI's Executive Planner-to-Planner identity, KnowledgeIndexer-to-searchable-memory identity, and the configured recovery approval/audit interfaces. These checks are read-only object-wiring checks: they do not execute recovery, inspect remote provider health, or enable tools. A disconnected optional component is reported as disconnected rather than silently treated as healthy.
+
+
+The Brain dependency audit also verifies that the task orchestrator uses the same durable task store, that its registered step IDs exactly match the trusted task-plan capability registry, and that optional process-local working memory is shared with the task handler. Missing working memory is explicitly reported as disabled; a mismatched instance or untrusted plan registry is degraded. The audit never runs task handlers or recovery operations.
