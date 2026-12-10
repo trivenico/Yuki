@@ -100,7 +100,7 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         source.write_text("Registered knowledge for reconciliation.", encoding="utf-8")
         self.indexer.index_file("reconcile.md", workspace=self.workspace)
         self.memory.remember(
-            "Source: interrupted.md\\nOrphaned imported knowledge.",
+            "Source: interrupted.md\nOrphaned imported knowledge.",
             category="lesson", provenance="imported",
             claim_key="knowledge_chunk_sha256",
             claim_value="a" * 64,
@@ -162,6 +162,51 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         evidence = self.indexer.retrieve_evidence("chunked source repeated content", workspace=self.workspace)
 
         self.assertEqual(evidence, [])
+
+    def test_health_status_reports_active_source_and_valid_backup(self):
+        source = self.workspace / "healthy.md"
+        source.write_text("Healthy registered knowledge.", encoding="utf-8")
+        self.indexer.index_file("healthy.md", workspace=self.workspace)
+
+        first = self.indexer.health_status(workspace=self.workspace)
+        self.assertEqual(first["status"], "healthy")
+        self.assertEqual(first["sources"]["active"], 1)
+        self.assertEqual(first["backup"], "missing")
+
+        self.indexer.index_file("healthy.md", workspace=self.workspace)
+        second = self.indexer.health_status(workspace=self.workspace)
+        self.assertEqual(second["backup"], "valid")
+        self.assertEqual(second["orphaned_records"], 0)
+
+    def test_health_status_reports_changed_sources_and_orphans(self):
+        source = self.workspace / "health-stale.md"
+        source.write_text("Knowledge before health inspection.", encoding="utf-8")
+        self.indexer.index_file("health-stale.md", workspace=self.workspace)
+        source.write_text("Knowledge changed after indexing.", encoding="utf-8")
+        self.memory.remember(
+            "Source: unregistered.md\\nOrphan knowledge.",
+            category="lesson", provenance="imported",
+            claim_key="knowledge_chunk_sha256", claim_value="b" * 64,
+        )
+
+        report = self.indexer.health_status(workspace=self.workspace)
+
+        self.assertEqual(report["status"], "degraded")
+        self.assertEqual(report["sources"]["stale"], 1)
+        self.assertEqual(report["orphaned_records"], 1)
+        self.assertEqual(report["stale_sources"], ["health-stale.md"])
+
+    def test_health_status_reports_corrupt_registry_without_overwriting_it(self):
+        state_dir = self.workspace / ".yuki"
+        state_dir.mkdir()
+        registry = state_dir / "knowledge_sources.json"
+        registry.write_text("{broken", encoding="utf-8")
+
+        report = self.indexer.health_status(workspace=self.workspace)
+
+        self.assertEqual(report["status"], "degraded")
+        self.assertEqual(report["registry"], "invalid")
+        self.assertEqual(registry.read_text(encoding="utf-8"), "{broken")
 
 
 if __name__ == "__main__":
