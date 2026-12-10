@@ -104,6 +104,49 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             runner.run(task_id, "resume-validation-worker", plan)
         self.assertEqual(dispatched, [])
 
+    def _fully_completed_task_plan(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "first", "title": "First", "depends_on": []},
+            {"id": "second", "title": "Second", "depends_on": []},
+        ]}
+        task = self.store.submit("agent", {"task_plan": plan}, approval_required=False)
+        self.store.claim_next("terminal-validation-worker")
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"first": lambda **_: {"status": "completed", "value": 1},
+                      "second": lambda **_: {"status": "completed", "value": 2}},
+        )
+        outcome = runner.run(task["id"], "terminal-validation-worker", plan)
+        self.assertEqual(outcome["status"], "completed")
+        terminal_result = {
+            "status": "completed",
+            "task_plan_completed_step_ids": outcome["completed_step_ids"],
+            "task_plan_step_results": outcome["step_result_records"],
+            "task_plan_step_result_records_omitted": outcome["step_result_records_omitted"],
+        }
+        return plan, task["id"], terminal_result
+
+    def test_terminal_completion_rejects_dependency_inconsistent_checkpoint_order(self):
+        plan, task_id, terminal_result = self._fully_completed_task_plan()
+        current = self.store.get_checkpoint(task_id, "terminal-validation-worker")
+        checkpoint = json.loads(json.dumps(current["checkpoint"]))
+        checkpoint["working_state"]["task_plan_completed_step_ids"] = ["second", "first"]
+        updated = self.store.save_checkpoint(
+            task_id, "terminal-validation-worker", checkpoint,
+            expected_version=current["version"],
+        )
+        self.assertGreater(updated["version"], current["version"])
+        with self.assertRaisesRegex(ValueError, "dependency-inconsistent"):
+            self.store.complete(task_id, "terminal-validation-worker", terminal_result)
+        self.assertEqual(self.store.get(task_id)["status"], "running")
+
+    def test_terminal_completion_rejects_reordered_result_progress(self):
+        plan, task_id, terminal_result = self._fully_completed_task_plan()
+        terminal_result["task_plan_completed_step_ids"] = ["second", "first"]
+        with self.assertRaisesRegex(ValueError, "completed checkpoint order"):
+            self.store.complete(task_id, "terminal-validation-worker", terminal_result)
+        self.assertEqual(self.store.get(task_id)["status"], "running")
+
     def test_checkpoint_rejects_boolean_schema_version(self):
         checkpoint = {
             "schema_version": True, "completed_step_ids": [],
