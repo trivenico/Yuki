@@ -51,9 +51,6 @@ class ExecutivePlannerTests(unittest.TestCase):
                 ExecutivePlanner().propose(goal)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_submission_routes_through_authorized_coordinator_without_dispatch(self):
         import tempfile
         from pathlib import Path
@@ -177,3 +174,6 @@ if __name__ == "__main__":
                     idempotency_key="forged-proposal",
                 )
 
+
+if __name__ == "__main__":
+    unittest.main()
