@@ -469,11 +469,27 @@ class AgentExecutionLoop:
                         tool_calls=len(parsed),
                         ledger_states=states,
                     )
+                    if "completed" in states:
+                        recovery_message = (
+                            "A previous tool action is recorded as completed, but its original output was not persisted "
+                            "and cannot be reconstructed."
+                        )
+                    elif any(state in {"started", "unknown"} for state in states):
+                        recovery_message = (
+                            "A previous tool action may have started, but its final outcome cannot be established safely."
+                        )
+                    else:
+                        recovery_message = (
+                            "A previous tool action is present in the execution ledger and requires recovery review."
+                        )
+                    recovery_message += (
+                        " Yuki did not replay the recorded action or continue with another model turn. "
+                        "Other earlier calls in this batch may already have executed; review the action and audit "
+                        "status before requesting it again."
+                    )
                     return AgentExecutionResult(
                         "recovery_required",
-                        "A previous tool action is already recorded, but its original result cannot be safely restored. "
-                        "Yuki did not replay the action or continue with another model turn. Review the action's status "
-                        "before requesting it again.",
+                        recovery_message,
                         turns, calls_total + len(parsed), max(0.0, self.clock() - started),
                     )
                 formatted = self.tool_protocol.format_results(
