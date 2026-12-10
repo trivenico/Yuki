@@ -599,3 +599,6 @@ remain separately owner/session scoped and byte bounded.
 
 The projection also preserves the fixed `approval_scope=authenticated_owner_session`
 marker for owner approval events; other arbitrary scope values are not surfaced.
+
+
+Recovery-candidate inventory reads are bounded before SQLite materializes stored JSON: task payloads above 1 MiB and checkpoints above 64 KiB are represented only as sanitized invalid-integrity candidates. The inventory never returns those serialized fields, and an oversized record is not treated as a repairable candidate.
