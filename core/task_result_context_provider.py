@@ -74,7 +74,14 @@ def _bounded_result_json(value: Any, *, max_bytes: int) -> Any:
 class TaskResultContextProvider:
     """Resolve one completed task result through TaskStore's owner boundary."""
 
-    def __init__(self, task_store: Any):
+    def __init__(self, task_store: Any, *, owner_id: str | None = None):
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id
+            or owner_id != owner_id.strip() or len(owner_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)
+        ):
+            raise ValueError("owner_id must be canonical non-empty bounded authenticated identity text.")
+        self._owner_id = owner_id
         getter = getattr(task_store, "get_for_owner", None)
         if not callable(getter):
             raise TypeError("task_store must provide get_for_owner()")
@@ -107,6 +114,8 @@ class TaskResultContextProvider:
         No task discovery, cross-session lookup, or automatic conversation
         injection is performed by this provider.
         """
+        if self._owner_id is not None and owner_id != self._owner_id:
+            raise TaskResultContextError("Task-result provider owner does not match the authenticated conversation owner.")
         if type(max_chars) is not int or not 256 <= max_chars <= 16_384:
             raise TaskResultContextError("Selected task context budget must be between 256 and 16384 characters.")
         for name, value, limit in (
