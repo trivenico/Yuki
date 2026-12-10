@@ -196,13 +196,13 @@ class StructuredToolProtocolTests(unittest.TestCase):
                 envelope, execution_id=execution_id, execution_ledger=ledger,
             )
             self.assertEqual(first[0].status, "completed")
-            self.assertEqual(second[0].status, "ledger_conflict")
+            self.assertEqual(second[0].status, "completed")
+            self.assertEqual(second[0].output, first[0].output)
             self.assertEqual(second[0].execution_state, "completed")
             self.assertEqual(second[0].execution_id, execution_id)
             self.assertEqual(second[0].call_digest, StructuredToolProtocol.call_digest(
                 StructuredToolCall("once", "echo", {"value": "persist"})
             ))
-            self.assertIn("original result is not available", second[0].output)
             self.assertEqual(len(self.calls), 1)
             record = ledger.get(execution_id, "once")
             self.assertEqual(record["state"], "completed")
@@ -276,6 +276,22 @@ class StructuredToolProtocolTests(unittest.TestCase):
     def test_runtime_type_is_required(self):
         with self.assertRaises(TypeError):
             StructuredToolProtocol(object())
+
+
+    def test_corrupt_completed_result_requires_recovery_without_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "9" * 64
+            envelope = self.envelope([self.call("corrupt", arguments={"value": "original"})])
+            self.protocol.dispatch(envelope, execution_id=execution_id, execution_ledger=ledger)
+            with ledger._connect() as db:
+                db.execute("UPDATE tool_execution_ledger SET result_output='tampered' WHERE execution_id=? AND call_id=?",
+                           (execution_id, "corrupt"))
+            self.calls.clear()
+            recovered = self.protocol.dispatch(envelope, execution_id=execution_id, execution_ledger=ledger)
+            self.assertEqual(recovered[0].status, "ledger_conflict")
+            self.assertEqual(recovered[0].execution_state, "completed")
+            self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":
