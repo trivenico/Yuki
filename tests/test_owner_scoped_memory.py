@@ -109,7 +109,7 @@ class OwnerScopedMemoryProviderTests(unittest.TestCase):
         self.assertEqual(self.created[-1].path, path)
 
     def test_invalid_owner_identity_is_rejected(self):
-        for owner in ("", "  ", "bad\nowner", "x" * 129, None):
+        for owner in ("", "  ", " owner-a", "owner-a ", "owner\t-a", "bad\nowner", "x" * 129, None):
             with self.subTest(owner=owner):
                 with self.assertRaises(ValueError):
                     self.provider(owner)
