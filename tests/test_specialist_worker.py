@@ -503,5 +503,53 @@ class SpecialistWorkerTests(unittest.TestCase):
             )
 
 
+    def test_dependency_handoff_contains_owner_and_result_provenance(self):
+        coordinator = SpecialistAgentCoordinator(
+            self.runtime, str(Path(self.tmp.name) / "handoff.sqlite3"),
+            [
+                SpecialistAgent("research", "Research", frozenset({"research"}), "emit"),
+                SpecialistAgent("coding", "Coding", frozenset({"coding"}), "emit"),
+            ],
+            authorize=lambda actor, action, _plan: actor == "alice" and action in {
+                "agent:plan", "agent:dispatch", "agent:read"
+            },
+        )
+        plan = coordinator.submit(
+            actor_id="alice", idempotency_key="owner-bound-handoff",
+            subtasks=[
+                SubtaskSpec("research-step", "Find relevant evidence", ("research",)),
+                SubtaskSpec("coding-step", "Use the research evidence", ("coding",),
+                            depends_on=("research-step",)),
+            ],
+        )
+        plan = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        research_task_id = next(
+            item.task_id for item in plan.subtasks if item.subtask_id == "research-step"
+        )
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="handoff-worker",
+            service_actor_id="worker-service",
+            handlers={
+                "research": lambda _: "Evidence: the source is unverified.",
+                "coding": lambda _: "Implementation proposal.",
+            },
+        )
+        completed = worker.run_once()
+        self.assertEqual(completed.task_id, research_task_id)
+        plan = coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        coding_task_id = next(
+            item.task_id for item in plan.subtasks if item.subtask_id == "coding-step"
+        )
+        coding_task = self.runtime.get(actor_id="alice", task_id=coding_task_id)
+        argument = coding_task.steps[0]["argument"]
+        self.assertIn('"source":"specialist_task_result"', argument)
+        self.assertIn('"source_task_id":"' + research_task_id + '"', argument)
+        self.assertIn('"source_agent_id":"research"', argument)
+        self.assertIn('"trust":"untrusted_reference"', argument)
+        self.assertIn('"authority":"none"', argument)
+        self.assertIn("Evidence: the source is unverified.", argument)
+
+
+
 if __name__ == "__main__":
     unittest.main()
