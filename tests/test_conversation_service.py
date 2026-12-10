@@ -1716,3 +1716,47 @@ class ConversationServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_explicit_continuity_claims_reach_evidence_reconciliation_with_message_provenance(self):
+        conversation_id = self.conversation["conversation_id"]
+        first = self.store.append_message(
+            owner_id="owner-a", conversation_id=conversation_id,
+            role="user", content="The service may be degraded.",
+            idempotency_key="continuity-claim-user", expected_version=0,
+        )
+        self.store.append_message(
+            owner_id="owner-a", conversation_id=conversation_id,
+            role="assistant", content="I will retain that as historical context.",
+            idempotency_key="continuity-claim-assistant", expected_version=1,
+        )
+        self.service.record_continuity_claims(
+            owner_id="owner-a", conversation_id=conversation_id,
+            message_id=first["message"]["message_id"],
+            claims=[{
+                "claim_key": "service.status",
+                "claim_value": "degraded",
+                "text": "Explicitly confirmed historical service status.",
+            }],
+        )
+
+        result = self.service.reply(
+            owner_id="owner-a", conversation_id=conversation_id,
+            user_text="What status was explicitly recorded?",
+            request_id="continuity-claim-consume", expected_version=2, tools=[],
+        )
+
+        self.assertEqual(result["status"], "completed")
+        prompt = self.observed[-1][0]["content"]
+        self.assertIn("service.status", prompt)
+        self.assertIn("degraded", prompt)
+        self.assertIn("conversation_continuity", prompt)
+        self.assertIn("Explicitly confirmed historical service status.", prompt)
+
+    def test_continuity_claim_recording_rejects_unowned_message(self):
+        conversation_id = self.conversation["conversation_id"]
+        with self.assertRaises(ConversationNotFound):
+            self.service.record_continuity_claims(
+                owner_id="owner-b", conversation_id=conversation_id,
+                message_id="not-owned", claims=[],
+            )
+
