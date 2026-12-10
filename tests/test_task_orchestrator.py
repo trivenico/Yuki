@@ -93,6 +93,22 @@ class TaskOrchestratorTests(unittest.TestCase):
             runner.run(self.task["id"], "worker-a", plan)
         self.assertEqual(self.calls, [])
 
+
+    def test_exact_step_budget_still_reports_completed_plan(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "only", "title": "Only", "depends_on": []},
+        ]}
+        self.claim("worker-a")
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"only": lambda **_: {"status": "completed", "value": "done"}},
+            max_steps_per_run=1,
+        )
+        result = runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["completed_step_ids"], ["only"])
+        self.assertIn("only", result["step_result_records"])
+
     def test_resume_after_step_budget_yield(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "a", "title": "A", "depends_on": []},
