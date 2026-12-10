@@ -46,6 +46,26 @@ class AgentExecutionLoopTests(unittest.TestCase):
                              "value": {"type": "string"}}, "required": ["value"]}},
         }]
 
+    def test_per_run_duration_budget_caps_provider_timeout(self):
+        observed = []
+
+        def model(**kwargs):
+            observed.append(kwargs.get("timeout_seconds"))
+            return {"text": "bounded", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(model, self.protocol, max_duration_seconds=10)
+        result = loop.run("Bound this call", tools=[], max_duration_seconds=2)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(observed), 1)
+        self.assertGreater(observed[0], 0)
+        self.assertLessEqual(observed[0], 2)
+
+    def test_per_run_duration_budget_cannot_exceed_loop_limit(self):
+        loop = AgentExecutionLoop(lambda **kwargs: {}, self.protocol, max_duration_seconds=5)
+        with self.assertRaisesRegex(ValueError, "configured loop limit"):
+            loop.run("Do not dispatch", tools=[], max_duration_seconds=6)
+        self.assertEqual(self.invocations, [])
+
     def test_tool_definitions_are_bounded_before_model_dispatch(self):
         model_calls = []
         loop = AgentExecutionLoop(
