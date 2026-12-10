@@ -42,8 +42,16 @@ class SQLiteToolExecutionLedger:
                 idempotency_supported INTEGER NOT NULL CHECK(idempotency_supported IN (0,1)),
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
+                result_output TEXT,
+                result_sha256 TEXT,
+                result_status TEXT,
+                result_version INTEGER,
                 PRIMARY KEY (execution_id, call_id)
             )""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(tool_execution_ledger)")}
+            for name, declaration in (("result_output", "TEXT"), ("result_sha256", "TEXT"), ("result_status", "TEXT"), ("result_version", "INTEGER")):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE tool_execution_ledger ADD COLUMN {name} {declaration}")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_tool_execution_state
                 ON tool_execution_ledger(state, updated_at)""")
             db.execute("""CREATE TABLE IF NOT EXISTS tool_execution_recovery_fences (
@@ -159,8 +167,58 @@ class SQLiteToolExecutionLedger:
     def mark_started(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
         return self._transition(execution_id, call_id, "claimed", "started")
 
-    def complete(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
-        return self._transition(execution_id, call_id, "started", "completed")
+    def complete(self, execution_id: str, call_id: str, output: str,
+                result_status: str = "completed") -> dict[str, Any] | None:
+        """Atomically persist bounded output and transition started -> completed."""
+        self._validate_identity(execution_id, call_id)
+        if not isinstance(output, str) or result_status not in {"completed", "completed_output_truncated"}:
+            raise ValueError("completed tool result is invalid.")
+        try:
+            encoded = output.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("tool result must be valid UTF-8.") from exc
+        if len(encoded) > 3_600:
+            raise ValueError("tool result exceeds the durable result limit.")
+        digest, now = hashlib.sha256(encoded).hexdigest(), self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                changed = db.execute("""UPDATE tool_execution_ledger
+                    SET state='completed',updated_at=?,result_output=?,result_sha256=?,
+                        result_status=?,result_version=1
+                    WHERE execution_id=? AND call_id=? AND state='started'""",
+                    (now, output, digest, result_status, execution_id, call_id)).rowcount
+                row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
+                    idempotency_supported,created_at,updated_at FROM tool_execution_ledger
+                    WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
+                db.execute("COMMIT")
+                return self._record(row) if changed else None
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def get_result(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
+        """Read a completed result only after validating its checksum and bounds."""
+        self._validate_identity(execution_id, call_id)
+        with self._connect() as db:
+            row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
+                result_output,result_sha256,result_status,result_version
+                FROM tool_execution_ledger WHERE execution_id=? AND call_id=?""",
+                (execution_id, call_id)).fetchone()
+        if row is None:
+            return None
+        if (row[4] != "completed" or row[5] is None or row[6] is None
+                or row[7] not in {"completed", "completed_output_truncated"} or row[8] != 1):
+            raise ExecutionLedgerConflict("completed_tool_result_missing_or_invalid")
+        try:
+            encoded = row[5].encode("utf-8", errors="strict")
+        except (AttributeError, UnicodeEncodeError) as exc:
+            raise ExecutionLedgerConflict("completed_tool_result_invalid") from exc
+        if len(encoded) > 3_600 or hashlib.sha256(encoded).hexdigest() != row[6]:
+            raise ExecutionLedgerConflict("completed_tool_result_integrity_failed")
+        return {"execution_id": row[0], "call_id": row[1], "tool_name": row[2],
+                "payload_hash": row[3], "state": row[4], "output": row[5],
+                "result_sha256": row[6], "result_status": row[7], "result_version": row[8]}
 
     def mark_unknown(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
         return self._transition(execution_id, call_id, "started", "unknown")
