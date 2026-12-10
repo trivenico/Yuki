@@ -118,7 +118,22 @@ class ContextProviderResult:
         normalized_claims = normalize_source_claims(
             self.source, self.claims, max_claims=32
         )
-        object.__setattr__(self, "claims", tuple(_freeze_json(claim) for claim in normalized_claims))
+        # Provider results retain canonical source claims only. Conflict
+        # annotations are derived across the complete provider set later;
+        # carrying provider-local reconciliation fields into that boundary
+        # would both bias the result and violate its strict input schema.
+        canonical_claims = []
+        for claim in normalized_claims:
+            canonical = {
+                "claim_key": claim["claim_key"],
+                "claim_value": claim["claim_value"],
+                "text": claim["text"],
+                "source": claim["source"],
+            }
+            if "temporal_evidence" in claim:
+                canonical["temporal_evidence"] = claim["temporal_evidence"]
+            canonical_claims.append(canonical)
+        object.__setattr__(self, "claims", tuple(_freeze_json(claim) for claim in canonical_claims))
         if self.metadata is not None:
             if not isinstance(self.metadata, Mapping):
                 raise TypeError("provider metadata must be a mapping")
