@@ -686,6 +686,7 @@ class ConversationServiceTests(unittest.TestCase):
                 result["plan_proposal"]["goal"].encode("utf-8")
             ).hexdigest(),
         )
+        self.assertRegex(result["plan_proposal"]["proposal_digest"], r"^[0-9a-f]{64}$")
         self.assertEqual(result["plan_proposal"]["tasks"], result["proposed_tasks"])
         for task in result["proposed_tasks"]:
             self.assertIn("candidate_capabilities", task)
