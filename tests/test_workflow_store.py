@@ -205,13 +205,25 @@ class WorkflowRunStoreTests(unittest.TestCase):
         missing = self.create(key="missing-worker-lease")
         malformed = self.create(key="malformed-worker-lease")
         naive = self.create(key="naive-worker-lease")
+        missing = self.store.approve(
+            missing.run_id, actor_id="operator", session_id="test-session",
+            expected_version=missing.version,
+        )
         missing = self.store.transition(
             missing.run_id, expected_version=missing.version, to_state="running",
             lease_owner="worker-missing",
         )
+        malformed = self.store.approve(
+            malformed.run_id, actor_id="operator", session_id="test-session",
+            expected_version=malformed.version,
+        )
         malformed = self.store.transition(
             malformed.run_id, expected_version=malformed.version, to_state="running",
             lease_owner="worker-malformed",
+        )
+        naive = self.store.approve(
+            naive.run_id, actor_id="operator", session_id="test-session",
+            expected_version=naive.version,
         )
         naive = self.store.transition(
             naive.run_id, expected_version=naive.version, to_state="running",
@@ -248,6 +260,10 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
     def test_legacy_recovery_quarantines_timezone_naive_lease(self):
         run = self.create(key="legacy-naive-lease")
+        run = self.store.approve(
+            run.run_id, actor_id="operator", session_id="test-session",
+            expected_version=run.version,
+        )
         run = self.store.transition(
             run.run_id, expected_version=run.version, to_state="running",
             lease_owner="worker-legacy",
