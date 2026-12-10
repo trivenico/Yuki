@@ -58,6 +58,26 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             expected_version=current["version"],
         )
 
+    def test_recovery_service_can_be_constructed_unavailable(self):
+        service = TaskPlanRecoveryService(
+            task_store=self.store,
+            authorize=lambda **_: True,
+            verify_outcome=lambda **_: {
+                "verified": True,
+                "resolution": "confirmed_not_executed",
+            },
+            available=False,
+        )
+        with self.assertRaisesRegex(RuntimeError, "service is unavailable"):
+            service.resolve(
+                self.task["id"], "worker-a", self.plan, "publish",
+                actor_id="operator-startup",
+                expected_version=self.pending["version"],
+                resolution="confirmed_not_executed",
+                resolution_reference="startup-fence",
+            )
+        service.set_available(True)
+
     def test_recovery_service_rejects_resolution_while_host_unavailable(self):
         service = TaskPlanRecoveryService(
             task_store=self.store,
