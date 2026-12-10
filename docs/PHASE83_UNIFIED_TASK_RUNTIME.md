@@ -62,6 +62,11 @@ TaskStore approval transaction independently rejects requests after cancellation
 and cancellation expires pending approval records. These checks do not undo or
 replay a tool action that has already crossed the durable execution-start boundary.
 
+Task completion enforces a storage-level result ceiling of 1,000,000 UTF-8
+bytes, independent of worker-side limits. Results must serialize as finite JSON
+and encode as strict UTF-8; oversized or invalid-Unicode results are rejected
+before the task's terminal state or success event is written.
+
 ### Task-state persistence failures
 
 If the coordinator cannot persist a retry or failure transition (including a
