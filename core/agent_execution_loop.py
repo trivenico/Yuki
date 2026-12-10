@@ -441,7 +441,6 @@ class AgentExecutionLoop:
                 return AgentExecutionResult(reason, "", turns, calls_total,
                                             max(0.0, self.clock() - started))
 
-            messages.append({"role": "assistant", "content": text or encoded_envelope})
             try:
                 batch_execution_id = (
                     hashlib.sha256(
@@ -454,7 +453,9 @@ class AgentExecutionLoop:
                     execution_id=batch_execution_id,
                     execution_ledger=tool_execution_ledger,
                 )
-                formatted = self.tool_protocol.format_results(results)
+                formatted = self.tool_protocol.format_results(
+                    results, expected_calls=parsed, execution_id=batch_execution_id,
+                )
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc
