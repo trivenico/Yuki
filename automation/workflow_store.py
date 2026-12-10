@@ -784,7 +784,8 @@ class WorkflowRunStore:
                 current.state != "running"
                 or current.lease_owner != expected_lease_owner.strip()
                 or not current.lease_expires_at
-                or current.lease_expires_at <= now
+                or _parse_aware_lease_expiry(current.lease_expires_at) is None
+                or _parse_aware_lease_expiry(current.lease_expires_at) <= datetime.fromisoformat(now)
             ):
                 raise WorkflowConflict("active worker lease is required for this transition.")
             if to_state == "running" and self._requires_approval(current.definition):
