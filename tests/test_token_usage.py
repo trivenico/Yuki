@@ -50,6 +50,13 @@ class TokenUsageTests(unittest.TestCase):
                 tracker.record(provider="ollama", input_tokens=2, output_tokens=3)
             self.assertEqual(tracker.summary()["calls"], 0)
 
+    def test_rejects_dangling_symlink_usage_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "usage.json"
+            path.symlink_to(Path(d) / "missing.json")
+            with self.assertRaises(RuntimeError):
+                TokenUsageTracker(path)
+
     def test_rejects_oversized_and_malformed_persisted_events(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "usage.json"
