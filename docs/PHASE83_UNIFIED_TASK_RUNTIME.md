@@ -97,6 +97,15 @@ plan. Generic tasks cannot acquire task-plan checkpoints, and a caller cannot
 initialize a different valid plan under an existing task ID. This check occurs
 before any handler can be invoked.
 
+The shared checkpoint validator also enforces task-plan state invariants before
+any store path consumes a snapshot: plan digests must be lowercase SHA-256,
+schema versions must be supported, completed-step IDs and result maps must have
+bounded valid shapes, and persisted progress requires an immutable plan
+identity. A dispatch-capability digest is valid only alongside a pending step.
+Malformed state is rejected before resume, recovery inventory, or checkpoint
+mutation can treat it as usable progress.
+
+
 Before invoking a trusted task-plan handler, the orchestrator now commits the
 step ID as the checkpoint's pending step using optimistic version control.
 A replacement worker that finds a pending step does not dispatch it again:
