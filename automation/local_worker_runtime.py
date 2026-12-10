@@ -70,7 +70,12 @@ def build_local_worker_runtime(
         if actor_id == LOCAL_OPERATOR_ACTOR:
             return action in _OPERATOR_ACTIONS
         if actor_id == WORKER_SERVICE_ACTOR:
-            return action in _WORKER_ACTIONS
+            # The worker is a trusted service principal, not the task owner.
+            # Grant cross-owner access only for lease-fenced execution/recovery
+            # operations; operator-facing reads and mutations remain owner-bound.
+            return action in _WORKER_ACTIONS or action in {
+                permitted + ":any" for permitted in _WORKER_ACTIONS
+            }
         return False
 
     database_path = str(root / "yuki_tasks.sqlite3")
