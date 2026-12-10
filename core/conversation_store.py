@@ -399,7 +399,7 @@ class ConversationStore:
         placeholders = ",".join("?" for _ in message_ids)
         with self._connect() as db:
             rows = db.execute(
-                f"""SELECT mc.message_id, mc.claims_json
+                f"""SELECT mc.message_id, mc.claims_json, m.sequence
                     FROM conversation_message_claims mc
                     JOIN conversation_messages m ON m.message_id=mc.message_id
                     JOIN conversations c ON c.conversation_id=mc.conversation_id
@@ -424,6 +424,8 @@ class ConversationStore:
                 "claim_key": item["claim_key"],
                 "claim_value": item["claim_value"],
                 "text": item["text"],
+                "source_record_id": row["message_id"],
+                "source_sequence": row["sequence"],
             } for item in normalized[:remaining])
         if len(result) > limit:
             raise ConversationError("stored explicit continuity claims exceed the read limit.")
