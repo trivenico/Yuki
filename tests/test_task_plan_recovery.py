@@ -155,6 +155,39 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(claimed["status"], "running")
         self.assertEqual(claimed["attempts"], 1)
 
+    def test_cancelled_pending_step_is_reconciled_before_cancellation_finalizes(self):
+        self.store.cancel(self.task["id"], requested_by="owner")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        self.assertIsNone(self.store.claim_next("ordinary-worker"))
+        quarantined = self.store.get(self.task["id"])
+        self.assertEqual(quarantined["status"], "failed")
+        self.assertTrue(quarantined["cancel_requested"])
+
+        self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker",
+            expected_version=self.pending["version"], step_id="publish",
+        )
+        service = TaskPlanRecoveryService(
+            task_store=self.store,
+            authorize=lambda **_: True,
+            verify_outcome=lambda **_: {
+                "verified": True, "resolution": "confirmed_not_executed",
+            },
+        )
+        service.resolve(
+            self.task["id"], "recovery-worker", self.plan, "publish",
+            actor_id="operator-cancel", expected_version=self.pending["version"],
+            resolution="confirmed_not_executed", resolution_reference="cancelled-run",
+        )
+        final = self.store.get(self.task["id"])
+        self.assertEqual(final["status"], "cancelled")
+        self.assertIsNone(final["worker_id"])
+        self.assertIsNone(final["lease_expires_at"])
+
     def test_recovery_claim_rejects_active_lease(self):
         with self.assertRaisesRegex(ValueError, "active worker lease"):
             self.store.claim_task_plan_recovery(
