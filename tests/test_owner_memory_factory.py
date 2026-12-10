@@ -117,8 +117,10 @@ class OwnerMemoryFactoryTests(unittest.TestCase):
                 "memory_enabled": True,
                 "memory_directory": directory,
             })
-            with self.assertRaises(ValueError):
-                factory(" ")
+            for invalid_owner in (" ", " owner-a", "owner-a ", "owner\\t-a", "bad\\nowner", "x" * 129, None):
+                with self.subTest(owner=invalid_owner):
+                    with self.assertRaises(ValueError):
+                        factory(invalid_owner)
             factory("sensitive-owner-id")
             names = [path.name for path in Path(directory).glob("*.json")]
             self.assertEqual(len(names), 1)
