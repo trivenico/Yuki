@@ -78,8 +78,11 @@ def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) 
                 if type(sequence) is not int or sequence < 1:
                     raise ValueError("provider claim source sequence is invalid")
                 if result.source == "working_memory":
+                    _, separator, rendered_payload = rendered.partition("\\n")
+                    if not separator or not rendered_payload:
+                        raise ValueError("working-memory claim source has no rendered JSON payload")
                     try:
-                        decoded = json.loads(rendered)
+                        decoded = json.loads(rendered_payload)
                     except (TypeError, ValueError, RecursionError) as exc:
                         raise ValueError("working-memory claim source is not valid rendered JSON") from exc
                     pending = [(decoded, 0)]
