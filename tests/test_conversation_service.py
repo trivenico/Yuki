@@ -1620,6 +1620,28 @@ class ConversationServiceTests(unittest.TestCase):
 
 
 
+    def test_complete_request_budget_fails_before_user_turn_persistence(self):
+        constrained_loop = AgentExecutionLoop(
+            lambda **kwargs: self.fail("model must not be called"),
+            StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing())),
+            max_transcript_chars=64,
+        )
+        service = ConversationService(self.store, constrained_loop)
+        with self.assertRaisesRegex(ValueError, "Complete model request"):
+            service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="A short request",
+                request_id="complete-request-budget-overflow",
+                expected_version=0,
+                tools=[],
+            )
+        self.assertEqual(service.history(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+        ), [])
+
+
     def test_oversized_composed_task_context_fails_before_user_turn_persistence(self):
         from core.task_result_context_provider import TaskResultContextError
 
