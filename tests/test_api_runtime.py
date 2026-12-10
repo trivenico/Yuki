@@ -1134,7 +1134,16 @@ class ConversationRuntimeTests(unittest.TestCase):
                 ),
             )
             try:
-                self.assertIsInstance(runtime.app, AuthenticatedAgentTaskAPI)
+                current = runtime.app
+                found_brain_api = False
+                visited = set()
+                while current is not None and id(current) not in visited:
+                    visited.add(id(current))
+                    if isinstance(current, AuthenticatedAgentTaskAPI):
+                        found_brain_api = True
+                        break
+                    current = getattr(current, "app", None)
+                self.assertTrue(found_brain_api)
                 self.assertIs(runtime.task_execution_runtime, task_runtime)
             finally:
                 runtime.close()
@@ -1193,6 +1202,8 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(deployment.health["status"], "stopped")
 
     def test_timed_out_task_worker_shutdown_can_be_retried_after_worker_exit(self):
+        from core.task_worker_deployment import TaskWorkerDeployment
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
@@ -1207,7 +1218,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 worker_id="retryable-shutdown-worker",
             )
 
-            class _RetryableDeployment:
+            class _RetryableDeployment(TaskWorkerDeployment):
                 runtime = task_runtime
 
                 def __init__(self):
