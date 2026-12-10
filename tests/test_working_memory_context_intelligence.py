@@ -108,3 +108,54 @@ def test_readding_case_and_whitespace_variant_refreshes_same_note():
     assert rendered is not None
     assert rendered.count('"content":"same note"') == 1
     assert '"expires_in_seconds":300' in rendered
+
+def test_working_memory_keeps_explicit_claims_separate_from_note_text():
+    memory = WorkingMemory()
+    memory.add(
+        owner_id="owner", conversation_id="conversation",
+        content="The service may be healthy, but this is only a note.",
+        claims=[{"claim_key": "service.status", "claim_value": "degraded",
+                 "text": "Operator-confirmed degraded status."}],
+    )
+    assert memory.context_claims(owner_id="owner", conversation_id="conversation") == ({
+        "claim_key": "service.status", "claim_value": "degraded",
+        "text": "Operator-confirmed degraded status.",
+    },)
+    assert "claims" not in memory.read(owner_id="owner", conversation_id="conversation")[0]
+
+
+def test_working_memory_never_extracts_claims_from_natural_language_notes():
+    memory = WorkingMemory()
+    memory.add(owner_id="owner", conversation_id="conversation",
+               content="The service status is definitely healthy.")
+    assert memory.context_claims(owner_id="owner", conversation_id="conversation") == ()
+
+
+def test_working_memory_rejects_provider_authored_or_malformed_claim_fields():
+    import pytest
+    memory = WorkingMemory()
+    with pytest.raises(ValueError, match="explicitly supplied canonical evidence"):
+        memory.add(
+            owner_id="owner", conversation_id="conversation", content="note",
+            claims=[{"claim_key": "service.status", "claim_value": "healthy",
+                     "text": "status", "source": "task_result"}],
+        )
+
+
+def test_working_memory_enforces_aggregate_explicit_claim_limit():
+    import pytest
+    memory = WorkingMemory(max_entries=12)
+    for index in range(4):
+        memory.add(
+            owner_id="owner", conversation_id="conversation", content=f"note {index}",
+            claims=[{"claim_key": f"service.status.{index}.{claim}",
+                     "claim_value": "healthy", "text": "explicit observation"}
+                    for claim in range(8)],
+        )
+    with pytest.raises(ValueError, match="32 explicit-claim limit"):
+        memory.add(
+            owner_id="owner", conversation_id="conversation", content="overflow",
+            claims=[{"claim_key": "service.status.overflow",
+                     "claim_value": "unknown", "text": "explicit observation"}],
+        )
+
