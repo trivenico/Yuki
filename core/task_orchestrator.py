@@ -110,17 +110,30 @@ class TaskOrchestrator:
                     stored_results = state.get("task_plan_step_results", {})
                     if not isinstance(stored_results, dict):
                         raise ValueError("stored step results are malformed")
-                    outcome["step_result_records"] = {
-                        item["id"]: validate_step_result_record(
-                            stored_results[item["id"]], task_id=task_id,
-                            step_id=item["id"], plan_digest=plan_digest,
+                    outcome["step_result_records"] = {}
+                    outcome["step_result_records_omitted"] = []
+                    context_result_bytes = 0
+                    for item in canonical["steps"]:
+                        step_id = item["id"]
+                        if step_id not in stored_results:
+                            raise ValueError("completed task plan is missing durable step results")
+                        record = validate_step_result_record(
+                            stored_results[step_id], task_id=task_id,
+                            step_id=step_id, plan_digest=plan_digest,
                             max_bytes=self._max_result_bytes,
                         )
-                        for item in canonical["steps"]
-                        if item["id"] in stored_results
-                    }
-                    if len(outcome["step_result_records"]) != len(canonical["steps"]):
-                        raise ValueError("completed task plan is missing durable step results")
+                        record_bytes = len(json.dumps(
+                            record, ensure_ascii=False, sort_keys=True,
+                            separators=(",", ":"), allow_nan=False,
+                        ).encode("utf-8"))
+                        # The full checkpoint remains authoritative. The terminal
+                        # task-result projection is separately capped for safe
+                        # retrieval by the Brain context provider.
+                        if context_result_bytes + record_bytes <= 40_000:
+                            outcome["step_result_records"][step_id] = record
+                            context_result_bytes += record_bytes
+                        else:
+                            outcome["step_result_records_omitted"].append(step_id)
                 return outcome
             step = ready[0]
             handler = self._handlers.get(step["id"])
