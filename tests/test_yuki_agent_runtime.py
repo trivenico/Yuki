@@ -50,6 +50,48 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual([e["event"] for e in self.store.events(task["id"])],
                          ["submitted", "claimed", "succeeded"])
 
+    def test_task_plan_cannot_succeed_before_checkpoint_is_complete(self):
+        task = self.store.submit("agent", {"task_plan": {
+            "schema_version": 1, "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+            ],
+        }}, approval_required=False)
+        self.store.claim_next("worker")
+        from core.task_plan import validate_task_plan
+        plan = validate_task_plan(self.store.get(task["id"])["payload"]["task_plan"])
+        self.store.initialize_task_plan(task["id"], "worker", plan)
+        forged_result = {
+            "task_plan_completed_step_ids": ["research"],
+            "task_plan_step_results": {"research": {"forged": True}},
+        }
+        with self.assertRaisesRegex(ValueError, "checkpoint is incomplete"):
+            self.store.complete(task["id"], "worker", forged_result)
+        stored = self.store.get(task["id"])
+        self.assertEqual(stored["status"], "running")
+        self.assertIsNone(stored["result"])
+        self.assertNotIn("succeeded", [event["event"] for event in self.store.events(task["id"])])
+
+    def test_task_plan_terminal_completion_rejects_checkpoint_digest_tampering(self):
+        task = self.store.submit("agent", {"task_plan": {
+            "schema_version": 1, "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+            ],
+        }}, approval_required=False)
+        self.store.claim_next("worker")
+        plan = task["payload"]["task_plan"]
+        checkpoint = self.store.initialize_task_plan(task["id"], "worker", plan)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET digest=? WHERE task_id=?",
+                ("0" * 64, task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "checkpoint integrity"):
+            self.store.complete(task["id"], "worker", {
+                "task_plan_completed_step_ids": ["research"],
+                "task_plan_step_results": {"research": {"forged": True}},
+            })
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+
     def test_completion_rejects_oversized_result_at_storage_boundary(self):
         task = self.store.submit("test", {}, approval_required=False)
         self.store.claim_next("worker")
