@@ -315,9 +315,6 @@ class ConversationStoreTests(unittest.TestCase):
                     lease_token="expired-worker",
                 )
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_explicit_message_claims_require_exact_owned_message_and_are_immutable(self):
         conversation_id = self.conversation["conversation_id"]
         user = self.append("user", "The service may be degraded.", "claim-source", 0)
@@ -406,3 +403,6 @@ if __name__ == "__main__":
                 message_ids=[message_id] * 201,
             )
 
+
+if __name__ == "__main__":
+    unittest.main()
