@@ -22,7 +22,7 @@ def build_step_result_record(
     if not isinstance(result, Mapping):
         raise ValueError("task-plan step result must be an object")
     encoded = _canonical_json(dict(result))
-    if len(encoded.encode("utf-8")) > max_bytes:
+    if len(encoded.encode("utf-8")) > max(1, max_bytes - 1024):
         raise ValueError("task-plan step result exceeds its byte budget")
     if origin not in {"handler_execution", "operator_recovery"}:
         raise ValueError("unsupported task-plan result origin")
@@ -37,7 +37,7 @@ def build_step_result_record(
         provenance.update({"actor_id": actor_id, "resolution_reference": resolution_reference})
     elif actor_id is not None or resolution_reference is not None:
         raise ValueError("handler result cannot carry operator recovery identity")
-    return {
+    record = {
         "schema_version": 1,
         "task_id": task_id,
         "step_id": step_id,
@@ -46,6 +46,9 @@ def build_step_result_record(
         "provenance": provenance,
         "result": json.loads(encoded),
     }
+    if len(_canonical_json(record).encode("utf-8")) > 16_384:
+        raise ValueError("task-plan result envelope exceeds the TaskStore checkpoint limit")
+    return record
 
 
 def validate_step_result_record(
@@ -78,9 +81,12 @@ def validate_step_result_record(
     else:
         raise ValueError("stored task-plan result origin is unsupported")
     encoded = _canonical_json(record["result"])
-    if len(encoded.encode("utf-8")) > max_bytes:
+    if len(encoded.encode("utf-8")) > max(1, max_bytes - 1024):
         raise ValueError("stored task-plan step result exceeds its byte budget")
     digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
     if record["result_sha256"] != digest:
         raise ValueError("stored task-plan step result digest mismatch")
-    return json.loads(_canonical_json(dict(record)))
+    normalized = json.loads(_canonical_json(dict(record)))
+    if len(_canonical_json(normalized).encode("utf-8")) > 16_384:
+        raise ValueError("stored task-plan result envelope exceeds its checkpoint limit")
+    return normalized
