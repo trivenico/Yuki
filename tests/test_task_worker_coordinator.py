@@ -40,41 +40,43 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.store.get(task["id"])["result"], {"processed": True})
         self.assertIn("agent.started", [e["event"] for e in self.store.events(task["id"])])
 
-    def test_each_claim_uses_a_fresh_lease_identity_for_reused_worker_label(self):
-        first_task = self._task()
-        first_seen = []
+    def test_stale_worker_cannot_complete_after_same_label_reclaims_lease(self):
+        task = self._task()
+        stale_worker_ids = []
+        replacement_results = []
 
-        def first_handler(claimed, *, cancel_check, on_event):
-            first_seen.append(claimed["worker_id"])
-            return {"first": True}
+        def replacement_handler(claimed, *, cancel_check, on_event):
+            replacement_results.append(claimed["worker_id"])
+            return {"owner": "replacement"}
 
-        first = TaskWorkerCoordinator(
+        replacement = TaskWorkerCoordinator(
             task_store=self.store, worker_id="shared-worker",
-            handlers={"read_only": first_handler},
+            handlers={"read_only": replacement_handler},
         )
-        first_result = first.run_once()
-        self.assertEqual(first_result["status"], "succeeded")
 
-        second_task = self._task()
-        second_seen = []
+        def original_handler(claimed, *, cancel_check, on_event):
+            stale_worker_ids.append(claimed["worker_id"])
+            with self.store._session() as db:
+                db.execute(
+                    "UPDATE agent_tasks SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",
+                    (claimed["id"],),
+                )
+            replacement_result = replacement.run_once()
+            self.assertEqual(replacement_result["status"], "succeeded")
+            with self.assertRaisesRegex(ValueError, "not owned"):
+                self.store.complete(claimed["id"], claimed["worker_id"], {"owner": "stale"})
+            return {"owner": "stale"}
 
-        def second_handler(claimed, *, cancel_check, on_event):
-            second_seen.append(claimed["worker_id"])
-            return {"second": True}
-
-        second = TaskWorkerCoordinator(
+        original = TaskWorkerCoordinator(
             task_store=self.store, worker_id="shared-worker",
-            handlers={"read_only": second_handler},
+            handlers={"read_only": original_handler},
         )
-        second_result = second.run_once()
-        self.assertEqual(second_result["status"], "succeeded")
-        self.assertEqual(first_task["status"], "queued")
-        self.assertEqual(second_task["status"], "queued")
-        self.assertEqual(len(first_seen), 1)
-        self.assertEqual(len(second_seen), 1)
-        self.assertNotEqual(first_seen[0], second_seen[0])
-        self.assertIn("shared-worker:", first_seen[0])
-        self.assertIn("shared-worker:", second_seen[0])
+        result = original.run_once()
+        self.assertEqual(result["status"], "succeeded")
+        self.assertNotEqual(stale_worker_ids[0], replacement_results[0])
+        stored = self.store.get(task["id"])
+        self.assertEqual(stored["status"], "succeeded")
+        self.assertEqual(stored["result"], {"owner": "replacement"})
 
     def test_unknown_task_type_fails_without_executing_payload(self):
         task = self._task("untrusted_task_type")
