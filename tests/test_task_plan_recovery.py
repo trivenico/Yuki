@@ -570,6 +570,15 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(final["status"], "cancelled")
         self.assertIsNone(final["worker_id"])
         self.assertIsNone(final["lease_expires_at"])
+        recovery_event = self.store.events(self.task["id"])[-1]
+        self.assertEqual(recovery_event["event"], "task_plan_step_recovery_not_executed")
+        self.assertEqual(recovery_event["details"]["next_task_status"], "cancelled")
+        self.assertEqual(recovery_event["details"]["actor_id"], "operator-cancel")
+        self.assertEqual(recovery_event["details"]["resolution_reference"], "cancelled-run")
+        self.assertEqual(
+            [event["sequence"] for event in self.store.events(self.task["id"])],
+            sorted(event["sequence"] for event in self.store.events(self.task["id"])),
+        )
 
     def test_recovery_worker_lease_loss_preserves_pending_step_for_next_reviewer(self):
         with self.store._session() as db:
