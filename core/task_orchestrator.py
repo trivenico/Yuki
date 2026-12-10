@@ -9,6 +9,51 @@ from core.task_plan import ready_task_steps, validate_task_plan
 from core.task_plan_results import build_step_result_record, validate_step_result_record
 from yuki_agent_runtime import TaskStore
 
+def _validate_resumed_plan_state(
+    plan: Mapping[str, Any], checkpoint: Mapping[str, Any], *,
+    task_id: str, plan_digest: str, max_result_bytes: int,
+) -> list[str]:
+    """Fail closed on any inconsistent persisted plan progress before dispatch."""
+    state = checkpoint["working_state"]
+    completed = state.get("task_plan_completed_step_ids", [])
+    results = state.get("task_plan_step_results", {})
+    if not isinstance(completed, list) or not isinstance(results, dict):
+        raise ValueError("stored task-plan progress or results are malformed")
+    if completed or results:
+        if state.get("task_plan_schema_version") != 1 or type(state.get("task_plan_schema_version")) is not int:
+            raise ValueError("stored task-plan progress has an unsupported schema")
+    if set(results) != set(completed):
+        raise ValueError("stored task-plan completed IDs and result records disagree")
+
+    # Completion order must be a valid deterministic sequence of ready steps.
+    # This also proves every completed step's dependencies were completed first.
+    validated_prefix: list[str] = []
+    for completed_id in completed:
+        ready = ready_task_steps(plan, validated_prefix)
+        if not ready or ready[0]["id"] != completed_id:
+            raise ValueError("stored task-plan progress is not dependency-consistent")
+        record = validate_step_result_record(
+            results[completed_id], task_id=task_id, step_id=completed_id,
+            plan_digest=plan_digest, max_bytes=max_result_bytes,
+        )
+        if record["step_id"] != completed_id:
+            raise ValueError("stored task-plan result identity is inconsistent")
+        validated_prefix.append(completed_id)
+
+    pending = checkpoint["pending_step_id"]
+    nonce_digest = state.get("task_plan_dispatch_nonce_sha256")
+    if pending is None:
+        if nonce_digest is not None:
+            raise ValueError("stored task-plan dispatch capability has no pending step")
+    else:
+        ready = ready_task_steps(plan, validated_prefix)
+        if not ready or ready[0]["id"] != pending:
+            raise ValueError("stored task-plan pending step is not dependency-ready")
+        if not isinstance(nonce_digest, str) or len(nonce_digest) != 64:
+            raise ValueError("stored task-plan pending dispatch has no capability digest")
+    return validated_prefix
+
+
 class TaskOrchestrator:
     """Execute ready steps using only an application-owned handler registry."""
     def __init__(self, *, task_store: TaskStore, handlers: Mapping[str, Callable],
@@ -90,6 +135,10 @@ class TaskOrchestrator:
             raise ValueError("task plan changed after progress was recorded")
         if completed and stored_plan_digest is None:
             raise ValueError("task checkpoint is missing its immutable plan identity")
+        completed = _validate_resumed_plan_state(
+            canonical, checkpoint, task_id=task_id, plan_digest=plan_digest,
+            max_result_bytes=self._max_result_bytes,
+        )
 
         # A pending step means a prior worker crossed the dispatch boundary but
         # did not durably commit completion. Its external outcome is unknowable:
