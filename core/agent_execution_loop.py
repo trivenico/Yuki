@@ -405,7 +405,7 @@ class AgentExecutionLoop:
                 else:
                     with dispatch_guard:
                         model_kwargs = {"messages": list(messages), "tools": list(tools), "tool_choice": "auto"}
-                        remaining_seconds = self.max_duration_seconds - (self.clock() - started)
+                        remaining_seconds = duration_budget - (self.clock() - started)
                         if remaining_seconds <= 0:
                             self._event("agent.stopped", reason="limit_reached", model_turns=turns, tool_calls=calls_total)
                             return AgentExecutionResult("limit_reached", "", turns, calls_total,
