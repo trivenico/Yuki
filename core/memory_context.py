@@ -327,7 +327,21 @@ def build_memory_context_provider_result(
                 if successor in by_id
             )))
 
-    conflicted_ids: set[str] = set()
+    # A record downstream of a cyclic predecessor cannot be treated as a
+    # trustworthy successor: its correction ancestry is ambiguous even when
+    # the record itself is not part of the cycle. Propagate the ambiguity
+    # forward through the retrieved graph so a later revision cannot revive
+    # a chain whose immediate predecessor is already cyclic.
+    cycle_descendants = list(cyclic_ids)
+    ambiguous_descendants = set(cyclic_ids)
+    while cycle_descendants:
+        predecessor_id = cycle_descendants.pop()
+        for successor_id in successors.get(predecessor_id, set()):
+            if successor_id in by_id and successor_id not in ambiguous_descendants:
+                ambiguous_descendants.add(successor_id)
+                cycle_descendants.append(successor_id)
+
+    conflicted_ids: set[str] = set(ambiguous_descendants)
     for predecessor_id, successor_ids in successors.items():
         if len(successor_ids) > 1:
             conflicted_ids.add(predecessor_id)
