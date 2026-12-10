@@ -949,6 +949,59 @@ class ConversationRuntimeTests(unittest.TestCase):
             finally:
                 runtime.close()
 
+    def test_asgi_lifespan_starts_and_stops_brain_worker_deployment(self):
+        import asyncio
+        from core.task_worker_deployment import TaskWorkerDeployment
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            loop = _loop()
+            protocol = loop.tool_protocol
+            store = TaskStore(root / "tasks.sqlite")
+            task_runtime = TaskExecutionRuntime(
+                task_store=store,
+                execution_ledger=SQLiteToolExecutionLedger(str(root / "worker-ledger.sqlite")),
+                audit_log=SQLiteTaskToolAuditLog(str(root / "worker-audit.sqlite")),
+                tool_protocol=protocol, agent_loop=loop,
+                tool_definitions=[], worker_id="lifespan-brain-worker",
+            )
+            task = store.submit(
+                "agent", {"user_text": "lifespan worker test"},
+                approval_required=False,
+            )
+            deployment = TaskWorkerDeployment(
+                task_runtime, poll_interval=0.01, shutdown_timeout=2,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                task_execution_runtime=task_runtime,
+                task_worker_deployment=deployment,
+            )
+            async def exercise_lifespan():
+                messages = [
+                    {"type": "lifespan.startup"},
+                    {"type": "lifespan.shutdown"},
+                ]
+                sent = []
+                async def receive():
+                    if messages[0]["type"] == "lifespan.startup":
+                        return messages.pop(0)
+                    await asyncio.sleep(0.1)
+                    return messages.pop(0)
+                async def send(message):
+                    sent.append(message)
+                await runtime({"type": "lifespan"}, receive, send)
+                return sent
+            sent = asyncio.run(exercise_lifespan())
+            self.assertEqual(
+                [item["type"] for item in sent],
+                ["lifespan.startup.complete", "lifespan.shutdown.complete"],
+            )
+            self.assertEqual(store.get(task["id"])["status"], "succeeded")
+            self.assertEqual(deployment.health["status"], "stopped")
+
     def test_runtime_rejects_partial_brain_task_api_configuration(self):
         from core.executive import ExecutivePlanner
 
