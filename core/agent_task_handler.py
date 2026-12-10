@@ -114,6 +114,12 @@ class AgentTaskHandler:
             )
             if outcome["status"] == "cancelled":
                 return {"status": "cancelled"}
+            if outcome["status"] == "recovery_required":
+                return {
+                    "status": "recovery_required",
+                    "reason": outcome.get("reason", "task_plan_step_outcome_unknown"),
+                    "step_id": outcome.get("step_id"),
+                }
             if outcome["status"] != "completed":
                 raise RuntimeError("task plan did not complete: " + outcome["status"])
             return {
