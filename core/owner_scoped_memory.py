@@ -30,6 +30,7 @@ class OwnerScopedMemoryProvider:
         root: str | Path | None = None,
         *,
         store_factory: Callable[[Path, str], EncryptedMemoryStore] | None = None,
+        retriever_factory: Callable[[], object] | None = None,
     ) -> None:
         configured = root if root is not None else os.environ.get(
             "YUKI_OWNER_MEMORY_ROOT", str(Path.home() / ".yuki" / "owner-memory")
@@ -38,6 +39,9 @@ class OwnerScopedMemoryProvider:
         self.store_factory = store_factory or self._encrypted_store
         if not callable(self.store_factory):
             raise TypeError("store_factory must be callable.")
+        if retriever_factory is not None and not callable(retriever_factory):
+            raise TypeError("retriever_factory must be callable when provided.")
+        self.retriever_factory = retriever_factory
         self._lock = threading.RLock()
         self._memories: dict[str, CompanionMemory] = {}
 
@@ -79,7 +83,8 @@ class OwnerScopedMemoryProvider:
             store = self.store_factory(path, profile_memory_keyring_account(profile_id))
             if not isinstance(store, EncryptedMemoryStore):
                 raise TypeError("owner memory store factory must return EncryptedMemoryStore.")
-            memory = CompanionMemory(store=store, owner_id=owner)
+            retriever = self.retriever_factory() if self.retriever_factory is not None else None
+            memory = CompanionMemory(store=store, retriever=retriever, owner_id=owner)
             self._memories[owner] = memory
             return memory
 
