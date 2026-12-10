@@ -1234,10 +1234,38 @@ class TaskStore:
             raise ValueError("checkpoint pending_step_id is invalid")
         if not isinstance(state, dict):
             raise ValueError("checkpoint working_state must be an object")
+        plan_digest = state.get("task_plan_digest")
+        if plan_digest is not None and (
+            not isinstance(plan_digest, str) or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None
+        ):
+            raise ValueError("checkpoint task-plan identity digest is invalid")
+        plan_schema = state.get("task_plan_schema_version")
+        if plan_schema is not None and (type(plan_schema) is not int or plan_schema != 1):
+            raise ValueError("checkpoint task-plan schema version is invalid")
+        plan_completed = state.get("task_plan_completed_step_ids")
+        if plan_completed is not None and (
+            not isinstance(plan_completed, list) or len(plan_completed) > 200
+            or any(not isinstance(item, str) or not item.strip() or len(item) > 64
+                   for item in plan_completed)
+            or len(set(plan_completed)) != len(plan_completed)
+        ):
+            raise ValueError("checkpoint task-plan completed step IDs are invalid")
+        plan_results = state.get("task_plan_step_results")
+        if plan_results is not None and (
+            not isinstance(plan_results, dict) or len(plan_results) > 200
+            or any(not isinstance(key, str) or not key.strip() or len(key) > 64
+                   or not isinstance(value, dict)
+                   for key, value in plan_results.items())
+        ):
+            raise ValueError("checkpoint task-plan step results are invalid")
+        if (plan_completed or plan_results) and (
+            plan_digest is None or plan_schema != 1
+        ):
+            raise ValueError("checkpoint task-plan progress is missing its immutable identity")
         nonce_digest = state.get("task_plan_dispatch_nonce_sha256")
         if nonce_digest is not None and (
-            not isinstance(nonce_digest, str) or len(nonce_digest) != 64
-            or any(char not in "0123456789abcdef" for char in nonce_digest)
+            not isinstance(nonce_digest, str) or re.fullmatch(r"[0-9a-f]{64}", nonce_digest) is None
+            or pending is None
         ):
             raise ValueError("checkpoint dispatch capability digest is invalid")
         try:
