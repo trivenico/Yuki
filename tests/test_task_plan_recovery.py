@@ -553,6 +553,25 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertNotIn("checkpoint_json", candidate)
         self.assertNotIn("owner_hash", candidate)
 
+    def test_inventory_does_not_materialize_oversized_payload_or_checkpoint(self):
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET payload_json=? WHERE id=?",
+                ('"' + ("p" * 1_048_577) + '"', self.task["id"]),
+            )
+            db.execute(
+                "UPDATE agent_task_checkpoints SET checkpoint_json=? WHERE task_id=?",
+                ('"' + ("c" * 65_537) + '"', self.task["id"]),
+            )
+
+        candidates = self.store.list_task_plan_recovery_candidates()
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["integrity_status"], "invalid")
+        self.assertIsNone(candidates[0]["pending_step_id"])
+        self.assertIsNone(candidates[0]["plan_digest"])
+        self.assertNotIn("payload_json", candidates[0])
+        self.assertNotIn("checkpoint_json", candidates[0])
+
     def test_inventory_quarantines_validly_hashed_checkpoint_with_wrong_plan_identity(self):
         checkpoint = dict(self.pending["checkpoint"])
         checkpoint["working_state"] = dict(checkpoint["working_state"])
