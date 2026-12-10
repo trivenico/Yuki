@@ -1083,6 +1083,8 @@ class TaskStore:
                     raise ValueError("checkpoint integrity check failed")
                 current = json.loads(encoded)
                 self._validate_checkpoint(current)
+                if current["pending_step_id"] != step_id:
+                    raise ValueError("task step completion does not match the durable pending step")
                 stored_plan_digest = current["working_state"].get("task_plan_digest")
                 if stored_plan_digest is None:
                     if current["working_state"].get("task_plan_completed_step_ids"):
