@@ -6,6 +6,7 @@ from core.context_intelligence import (
     ContextAssemblyError,
     assemble_context_blocks,
     select_context_entries,
+    validate_context_source_block,
 )
 
 
@@ -159,6 +160,11 @@ def test_context_assembly_preserves_source_priority_and_omits_empty_blocks():
     assert "source=conversation_continuity; trust=untrusted_reference" in composed
     assert composed.count("Untrusted reference block [") == 3
     assert '"Owner memory (untrusted): preference"' in composed
+
+
+def test_context_source_validation_preflights_raw_text_before_json_encoding():
+    with pytest.raises(ValueError, match="source-specific character limit"):
+        validate_context_source_block("owner_memory", "x" * 151, max_chars=150)
 
 
 def test_context_assembly_preflights_oversized_trusted_and_provider_text():
