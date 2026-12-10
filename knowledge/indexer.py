@@ -41,7 +41,7 @@ class KnowledgeIndexer:
 
     @staticmethod
     def _validate_registry(data: object) -> dict:
-        if (not isinstance(data, dict) or data.get("schema_version") != 1
+        if (not isinstance(data, dict) or type(data.get("schema_version")) is not int or data.get("schema_version") != 1
                 or not isinstance(data.get("sources"), dict)
                 or not isinstance(data.get("history"), list)
                 or len(data["sources"]) > KnowledgeIndexer.MAX_FILES
@@ -50,6 +50,7 @@ class KnowledgeIndexer:
         for source, record in data["sources"].items():
             if (not isinstance(source, str) or not source or len(source) > 1024
                     or not isinstance(record, dict)
+                    or not isinstance(record.get("status"), str)
                     or record.get("status") not in {"active", "removed", "stale", "recovery_review"}
                     or not isinstance(record.get("source_sha256"), str)
                     or len(record["source_sha256"]) != 64
@@ -64,7 +65,8 @@ class KnowledgeIndexer:
                 raise RuntimeError("Knowledge source registry contains an invalid source record.")
         allowed_events = {"superseded", "removed", "stale_detected", "orphaned_records", "registry_recovered"}
         for event in data["history"]:
-            if (not isinstance(event, dict) or event.get("event") not in allowed_events
+            if (not isinstance(event, dict) or not isinstance(event.get("event"), str)
+                    or event.get("event") not in allowed_events
                     or not isinstance(event.get("source"), str) or len(event["source"]) > 1024
                     or not isinstance(event.get("recorded_at"), str) or len(event["recorded_at"]) > 64
                     or not isinstance(event.get("record_ids", []), list)
