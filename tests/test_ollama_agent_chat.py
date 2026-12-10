@@ -109,14 +109,14 @@ class OllamaAgentChatTests(unittest.TestCase):
             "function": {"name": "lookup", "arguments": {"key": "value"}}
         }]}}, self.requests)
         with patch("providers.ollama.urllib.request.build_opener", return_value=fake):
-            result = self.provider.generate_chat(messages=self.messages, tools=self.tools)
+            result = self.provider.generate_chat(messages=self.messages, tools=self.tools, timeout_seconds=2)
         request, timeout = self.requests[0]
         payload = json.loads(request.data)
         self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/chat")
         self.assertEqual(payload["messages"], self.messages)
         self.assertEqual(result["tool_calls"]["tool_calls"][0]["name"], "lookup")
         self.assertEqual(result["tool_calls"]["tool_calls"][0]["arguments"], {"key": "value"})
-        self.assertEqual(timeout, self.provider.timeout)
+        self.assertEqual(timeout, 2)
 
     def test_no_tool_choice_omits_tools(self):
         fake = FakeOpener({"message": {"content": "Hello", "tool_calls": []}}, self.requests)
