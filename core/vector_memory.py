@@ -12,8 +12,12 @@ class VectorMemory:
     def _tokens(text):
         return set(re.findall(r"[a-z0-9_]{2,}", text.lower()))
 
-    def remember(self, text, *, category="lesson"):
-        return self.store.add(text, category=category)
+    def remember(self, text, *, category="lesson", provenance="owner_explicit",
+                 claim_key=None, claim_value=None):
+        return self.store.add(
+            text, category=category, provenance=provenance,
+            claim_key=claim_key, claim_value=claim_value,
+        )
 
     def search(self, query, *, limit=5):
         if not isinstance(query, str) or not query.strip() or len(query) > 1000:
