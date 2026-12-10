@@ -1392,10 +1392,44 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual((task_id, owner_id, session_id), (
             "task-123", "owner-a", self.conversation["conversation_id"],
         ))
-        self.assertGreaterEqual(max_chars, 256)
+        self.assertEqual(max_chars, 6_000 - 512)
         system_message = self.observed[0][0]
         self.assertIn("untrusted reference data", system_message["content"])
         self.assertIn("migration is ready", system_message["content"])
+
+
+    def test_task_result_provider_cannot_consume_reserved_conversation_framing(self):
+        from core.task_result_context_provider import TaskResultContextError
+
+        observed = []
+
+        class Provider:
+            def get_context(self, task_id, *, owner_id, session_id, max_chars):
+                observed.append(max_chars)
+                # Deliberately exceed the provider payload allocation while
+                # remaining below the outer selected-task block allocation.
+                return "x" * (max_chars + 1)
+
+        service = ConversationService(
+            self.store, self.loop,
+            task_result_context_for_owner=lambda owner_id: Provider(),
+        )
+        with self.assertRaisesRegex(TaskResultContextError, "invalid or oversized"):
+            service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Use the selected task",
+                request_id="task-context-framing-reserve",
+                expected_version=0,
+                tools=[],
+                task_result_id="task-framing-reserve",
+            )
+        self.assertEqual(observed, [6_000 - 512])
+        self.assertEqual(self.observed, [])
+        self.assertEqual(service.history(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+        ), [])
 
     def test_task_result_is_not_resolved_without_explicit_selection(self):
         selected = []
