@@ -307,6 +307,8 @@ def main():
         )
     except Exception as exc:
         print(f"Yuki > Durable Brain chat unavailable ({type(exc).__name__}); guarded legacy commands remain available.")
+    # Register conversation cleanup before optional worker composition can fail.
+    atexit.register(_close_runtime_resources, None, conversation_runtime)
     task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
     local_workers = build_local_worker_runtime(workspace, ai.provider)
     task_runtime = None
@@ -314,8 +316,8 @@ def main():
         task_runtime = build_local_task_execution_runtime(config, ai.provider)
     except Exception as exc:
         print(f"Yuki > Durable task runtime unavailable ({type(exc).__name__}); legacy approval-gated tasks remain available.")
-    # Register immediately so later initialization failures still close opened stores.
-    atexit.register(_close_runtime_resources, task_runtime, conversation_runtime)
+    # The conversation runtime already has an earlier fallback registration.
+    atexit.register(_close_runtime_resources, task_runtime, None)
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
