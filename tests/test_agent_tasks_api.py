@@ -253,3 +253,20 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(body["tasks"], [])
+
+
+    def test_submission_idempotency_is_scoped_to_owner_and_session(self):
+        status, first = self.submit()
+        self.assertEqual(status, 202)
+        status, repeated = self.submit()
+        self.assertEqual(status, 202)
+        self.assertEqual(first["task"]["id"], repeated["task"]["id"])
+        second_session = self.auth.authenticate("owner-one", "a-secure-owner-password")
+        status, other_session = self.request(
+            "POST", "/v1/agent/tasks",
+            {"goal": "Research a topic and summarize the findings",
+             "idempotency_key": "research-topic-001"},
+            second_session.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(self.store.list_tasks(), [self.store.get(first["task"]["id"])])
