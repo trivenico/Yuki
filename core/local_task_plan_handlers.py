@@ -28,10 +28,10 @@ def retrieve_indexed_evidence(searchable_memory, goal: str) -> list[dict[str, st
             or item.get("claim_key") != "knowledge_chunk_sha256"
             or not isinstance(text_value, str)
             or not text_value.startswith("Source: ")
-            or "\\n" not in text_value
+            or "\n" not in text_value
         ):
             continue
-        source_line, content = text_value.split("\\n", 1)
+        source_line, content = text_value.split("\n", 1)
         source_name = source_line[len("Source: "):].strip()
         source_id = item.get("id")
         expected_hash = item.get("claim_value")
