@@ -34,6 +34,7 @@ from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
 from automation.local_worker_runtime import build_local_worker_runtime
 from core.local_cli_runtime import build_local_conversation_runtime
+from core.local_task_runtime import build_local_task_execution_runtime
 
 
 def _ask_approval(request):
@@ -95,7 +96,7 @@ def build_agent(config):
 def print_help():
     print("""Yuki guarded core
   /help                          Show commands
-  /brain                         Show composed Brain subsystem status
+  /brain                         Show composed Brain subsystem status\n  /task-runtime                  Show durable task worker status\n  /task-run-once                 Process at most one already-approved durable task
   /chat MESSAGE                  Send a message to persistent Brain chat
   /ask PROMPT                    Send a stateless provider request
   /status                        Show capability status
@@ -157,6 +158,11 @@ def main():
         print(f"Yuki > Durable Brain chat unavailable ({type(exc).__name__}); guarded legacy commands remain available.")
     task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
     local_workers = build_local_worker_runtime(workspace, ai.provider)
+    task_runtime = None
+    try:
+        task_runtime = build_local_task_execution_runtime(config, ai.provider)
+    except Exception as exc:
+        print(f"Yuki > Durable task runtime unavailable ({type(exc).__name__}); legacy approval-gated tasks remain available.")
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
@@ -293,7 +299,7 @@ def main():
                 ("provider adapter", ai.provider, "configured"),
                 ("guarded skill agent", agent, "initialized"),
                 ("bounded task agent", task_agent, "initialized"),
-                ("durable conversation service", conversation_runtime, "initialized" if conversation_runtime else "unavailable"),
+                ("durable conversation service", conversation_runtime, "initialized" if conversation_runtime else "unavailable"),\n                ("durable task execution runtime", task_runtime, "initialized; idle until explicitly run" if task_runtime else "unavailable"),
                 ("local specialist task runtime", local_workers, "initialized"),
                 ("owner-scoped memory", memory, "local JSON store"),
                 ("searchable memory", searchable_memory, "initialized"),
@@ -306,7 +312,7 @@ def main():
             ]
             for name, component, status in components:
                 print(f"- {name}: {status if component is not None else 'not configured'}")
-            print("Tool execution in durable chat is disabled until an explicit guarded registry is integrated.")
+            print("Tool execution in durable chat and durable task execution is deny-all until an explicit guarded registry is integrated.")\n        elif command == "/task-runtime":\n            if task_runtime is None:\n                print("Yuki > Durable task runtime is unavailable.")\n            else:\n                print(f"Yuki durable task runtime: {task_runtime.health}")\n        elif command == "/task-run-once":\n            if task_runtime is None:\n                print("Yuki > Durable task runtime is unavailable.")\n            else:\n                try:\n                    result = task_runtime.run_once()\n                    print("Yuki > No approved durable task was available." if result is None else f"Yuki > Durable task processed: {result}")\n                except Exception as exc:\n                    print(f"Yuki > Durable task execution failed safely ({type(exc).__name__}).")
         elif command.startswith("/chat "):
             prompt = command[len("/chat "):].strip()
             if not prompt:
