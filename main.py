@@ -466,6 +466,7 @@ def main():
                 ("bounded task agent", task_agent, "initialized"),
                 ("durable conversation service", conversation_runtime, "initialized" if conversation_runtime else "unavailable"),
                 ("durable task execution runtime", task_runtime, "initialized; idle until explicitly run" if task_runtime else "unavailable"),
+                ("trusted local task-plan handlers", task_runtime.task_orchestrator if task_runtime else None, "supplied-evidence research and reporting only" if task_runtime and task_runtime.task_orchestrator else "not configured"),
                 ("local specialist task runtime", local_workers, "initialized"),
                 ("owner-scoped memory", memory, "local JSON store"),
                 ("searchable memory", searchable_memory, "initialized"),
