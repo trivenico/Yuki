@@ -267,6 +267,12 @@ The owner-approved `/knowledge index RELATIVE_PATH` command maintains a workspac
 
 Use `/knowledge remove RELATIVE_PATH` to revoke a source from active retrieval. This is a logical removal: indexed memory records are retained and the registry records the removal event and prior IDs. Registry updates are atomic and protected by a file lock. The registry is local operational metadata, not a tamper-proof audit log; protect the workspace and memory files accordingly. Indexing remains bounded to supported text files inside the workspace, with symlink paths rejected.
 
+## Knowledge registry recovery and reconciliation
+
+The indexer keeps the last valid registry snapshot at `.yuki/knowledge_sources.json.bak` before replacing an existing valid registry. `/knowledge reconcile` is an explicit, approval-gated operation: it marks changed or missing active sources stale and records imported memory chunks that are not referenced by any source version as orphaned. Orphaned memory records are retained, never silently deleted. Retrieval also fails closed for a source whose registered chunk IDs are missing from memory.
+
+If the primary registry is malformed or missing while a backup exists, `/knowledge recover` restores the backup only after explicit high-risk approval. Every restored source is placed in `recovery_review` and excluded from retrieval until the owner re-indexes it. Recovery does not guess which snapshot is newest or automatically reactivate knowledge. The backup is a local recovery aid, not a tamper-proof audit log; protect both registry files and the workspace.
+
 ## Security and privacy
 
 - Security, microphone access, Gmail and firewall controls are opt-in; approval callbacks fail closed.
