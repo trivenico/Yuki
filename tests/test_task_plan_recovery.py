@@ -30,6 +30,48 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_checkpoint_rejects_malformed_task_plan_digest(self):
+        checkpoint = {
+            "schema_version": 1, "completed_step_ids": [],
+            "pending_step_id": None,
+            "working_state": {"task_plan_digest": "not-a-sha256"},
+        }
+        with self.assertRaisesRegex(ValueError, "task-plan identity digest"):
+            self.store._validate_checkpoint(checkpoint)
+
+    def test_checkpoint_rejects_task_plan_progress_without_identity(self):
+        checkpoint = {
+            "schema_version": 1, "completed_step_ids": [],
+            "pending_step_id": None,
+            "working_state": {"task_plan_completed_step_ids": ["publish"]},
+        }
+        with self.assertRaisesRegex(ValueError, "missing its immutable identity"):
+            self.store._validate_checkpoint(checkpoint)
+
+    def test_checkpoint_rejects_dispatch_capability_without_pending_step(self):
+        checkpoint = {
+            "schema_version": 1, "completed_step_ids": [],
+            "pending_step_id": None,
+            "working_state": {
+                "task_plan_dispatch_nonce_sha256": "a" * 64,
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "dispatch capability digest"):
+            self.store._validate_checkpoint(checkpoint)
+
+    def test_checkpoint_rejects_duplicate_task_plan_progress_ids(self):
+        checkpoint = {
+            "schema_version": 1, "completed_step_ids": [],
+            "pending_step_id": None,
+            "working_state": {
+                "task_plan_digest": "a" * 64,
+                "task_plan_schema_version": 1,
+                "task_plan_completed_step_ids": ["publish", "publish"],
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "completed step IDs"):
+            self.store._validate_checkpoint(checkpoint)
+
     def test_store_rejects_initialization_with_plan_different_from_submission(self):
         alternate = {"schema_version": 1, "steps": [
             {"id": "delete", "title": "Delete", "depends_on": []}]}
