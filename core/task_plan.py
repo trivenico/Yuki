@@ -131,7 +131,7 @@ def advance_task_plan_checkpoint(
         next_pending = None
     return {
         "schema_version": 1,
-        "completed_step_ids": list(checkpoint["completed_step_ids"]),
+        "completed_step_ids": list(next_completed),
         "pending_step_id": next_pending,
         "working_state": next_state,
     }
