@@ -27,7 +27,7 @@ _STOPWORDS = frozenset({
 
 def _terms(value: str) -> set[str]:
     return {
-        part for part in re.findall(r"[^\\W_'-]{2,}", unicodedata.normalize("NFC", value).casefold(), flags=re.UNICODE)
+        part for part in re.findall(r"[^\W_'-]{2,}", unicodedata.normalize("NFC", value).casefold(), flags=re.UNICODE)
         if part not in _STOPWORDS
     }
 
