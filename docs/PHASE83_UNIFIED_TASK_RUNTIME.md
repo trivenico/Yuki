@@ -680,3 +680,15 @@ must not close the task execution runtime in that case. Once the in-flight
 poll exits, the deployment transitions to `stopped`; a cleanly stopped
 deployment may then be started again. A timed-out shutdown is not evidence
 that the in-flight task was cancelled or rolled back.
+
+
+### Task-plan recovery startup gate
+
+The host-composed `TaskPlanRecoveryService` is created unavailable. During
+ASGI startup, approval and task recovery inventories are reconciled first,
+then explicitly supplied worker deployments complete their startup handshakes.
+Only after all startup steps succeed does the host enable operator task-plan
+recovery. If any earlier step fails, recovery remains fenced while cleanup
+runs. Standalone recovery-service construction remains available by default
+for direct trusted-host integrations; hosts that manage a lifecycle should
+construct it with `available=False` and enable it only after initialization.
