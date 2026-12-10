@@ -31,6 +31,7 @@ from core.context_provider_result import ContextProviderResult, reconcile_contex
 from core.context_continuity import build_continuity_context
 from core.intent_router import IntentRouter
 from core.planner import Planner
+from core.executive import ExecutivePlanner, ExecutiveProposal
 from core.working_memory import WorkingMemory
 from core.task_result_context_provider import TaskResultContextError
 
@@ -251,7 +252,7 @@ class ConversationService:
     lease additionally coordinates independent service instances sharing storage.
     """
 
-    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None, task_result_context_for_owner=None, tool_execution_ledger=None):
+    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None, task_result_context_for_owner=None, tool_execution_ledger=None, executive_planner: ExecutivePlanner | None = None):
         if not isinstance(store, ConversationStore):
             raise TypeError("store must be a ConversationStore.")
         if not isinstance(agent_loop, AgentExecutionLoop):
@@ -285,8 +286,11 @@ class ConversationService:
             raise TypeError("intent_router must be an IntentRouter instance.")
         if planner is not None and not isinstance(planner, Planner):
             raise TypeError("planner must be a Planner instance.")
+        if executive_planner is not None and not isinstance(executive_planner, ExecutivePlanner):
+            raise TypeError("executive_planner must be an ExecutivePlanner instance.")
         self.intent_router = intent_router or IntentRouter()
         self.planner = planner or Planner()
+        self.executive_planner = executive_planner or ExecutivePlanner(planner=self.planner)
         self.persona = persona
         self.role_engine = role_engine or RoleEngine()
         if type(lease_ttl_seconds) is not int or not 5 <= lease_ttl_seconds <= 3600:
@@ -665,8 +669,12 @@ class ConversationService:
             # Intent routing and planning are proposal-only. They run after
             # owner/replay/version checks and cannot access tools or mutate memory.
             intent = self.intent_router.route(user_text)
+            executive_proposal = (
+                self.executive_planner.propose(user_text) if intent.name == "plan" else None
+            )
             proposed_tasks = (
-                self.planner.decompose(user_text) if intent.name == "plan" else ()
+                tuple(item.task for item in executive_proposal.tasks)
+                if executive_proposal is not None else ()
             )
 
             # Planning is a first-class proposal path. Do not resolve a model,
@@ -674,13 +682,16 @@ class ConversationService:
             if intent.name == "plan":
                 serialized_tasks = [
                     {
-                        "task_id": task.task_id,
-                        "description": task.description,
-                        "required_capabilities": list(task.required_capabilities),
-                        "depends_on": list(task.depends_on),
-                        "requires_approval": task.requires_approval,
+                        "task_id": item.task.task_id,
+                        "description": item.task.description,
+                        "required_capabilities": list(item.task.required_capabilities),
+                        "depends_on": list(item.task.depends_on),
+                        "requires_approval": item.task.requires_approval,
+                        "candidate_capabilities": [
+                            dict(candidate) for candidate in item.candidate_capabilities
+                        ],
                     }
-                    for task in proposed_tasks
+                    for item in executive_proposal.tasks
                 ]
                 lines = [f"Proposed plan: {user_text.strip()}", ""]
                 for index, task in enumerate(proposed_tasks, start=1):
@@ -738,9 +749,12 @@ class ConversationService:
                     "proposed_tasks": serialized_tasks,
                     "plan_proposal": {
                         "schema": "yuki.capability-plan-proposal.v1",
-                        "goal": user_text.strip(),
+                        "goal": executive_proposal.goal,
+                        "request_digest": executive_proposal.request_digest,
                         "status": "proposed",
                         "execution_started": False,
+                        "dispatchable": executive_proposal.dispatchable,
+                        "activation_state": executive_proposal.activation_state,
                         "tasks": serialized_tasks,
                     },
                 }
