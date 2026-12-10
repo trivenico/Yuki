@@ -1198,6 +1198,8 @@ class ConversationService:
                 elif result.status in {"approval_required", "approval_pending"}:
                     status = "completed"
                     answer = result.text
+                elif result.status == "recovery_required":
+                    answer = result.text
                 elif result.status == "cancelled":
                     answer = "Generation was stopped at your request."
                 else:
