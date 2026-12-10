@@ -44,3 +44,13 @@ Hybrid is intentionally rejected for agent execution until task routing can pres
 ## Validation
 
 Deterministic tests cover provider manager composition, adapter construction, fail-closed text-only providers, and malformed Ollama tool arguments. CI must pass on the exact PR head before merge.
+
+
+## Provider response-envelope hardening
+
+The shared adapter now rejects assistant text above 24,000 characters or
+invalid UTF-8, validates the exact provider-neutral `tool_calls` envelope
+through Yuki's structured tool parser, and enforces `tool_choice` semantics
+for both required and prohibited calls. The executive loop retains its own
+independent validation before any dispatch; the adapter check is an earlier
+defense-in-depth boundary, not an authorization decision.
