@@ -139,23 +139,38 @@ class ExecutivePlanner:
             subtasks=specs,
         )
 
-    def approve_proposal(
-        self, proposal: ExecutiveProposal, *, coordinator,
-        actor_id: str, plan_id: str, max_dispatch: int | None = None,
-    ):
-        """Approve and dispatch only the exact coordinator plan compiled from a proposal.
+    def compile_task_plan(self, proposal: ExecutiveProposal, *, task_execution_runtime) -> dict[str, Any]:
+        """Compile a proposal only against the runtime's trusted handler manifest."""
+        from core.task_execution_runtime import TaskExecutionRuntime
+        from core.task_plan import validate_task_plan
 
-        This is the explicit activation boundary: coordinator read authorization
-        verifies ownership, the persisted plan is compared field-for-field with
-        the proposal, and coordinator.advance performs the separate
-        agent:dispatch authorization before creating runtime tasks.
-        """
-        from automation.agent_coordinator import SpecialistAgentCoordinator
+        if not isinstance(task_execution_runtime, TaskExecutionRuntime):
+            raise TypeError("task_execution_runtime must be a TaskExecutionRuntime")
+        if task_execution_runtime.task_orchestrator is None:
+            raise ValueError("task-plan orchestration is not configured")
+        self._validate_proposal(proposal)
+        handlers = task_execution_runtime.task_orchestrator.registered_step_ids
+        declarations = task_execution_runtime.task_plan_capabilities
+        steps = []
+        for item in proposal.tasks:
+            task = item.task
+            if task.task_id not in handlers or task.task_id not in declarations:
+                raise ValueError("proposal task has no trusted registered handler and capability manifest")
+            if not set(task.required_capabilities) <= set(declarations[task.task_id]):
+                raise PermissionError("trusted handler does not declare every required capability")
+            if len(task.description.strip()) > 240:
+                raise ValueError("task description exceeds the durable task-plan title limit")
+            steps.append({
+                "id": task.task_id,
+                "title": task.description.strip(),
+                "depends_on": list(task.depends_on),
+            })
+        return validate_task_plan({"schema_version": 1, "steps": steps})
 
-        if not isinstance(coordinator, SpecialistAgentCoordinator):
-            raise TypeError("coordinator must be a SpecialistAgentCoordinator.")
+    @staticmethod
+    def _validate_proposal(proposal: ExecutiveProposal) -> tuple[PlanTask, ...]:
         if not isinstance(proposal, ExecutiveProposal):
-            raise TypeError("proposal must be an ExecutiveProposal.")
+            raise TypeError("proposal must be an ExecutiveProposal")
         if (
             not isinstance(proposal.goal, str)
             or not proposal.goal.strip()
@@ -169,37 +184,71 @@ class ExecutivePlanner:
             or proposal.activation_state != "proposal_only"
             or not isinstance(proposal.tasks, tuple)
         ):
-            raise ValueError("executive proposal integrity check failed.")
+            raise ValueError("executive proposal integrity check failed")
         tasks = tuple(item.task for item in proposal.tasks if isinstance(item, ExecutiveTaskProposal))
         if len(tasks) != len(proposal.tasks):
-            raise ValueError("executive proposal contains an invalid task.")
-        tasks = Planner.validate_tasks(tasks, max_steps=self.planner.max_steps)
-        if proposal.proposal_digest != self._proposal_digest(proposal.goal, proposal.tasks):
-            raise ValueError("executive proposal task digest mismatch.")
+            raise ValueError("executive proposal contains an invalid task")
+        tasks = Planner.validate_tasks(tasks, max_steps=10)
+        if proposal.proposal_digest != ExecutivePlanner._proposal_digest(proposal.goal, proposal.tasks):
+            raise ValueError("executive proposal task digest mismatch")
+        return tasks
 
-        # get_plan enforces coordinator authorization and persisted owner scope.
-        persisted = coordinator.get_plan(actor_id=actor_id, plan_id=plan_id)
-        expected = {
-            task.task_id: (
-                task.description.strip(), tuple(sorted(task.required_capabilities)),
-                tuple(sorted(task.depends_on)), task.requires_approval,
-            )
-            for task in tasks
-        }
-        actual = {
-            item.subtask_id: (
-                item.description, tuple(sorted(item.required_capabilities)),
-                tuple(sorted(item.depends_on)), item.requires_approval,
-            )
-            for item in persisted.subtasks
-        }
-        if actual != expected:
-            raise ValueError("persisted coordinator plan does not match approved proposal.")
+    def submit_proposal_for_approval(
+        self, proposal: ExecutiveProposal, *, task_execution_runtime,
+        actor_id: str, session_id: str, idempotency_key: str,
+        authorize, task_context: dict[str, Any] | None = None,
+        max_attempts: int = 3, deadline_seconds: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist a compiled plan in the durable Brain queue, still approval-gated.
 
-        # Dispatch permission is the explicit approval; no candidate metadata
-        # is consulted and the coordinator revalidates its live registry.
-        return coordinator.advance(
-            actor_id=actor_id, plan_id=plan_id,
-            max_dispatch=coordinator.max_subtasks if max_dispatch is None else max_dispatch,
+        The host authorization callback gates submission. TaskStore binds the
+        queued task to the owner/session and requires a separate durable approval
+        before any worker can claim it.
+        """
+        from core.task_execution_runtime import TaskExecutionRuntime
+
+        if not isinstance(task_execution_runtime, TaskExecutionRuntime):
+            raise TypeError("task_execution_runtime must be a TaskExecutionRuntime")
+        if not callable(authorize):
+            raise TypeError("a trusted authorization callback is required")
+        if authorize(actor_id, "agent:plan", proposal.proposal_digest) is not True:
+            raise PermissionError("executive plan submission is not authorized")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
+            raise ValueError("actor_id must be bounded non-empty text")
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512:
+            raise ValueError("session_id must be bounded non-empty text")
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200:
+            raise ValueError("idempotency_key must be bounded non-empty text")
+        if task_context is None:
+            task_context = {}
+        if not isinstance(task_context, dict):
+            raise TypeError("task_context must be a JSON object")
+        plan = self.compile_task_plan(proposal, task_execution_runtime=task_execution_runtime)
+        plan_digest = hashlib.sha256(json.dumps(
+            plan, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        binding = {
+            "schema_version": 1,
+            "request_digest": proposal.request_digest,
+            "proposal_digest": proposal.proposal_digest,
+            "task_plan_digest": plan_digest,
+            "required_capabilities": {
+                item.task.task_id: list(item.task.required_capabilities)
+                for item in proposal.tasks
+            },
+        }
+        payload = {
+            "task_plan": plan,
+            "task_context": task_context,
+            "executive_proposal_binding": binding,
+        }
+        return task_execution_runtime.task_store.submit(
+            task_execution_runtime.agent_task_type,
+            payload,
+            idempotency_key=idempotency_key.strip(),
+            max_attempts=max_attempts,
+            deadline_seconds=deadline_seconds,
+            approval_required=True,
+            owner_id=actor_id.strip(),
+            session_id=session_id.strip(),
         )
-
