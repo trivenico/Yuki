@@ -888,7 +888,9 @@ class TaskStore:
             if owned is None:
                 return None
             rows = db.execute(
-                """SELECT sequence,task_id,at,event,details_json
+                """SELECT sequence,task_id,at,event,
+                          CASE WHEN length(CAST(details_json AS BLOB)) <= 4096
+                               THEN details_json ELSE NULL END AS bounded_details_json
                    FROM agent_task_events
                    WHERE task_id=? AND sequence>?
                    ORDER BY sequence LIMIT ?""",
@@ -898,10 +900,49 @@ class TaskStore:
             {
                 "sequence": row["sequence"], "task_id": row["task_id"],
                 "at": row["at"], "event": row["event"],
-                "details": json.loads(row["details_json"]),
+                "details": self._project_owner_event_details(row["bounded_details_json"]),
             }
             for row in rows
         ]
+
+    @staticmethod
+    def _project_owner_event_details(raw: str | None) -> dict[str, Any]:
+        """Project internal event JSON onto a bounded, owner-safe audit schema."""
+        if not isinstance(raw, str):
+            return {"details_omitted": True}
+        try:
+            details = json.loads(raw)
+        except (TypeError, ValueError, RecursionError):
+            return {"details_omitted": True}
+        if not isinstance(details, dict):
+            return {"details_omitted": True}
+        projected: dict[str, Any] = {}
+        string_limits = {
+            "actor_id": 128,
+            "resolution_reference": 160,
+            "step_id": 120,
+            "plan_digest": 64,
+            "integrity_status": 32,
+            "next_task_status": 16,
+            "status": 16,
+        }
+        integer_fields = {"version", "checkpoint_version", "attempt", "max_attempts"}
+        for key, maximum in string_limits.items():
+            value = details.get(key)
+            if (isinstance(value, str) and value and len(value) <= maximum
+                    and not any(ord(char) < 32 for char in value)):
+                if key == "plan_digest" and not re.fullmatch(r"[0-9a-f]{64}", value):
+                    continue
+                if key in {"status", "next_task_status"} and value not in STATUSES:
+                    continue
+                projected[key] = value
+        for key in integer_fields:
+            value = details.get(key)
+            if type(value) is int and 0 <= value <= 1_000_000:
+                projected[key] = value
+        if type(details.get("lease_expired")) is bool:
+            projected["lease_expired"] = details["lease_expired"]
+        return projected
 
     def list_tasks(self, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         limit = _positive_int(limit, "limit", maximum=1000)
