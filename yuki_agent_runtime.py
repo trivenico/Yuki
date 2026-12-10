@@ -488,11 +488,15 @@ class TaskStore:
                     if (checkpoint["pending_step_id"] is not None
                             or "task_plan_dispatch_nonce_sha256" in state
                             or state.get("task_plan_digest") != plan_digest
-                            or state.get("task_plan_completed_step_ids") != plan_step_ids):
+                            or not isinstance(state.get("task_plan_completed_step_ids"), list)
+                            or len(state["task_plan_completed_step_ids"]) != len(plan_step_ids)
+                            or set(state["task_plan_completed_step_ids"]) != set(plan_step_ids)):
                         raise ValueError("task plan checkpoint is incomplete at terminal completion")
                     completion = json.loads(result_json)
-                    if (not isinstance(completion, dict)
-                            or completion.get("task_plan_completed_step_ids") != plan_step_ids):
+                    completed_ids = completion.get("task_plan_completed_step_ids") if isinstance(completion, dict) else None
+                    if (not isinstance(completed_ids, list)
+                            or len(completed_ids) != len(plan_step_ids)
+                            or set(completed_ids) != set(plan_step_ids)):
                         raise ValueError("task plan terminal result does not match completed checkpoint")
                     records = completion.get("task_plan_step_results")
                     if not isinstance(records, dict) or set(records) != set(plan_step_ids):
