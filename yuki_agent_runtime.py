@@ -22,6 +22,7 @@ from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 STATUSES = frozenset({"queued", "running", "succeeded", "failed", "cancelled"})
 TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
+MAX_TASK_RESULT_BYTES = 1_000_000
 
 
 def _now() -> datetime:
@@ -429,9 +430,15 @@ class TaskStore:
 
     def complete(self, task_id: str, worker_id: str, result: Any) -> dict[str, Any]:
         try:
-            result_json = json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("result must be JSON-compatible and finite") from exc
+            result_json = json.dumps(
+                result, ensure_ascii=False, allow_nan=False, sort_keys=True,
+                separators=(",", ":"),
+            )
+            result_bytes = result_json.encode("utf-8", errors="strict")
+        except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+            raise ValueError("result must be finite, strict UTF-8 JSON data") from exc
+        if len(result_bytes) > MAX_TASK_RESULT_BYTES:
+            raise ValueError("task result exceeds the durable storage limit")
         return self._finish(task_id, worker_id, "succeeded", result_json=result_json)
 
     def fail(self, task_id: str, worker_id: str, error: str, *, retryable: bool = True) -> dict[str, Any]:
