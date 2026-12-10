@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 from contextlib import nullcontext
 import time
 from dataclasses import dataclass
@@ -236,6 +237,10 @@ class AgentExecutionLoop:
                 raise ValueError("History exceeds the transcript size limit.")
             normalized_history.append({"role": role, "content": content})
         started = self.clock()
+        # Every batch receives an execution identity, even without a durable
+        # ledger. Caller-supplied identities remain stable for ledger recovery;
+        # otherwise use a fresh per-run nonce to prevent cross-run correlation.
+        run_execution_id = tool_execution_id or secrets.token_hex(32)
         messages: list[dict[str, str]] = [
             {"role": "system", "content": system_text},
             *normalized_history,
@@ -442,12 +447,9 @@ class AgentExecutionLoop:
                                             max(0.0, self.clock() - started))
 
             try:
-                batch_execution_id = (
-                    hashlib.sha256(
-                        ("yuki-agent-tool-batch:v1:" + tool_execution_id + ":" + str(turns)).encode("utf-8")
-                    ).hexdigest()
-                    if tool_execution_id is not None else None
-                )
+                batch_execution_id = hashlib.sha256(
+                    ("yuki-agent-tool-batch:v1:" + run_execution_id + ":" + str(turns)).encode("utf-8")
+                ).hexdigest()
                 results = self.tool_protocol.dispatch(
                     encoded_envelope,
                     execution_id=batch_execution_id,
