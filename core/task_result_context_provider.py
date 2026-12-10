@@ -225,7 +225,13 @@ class TaskResultContextProvider:
                 # provenance owned by the trusted task-result provider.
                 normalize_source_claims("task_result", raw_claims)
                 provider_claims = [
-                    {**dict(claim), "temporal_evidence": lifecycle["temporal_evidence"]}
+                    {
+                        "claim_key": claim["claim_key"],
+                        "claim_value": claim["claim_value"],
+                        "text": claim["text"],
+                        "source_record_id": task_id,
+                        "temporal_evidence": lifecycle["temporal_evidence"],
+                    }
                     for claim in raw_claims
                 ]
                 claims = normalize_source_claims("task_result", provider_claims)
