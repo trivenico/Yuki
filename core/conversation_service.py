@@ -31,7 +31,7 @@ from core.context_provider_result import ContextProviderResult, reconcile_contex
 from core.context_continuity import build_continuity_context
 from core.intent_router import IntentRouter
 from core.planner import Planner
-from core.executive import ExecutivePlanner, ExecutiveProposal
+from core.executive import ExecutivePlanner
 from core.working_memory import WorkingMemory
 from core.task_result_context_provider import TaskResultContextError
 
