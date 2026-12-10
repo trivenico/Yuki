@@ -239,17 +239,35 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertNotIn("checkpoint_json", candidate)
         self.assertNotIn("owner_hash", candidate)
 
-    def test_recovery_claim_rejects_expired_task_deadline(self):
+    def test_expired_deadline_allows_reconciliation_but_never_requeues_execution(self):
         with self.store._session() as db:
             db.execute(
-                "UPDATE agent_tasks SET deadline_at=? WHERE id=?",
-                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+                "UPDATE agent_tasks SET deadline_at=?,lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", "2000-01-01T00:00:00+00:00", self.task["id"]),
             )
-        with self.assertRaisesRegex(ValueError, "deadline expired"):
-            self.store.claim_task_plan_recovery(
-                self.task["id"], "recovery-worker",
-                expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
-            )
+        claimed = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker",
+            expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
+        )
+        self.assertEqual(claimed["status"], "running")
+        service = TaskPlanRecoveryService(
+            task_store=self.store,
+            authorize=lambda **_: True,
+            verify_outcome=lambda **_: {
+                "verified": True, "resolution": "confirmed_not_executed",
+            },
+        )
+        resolved = service.resolve(
+            self.task["id"], "recovery-worker", self.plan, "publish",
+            actor_id="operator-deadline", expected_version=self.pending["version"],
+            resolution="confirmed_not_executed", resolution_reference="deadline-review",
+        )
+        final = self.store.get(self.task["id"])
+        self.assertEqual(final["status"], "failed")
+        self.assertIsNone(final["worker_id"])
+        self.assertIsNone(final["lease_expires_at"])
+        self.assertIsNone(resolved["checkpoint"]["pending_step_id"])
+        self.assertIsNone(self.store.claim_next("ordinary-worker"))
 
     def test_recovery_claim_rejects_active_lease(self):
         with self.assertRaisesRegex(ValueError, "active worker lease"):
