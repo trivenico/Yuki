@@ -151,7 +151,8 @@ def print_help():
   /help                          Show commands
   /brain                         Show composed Brain subsystem status
   /task-runtime                  Show durable task worker status
-  /task-run-once                 Process at most one already-approved durable task\n  /task-durable GOAL             Queue and approve a durable model-only task
+  /task-run-once                 Process at most one already-approved durable task
+  /task-durable GOAL             Queue and approve a durable model-only task
   /chat MESSAGE                  Send a message to persistent Brain chat
   /ask PROMPT                    Send a stateless provider request
   /status                        Show capability status
