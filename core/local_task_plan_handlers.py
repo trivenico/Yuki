@@ -76,6 +76,7 @@ def _evidence_items(context: Mapping[str, Any]) -> list[dict[str, str]]:
                 not isinstance(source_id, str) or not source_id.strip() or len(source_id) > 128
                 or not isinstance(digest, str) or len(digest) != 64
                 or any(char not in "0123456789abcdef" for char in digest)
+                or hashlib.sha256(content.strip().encode("utf-8")).hexdigest() != digest
             ):
                 raise ValueError("indexed evidence source identity or digest is malformed")
             normalized_item.update({"source_id": source_id, "content_sha256": digest})
@@ -133,7 +134,11 @@ def summarize_supplied_evidence(*, step: Mapping[str, Any], context: Mapping[str
     for index, item in enumerate(evidence, start=1):
         if not isinstance(item, Mapping):
             raise ValueError("the research dependency contains malformed evidence")
-        lines.append(f"{index}. {item['source']}: {item['content']}")
+        source_identity = (
+            f" [source_id={item['source_id']} sha256={item['content_sha256']}]"
+            if "source_id" in item else ""
+        )
+        lines.append(f"{index}. {item['source']}{source_identity}: {item['content']}")
     lines.append("Limitations: evidence was explicitly supplied or retrieved from the owner-approved local workspace index; it was not independently verified.")
     report = "\n".join(lines)
     if len(report) > 12_000:
