@@ -126,6 +126,9 @@ class AgentTaskHandler:
                 "status": "completed",
                 "task_plan_completed_step_ids": outcome["completed_step_ids"],
                 "task_plan_checkpoint_version": outcome["checkpoint_version"],
+                # Structured result records retain provenance for the normal
+                # TaskStore result/context pipeline; they remain untrusted data.
+                "task_plan_step_results": outcome["step_result_records"],
             }
 
         working_owner = task.get("memory_owner_scope")
