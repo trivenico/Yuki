@@ -710,7 +710,7 @@ class ConversationService:
                     )
                 assistant_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    role="assistant", content="\\n".join(lines),
+                    role="assistant", content="\n".join(lines),
                     idempotency_key=f"assistant:{request_id}",
                     expected_version=user_result["version"], lease_token=lease_token,
                 )
