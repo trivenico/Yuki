@@ -36,7 +36,6 @@ from core.recovery_audit import RecoveryAuditLog
 from automation.local_worker_runtime import build_local_worker_runtime
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.local_task_runtime import build_local_task_execution_runtime
-from core.local_task_plan_handlers import retrieve_indexed_evidence
 
 
 def _ask_approval(request):
@@ -609,7 +608,15 @@ def main():
                 print(indexer.index_file(relative_path, workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
                 print(f"Yuki > Indexing failed: {exc}")
-        elif command.startswith("/knowledge remove "):\n            relative_path = command[len("/knowledge remove "):].strip()\n            if not _confirm("knowledge:remove", f"Remove {relative_path!r} from active knowledge retrieval; preserve its history?", "medium"):\n                print("Yuki > Removal cancelled.")\n                continue\n            try:\n                print(indexer.remove_source(relative_path, workspace=workspace))\n            except (ValueError, OSError, RuntimeError) as exc:\n                print(f"Yuki > Source removal failed: {exc}")\n        elif command.startswith("/reminder add "):
+        elif command.startswith("/knowledge remove "):
+            relative_path = command[len("/knowledge remove "):].strip()
+            if not _confirm("knowledge:remove", f"Remove {relative_path!r} from active knowledge retrieval; preserve its history?", "medium"):
+                print("Yuki > Removal cancelled.")
+                continue
+            try:
+                print(indexer.remove_source(relative_path, workspace=workspace))
+            except (ValueError, OSError, RuntimeError) as exc:
+                print(f"Yuki > Source removal failed: {exc}")\n        elif command.startswith("/reminder add "):
             payload = command[len("/reminder add "):]
             if "|" not in payload:
                 print("Yuki > Use /reminder add 2026-12-31T18:00:00+00:00 | reminder text")
