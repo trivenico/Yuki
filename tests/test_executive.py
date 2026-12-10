@@ -270,6 +270,10 @@ class ExecutivePlannerTests(unittest.TestCase):
                 runtime.task_store.approve_owner_task(
                     task["id"], owner_id="owner-b", session_id="session-a",
                 )
+            with self.assertRaises(KeyError):
+                runtime.task_store.approve_owner_task(
+                    task["id"], owner_id="owner-a", session_id="session-b",
+                )
             self.assertEqual(calls, [("owner-a", "agent:plan", proposal.proposal_digest)])
             self.assertEqual(
                 task["payload"]["executive_proposal_binding"]["proposal_digest"],
