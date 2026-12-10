@@ -235,6 +235,14 @@ even when a replacement process reuses the same configured worker label. The
 lease identity is passed only through the claimed worker task and its internal
 execution path; it is not used as an authenticated user identity.
 
+Trusted task-plan recovery claims apply the same fencing rule. The operator's
+worker label is retained only as bounded audit metadata; each successful
+recovery claim receives a new cryptographically random lease identity, which
+must be used for checkpoint reads, outcome resolution, and subsequent store
+operations. If a recovery lease expires and another reviewer reclaims the
+same task using the same label, the previous lease identity is rejected before
+authorization or outcome verification callbacks can run.
+
 
 The terminal success transition is guarded inside the same SQLite write
 transaction as the result and success event. For task-plan payloads, the store
