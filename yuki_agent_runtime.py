@@ -317,8 +317,35 @@ class TaskStore:
                 claimed_action = approval is not None and approval["status"] == "approved" and approval["claimed_at"] is not None
                 unresolved_action = claimed_action and approval["completed_at"] is None
                 completed_action = claimed_action and approval["completed_at"] is not None
-                ambiguous_approved_action = unresolved_action
-                status = "failed" if unresolved_action or (claimed_action and not row["cancel_requested"]) else (
+
+                # A persisted pending task-plan step is an ambiguous dispatch.
+                # Never let ordinary lease reclamation put it back on the queue:
+                # the raw dispatch nonce is intentionally process-local, so only
+                # the authenticated recovery workflow may reconcile this step.
+                pending_plan_step = False
+                invalid_plan_checkpoint = False
+                checkpoint_row = db.execute(
+                    "SELECT checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                    (row["id"],),
+                ).fetchone()
+                if checkpoint_row is not None:
+                    encoded_checkpoint = checkpoint_row["checkpoint_json"]
+                    checkpoint_digest = hashlib.sha256(encoded_checkpoint.encode("utf-8")).hexdigest()
+                    try:
+                        if not hmac.compare_digest(checkpoint_digest, checkpoint_row["digest"]):
+                            raise ValueError("checkpoint digest mismatch")
+                        checkpoint = json.loads(encoded_checkpoint)
+                        self._validate_checkpoint(checkpoint)
+                        pending_plan_step = checkpoint["pending_step_id"] is not None
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        invalid_plan_checkpoint = True
+
+                requires_plan_recovery = pending_plan_step or invalid_plan_checkpoint
+                status = "failed" if (
+                    unresolved_action
+                    or (claimed_action and not row["cancel_requested"])
+                    or requires_plan_recovery
+                ) else (
                     "cancelled" if row["cancel_requested"] else (
                         "queued" if row["attempts"] < row["max_attempts"] else "failed"
                     )
@@ -332,11 +359,15 @@ class TaskStore:
                       "approved tool action outcome requires recovery" if unresolved_action else
                       "cancelled by request" if status == "cancelled" else
                       "approved tool action completed; task continuation requires recovery" if completed_action else
+                      "task-plan checkpoint integrity requires recovery review" if invalid_plan_checkpoint else
+                      "pending task-plan step requires recovery" if pending_plan_step else
                       "worker lease expired",
                       row["id"]))
                 event_name = ("tool_action_claimed_worker_lease_expired" if unresolved_action else
                               "cancellation_finalized_after_lease_expiry" if status == "cancelled" else
                               "tool_action_completed_worker_lease_expired" if completed_action else
+                              "task_plan_checkpoint_invalid_worker_lease_expired" if invalid_plan_checkpoint else
+                              "task_plan_step_worker_lease_expired" if pending_plan_step else
                               "lease_expired")
                 self._event(db, row["id"], event_name, {"next_status": status})
             # Expired queued jobs are failed before claiming.
