@@ -146,7 +146,7 @@ def test_continuity_digest_is_full_sha256_for_exact_source_message():
     assert result is not None
     assert f"sha256:{digest}" in result
     assert len(digest) == 64
-\n
+
 
 def test_continuity_preserves_timezone_normalized_source_timestamp():
     result = build_continuity_context(
