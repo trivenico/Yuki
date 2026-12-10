@@ -62,8 +62,10 @@ class TaskWorkerCoordinator:
         self.lease_seconds = lease_seconds
         self.max_result_bytes = max_result_bytes
 
-    def run_once(self) -> dict[str, Any] | None:
-        """Claim and process at most one task. Unknown task types fail closed."""
+    def run_once(
+        self, *, owner_id: str | None = None, session_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Claim one task, optionally restricted to an exact owner/session scope."""
         # A worker label is operational metadata, not a lease identity. Give
         # every claim a fresh opaque ID so a restarted/reused worker label can
         # never authorize writes from an earlier execution attempt.
