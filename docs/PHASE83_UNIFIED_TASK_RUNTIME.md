@@ -224,6 +224,17 @@ provider context, or entering model/tool dispatch. It reports
 authorized workflow; a proposal is not permission to run a specialist, tool, or
 external action.
 
+
+The proposal is enriched by the read-only `ExecutivePlanner`: each bounded
+task includes matching capability-catalog candidates (identifier, descriptive
+name/domain/status, execution mode, and approval metadata). Candidate entries
+are explicitly marked `dispatchable=false`; they are discovery hints only and
+are never converted into handler registrations or permissions. The proposal
+also exposes the executive layer's goal digest and non-dispatchable activation
+state. The coordinator remains the authority for any separately reviewed
+submission, and the durable task orchestrator remains the authority for trusted
+handler execution.
+
 ### Owner-scoped token usage composition
 
 The authenticated API accepts an optional `token_usage_tracker_for_owner`
