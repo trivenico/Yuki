@@ -56,10 +56,11 @@ def select_context_entries(
 ) -> list[dict[str, str]]:
     """Deduplicate, relevance-rank, and bound untrusted context records.
 
-    Original retrieval order is the stable tie-breaker (semantic retrievers
-    commonly return ranked results). Lexical overlap provides a deterministic
-    relevance signal when candidates are otherwise unordered. Whole records
-    are retained or dropped; content is never truncated.
+    Lexical relevance is primary, explicit recency is secondary, and caller
+    priority is tertiary. Original retrieval order is the stable final
+    tie-breaker. Recency is a selection hint only, never factual freshness or
+    evidence authority. Whole records are retained or dropped; content is
+    never truncated.
     """
     if not isinstance(entries, (list, tuple)):
         raise TypeError("entries must be a list or tuple")
