@@ -349,6 +349,15 @@ class TaskStore:
                            separators=(",", ":"), allow_nan=False).encode("utf-8")
             ).hexdigest()
             state = checkpoint["working_state"]
+            schema_version = state.get("task_plan_schema_version")
+            if schema_version is None:
+                if (state.get("task_plan_completed_step_ids")
+                        or state.get("task_plan_step_results")
+                        or checkpoint["pending_step_id"] is not None
+                        or "task_plan_dispatch_nonce_sha256" in state):
+                    raise ValueError("checkpoint plan schema identity is missing")
+            elif type(schema_version) is not int or schema_version != 1:
+                raise ValueError("checkpoint plan schema identity is unsupported")
             if state.get("task_plan_digest") != expected_plan_digest:
                 raise ValueError("checkpoint plan identity mismatch")
             pending = (
