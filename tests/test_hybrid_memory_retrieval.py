@@ -38,6 +38,20 @@ class HybridMemoryRetrieverTests(unittest.TestCase):
         self.assertEqual(rows[0]["id"], "a")
         self.assertGreater(rows[0]["semantic_score"], rows[1]["semantic_score"])
 
+    def test_fuses_bm25_lexical_scores_with_semantic_scores(self):
+        embedder = FakeEmbedder({
+            "deployment region": [1.0, 0.0],
+            "The user prefers concise answers.": [1.0, 0.0],
+            "Deployment region is east.": [0.0, 1.0],
+        })
+        def lexical_search(query, *, entries, limit):
+            return [{"id": "b", "score": 1.0}, {"id": "a", "score": 0.0}]
+        retriever = HybridMemoryRetriever(embedder, lexical_search=lexical_search, semantic_weight=0.25)
+        rows = retriever.search("deployment region", entries=self.entries)
+        self.assertEqual(rows[0]["id"], "b")
+        self.assertEqual(rows[0]["lexical_score"], 1.0)
+        self.assertEqual(rows[1]["lexical_score"], 0.0)
+
     def test_falls_back_to_lexical_when_embedding_runtime_fails(self):
         embedder = FakeEmbedder(error=RuntimeError("offline"))
         retriever = HybridMemoryRetriever(embedder)
