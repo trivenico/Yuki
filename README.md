@@ -134,6 +134,32 @@ A plugin must define a concrete subclass of `skills.base.Skill`, implement `run(
 - `skills/email_skill.py`: read-only Gmail search using user-owned OAuth credentials; sending email is not implemented.
 - `ui/dashboard.py`: optional Textual status/supervision interface; sensitive operations remain in the approval-gated terminal.
 
+## Launch the integrated Yuki assistant
+
+The interactive guarded agent runtime starts from the repository root with:
+
+```sh
+python main.py
+```
+
+Then use `/ask YOUR QUESTION` for a provider-backed response or `/task YOUR GOAL`
+for bounded, approval-gated skill execution. Configure a supported provider
+and its credentials first; see [provider setup](docs/PROVIDER_SETUP.md).
+Yuki will not invent a model or download one automatically.
+
+The installable CLI is a separate, newer persistent-chat entry point:
+
+```sh
+python -m pip install .
+yuki setup
+yuki provider-test
+yuki chat
+```
+
+The persistent `yuki chat` path currently disables tool execution. Use
+`python main.py` for the guarded skill/task terminal. Neither entry point
+means the complete Brain or all planned agent capabilities are finished.
+
 ## Install
 
 Python 3.10+ and PyYAML:
