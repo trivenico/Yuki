@@ -2005,7 +2005,10 @@ class TaskStore:
                 "checkpoint_updated_at": row["updated_at"],
             }
             try:
-                encoded = row["checkpoint_json"]
+                encoded = row["bounded_checkpoint_json"]
+                payload_json = row["bounded_payload_json"]
+                if not isinstance(encoded, str) or not isinstance(payload_json, str):
+                    raise ValueError("recovery record exceeds the inventory size limit")
                 digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
                 if not hmac.compare_digest(digest, row["digest"]):
                     raise ValueError("checkpoint digest mismatch")
@@ -2013,7 +2016,7 @@ class TaskStore:
                 self._validate_checkpoint(checkpoint)
                 payload = json.loads(payload_json)
                 if not isinstance(payload, dict) or "task_plan" not in payload:
-                    continue
+                    raise ValueError("recovery task has no submitted task plan")
                 from core.task_plan import validate_task_plan
                 canonical_plan = validate_task_plan(payload["task_plan"])
                 expected_plan_digest = hashlib.sha256(
