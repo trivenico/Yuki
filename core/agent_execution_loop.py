@@ -192,7 +192,7 @@ class AgentExecutionLoop:
             raise ValueError("tool_execution_id is required when a tool execution ledger is supplied.")
         if tool_execution_ledger is not None and not all(
                 callable(getattr(tool_execution_ledger, method, None))
-                for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown")):
+                for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown", "get")):
             raise TypeError("tool_execution_ledger does not implement the required lifecycle.")
         if tool_approval_requester is not None and allow_tool_calls:
             raise ValueError("task approval handoff requires allow_tool_calls=False.")
