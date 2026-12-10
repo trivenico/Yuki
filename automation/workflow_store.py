@@ -729,7 +729,7 @@ class WorkflowRunStore:
             raise ValueError("error_code must be a bounded machine-readable code.")
         if expected_lease_owner is not None and (
             not isinstance(expected_lease_owner, str) or not expected_lease_owner.strip()
-            or len(expected_lease_owner) > 200 or "\\x00" in expected_lease_owner
+            or len(expected_lease_owner) > 200 or "\x00" in expected_lease_owner
         ):
             raise ValueError("expected_lease_owner must be non-empty bounded text.")
         result_json = None if result is None else _bounded_json(result, _MAX_RESULT_BYTES, "result")
