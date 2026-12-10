@@ -30,6 +30,7 @@ from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
 from core.readiness import build_readiness_report
+from core.brain_status import build_brain_status
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
@@ -469,27 +470,33 @@ def main():
             result = task_agent.run(goal)
             print(f"Yuki > {result.message} [status={result.status}, steps={result.steps}]")
         elif command == "/brain":
-            print("Yuki Brain composition:")
-            components = [
-                ("provider adapter", ai.provider, "configured"),
-                ("guarded skill agent", agent, "initialized"),
-                ("bounded task agent", task_agent, "initialized"),
-                ("durable conversation service", conversation_runtime, "initialized" if conversation_runtime else "unavailable"),
-                ("durable task execution runtime", task_runtime, "initialized; idle until explicitly run" if task_runtime else "unavailable"),
-                ("trusted local task-plan handlers", task_runtime.task_orchestrator if task_runtime else None, "supplied-evidence research and reporting only" if task_runtime and task_runtime.task_orchestrator else "not configured"),
-                ("local specialist task runtime", local_workers, "initialized"),
-                ("owner-scoped memory", memory, "local JSON store"),
-                ("searchable memory", searchable_memory, "initialized"),
-                ("planner", planner, "proposal-only"),
-                ("knowledge indexer", indexer, "initialized"),
-                ("recovery engine", recovery, "approval-gated"),
-                ("voice STT/TTS", (stt, tts), "opt-in"),
-                ("wake-word listener", wakeword, "manual only" if wakeword else "not configured"),
-                ("network recon / sandbox / firewall", (recon, sandbox, firewall), "disabled unless configured"),
-            ]
-            for name, component, status in components:
-                print(f"- {name}: {status if component is not None else 'not configured'}")
-            print("Tool execution in durable chat and durable task execution is deny-all until an explicit guarded registry is integrated.")
+            report = build_brain_status(
+                {
+                    "provider": ai.provider,
+                    "skill_agent": agent,
+                    "task_agent": task_agent,
+                    "conversation_runtime": conversation_runtime,
+                    "task_runtime": task_runtime,
+                    "specialist_runtime": local_workers,
+                    "memory": memory,
+                    "searchable_memory": searchable_memory,
+                    "planner": executive_planner,
+                    "knowledge_indexer": indexer,
+                    "recovery_engine": recovery,
+                    "stt": stt,
+                    "tts": tts,
+                    "wakeword": wakeword,
+                },
+                voice_enabled=config["voice_enabled"],
+                wakeword_configured=bool(config["wakeword_model_path"]),
+                network_features_enabled=bool(
+                    config["security_lab_enabled"] or config["sandbox_enabled"] or config["firewall_enabled"]
+                ),
+            )
+            print(f"Yuki Brain composition: {report['status']} (runtime probes: {report['runtime_probe']})")
+            for component in report["components"]:
+                print(f"- {component['name']}: {component['status']} — {component['detail']}")
+            print(f"- Tool execution: {report['tool_execution']} — {report['tool_execution_detail']}")
         elif command == "/task-runtime":
             if task_runtime is None:
                 print("Yuki > Durable task runtime is unavailable.")
