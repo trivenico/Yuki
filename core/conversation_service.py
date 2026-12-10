@@ -43,6 +43,15 @@ def _validate_memory_owner_binding(memory: Any, owner_id: str) -> None:
         )
 
 
+def _validate_task_result_provider_owner(provider: Any, owner_id: str) -> None:
+    """Reject an explicitly owner-bound task provider resolved for another identity."""
+    bound_owner = getattr(provider, "owner_id", None)
+    if bound_owner is not None and bound_owner != owner_id:
+        raise TaskResultContextError(
+            "Task-result provider identity does not match the authenticated conversation owner."
+        )
+
+
 def _format_recalled_memory_entries(entries: list[dict[str, Any]]) -> str:
     """Render explicit recall results without presenting superseded facts as current."""
     def valid_id(value: Any) -> bool:
@@ -654,6 +663,7 @@ class ConversationService:
                     task_provider = self.task_result_context_for_owner(owner_id)
                     if task_provider is None:
                         raise TypeError("task-result provider is unavailable")
+                    _validate_task_result_provider_owner(task_provider, owner_id)
                     typed_reader = getattr(task_provider, "get_context_result", None)
                     if callable(typed_reader):
                         task_result_result = typed_reader(
