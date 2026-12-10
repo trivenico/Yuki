@@ -6,6 +6,7 @@ import secrets
 from collections.abc import Callable, Mapping
 from typing import Any
 from core.task_plan import ready_task_steps, validate_task_plan
+from core.task_plan_results import build_step_result_record, validate_step_result_record
 from yuki_agent_runtime import TaskStore
 
 class TaskOrchestrator:
@@ -111,9 +112,20 @@ class TaskOrchestrator:
                 return {"status": "handler_unavailable", "step_id": step["id"],
                         "completed_step_ids": list(completed),
                         "executed_this_run": executed, "checkpoint_version": version}
-            prior_results = state.get("task_plan_step_results", {})
-            if not isinstance(prior_results, dict):
+            all_results = state.get("task_plan_step_results", {})
+            if not isinstance(all_results, dict):
                 raise ValueError("stored step results are malformed")
+            # Expose only this step's declared dependencies. Every result is
+            # identity- and digest-checked before trusted handler code receives it.
+            dependency_results = {}
+            for dependency_id in step["depends_on"]:
+                if dependency_id not in completed or dependency_id not in all_results:
+                    raise ValueError("completed task-plan dependency has no durable result")
+                dependency_results[dependency_id] = validate_step_result_record(
+                    all_results[dependency_id], task_id=task_id,
+                    step_id=dependency_id, plan_digest=plan_digest,
+                    max_bytes=self._max_result_bytes,
+                )
             # Persist the dispatch intent before calling extension code. If the
             # process dies after this point, a replacement worker must reconcile
             # the external effect rather than replay the handler.
@@ -153,7 +165,7 @@ class TaskOrchestrator:
                 safe_step = json.loads(json.dumps(step, ensure_ascii=False, sort_keys=True,
                                                   separators=(",", ":"), allow_nan=False))
                 safe_prior_results = json.loads(json.dumps(
-                    prior_results, ensure_ascii=False, sort_keys=True,
+                    dependency_results, ensure_ascii=False, sort_keys=True,
                     separators=(",", ":"), allow_nan=False))
             except Exception as exc:
                 return {"status": "recovery_required", "step_id": step["id"],
@@ -199,10 +211,15 @@ class TaskOrchestrator:
                         "executed_this_run": executed, "checkpoint_version": version}
 
             try:
+                result_record = build_step_result_record(
+                    task_id=task_id, step_id=step["id"], plan_digest=plan_digest,
+                    result=json.loads(encoded), origin="handler_execution",
+                    max_bytes=self._max_result_bytes,
+                )
                 advanced = self._store.complete_task_plan_step(
                     task_id, worker_id, canonical, step["id"],
                     expected_version=version, dispatch_nonce=dispatch_nonce,
-                    step_result=json.loads(encoded))
+                    step_result=result_record)
             except Exception as exc:
                 return {"status": "recovery_required", "step_id": step["id"],
                         "reason": "step_completion_checkpoint_failed",
