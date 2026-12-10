@@ -675,11 +675,17 @@ class SpecialistAgentCoordinator:
                                 )
                             except WorkflowConflict:
                                 current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+                if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+                    # The coordinator projection may already be terminal, but
+                    # the runtime task is still executable. Surface incomplete
+                    # compensation so an operator/recovery pass retries it.
+                    raise WorkflowConflict(
+                        "specialist cancellation compensation remains pending; retry plan cancellation."
+                    )
                 row["status"] = (
                     "succeeded" if current.state == "succeeded"
                     else "failed" if current.state in {"failed", "interrupted"}
-                    else "cancelled" if current.state == "cancelled"
-                    else current.state
+                    else "cancelled"
                 )
             else:
                 row["task_id"] = task.task_id
