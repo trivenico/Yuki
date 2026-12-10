@@ -30,6 +30,14 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_checkpoint_rejects_boolean_schema_version(self):
+        checkpoint = {
+            "schema_version": True, "completed_step_ids": [],
+            "pending_step_id": None, "working_state": {},
+        }
+        with self.assertRaisesRegex(ValueError, "checkpoint schema"):
+            self.store._validate_checkpoint(checkpoint)
+
     def test_checkpoint_rejects_malformed_task_plan_digest(self):
         checkpoint = {
             "schema_version": 1, "completed_step_ids": [],
