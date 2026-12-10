@@ -596,3 +596,6 @@ is at most 4 KiB; malformed or oversized details produce an explicit
 The projection is applied at the storage read boundary, so internal event
 producers cannot accidentally expand the public audit schema. Task result reads
 remain separately owner/session scoped and byte bounded.
+
+The projection also preserves the fixed `approval_scope=authenticated_owner_session`
+marker for owner approval events; other arbitrary scope values are not surfaced.
