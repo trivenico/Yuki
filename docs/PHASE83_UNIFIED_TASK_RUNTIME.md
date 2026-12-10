@@ -175,6 +175,14 @@ replayed, and recovery claims do not spend task attempts.
 
 ### Explicit task-plan recovery resolution
 
+After an operator verifies that an interrupted pending step did not execute,
+recovery clears only that pending dispatch marker and requeues the task (unless
+a deadline or cancellation makes it terminal). A replacement worker reloads the
+same checkpoint, validates the immutable plan digest and completed result
+records, skips all previously completed steps, and continues with the remaining
+ready steps. An unresolved pending marker is never bypassed by a normal worker.
+
+
 A trusted recovery workflow can resolve a durable pending step in exactly one
 of two ways: `confirmed_completed` records a verified result and advances
 the plan, while `confirmed_not_executed` clears the pending marker without
