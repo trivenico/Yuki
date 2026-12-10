@@ -470,17 +470,27 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             task_orchestrator=orchestrator,
             task_plan_capabilities={"prepare": ("research",)},
         )
+        from core.executive import ExecutivePlanner
+        proposal = ExecutivePlanner().propose("Research a topic")
         plan = {"schema_version": 1, "steps": [
             {"id": "prepare", "title": "Prepare", "depends_on": []}
         ]}
+        proposal_tasks = [{
+            "task_id": item.task.task_id,
+            "description": item.task.description,
+            "required_capabilities": list(item.task.required_capabilities),
+            "depends_on": list(item.task.depends_on),
+            "requires_approval": item.task.requires_approval,
+        } for item in proposal.tasks]
         task = self.store.submit(
             "agent",
             {"task_plan": plan, "executive_proposal_binding": {
                 "schema_version": 1,
-                "request_digest": "0" * 64,
-                "proposal_digest": "1" * 64,
+                "goal": proposal.goal,
+                "request_digest": proposal.request_digest,
+                "proposal_digest": proposal.proposal_digest,
                 "task_plan_digest": "2" * 64,
-                "required_capabilities": {"prepare": ["research"]},
+                "proposal_tasks": proposal_tasks,
             }},
             approval_required=False, owner_id="owner-a", session_id="session-a",
         )
