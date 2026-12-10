@@ -61,6 +61,12 @@ def _rendered_record_has_identity(
     if not isinstance(rendered, str) or not rendered.strip():
         return False
 
+    if result.source == "conversation_continuity":
+        return (
+            sequence is not None
+            and f";source:{sequence};" in rendered
+        )
+
     # Provider-owned framing is removed before parsing. Owner memory is one
     # JSON array; task results are newline-delimited JSON records; working
     # memory is one JSON array. Raw JSON remains accepted for focused adapters.
@@ -86,32 +92,29 @@ def _rendered_record_has_identity(
     if identity_field is None:
         return False
 
-    pending = [(root, 0) for root in roots]
-    visited = 0
-    while pending:
-        node, depth = pending.pop()
-        visited += 1
-        if visited > 8192 or depth > 32:
+    # Identity belongs to the provider's record envelope, not to nested
+    # user-controlled result fields. Never search recursively for a matching ID.
+    records = []
+    for root in roots:
+        if isinstance(root, dict):
+            records.append(root)
+        elif isinstance(root, list):
+            if len(root) > 8192 or any(not isinstance(item, dict) for item in root):
+                return False
+            records.extend(root)
+        else:
             return False
-        if isinstance(node, dict):
-            if node.get(identity_field) == record_id:
-                if sequence is None or (
-                    type(node.get("source_sequence")) is int
-                    and node.get("source_sequence") == sequence
-                ):
-                    return True
-            pending.extend(
-                (value, depth + 1)
-                for value in node.values()
-                if isinstance(value, (dict, list))
+    return any(
+        record.get(identity_field) == record_id
+        and (
+            sequence is None
+            or (
+                type(record.get("source_sequence")) is int
+                and record.get("source_sequence") == sequence
             )
-        elif isinstance(node, list):
-            pending.extend(
-                (value, depth + 1)
-                for value in node
-                if isinstance(value, (dict, list))
-            )
-    return False
+        )
+        for record in records
+    )
 
 
 def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) -> None:
