@@ -263,6 +263,36 @@ class TaskStore:
             self._event(db, task_id, "approved", {"approved_by": approved_by.strip()})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
+    def approve_owner_task(self, task_id: str, *, owner_id: str, session_id: str) -> dict[str, Any]:
+        """Approve a queued task only from its exact bound owner and session."""
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
+            raise ValueError("task_id must be non-empty bounded text")
+        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?",
+                (task_id, owner_hash, session_hash),
+            ).fetchone()
+            if row is None:
+                raise KeyError("task not found")
+            if row["status"] != "queued" or not row["approval_required"] or row["approved"]:
+                raise ValueError("task is not awaiting owner approval")
+            updated = db.execute(
+                """UPDATE agent_tasks SET approved=1,updated_at=?
+                   WHERE id=? AND owner_hash=? AND session_hash=?
+                     AND status='queued' AND approval_required=1 AND approved=0""",
+                (_stamp(), task_id, owner_hash, session_hash),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("task approval state changed concurrently")
+            self._event(db, task_id, "owner_approved", {
+                "owner_hash": owner_hash, "session_hash": session_hash,
+            })
+            return self._decode(
+                db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
+            )
+
     def claim_next(self, worker_id: str, *, lease_seconds: int = 60) -> dict[str, Any] | None:
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError("worker_id must be non-empty text of at most 200 characters")
