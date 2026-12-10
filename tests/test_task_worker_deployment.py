@@ -97,7 +97,7 @@ class TaskWorkerDeploymentTests(unittest.TestCase):
         deployment.start()
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline and deployment.health["total_errors"] < 2:
-            attempted.wait(0.01)
+            time.sleep(0.01)
         self.assertTrue(deployment.stop(timeout=2))
         health = deployment.health
         self.assertGreaterEqual(health["total_errors"], 2)
