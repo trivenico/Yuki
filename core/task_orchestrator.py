@@ -30,6 +30,11 @@ class TaskOrchestrator:
         self._store, self._handlers = task_store, normalized
         self._max_steps, self._max_result_bytes = max_steps_per_run, max_result_bytes
 
+    @property
+    def registered_step_ids(self) -> frozenset[str]:
+        """Expose handler identifiers, never callable objects, to trusted compilers."""
+        return frozenset(self._handlers)
+
     def run(self, task_id: str, worker_id: str, plan: Mapping[str, Any], *,
             context: Mapping[str, Any] | None = None,
             cancel_check: Callable[[], bool] = lambda: False,
