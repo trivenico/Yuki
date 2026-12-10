@@ -486,3 +486,13 @@ cancellation poll is an optimization for stopping work early; correctness at
 the final boundary is enforced atomically by TaskStore. This ordering does not
 make an in-flight external side effect reversible: ambiguous tool or task-plan
 dispatches still require their dedicated recovery workflows.
+
+
+A worker crash after the final task-plan step checkpoint commits but before the
+task's terminal success transaction is recoverable without redispatching any
+step. Once the lease expires, ordinary claim may resume a valid checkpoint
+whose pending-step marker is clear. The orchestrator recognizes that every
+step is already complete, reconstructs the bounded terminal projection from
+the durable checkpoint, and attempts only the task-level terminal commit. This
+is distinct from a checkpoint with a pending dispatch, which remains quarantined
+for authenticated outcome reconciliation and is never automatically replayed.
