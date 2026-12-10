@@ -110,6 +110,8 @@ class AgentTaskHandler:
             if self._task_orchestrator is None:
                 raise RuntimeError("task plan supplied but no trusted orchestrator is configured")
             binding = payload.get("executive_proposal_binding")
+            if binding is None and self._task_plan_capabilities:
+                raise PermissionError("capability-bound task plans require an executive proposal binding")
             if binding is not None:
                 required_binding_fields = {
                     "schema_version", "request_digest", "proposal_digest",
