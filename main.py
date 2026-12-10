@@ -1,4 +1,5 @@
 """Integrated guarded Yuki runtime. Optional capabilities require separate dependencies and opt-in."""
+import atexit
 from datetime import datetime, timezone
 import uuid
 from pathlib import Path
@@ -217,8 +218,7 @@ def build_agent(config):
         gmail_credentials=workspace / "google_oauth_client.json",
         gmail_token=workspace / "google_token.json",
         web_allowed_hosts=config["web_allowed_hosts"],
-        plugin_discovery_enabled=config["plugin_discovery_enabled"],
-        trusted_plugin_modules=config["trusted_plugin_modules"],
+        plugin_discovery_enabled=config["plugin_discovery_enabled"],        trusted_plugin_modules=config["trusted_plugin_modules"],
         github_allowed_roots=config.get("github_allowed_roots", []),
         mcp_servers=config.get("mcp_servers", []),
     )
@@ -277,6 +277,20 @@ No model-directed tool execution or autonomous project editing is enabled. AI an
 """)
 
 
+
+def _close_runtime_resources(task_runtime=None, conversation_runtime=None):
+    """Close host-owned durable runtimes in dependency order, best-effort."""
+    for label, runtime in (("durable task runtime", task_runtime), ("durable conversation storage", conversation_runtime)):
+        if runtime is None:
+            continue
+        close = getattr(runtime, "close", None)
+        if not callable(close):
+            continue
+        try:
+            close()
+        except Exception:
+            print(f"Yuki > {label} could not close cleanly.")
+
 def main():
     config = load_config()
     workspace = Path(config["workspace"])
@@ -300,6 +314,8 @@ def main():
         task_runtime = build_local_task_execution_runtime(config, ai.provider)
     except Exception as exc:
         print(f"Yuki > Durable task runtime unavailable ({type(exc).__name__}); legacy approval-gated tasks remain available.")
+    # Register immediately so later initialization failures still close opened stores.
+    atexit.register(_close_runtime_resources, task_runtime, conversation_runtime)
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
@@ -353,31 +369,13 @@ def main():
             command = input("\nYou > ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nYuki > Goodbye.")
-            if task_runtime is not None:
-                try:
-                    task_runtime.close()
-                except Exception:
-                    print("Yuki > Durable task runtime could not close cleanly.")
-            if conversation_runtime is not None:
-                try:
-                    conversation_runtime.close()
-                except Exception:
-                    print("Yuki > Durable conversation storage could not close cleanly.")
+            _close_runtime_resources(task_runtime, conversation_runtime)
             return
         if not command:
             continue
         if command in {"/quit", "/exit"}:
             print("Yuki > Goodbye.")
-            if task_runtime is not None:
-                try:
-                    task_runtime.close()
-                except Exception:
-                    print("Yuki > Durable task runtime could not close cleanly.")
-            if conversation_runtime is not None:
-                try:
-                    conversation_runtime.close()
-                except Exception:
-                    print("Yuki > Durable conversation storage could not close cleanly.")
+            _close_runtime_resources(task_runtime, conversation_runtime)
             return
         if command == "/help":
             print_help()
@@ -437,8 +435,7 @@ def main():
             for skill in agent.available_skills():
                 print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
         elif command.startswith("/plan-run "):
-            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip(), searchable_memory, indexer, workspace)
-        elif command.startswith("/plan "):
+            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip(), searchable_memory, indexer, workspace)        elif command.startswith("/plan "):
             goal = command[len("/plan "):].strip()
             if not goal:
                 print("Yuki > Provide a goal: /plan research secure task execution")
@@ -657,8 +654,7 @@ def main():
         elif command == "/knowledge recover":
             if not _confirm("knowledge:recover", "Restore the last valid registry backup and quarantine every source pending re-index.", "high"):
                 print("Yuki > Registry recovery cancelled.")
-                continue
-            try:
+                continue            try:
                 print(indexer.recover_registry(workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
                 print(f"Yuki > Registry recovery failed: {exc}")
