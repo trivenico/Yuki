@@ -88,9 +88,12 @@ Before invoking a trusted task-plan handler, the orchestrator now commits the
 step ID as the checkpoint's pending step using optimistic version control.
 A replacement worker that finds a pending step does not dispatch it again:
 the prior worker may have completed an external side effect before crashing.
-Handler exceptions, unconfirmed outcomes, cancellation after dispatch, and
+Handler exceptions, unconfirmed outcomes, cancellation after the durable dispatch
+intent (including cancellation immediately before handler invocation), and
 completion-checkpoint failures all preserve the pending marker and return
-`recovery_required`. Completion is accepted only when the requested step
+`recovery_required`. Ordinary checkpoint writes cannot mutate or clear any
+checkpoint while a step is pending; only the authenticated recovery service or
+the exact trusted completion transition can resolve it. Completion is accepted only when the requested step
 matches the durable pending step and the checkpoint version is current.
 This is an at-most-once automatic-dispatch boundary, not proof that an external
 effect completed; operators or an idempotent downstream system must reconcile
