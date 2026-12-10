@@ -342,6 +342,9 @@ def build_conversation_runtime(
                     adapter = loop.model
                     if not isinstance(adapter, ProviderAgentAdapter):
                         raise TypeError("owner-scoped usage requires ProviderAgentAdapter model instances.")
+                    if (loop.stream_model is not None
+                            and getattr(loop.stream_model, "__self__", None) is not adapter):
+                        raise TypeError("owner-scoped usage requires the provider adapter's streaming path.")
                     adapter.set_usage_tracker(tracker)
             return loop
 
