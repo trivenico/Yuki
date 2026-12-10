@@ -141,7 +141,17 @@ class AgentTaskHandler:
         # then completes this bounded unit; a later orchestration step can resume
         # conversation state without silently repeating the side effect.
         if self._dispatcher is not None:
-            dispatched = self._dispatcher.dispatch_claimed_action(task_id, worker_id)
+            dispatched = self._dispatcher.dispatch_claimed_action(
+                task_id, worker_id, cancel_check=task_cancel_check,
+            )
+            if dispatched["status"] == "cancelled":
+                clear_task_memory()
+                return {"status": "cancelled"}
+            if dispatched["status"] == "recovery_required":
+                return {
+                    "status": "recovery_required",
+                    "reason": dispatched.get("reason", "approved_tool_outcome_ambiguous"),
+                }
             if dispatched["status"] == "completed":
                 on_event("agent.tools_dispatched", {
                     "count": 1, "total": 1,
