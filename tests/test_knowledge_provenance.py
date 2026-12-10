@@ -173,6 +173,7 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertEqual(first["sources"]["active"], 1)
         self.assertEqual(first["backup"], "missing")
 
+        source.write_text("Healthy registered knowledge updated.", encoding="utf-8")
         self.indexer.index_file("healthy.md", workspace=self.workspace)
         second = self.indexer.health_status(workspace=self.workspace)
         self.assertEqual(second["backup"], "valid")
