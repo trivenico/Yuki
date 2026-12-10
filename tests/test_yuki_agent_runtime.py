@@ -71,6 +71,53 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(stored["result"])
         self.assertNotIn("succeeded", [event["event"] for event in self.store.events(task["id"])])
 
+    def test_task_plan_terminal_result_must_match_checkpoint_result_records(self):
+        import hashlib
+        import json
+        from core.task_plan_results import build_step_result_record
+
+        task = self.store.submit("agent", {"task_plan": {
+            "schema_version": 1, "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+            ],
+        }}, approval_required=False)
+        self.store.claim_next("worker")
+        plan = task["payload"]["task_plan"]
+        checkpoint = self.store.initialize_task_plan(task["id"], "worker", plan)
+        import hashlib
+        plan_digest = hashlib.sha256(json.dumps(
+            plan, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        durable = build_step_result_record(
+            task_id=task["id"], step_id="research", plan_digest=plan_digest,
+            result={"answer": "durable"}, origin="handler_execution",
+        )
+        state = checkpoint["checkpoint"]["working_state"]
+        state["task_plan_digest"] = plan_digest
+        state["task_plan_completed_step_ids"] = ["research"]
+        state["task_plan_step_results"] = {"research": durable}
+        updated_checkpoint = checkpoint["checkpoint"]
+        encoded = json.dumps(updated_checkpoint, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False)
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET checkpoint_json=?,digest=? WHERE task_id=?",
+                (encoded, digest, task["id"]),
+            )
+        forged = build_step_result_record(
+            task_id=task["id"], step_id="research", plan_digest=plan_digest,
+            result={"answer": "forged"}, origin="handler_execution",
+        )
+        with self.assertRaisesRegex(ValueError, "differs from durable checkpoint"):
+            self.store.complete(task["id"], "worker", {
+                "task_plan_completed_step_ids": ["research"],
+                "task_plan_step_results": {"research": forged},
+                "task_plan_step_result_records_omitted": [],
+            })
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+        self.assertIsNone(self.store.get(task["id"])["result"])
+
     def test_task_plan_terminal_completion_rejects_checkpoint_digest_tampering(self):
         task = self.store.submit("agent", {"task_plan": {
             "schema_version": 1, "steps": [
