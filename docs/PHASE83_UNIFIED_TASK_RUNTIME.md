@@ -120,11 +120,13 @@ therefore remains a recovery-required condition.
 The task store exposes a bounded, read-only inventory of non-terminal
 checkpoints. Valid pending-step entries include lifecycle/lease metadata,
 checkpoint version and timestamp, pending step identifier, and immutable plan
-digest. Checkpoint digest/schema failures are returned as sanitized
-`integrity_status=invalid` review entries with no checkpoint bytes, pending-step
-claim, or plan digest. The inventory never repairs or authorizes a corrupted
-checkpoint. Task payloads, result contents, owner/session hashes, and dispatch
-capability material are never included.
+digest. The inventory validates the checkpoint's pinned plan digest against the
+canonical task plan in the stored submission, not merely its digest format.
+Checkpoint digest/schema failures and plan-identity mismatches are returned as
+sanitized `integrity_status=invalid` review entries with no checkpoint bytes,
+pending-step claim, or plan digest. The inventory never repairs or authorizes a
+corrupted checkpoint. Task payloads, result contents, owner/session hashes, and
+dispatch capability material are never included.
 
 `TaskExecutionRuntime.refresh_recovery()` refreshes both the existing
 approved-tool recovery scan and this task-plan inventory. Its health summary
