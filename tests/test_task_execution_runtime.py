@@ -124,9 +124,35 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.refresh_recovery(), 0)
         self.assertEqual(runtime.health["recovery"], {
             "status": "clear", "candidate_count": 0,
-            "task_plan_candidate_count": 0,
+            "task_plan_candidate_count": 0, "integrity_review_count": 0,
         })
         self.assertEqual(runtime.get_task_plan_recovery_candidates(), [])
+
+    def test_recovery_health_counts_invalid_checkpoints_without_exposing_payload(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        claimed = self.store.claim_next("checkpoint-worker")
+        plan = {"schema_version": 1, "steps": [
+            {"id": "publish", "title": "Publish", "depends_on": []},
+        ]}
+        checkpoint = self.store.initialize_task_plan(task["id"], "checkpoint-worker", plan)
+        pending = dict(checkpoint["checkpoint"])
+        pending["pending_step_id"] = "publish"
+        self.store.save_checkpoint(
+            task["id"], "checkpoint-worker", pending,
+            expected_version=checkpoint["version"],
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET digest=? WHERE task_id=?",
+                ("0" * 64, task["id"]),
+            )
+        runtime = self._runtime()
+        self.assertEqual(runtime.refresh_recovery(), 1)
+        self.assertEqual(runtime.health["recovery"]["status"], "review_required")
+        self.assertEqual(runtime.health["recovery"]["integrity_review_count"], 1)
+        candidates = runtime.get_task_plan_recovery_candidates()
+        self.assertEqual(candidates[0]["integrity_status"], "invalid")
+        self.assertNotIn("checkpoint_json", candidates[0])
 
     def test_close_prevents_further_task_claims(self):
         task = self.store.submit(
