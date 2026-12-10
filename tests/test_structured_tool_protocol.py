@@ -208,6 +208,36 @@ class StructuredToolProtocolTests(unittest.TestCase):
             self.assertEqual(record["state"], "completed")
             self.assertEqual(record["tool_name"], "echo")
 
+    def test_recovery_record_must_match_prepared_execution_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "f" * 64
+            envelope = self.envelope([self.call("identity-check", arguments={"value": "same"})])
+            ledger.prepare(execution_id, "identity-check", "echo", {"value": "same"})
+            ledger.claim(execution_id, "identity-check")
+            ledger.mark_started(execution_id, "identity-check")
+            ledger.complete(execution_id, "identity-check")
+
+            class MismatchedRecoveryLedger:
+                prepare = ledger.prepare
+                mark_started = ledger.mark_started
+                complete = ledger.complete
+                mark_unknown = ledger.mark_unknown
+
+                def claim(self, *_args):
+                    return None
+
+                def get(self, current_execution_id, call_id):
+                    record = ledger.get(current_execution_id, call_id)
+                    return {**record, "tool_name": "forged.tool"}
+
+            with self.assertRaises(ToolProtocolError):
+                self.protocol.dispatch(
+                    envelope, execution_id=execution_id,
+                    execution_ledger=MismatchedRecoveryLedger(),
+                )
+            self.assertEqual(self.calls, [])
+
     def test_execution_ledger_unknown_outcome_is_not_replayed(self):
         with tempfile.TemporaryDirectory() as directory:
             ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
