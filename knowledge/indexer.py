@@ -133,6 +133,8 @@ class KnowledgeIndexer:
         root, registry_path = self._paths(workspace)
         with file_lock(registry_path):
             registry = self._load_registry(registry_path)
+            memory_entries = self.memory.store.export_all()
+            memory_by_id = {item.get("id"): item for item in memory_entries}
             changed_sources = []
             for source, record in registry["sources"].items():
                 if record.get("status") != "active":
@@ -142,11 +144,31 @@ class KnowledgeIndexer:
                     digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
                 except (OSError, ValueError):
                     digest, canonical = None, None
-                if canonical != source or digest != record["source_sha256"]:
+                memory_complete = True
+                for memory_id in record["record_ids"]:
+                    item = memory_by_id.get(memory_id)
+                    if not isinstance(item, dict):
+                        memory_complete = False
+                        break
+                    text_value = item.get("text")
+                    if (item.get("provenance") != "imported"
+                            or item.get("claim_key") != "knowledge_chunk_sha256"
+                            or not isinstance(text_value, str)
+                            or not text_value.startswith("Source: " + source + "\\n")):
+                        memory_complete = False
+                        break
+                    chunk = text_value.split("\\n", 1)[1]
+                    expected = item.get("claim_value")
+                    if (not isinstance(expected, str) or len(expected) != 64
+                            or hashlib.sha256(chunk.encode("utf-8")).hexdigest() != expected):
+                        memory_complete = False
+                        break
+                if canonical != source or digest != record["source_sha256"] or not memory_complete:
                     record["status"] = "stale"
                     changed_sources.append(source)
                     registry["history"].append({
                         "source": source, "event": "stale_detected",
+                        "reason": "source_changed_or_memory_incomplete",
                         "source_sha256": record["source_sha256"],
                         "record_ids": record["record_ids"], "recorded_at": self._now(),
                     })
@@ -154,12 +176,16 @@ class KnowledgeIndexer:
                 memory_id for record in registry["sources"].values()
                 for memory_id in record.get("record_ids", [])
             }
+            registered_ids.update(
+                memory_id for event in registry["history"]
+                for memory_id in event.get("record_ids", [])
+            )
             recorded_orphans = {
                 memory_id for event in registry["history"] if event.get("event") == "orphaned_records"
                 for memory_id in event.get("record_ids", [])
             }
-            orphan_groups: dict[str, list[str]] = {}
-            for item in self.memory.store.export_all():
+            orphan_groups: dict[str, list[str]] = []
+            for item in memory_entries:
                 text_value = item.get("text")
                 memory_id = item.get("id")
                 if (item.get("provenance") != "imported"
