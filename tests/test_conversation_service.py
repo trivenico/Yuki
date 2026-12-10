@@ -3,7 +3,11 @@ import unittest
 from pathlib import Path
 
 from core.agent_execution_loop import AgentExecutionLoop
-from core.conversation_service import ConversationService, _format_recalled_memory_entries
+from core.conversation_service import (
+    ConversationService, _format_recalled_memory_entries,
+    _validate_memory_owner_binding,
+)
+from core.memory_context import MemoryContextError
 from core.conversation_store import ConversationConflict, ConversationNotFound, ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
@@ -12,6 +16,19 @@ from core.structured_tool_protocol import StructuredToolProtocol
 class AllowNothing:
     def authorize_tool(self, name):
         return False
+
+
+def test_memory_facade_owner_binding_rejects_cross_owner_composition():
+    class BoundMemory:
+        owner_id = "owner-a"
+
+    _validate_memory_owner_binding(BoundMemory(), "owner-a")
+    with unittest.TestCase().assertRaises(MemoryContextError):
+        _validate_memory_owner_binding(BoundMemory(), "owner-b")
+
+
+def test_unbound_legacy_memory_adapter_remains_compatible():
+    _validate_memory_owner_binding(object(), "owner-b")
 
 
 def test_explicit_recall_marks_superseded_memories_as_historical():
