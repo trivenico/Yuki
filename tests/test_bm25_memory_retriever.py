@@ -42,8 +42,9 @@ def test_bm25_retriever_returns_ranked_ids_only(monkeypatch):
         ],
         limit=2,
     )
-    assert rows == [{"id": "new"}, {"id": "old"}]
-    assert all(set(row) == {"id"} for row in rows)
+    assert [row["id"] for row in rows] == ["new", "old"]
+    assert all(0.0 < row["score"] <= 1.0 for row in rows)
+    assert all(set(row) == {"id", "score"} for row in rows)
 
 
 def test_bm25_retriever_returns_empty_for_no_token_overlap(monkeypatch):
