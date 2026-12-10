@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import sqlite3
 import hashlib
 import hmac
@@ -1407,6 +1408,10 @@ class TaskStore:
         if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 128:
             raise ValueError("step_id must be bounded non-empty text")
         lease_seconds = _positive_int(lease_seconds, "lease_seconds", maximum=3600)
+        # Recovery worker labels are operator-supplied metadata, not lease
+        # credentials. Fence every recovery claim with a fresh opaque identity,
+        # just like ordinary TaskWorkerCoordinator claims.
+        lease_worker_id = worker_id.strip()[:160] + ":" + secrets.token_urlsafe(24)
         now = _now()
         now_text = _stamp(now)
         lease = _stamp(now + timedelta(seconds=lease_seconds))
@@ -1456,12 +1461,12 @@ class TaskStore:
             updated = db.execute(
                 """UPDATE agent_tasks SET status='running',worker_id=?,lease_expires_at=?,
                    updated_at=?,error=NULL WHERE id=? AND status=?""",
-                (worker_id.strip(), lease, now_text, task_id, task["status"]),
+                (lease_worker_id, lease, now_text, task_id, task["status"]),
             )
             if updated.rowcount != 1:
                 raise ValueError("task recovery claim changed concurrently")
             self._event(db, task_id, "task_plan_recovery_claimed", {
-                "worker_id": worker_id.strip(), "actor_id": actor_id.strip(),
+                "worker_id": lease_worker_id, "worker_label": worker_id.strip()[:160], "actor_id": actor_id.strip(),
                 "checkpoint_version": expected_version, "step_id": step_id,
             })
             claimed = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
