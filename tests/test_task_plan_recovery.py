@@ -223,6 +223,21 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(second["worker_id"], "recovery-worker-b")
         self.assertEqual(second["attempts"], 1)
 
+    def test_invalid_checkpoint_is_surfaced_as_sanitized_integrity_review(self):
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET digest=? WHERE task_id=?",
+                ("0" * 64, self.task["id"]),
+            )
+        candidates = self.store.list_task_plan_recovery_candidates()
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate["integrity_status"], "invalid")
+        self.assertIsNone(candidate["pending_step_id"])
+        self.assertIsNone(candidate["plan_digest"])
+        self.assertNotIn("checkpoint_json", candidate)
+        self.assertNotIn("owner_hash", candidate)
+
     def test_recovery_claim_rejects_expired_task_deadline(self):
         with self.store._session() as db:
             db.execute(
@@ -261,6 +276,11 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             resolution_reference="incident-3",
         )
         self.assertEqual(authorized_actors, ["operator-1"])
+        audit_event = self.store.events(self.task["id"])[-1]
+        self.assertEqual(audit_event["event"], "task_plan_step_recovery_completed")
+        self.assertEqual(audit_event["details"]["actor_id"], "operator-1")
+        self.assertEqual(audit_event["details"]["plan_digest"], stored["plan_digest"])
+        self.assertEqual(audit_event["details"]["resolution_reference"], "incident-3")
         self.assertIsNone(result["checkpoint"]["pending_step_id"])
         self.assertEqual(
             result["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
