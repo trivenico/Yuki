@@ -95,7 +95,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         claimed = self.store.claim_task_plan_recovery(
             self.task["id"], "recovery-worker",
             expected_version=self.pending["version"],
-            step_id="publish", lease_seconds=120,
+            step_id="publish", actor_id="operator-lease", lease_seconds=120,
         )
         self.assertEqual(claimed["status"], "running")
         self.assertEqual(claimed["worker_id"], "recovery-worker")
@@ -110,7 +110,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         claimed = self.store.claim_task_plan_recovery(
             self.task["id"], "recovery-worker",
             expected_version=self.pending["version"],
-            step_id="publish",
+            step_id="publish", actor_id="operator-lease",
         )
         service = TaskPlanRecoveryService(
             task_store=self.store,
@@ -152,7 +152,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         # another normal execution attempt.
         claimed = self.store.claim_task_plan_recovery(
             self.task["id"], "recovery-worker",
-            expected_version=self.pending["version"], step_id="publish",
+            expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
         )
         self.assertEqual(claimed["status"], "running")
         self.assertEqual(claimed["attempts"], 1)
@@ -171,7 +171,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
 
         self.store.claim_task_plan_recovery(
             self.task["id"], "recovery-worker",
-            expected_version=self.pending["version"], step_id="publish",
+            expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
         )
         service = TaskPlanRecoveryService(
             task_store=self.store,
@@ -198,7 +198,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             )
         first = self.store.claim_task_plan_recovery(
             self.task["id"], "recovery-worker-a",
-            expected_version=self.pending["version"], step_id="publish",
+            expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
         )
         self.assertEqual(first["attempts"], 1)
 
@@ -218,7 +218,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
 
         second = self.store.claim_task_plan_recovery(
             self.task["id"], "recovery-worker-b",
-            expected_version=self.pending["version"], step_id="publish",
+            expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
         )
         self.assertEqual(second["status"], "running")
         self.assertEqual(second["worker_id"], "recovery-worker-b")
@@ -248,7 +248,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "deadline expired"):
             self.store.claim_task_plan_recovery(
                 self.task["id"], "recovery-worker",
-                expected_version=self.pending["version"], step_id="publish",
+                expected_version=self.pending["version"], step_id="publish", actor_id="operator-lease",
             )
 
     def test_recovery_claim_rejects_active_lease(self):
@@ -256,7 +256,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             self.store.claim_task_plan_recovery(
                 self.task["id"], "recovery-worker",
                 expected_version=self.pending["version"],
-                step_id="publish",
+                step_id="publish", actor_id="operator-lease",
             )
 
     def test_verified_resolution_commits_through_store(self):
