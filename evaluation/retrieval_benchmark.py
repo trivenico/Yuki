@@ -139,6 +139,11 @@ def validate_retrieval_report(report: RetrievalReport) -> bool:
             raise RetrievalEvaluationError("retrieval hit flag is inconsistent")
         expected_recall = _rounded(hits / relevant)
         expected_precision = _rounded(hits / report.k)
+        for metric in (case.recall_at_k, case.precision_at_k,
+                       case.reciprocal_rank, case.ndcg_at_k):
+            if (isinstance(metric, bool) or not isinstance(metric, (int, float))
+                    or not math.isfinite(metric) or not 0.0 <= metric <= 1.0):
+                raise RetrievalEvaluationError("per-case metric is invalid")
         if case.recall_at_k != expected_recall or case.precision_at_k != expected_precision:
             raise RetrievalEvaluationError("per-case recall or precision is inconsistent")
         for metric in (case.reciprocal_rank, case.ndcg_at_k):
