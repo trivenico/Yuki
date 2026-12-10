@@ -61,7 +61,11 @@ class TaskWorkerDeployment:
             raise ValueError("ready_timeout must be between 0.1 and 30 seconds")
         with self._lock:
             if self._state == "running":
-                return
+                if self._thread is not None and self._thread.is_alive():
+                    return
+                self._state = "failed"
+                self._last_error = "worker_thread_exited"
+                raise RuntimeError("task_worker_thread_exited_requires_process_restart")
             if self._state in {"starting", "stopping"}:
                 raise RuntimeError("task_worker_transition_in_progress")
             if self._state == "failed":
