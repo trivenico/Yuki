@@ -1102,7 +1102,7 @@ class TaskStore:
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute(
-                "SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status,worker_id,lease_expires_at,cancel_requested FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
@@ -1364,8 +1364,6 @@ class TaskStore:
             task = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if task is None:
                 raise KeyError("task not found")
-            if task["cancel_requested"]:
-                raise ValueError("cancelled tasks cannot be claimed for recovery")
             if not task["approved"] or task["awaiting_tool_approval"]:
                 raise ValueError("task is not approved and ready for recovery")
             if task["deadline_at"] and task["deadline_at"] <= now_text:
@@ -1529,8 +1527,14 @@ class TaskStore:
             task_deadline = db.execute(
                 "SELECT deadline_at FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()["deadline_at"]
-            next_status = "failed" if task_deadline and task_deadline <= now else "queued"
-            next_error = "task deadline expired during recovery" if next_status == "failed" else None
+            next_status = (
+                "cancelled" if task["cancel_requested"] else
+                "failed" if task_deadline and task_deadline <= now else "queued"
+            )
+            next_error = (
+                "cancelled by request" if next_status == "cancelled" else
+                "task deadline expired during recovery" if next_status == "failed" else None
+            )
             released = db.execute(
                 """UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
                    updated_at=?,error=? WHERE id=? AND status='running' AND worker_id=?""",
