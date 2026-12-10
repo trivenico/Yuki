@@ -573,3 +573,8 @@ result must report the same ordered progress and an explicit completed status.
 This check runs inside the task finalization transaction before a task can be
 marked succeeded; malformed terminal data leaves the task running for safe
 reconciliation rather than persisting a false success.
+
+
+### Operator-confirmed task-plan completion through terminal persistence
+
+A recovery decision of `confirmed_completed` stores the verified step result as a normal durable task-plan result envelope with explicit `operator_recovery` provenance, authenticated actor identity, and the resolution reference. The task is then eligible for a normal worker claim; the orchestrator validates and consumes the recovered completion without invoking that step handler again. Terminal task completion projects the same envelope from the checkpoint and validates it against the durable record before success is committed. This preserves the recovery audit trail in the owner-scoped durable task result. A `confirmed_not_executed` decision instead clears the pending dispatch marker and allows a later worker to dispatch the step again; cancellation and deadline state still take precedence when the recovery transaction releases the lease.
