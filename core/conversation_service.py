@@ -268,7 +268,7 @@ class ConversationService:
         self.task_result_context_for_owner = task_result_context_for_owner
         if tool_execution_ledger is not None and not all(
             callable(getattr(tool_execution_ledger, method, None))
-            for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown")
+            for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown", "get", "get_result", "list_for_execution")
         ):
             raise TypeError("tool_execution_ledger does not implement the required lifecycle.")
         self.tool_execution_ledger = tool_execution_ledger
@@ -571,10 +571,27 @@ class ConversationService:
                     if self.tool_execution_ledger is not None and isinstance(execution_id, str):
                         records = self.tool_execution_ledger.list_for_execution(execution_id)
                         states = [item.get("state") for item in records]
+                        completed_records = [item for item in records if item.get("state") == "completed"]
+                        recoverable_results = 0
+                        for item in completed_records:
+                            try:
+                                result = self.tool_execution_ledger.get_result(
+                                    execution_id, item.get("call_id"),
+                                )
+                            except Exception:
+                                result = None
+                            if (isinstance(result, dict)
+                                    and result.get("execution_id") == execution_id
+                                    and result.get("call_id") == item.get("call_id")
+                                    and result.get("tool_name") == item.get("tool_name")
+                                    and result.get("payload_hash") == item.get("payload_hash")):
+                                recoverable_results += 1
                         if any(state in {"started", "unknown"} for state in states):
                             recovery_state = "operator_review_required"
+                        elif completed_records and recoverable_results != len(completed_records):
+                            recovery_state = "completed_result_unavailable_operator_review"
                         elif records and all(state == "completed" for state in states):
-                            recovery_state = "all_tool_calls_completed"
+                            recovery_state = "all_tool_calls_completed_with_results"
                         elif records and all(state in {"prepared", "claimed"} for state in states):
                             recovery_state = "no_tool_call_started"
                         elif records:
@@ -585,6 +602,7 @@ class ConversationService:
                             "state": recovery_state,
                             "call_count": len(records),
                             "completed_count": states.count("completed"),
+                            "recoverable_result_count": recoverable_results,
                             "prepared_count": states.count("prepared"),
                             "claimed_count": states.count("claimed"),
                             "started_count": states.count("started"),
