@@ -24,6 +24,7 @@ This is a service boundary, not HTTP middleware. Hosted authentication transport
 - State updates and event appends use optimistic version checks.
 - A worker must own an active lease to complete a task.
 - Expired leases must be marked interrupted by the existing store; side-effecting tasks are not automatically replayed.
+- If a worker heartbeat fails, the coordinator treats lease ownership as uncertain and refuses both retryable requeue and ordinary failure transitions; recovery must establish the durable task and side-effect state before another attempt.
 - Cancellation updates lifecycle state. A future worker/adapter must observe cancellation and safely stop long-running operations.
 - Task events record progress and artifacts as metadata; references do not prove an artifact's content or integrity.
 
