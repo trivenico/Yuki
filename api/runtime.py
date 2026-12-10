@@ -87,6 +87,9 @@ class ConversationRuntime:
         self.task_worker_deployment = task_worker_deployment
         self._task_worker_shutdown_error = None
         self._incident_scheduler_shutdown_error = None
+        self._application_closed = False
+        self._task_execution_closed = task_execution_runtime is None
+        self._incident_scheduler_stopped = incident_scheduler_deployment is None
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -149,30 +152,47 @@ class ConversationRuntime:
         }
 
     def close(self) -> None:
-        """Close backend resources once during graceful application shutdown."""
+        """Cooperatively stop workers and allow timed-out shutdown to be retried."""
         if self._closed:
             return
+
         task_worker_stopped = True
         try:
             if self.task_worker_deployment is not None:
                 task_worker_stopped = self.task_worker_deployment.stop()
-                if not task_worker_stopped:
+                if task_worker_stopped:
+                    self._task_worker_shutdown_error = None
+                else:
                     self._task_worker_shutdown_error = "task_worker_shutdown_timeout"
         except Exception:
             task_worker_stopped = False
             self._task_worker_shutdown_error = "task_worker_shutdown_failed"
+
         try:
             if self.incident_scheduler_deployment is not None:
                 self.incident_scheduler_deployment.stop()
+                self._incident_scheduler_stopped = True
+                self._incident_scheduler_shutdown_error = None
         except Exception:
+            self._incident_scheduler_stopped = False
             self._incident_scheduler_shutdown_error = "incident_scheduler_shutdown_failed"
-        finally:
-            try:
-                if self.task_execution_runtime is not None and task_worker_stopped:
-                    self.task_execution_runtime.close()
-            finally:
-                self.application.close()
-                self._closed = True
+
+        # The task runtime may still be serving an in-flight worker poll after
+        # a bounded stop timeout. Keep it open and retry on a later close call.
+        if task_worker_stopped and not self._task_execution_closed:
+            self.task_execution_runtime.close()
+            self._task_execution_closed = True
+
+        if not self._application_closed:
+            self.application.close()
+            self._application_closed = True
+
+        self._closed = (
+            self._application_closed
+            and self._task_execution_closed
+            and self._incident_scheduler_stopped
+            and task_worker_stopped
+        )
 
 
 def build_conversation_runtime(
