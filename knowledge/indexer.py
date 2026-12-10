@@ -55,7 +55,7 @@ class KnowledgeIndexer:
                     or len(record["source_sha256"]) != 64
                     or any(ch not in "0123456789abcdef" for ch in record["source_sha256"])
                     or not isinstance(record.get("record_ids"), list)
-                    or len(record["record_ids"]) > 10
+                    or not record["record_ids"] or len(record["record_ids"]) > 10
                     or any(not isinstance(value, str) or not value or len(value) > 128 for value in record["record_ids"])
                     or len(set(record["record_ids"])) != len(record["record_ids"])
                     or isinstance(record.get("version"), bool)
@@ -314,7 +314,7 @@ class KnowledgeIndexer:
         with file_lock(registry_path):
             registry = self._load_registry(registry_path)
         active_ids: set[str] = set()
-        stored_ids = {item.get("id") for item in self.memory.store.export_all()}
+        memory_by_id = {item.get("id"): item for item in self.memory.store.export_all()}
         for source, record in registry["sources"].items():
             if record.get("status") != "active" or not isinstance(record.get("record_ids"), list):
                 continue
@@ -324,7 +324,25 @@ class KnowledgeIndexer:
             except (OSError, ValueError):
                 continue
             record_ids = record["record_ids"]
-            if (canonical == source and current_digest == record.get("source_sha256")
-                    and record_ids and all(value in stored_ids for value in record_ids)):
+            complete = True
+            for memory_id in record_ids:
+                item = memory_by_id.get(memory_id)
+                if not isinstance(item, dict):
+                    complete = False
+                    break
+                text_value = item.get("text")
+                if (item.get("provenance") != "imported"
+                        or item.get("claim_key") != "knowledge_chunk_sha256"
+                        or not isinstance(text_value, str)
+                        or not text_value.startswith("Source: " + source + "\n")):
+                    complete = False
+                    break
+                chunk = text_value.split("\n", 1)[1]
+                expected = item.get("claim_value")
+                if (not isinstance(expected, str) or len(expected) != 64
+                        or hashlib.sha256(chunk.encode("utf-8")).hexdigest() != expected):
+                    complete = False
+                    break
+            if canonical == source and current_digest == record.get("source_sha256") and complete:
                 active_ids.update(record_ids)
         return retrieve_indexed_evidence(self.memory, goal, allowed_source_ids=active_ids)
