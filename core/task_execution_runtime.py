@@ -132,8 +132,8 @@ class TaskExecutionRuntime:
         self.agent_task_type = agent_task_type
         self._closed = False
         self._deployment_lock = threading.RLock()
-        self._worker_deployment_ref = None
-        self._host_runtime_ref = None
+        self._worker_deployment_owner = None
+        self._host_runtime_owner = None
         self._recovery_candidate_count: int | None = None
         self._task_plan_recovery_candidates: tuple[dict[str, Any], ...] | None = None
         self._task_plan_integrity_review_count: int | None = None
@@ -206,16 +206,10 @@ class TaskExecutionRuntime:
     def close(self, *, owner: Any | None = None) -> None:
         """Stop accepting work after the host owner has stopped its worker."""
         with self._deployment_lock:
-            host = (
-                self._host_runtime_ref()
-                if self._host_runtime_ref is not None else None
-            )
+            host = self._host_runtime_owner
             if host is not None and owner is not host:
                 raise RuntimeError("task_execution_runtime_close_requires_host_owner")
-            deployment = (
-                self._worker_deployment_ref()
-                if self._worker_deployment_ref is not None else None
-            )
+            deployment = self._worker_deployment_owner
             if deployment is not None and deployment.health.get("thread_alive"):
                 raise RuntimeError("task_worker_must_stop_before_runtime_close")
             self._closed = True
