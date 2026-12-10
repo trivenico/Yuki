@@ -872,6 +872,12 @@ class TaskStore:
             raise ValueError("checkpoint pending_step_id is invalid")
         if not isinstance(state, dict):
             raise ValueError("checkpoint working_state must be an object")
+        nonce_digest = state.get("task_plan_dispatch_nonce_sha256")
+        if nonce_digest is not None and (
+            not isinstance(nonce_digest, str) or len(nonce_digest) != 64
+            or any(char not in "0123456789abcdef" for char in nonce_digest)
+        ):
+            raise ValueError("checkpoint dispatch capability digest is invalid")
         try:
             encoded = json.dumps(checkpoint, ensure_ascii=False, allow_nan=False,
                                  sort_keys=True, separators=(",", ":"))
