@@ -35,6 +35,8 @@ def normalize_source_claims(source: str, claims: Sequence[Mapping[str, Any]], *,
         if not all(isinstance(value, str) for value in (claim_key, claim_value, claim_text)):
             raise ValueError("claim key, value, and text must be strings")
         input_chars += len(claim_key) + len(claim_value) + len(claim_text)
+        if isinstance(claim.get("source_record_id"), str):
+            input_chars += len(claim["source_record_id"])
         if input_chars > 65_536:
             raise ValueError("provider claims exceed their aggregate character budget")
         item = {"claim_key": claim_key, "claim_value": claim_value, "text": claim_text, "source": source}
