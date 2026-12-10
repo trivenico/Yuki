@@ -317,6 +317,20 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             )
         self.assertEqual(self.store.get(self.task["id"])["worker_id"], "worker-a")
 
+    def test_store_rejects_unenveloped_recovered_step_result(self):
+        with self.assertRaisesRegex(ValueError, "result envelope is malformed"):
+            self.store.resolve_task_plan_step_recovery(
+                self.task["id"], "worker-a", self.plan, "publish",
+                expected_version=self.pending["version"],
+                resolution="confirmed_completed",
+                resolution_reference="incident-direct-call",
+                actor_id="operator-direct",
+                step_result={"result": {"status": "completed"}},
+            )
+        current = self.store.get_checkpoint(self.task["id"], "worker-a")
+        self.assertEqual(current["checkpoint"]["pending_step_id"], "publish")
+        self.assertEqual(current["version"], self.pending["version"])
+
     def test_recovery_resolution_rejects_plan_not_bound_to_submission(self):
         claimed = self.store.claim_task_plan_recovery(
             self.task["id"], "recovery-worker",
