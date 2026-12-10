@@ -437,7 +437,8 @@ def main():
             for skill in agent.available_skills():
                 print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
         elif command.startswith("/plan-run "):
-            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip(), searchable_memory, indexer, workspace)        elif command.startswith("/plan "):
+            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip(), searchable_memory, indexer, workspace)
+        elif command.startswith("/plan "):
             goal = command[len("/plan "):].strip()
             if not goal:
                 print("Yuki > Provide a goal: /plan research secure task execution")
