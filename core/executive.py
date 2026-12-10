@@ -148,7 +148,7 @@ class ExecutivePlanner:
             raise TypeError("task_execution_runtime must be a TaskExecutionRuntime")
         if task_execution_runtime.task_orchestrator is None:
             raise ValueError("task-plan orchestration is not configured")
-        self._validate_proposal(proposal)
+        self._validate_proposal(proposal, max_steps=self.planner.max_steps)
         handlers = task_execution_runtime.task_orchestrator.registered_step_ids
         declarations = task_execution_runtime.task_plan_capabilities
         steps = []
