@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import secrets
 from typing import Any, Callable, Mapping
 
 from yuki_agent_runtime import TaskStore
@@ -63,15 +64,20 @@ class TaskWorkerCoordinator:
 
     def run_once(self) -> dict[str, Any] | None:
         """Claim and process at most one task. Unknown task types fail closed."""
-        task = self._store.claim_next(self.worker_id, lease_seconds=self.lease_seconds)
+        # A worker label is operational metadata, not a lease identity. Give
+        # every claim a fresh opaque ID so a restarted/reused worker label can
+        # never authorize writes from an earlier execution attempt.
+        lease_worker_id = self.worker_id[:160] + ":" + secrets.token_urlsafe(24)
+        task = self._store.claim_next(lease_worker_id, lease_seconds=self.lease_seconds)
         if task is None:
             return None
+        lease_worker_id = task["worker_id"]
         task_id = task["id"]
         task_type = task["task_type"]
         handler = self._handlers.get(task_type)
         if handler is None:
             failed = self._store.fail(
-                task_id, self.worker_id, "task type has no registered worker handler",
+                task_id, lease_worker_id, "task type has no registered worker handler",
                 retryable=False,
             )
             return {"status": failed["status"], "task_id": task_id,
@@ -85,7 +91,7 @@ class TaskWorkerCoordinator:
             while not heartbeat_stop.wait(heartbeat_interval):
                 try:
                     self._store.heartbeat(
-                        task_id, self.worker_id, lease_seconds=self.lease_seconds
+                        task_id, lease_worker_id, lease_seconds=self.lease_seconds
                     )
                 except Exception:
                     lease_lost.set()
@@ -101,14 +107,14 @@ class TaskWorkerCoordinator:
 
         def cancel_check() -> bool:
             return lease_lost.is_set() or self._store.worker_should_stop(
-                task_id, self.worker_id
+                task_id, lease_worker_id
             )
 
         def on_event(event: str, details: dict[str, Any] | None = None) -> None:
             if lease_lost.is_set():
                 raise RuntimeError("worker lease was lost")
             self._store.record_execution_event(
-                task_id, self.worker_id, event, details or {}
+                task_id, lease_worker_id, event, details or {}
             )
 
         try:
@@ -152,8 +158,8 @@ class TaskWorkerCoordinator:
             if lease_lost.is_set():
                 return {"status": "recovery_required", "task_id": task_id,
                         "reason": "worker_lost_lease"}
-            if self._store.worker_should_stop(task_id, self.worker_id):
-                finished = self._store.finish_cancelled(task_id, self.worker_id)
+            if self._store.worker_should_stop(task_id, lease_worker_id):
+                finished = self._store.finish_cancelled(task_id, lease_worker_id)
                 return {"status": finished["status"], "task_id": task_id}
             encoded = json.dumps(
                 result, ensure_ascii=False, allow_nan=False,
@@ -161,7 +167,7 @@ class TaskWorkerCoordinator:
             )
             if len(encoded.encode("utf-8")) > self.max_result_bytes:
                 raise ValueError("task result exceeds the configured storage limit")
-            finished = self._store.complete(task_id, self.worker_id, result)
+            finished = self._store.complete(task_id, lease_worker_id, result)
             return {"status": finished["status"], "task_id": task_id}
         except RetryableTaskError:
             # A failed heartbeat makes ownership uncertain. Even an explicitly
@@ -173,7 +179,7 @@ class TaskWorkerCoordinator:
             # Retry is opt-in and bounded by TaskStore's attempt/deadline policy.
             try:
                 failed = self._store.fail(
-                    task_id, self.worker_id,
+                    task_id, lease_worker_id,
                     "retryable worker failure: RetryableTaskError",
                     retryable=True,
                 )
@@ -195,7 +201,7 @@ class TaskWorkerCoordinator:
             # Unclassified failures may follow partial external effects.
             try:
                 failed = self._store.fail(
-                    task_id, self.worker_id,
+                    task_id, lease_worker_id,
                     "worker handler failed: " + type(exc).__name__,
                     retryable=False,
                 )
