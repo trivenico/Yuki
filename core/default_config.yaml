@@ -4,6 +4,11 @@ workspace: ./yuki_workspace
 provider: openai
 provider_timeout_seconds: 45
 openai_model: gpt-4.1-mini
+# Memory stays opt-in; BM25S is an optional local retrieval enhancement.
+memory_enabled: false
+memory_semantic_retrieval: false
+memory_bm25_retrieval: false
+memory_encryption: false
 ollama_base_url: http://127.0.0.1:11434
 ollama_model: ""
 max_agent_steps: 3
