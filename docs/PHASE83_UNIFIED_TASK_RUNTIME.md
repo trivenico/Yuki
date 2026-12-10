@@ -236,21 +236,35 @@ submission recomputes the task-graph digest after structural validation and
 rejects changed task descriptions, capability requirements, dependencies, or
 approval flags even when the original goal digest is unchanged. Catalog
 candidate hints are intentionally excluded from the execution digest and are
-never treated as authority. The coordinator remains the authority for any
-separately reviewed submission, and the durable task orchestrator remains the
-authority for trusted handler execution.
+never treated as authority.
 
-The explicit activation API is `ExecutivePlanner.approve_proposal()`. It first
-revalidates the proposal's request and task-graph digests, then reads the
-coordinator plan under the caller's coordinator read/ownership authorization.
-It compares every persisted subtask's ID, description, required capabilities,
-dependency edges, and approval flag against the exact proposal. A mismatch
-fails before dispatch. Only after this equality check does it call the
-coordinator's separately authorized `advance()`; the coordinator rechecks
-the current specialist registry and `agent:dispatch` authorization before
-creating runtime tasks. Thus submission only persists a pending plan, while
-the explicit approval/dispatch call is the activation boundary. Catalog
-candidate metadata remains excluded from both authority and comparison.
+The Brain execution handoff is now compiled against the explicit
+`TaskExecutionRuntime` composition. The host supplies a trusted mapping from
+each registered task-plan handler ID to its supported capability IDs; the
+mapping must exactly cover the configured handler registry. The executive
+compiler rejects a task unless its exact step ID has a registered handler and
+that handler's trusted capability declaration covers every requested
+capability. It then emits only the validated `schema_version=1` task-plan
+shape. No candidate catalog entry is used to select or authorize a handler.
+
+`ExecutivePlanner.submit_proposal_for_approval()` revalidates both proposal
+digests, invokes the host's fail-closed `agent:plan` authorization callback,
+and submits the compiled plan to the exact `TaskExecutionRuntime.task_store`
+using its configured agent task type. The durable payload binds the request,
+proposal, and compiled task-plan digests plus the per-step capability
+requirements. TaskStore binds the task to the authenticated owner/session and
+sets `approval_required=true`; submission alone cannot be claimed by a worker.
+The owner must separately call the owner/session-scoped
+`TaskStore.approve_owner_task()`. The worker rechecks the plan digest,
+step-to-capability binding, and trusted handler capability manifest before
+entering `TaskOrchestrator`. The orchestrator then retains its existing
+lease, checkpoint, dependency, idempotency, recovery, and untrusted-result
+provenance controls.
+
+The older specialist coordinator remains a separate workflow subsystem. Its
+`advance()` path is not used as a substitute for the Brain's durable task
+orchestrator. This separation prevents a specialist catalog route or legacy
+workflow action from silently becoming a Brain handler.
 
 ### Owner-scoped token usage composition
 
