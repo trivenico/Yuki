@@ -200,3 +200,8 @@ boundary independently rejects any provider result that exceeds that smaller
 allocation before wrapping it. This prevents a provider from consuming the
 entire source budget and causing otherwise valid task context to fail only
 after framing; no provider can spend the reserved application framing budget.
+
+
+### Provider-reported token usage accounting
+
+The OpenAI-compatible and Ollama chat adapters preserve provider-reported input/output token counts in a strict `usage` envelope when the provider returns both counts. `ProviderAgentAdapter` validates the envelope and can forward exact counts to an explicitly injected `TokenUsageTracker`. Provider counts are never inferred from transcript character length; absent usage metadata remains unrecorded rather than mislabeled as exact. The current accounting hook applies to non-streaming chat responses; streaming usage aggregation is deferred until adapters expose a common terminal-usage event contract. Usage tracking remains opt-in through explicit adapter injection and does not alter provider dispatch or tool authorization.
