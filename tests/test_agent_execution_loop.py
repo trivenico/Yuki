@@ -22,7 +22,7 @@ def test_complete_model_request_budget_counts_tools_and_json_framing():
     ]
     tools = [{"type": "function", "function": {"name": "lookup", "description": "x" * 400}}]
     exact_size = validate_model_request_budget(messages, tools)
-    self.assertGreater(exact_size, sum(len(item["content"]) for item in messages))
+    unittest.TestCase().assertGreater(exact_size, sum(len(item["content"]) for item in messages))
     with unittest.TestCase().assertRaisesRegex(ValueError, "serialized byte budget"):
         validate_model_request_budget(messages, tools, max_request_bytes=exact_size - 1)
     with unittest.TestCase().assertRaisesRegex(ValueError, "character budget"):
