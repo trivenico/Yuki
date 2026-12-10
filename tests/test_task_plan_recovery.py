@@ -87,7 +87,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         authorized_actors = []
         service = TaskPlanRecoveryService(
             task_store=self.store,
-            authorize=lambda **_: True,
+            authorize=lambda **kwargs: authorized_actors.append(kwargs["actor_id"]) or True,
             verify_outcome=lambda **_: {
                 "verified": True, "resolution": "confirmed_completed",
                 "step_result": {"status": "completed", "external_id": "published-1"},
