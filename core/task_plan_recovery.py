@@ -42,7 +42,7 @@ class TaskPlanRecoveryService:
         resolution_reference: str,
     ) -> dict[str, Any]:
         """Authorize, verify, then atomically resolve the exact pending step."""
-        if resolution not in {"confirmed_completed", "confirmed_not_executed"}:
+        if not isinstance(resolution, str) or resolution not in {"confirmed_completed", "confirmed_not_executed"}:
             raise ValueError("recovery resolution is invalid")
         authorized = self._authorize(
             task_id=task_id,
