@@ -244,6 +244,31 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(recovered.subtasks[0].status, "cancelled")
         self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "cancelled")
 
+    def test_cancel_plan_surfaces_unfinished_cancellation_compensation(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-plan-compensation",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        dispatched = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = dispatched.subtasks[0].task_id
+        self.assertIsNotNone(task_id)
+        original_cancel = self.runtime.cancel
+
+        def conflicting_cancel(**kwargs):
+            raise WorkflowConflict("simulated concurrent task update")
+
+        self.runtime.cancel = conflicting_cancel
+        try:
+            with self.assertRaisesRegex(WorkflowConflict, "compensation remains pending"):
+                self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        finally:
+            self.runtime.cancel = original_cancel
+
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "queued")
+        recovered = self.coordinator.cancel_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(recovered.subtasks[0].status, "cancelled")
+        self.assertEqual(self.runtime.get(actor_id="alice", task_id=task_id).state, "cancelled")
+
     def test_plan_cancellation_requires_permission_and_unknown_plan_fails(self):
         plan = self.coordinator.submit(actor_id="alice", idempotency_key="cancel-auth", subtasks=[
             SubtaskSpec("collect", "Collect evidence", ("research",)),
