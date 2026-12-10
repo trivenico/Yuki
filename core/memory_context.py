@@ -352,6 +352,17 @@ def build_memory_context_provider_result(
             if target is not None and target["supersedes"] != item["id"]:
                 conflicted_ids.update((item["id"], target["id"]))
 
+    # A descendant of a conflicted correction is not trustworthy merely
+    # because its immediate predecessor has only one outgoing edge. Propagate
+    # every lineage conflict forward through the retrieved graph.
+    conflict_frontier = list(conflicted_ids)
+    while conflict_frontier:
+        conflicted_predecessor = conflict_frontier.pop()
+        for successor_id in successors.get(conflicted_predecessor, set()):
+            if successor_id in by_id and successor_id not in conflicted_ids:
+                conflicted_ids.add(successor_id)
+                conflict_frontier.append(successor_id)
+
     for item in normalized:
         record_id = item["id"]
         claimed_successors = successors.get(record_id, set())
