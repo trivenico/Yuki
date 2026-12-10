@@ -221,7 +221,7 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         self.assertEqual(interrupted["status"], "recovery_required")
         self.assertEqual(calls, ["executed"])
         self.assertEqual(self.store.get(task["id"])["status"], "running")
-        checkpoint = self.store.get_checkpoint(task["id"], "brain-final-checkpoint-a")
+        checkpoint = self.store.get_checkpoint(task["id"], self.store.get(task["id"])["worker_id"])
         self.assertEqual(checkpoint["checkpoint"]["completed_step_ids"], ["finalize"])
         self.assertIsNone(checkpoint["checkpoint"]["pending_step_id"])
         first_runtime.close()
