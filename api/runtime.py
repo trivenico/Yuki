@@ -64,6 +64,7 @@ from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.task_tool_recovery import TaskToolRecoveryService
 from core.task_plan_recovery import TaskPlanRecoveryService
 from core.task_execution_runtime import TaskExecutionRuntime
+from core.task_worker_deployment import TaskWorkerDeployment
 from core.executive import ExecutivePlanner
 from core.task_result_context_provider import TaskResultContextProvider
 from core.token_usage import TokenUsageTracker
@@ -74,7 +75,7 @@ from automation.recurring_job_store import RecurringJobStore
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None, *, task_execution_runtime: TaskExecutionRuntime | None = None, task_plan_recovery_service: TaskPlanRecoveryService | None = None):
+    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None, *, task_execution_runtime: TaskExecutionRuntime | None = None, task_plan_recovery_service: TaskPlanRecoveryService | None = None, task_worker_deployment: TaskWorkerDeployment | None = None):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
@@ -83,6 +84,8 @@ class ConversationRuntime:
         self.incident_scheduler_deployment = incident_scheduler_deployment
         self.task_execution_runtime = task_execution_runtime
         self.task_plan_recovery_service = task_plan_recovery_service
+        self.task_worker_deployment = task_worker_deployment
+        self._task_worker_shutdown_error = None
         self._incident_scheduler_shutdown_error = None
 
     async def __call__(self, scope, receive, send):
@@ -98,6 +101,8 @@ class ConversationRuntime:
                     self.application.refresh_approval_recovery()
                     if self.task_execution_runtime is not None:
                         self.task_execution_runtime.refresh_recovery()
+                    if self.task_worker_deployment is not None:
+                        self.task_worker_deployment.start()
                     if self.incident_scheduler_deployment is not None:
                         self.incident_scheduler_deployment.start()
                     await send({"type": "lifespan.startup.complete"})
@@ -118,8 +123,17 @@ class ConversationRuntime:
             if self.incident_scheduler_deployment is not None else {"status": "not_configured"}
         )
         return {
-            "status": "degraded" if (self._incident_scheduler_shutdown_error or self.application.recovery_candidates) else "ready",
+            "status": "degraded" if (
+                self._incident_scheduler_shutdown_error or self._task_worker_shutdown_error
+                or self.application.recovery_candidates
+                or (self.task_worker_deployment is not None
+                    and self.task_worker_deployment.health["status"] == "degraded")
+            ) else "ready",
             "incident_scheduler": scheduler,
+            "task_worker": (
+                self.task_worker_deployment.health
+                if self.task_worker_deployment is not None else {"status": "not_configured"}
+            ),
             "task_execution": (
                 self.task_execution_runtime.health
                 if self.task_execution_runtime is not None else {"status": "not_configured"}
@@ -135,6 +149,12 @@ class ConversationRuntime:
         """Close backend resources once during graceful application shutdown."""
         if self._closed:
             return
+        try:
+            if self.task_worker_deployment is not None:
+                if not self.task_worker_deployment.stop():
+                    self._task_worker_shutdown_error = "task_worker_shutdown_timeout"
+        except Exception:
+            self._task_worker_shutdown_error = "task_worker_shutdown_failed"
         try:
             if self.incident_scheduler_deployment is not None:
                 self.incident_scheduler_deployment.stop()
@@ -198,6 +218,7 @@ def build_conversation_runtime(
     tool_execution_ledger: SQLiteToolExecutionLedger | None = None,
     task_tool_recovery_service: TaskToolRecoveryService | None = None,
     task_execution_runtime: TaskExecutionRuntime | None = None,
+    task_worker_deployment: TaskWorkerDeployment | None = None,
     task_plan_recovery_authorize: Callable[..., bool] | None = None,
     task_plan_recovery_verify_outcome: Callable[..., Any] | None = None,
     executive_planner: ExecutivePlanner | None = None,
@@ -238,6 +259,15 @@ def build_conversation_runtime(
         task_execution_runtime, TaskExecutionRuntime
     ):
         raise TypeError("task_execution_runtime must be a TaskExecutionRuntime.")
+    if task_worker_deployment is not None and not isinstance(
+        task_worker_deployment, TaskWorkerDeployment
+    ):
+        raise TypeError("task_worker_deployment must be a TaskWorkerDeployment.")
+    if task_worker_deployment is not None and (
+        task_execution_runtime is None
+        or task_worker_deployment.runtime is not task_execution_runtime
+    ):
+        raise ValueError("task worker deployment must use the exact configured task runtime.")
     if executive_planner is not None and not isinstance(executive_planner, ExecutivePlanner):
         raise TypeError("executive_planner must be an ExecutivePlanner.")
     if task_plan_submission_authorize is not None and not callable(task_plan_submission_authorize):
@@ -568,6 +598,7 @@ def build_conversation_runtime(
             app, application, incident_scheduler_deployment,
             task_execution_runtime=task_execution_runtime,
             task_plan_recovery_service=task_plan_recovery_service,
+            task_worker_deployment=task_worker_deployment,
         )
     except Exception:
         application.close()
