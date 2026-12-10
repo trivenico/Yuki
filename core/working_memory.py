@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import uuid
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -27,6 +28,8 @@ class WorkingMemoryEntry:
     created_at: float
     expires_at: float
     claims: tuple[dict[str, str], ...] = ()
+    source_record_id: str = ""
+    source_sequence: int = 0
 
 
 class WorkingMemory:
@@ -63,6 +66,7 @@ class WorkingMemory:
         self._scopes: dict[tuple[str, str, str], deque[WorkingMemoryEntry]] = {}
         self._lock = threading.RLock()
         self._closed = False
+        self._next_sequence = 0
 
     @staticmethod
     def _scope(owner_id: str, conversation_id: str, task_id: str | None) -> tuple[str, str, str]:
@@ -142,6 +146,11 @@ class WorkingMemory:
             self._ensure_open()
             self._prune_all(now)
             entries = self._prune(key, now)
+            self._next_sequence += 1
+            entry = WorkingMemoryEntry(
+                entry.content, entry.created_at, entry.expires_at, entry.claims,
+                f"working-memory:{uuid.uuid4().hex}", self._next_sequence,
+            )
             # Repeated identical notes refresh their TTL and recency instead
             # of occupying multiple slots or appearing repeatedly in context.
             # Match the selector's identity semantics: case and repeated
@@ -164,6 +173,7 @@ class WorkingMemory:
                 canonical_claims = matching_claims
                 entry = WorkingMemoryEntry(
                     entry.content, entry.created_at, entry.expires_at, canonical_claims,
+                    entry.source_record_id, entry.source_sequence,
                 )
             if sum(len(item.claims) for item in entries) + len(canonical_claims) > 32:
                 raise ValueError("working-memory scope exceeds its 32 explicit-claim limit.")
@@ -303,7 +313,14 @@ class WorkingMemory:
             entries = self._prune(key, now)
             if entries:
                 self._touch(key)
-            claims = [dict(claim) for entry in entries for claim in entry.claims]
+            claims = [
+                {
+                    **dict(claim),
+                    "source_record_id": entry.source_record_id,
+                    "source_sequence": entry.source_sequence,
+                }
+                for entry in entries for claim in entry.claims
+            ]
         if len(claims) > 32:
             raise RuntimeError("working-memory claim invariant was violated.")
         return tuple(claims)
