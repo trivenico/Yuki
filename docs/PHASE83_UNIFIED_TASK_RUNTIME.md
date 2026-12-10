@@ -109,3 +109,13 @@ The recovery API enforces storage and identity invariants; it does not itself
 authenticate an operator, inspect an external system, or establish the truth
 of the supplied resolution. Those checks must occur in the authenticated
 application recovery service before calling it.
+
+
+The application-facing `TaskPlanRecoveryService` requires two trusted callbacks:
+an authorization callback that must explicitly return `True`, and an outcome
+verifier that must return a verified result matching the requested resolution.
+Authorization runs before outcome verification; the service fails closed if
+either check is absent, rejects mismatched or unsupported verifier output, and
+only then invokes the transactional TaskStore recovery method. Deployments must
+bind these callbacks to their authenticated operator/approval system and
+authoritative downstream evidence sources; permissive callbacks are not safe.
