@@ -1,10 +1,13 @@
 import tempfile
 import unittest
 from datetime import datetime, timezone
+import threading
 from pathlib import Path
 
 from automation.specialist_tool_audit import SpecialistToolAuditStore
-from automation.specialist_incident_scheduler import SpecialistIncidentSchedulerWorker
+from automation.specialist_incident_scheduler import (
+    SpecialistIncidentSchedulerWorker, SpecialistIncidentSchedulerDeployment,
+)
 from automation.specialist_incident_projector import SpecialistIncidentNotificationProjector
 from automation.proactive_notification_worker import ProactiveNotificationWorker
 from automation.agent_catalog import AgentManifestStore
@@ -27,6 +30,23 @@ class SpecialistIncidentSchedulerTests(unittest.TestCase):
         self.worker = SpecialistIncidentSchedulerWorker(
             self.store, worker_id="incident-scan-worker",
         )
+
+    def test_worker_rejects_a_second_deployment_owner(self):
+        class Adapter:
+            def create_stop_event(self):
+                return threading.Event()
+            def create_ready_event(self):
+                return threading.Event()
+            def start(self, target, *, stop_event, ready_event, worker_id):
+                raise AssertionError("constructor must not start a process")
+
+        adapter = Adapter()
+        first = SpecialistIncidentSchedulerDeployment(self.worker, adapter)
+        self.assertIs(first.worker, self.worker)
+        with self.assertRaisesRegex(
+            ValueError, "already_has_deployment",
+        ):
+            SpecialistIncidentSchedulerDeployment(self.worker, adapter)
 
     def test_worker_runs_due_scan_and_persists_next_run(self):
         result = self.worker.run_once(now=self.now)
