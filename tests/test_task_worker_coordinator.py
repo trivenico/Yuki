@@ -133,6 +133,30 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertTrue(stored["awaiting_tool_approval"])
         self.assertIsNone(stored["worker_id"])
 
+    def test_cancellation_after_approval_persistence_is_reported_as_cancelled(self):
+        task = self.store.submit(
+            "read_only", {"value": "payload"}, approval_required=False,
+            owner_id="owner-a", session_id="session-a",
+        )
+
+        def handler(claimed, *, cancel_check, on_event):
+            self.store.request_tool_approval(
+                claimed["id"], "worker-a",
+                {"kind": "structured_tool_call", "tool_name": "read_only_tool",
+                 "call_id": "call_cancel_race", "arguments": {"item": "value"}},
+            )
+            self.store.cancel(claimed["id"], requested_by="owner-a")
+            return {"status": "approval_pending"}
+
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-a", handlers={"read_only": handler},
+        )
+        result = worker.run_once()
+        stored = self.store.get(task["id"])
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(stored["status"], "cancelled")
+        self.assertFalse(stored["awaiting_tool_approval"])
+
     def test_explicit_retryable_failure_requeues_with_bounded_attempts(self):
         task = self.store.submit(
             "read_only", {"value": "payload"}, approval_required=False,
