@@ -281,3 +281,95 @@ def test_provider_metadata_accepts_matching_temporal_provenance():
     )
     assert result.metadata["temporal_evidence"]["source"] == "task_result"
     assert result.metadata["temporal_evidence"]["freshness"] == "not_inferred"
+
+
+def test_four_brain_context_sources_preserve_cross_provider_conflicts():
+    from core.temporal_evidence import build_temporal_evidence
+
+    providers = [
+        ContextProviderResult(
+            "owner_memory", "memory reference",
+            claims=[{
+                "claim_key": "service.status",
+                "claim_value": "healthy",
+                "text": "Previously saved status.",
+                "temporal_evidence": build_temporal_evidence(
+                    "owner_memory", event_at="2026-12-01T09:00:00Z",
+                ),
+            }],
+        ),
+        ContextProviderResult(
+            "task_result", "selected task reference",
+            claims=[{
+                "claim_key": "service.status",
+                "claim_value": "degraded",
+                "text": "Selected task observation.",
+                "temporal_evidence": build_temporal_evidence(
+                    "task_result", event_at="2026-12-10T09:00:00Z",
+                ),
+            }],
+        ),
+        ContextProviderResult(
+            "working_memory", "working reference",
+            claims=[{
+                "claim_key": "service.status",
+                "claim_value": "unknown",
+                "text": "Current working note.",
+            }],
+        ),
+        ContextProviderResult(
+            "conversation_continuity", "continuity reference",
+            claims=[{
+                "claim_key": "service.status",
+                "claim_value": "healthy",
+                "text": "Earlier conversation statement.",
+            }],
+        ),
+    ]
+
+    for ordered in (providers, list(reversed(providers))):
+        reconciled = reconcile_context_evidence(ordered)
+        assert len(reconciled) == 4
+        assert {item["source"] for item in reconciled} == {
+            "owner_memory", "task_result", "working_memory",
+            "conversation_continuity",
+        }
+        assert {item["claim_value"] for item in reconciled} == {
+            "healthy", "degraded", "unknown",
+        }
+        assert {item["conflict_status"] for item in reconciled} == {"conflicting"}
+        assert {item["conflict_alternative_count"] for item in reconciled} == {2}
+        assert {item["conflict_resolution"] for item in reconciled} == {"none_selected"}
+        # Temporal provenance is intentionally not copied into the compact
+        # prompt index and cannot be used to promote a newer claim to truth.
+        assert all("temporal_evidence" not in item for item in reconciled)
+
+
+def test_explicit_same_value_across_four_sources_is_consistent_not_conflicting():
+    providers = [
+        ContextProviderResult(
+            source, "reference",
+            claims=[{
+                "claim_key": "deployment.region",
+                "claim_value": "London",
+                "text": f"Explicit {source} statement.",
+            }],
+        )
+        for source in (
+            "owner_memory", "task_result", "working_memory",
+            "conversation_continuity",
+        )
+    ]
+
+    reconciled = reconcile_context_evidence(providers)
+
+    assert len(reconciled) == 4
+    assert {item["source"] for item in reconciled} == {
+        "owner_memory", "task_result", "working_memory",
+        "conversation_continuity",
+    }
+    assert {item["conflict_status"] for item in reconciled} == {
+        "consistent_with_supplied_evidence",
+    }
+    assert {item["conflict_alternative_count"] for item in reconciled} == {0}
+    assert {item["conflict_resolution"] for item in reconciled} == {"not_required"}
