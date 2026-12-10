@@ -79,7 +79,7 @@ class OwnerScopedMemoryProvider:
             store = self.store_factory(path, profile_memory_keyring_account(profile_id))
             if not isinstance(store, EncryptedMemoryStore):
                 raise TypeError("owner memory store factory must return EncryptedMemoryStore.")
-            memory = CompanionMemory(store=store)
+            memory = CompanionMemory(store=store, owner_id=owner)
             self._memories[owner] = memory
             return memory
 
