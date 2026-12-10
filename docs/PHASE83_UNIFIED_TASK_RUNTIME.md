@@ -125,8 +125,13 @@ canonical task plan in the stored submission, not merely its digest format.
 Checkpoint digest/schema failures and plan-identity mismatches are returned as
 sanitized `integrity_status=invalid` review entries with no checkpoint bytes,
 pending-step claim, or plan digest. The inventory never repairs or authorizes a
-corrupted checkpoint. Task payloads, result contents, owner/session hashes, and
-dispatch capability material are never included.
+corrupted checkpoint. The transactional recovery-claim and resolution paths
+independently reload the submitted task plan, recompute its canonical digest,
+and require the checkpoint identity to match; claim also verifies that the
+pending step is dependency-ready. This prevents an inventory-to-action gap or
+a caller-supplied alternate plan from authorizing recovery. Task payloads,
+result contents, owner/session hashes, and dispatch capability material are
+never included.
 
 `TaskExecutionRuntime.refresh_recovery()` refreshes both the existing
 approved-tool recovery scan and this task-plan inventory. Its health summary
