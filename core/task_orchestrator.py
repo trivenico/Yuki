@@ -134,19 +134,12 @@ class TaskOrchestrator:
             version, checkpoint = pending_record["version"], pending_record["checkpoint"]
             state = checkpoint["working_state"]
             if cancel_check():
-                cleared = {
-                    "schema_version": 1,
-                    "completed_step_ids": list(checkpoint["completed_step_ids"]),
-                    "pending_step_id": None,
-                    "working_state": json.loads(json.dumps(state, ensure_ascii=False,
-                        sort_keys=True, separators=(",", ":"), allow_nan=False)),
-                }
-                cleared_record = self._store.save_checkpoint(
-                    task_id, worker_id, cleared, expected_version=version,
-                )
-                version, checkpoint = cleared_record["version"], cleared_record["checkpoint"]
-                state = checkpoint["working_state"]
-                return {"status": "cancelled", "completed_step_ids": list(completed),
+                # The durable intent now requires explicit reconciliation even
+                # though this worker has not invoked the handler. Ordinary
+                # checkpoint writes may never clear a pending step.
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "cancelled_after_dispatch_intent_before_handler",
+                        "completed_step_ids": list(completed),
                         "executed_this_run": executed, "checkpoint_version": version}
             on_step_event("step_started", {"step_id": step["id"],
                                            "checkpoint_version": version})
