@@ -80,7 +80,7 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         self.assertIsNone(self.ledger.mark_started(self.execution_id, "call_1"))
         self.assertEqual(self.ledger.claim(self.execution_id, "call_1")["state"], "claimed")
         self.assertEqual(self.ledger.mark_started(self.execution_id, "call_1")["state"], "started")
-        self.assertEqual(self.ledger.complete(self.execution_id, "call_1")["state"], "completed")
+        self.assertEqual(self.ledger.complete(self.execution_id, "call_1", "done")["state"], "completed")
         self.assertIsNone(self.ledger.mark_unknown(self.execution_id, "call_1"))
         self.assertEqual(self.ledger.list_recoverable(), [])
 
