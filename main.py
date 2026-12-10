@@ -505,6 +505,7 @@ def main():
                 executive_planner=executive_planner, planner=planner,
                 knowledge_indexer=indexer, searchable_memory=searchable_memory,
                 recovery_engine=recovery, recovery_audit=recovery_audit,
+                specialist_runtime=local_workers,
             )
             print(f"Yuki Brain dependency graph: {audit['status']} (side effects: {audit['side_effects']})")
             for check in audit["checks"]:
