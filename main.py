@@ -12,6 +12,7 @@ from core.agent import YukiCoreAgent
 from core.config import load_config
 from core.permissions import ApprovalRequest, PermissionGate
 from core.planner import Planner
+from core.executive import ExecutivePlanner
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
 from defense.ids import PortScanDetector, PacketSniffer, IDSError
@@ -153,6 +154,7 @@ def print_help():
   /task-runtime                  Show durable task worker status
   /task-run-once                 Process at most one already-approved durable task
   /task-durable GOAL             Queue and approve a durable model-only task
+  /plan GOAL                     Inspect a bounded Executive Planner proposal (no dispatch)
   /chat MESSAGE                  Send a message to persistent Brain chat
   /ask PROMPT                    Send a stateless provider request
   /status                        Show capability status
@@ -224,6 +226,7 @@ def main():
     searchable_memory = VectorMemory(memory_path)
     indexer = KnowledgeIndexer(searchable_memory)
     planner = Planner(max_steps=config["max_agent_steps"])
+    executive_planner = ExecutivePlanner(planner=planner)
     recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
     recovery = SelfHealingEngine(
         approve=lambda proposal: _confirm(
@@ -351,6 +354,29 @@ def main():
         elif command == "/skills":
             for skill in agent.available_skills():
                 print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
+        elif command.startswith("/plan "):
+            goal = command[len("/plan "):].strip()
+            if not goal:
+                print("Yuki > Provide a goal: /plan research secure task execution")
+                continue
+            try:
+                proposal = executive_planner.propose(goal)
+                print(f"Yuki > Executive proposal: {proposal.proposal_digest}")
+                print("Yuki > State: proposal_only; no task was submitted or executed.")
+                for item in proposal.tasks:
+                    task = item.task
+                    dependencies = ", ".join(task.depends_on) or "none"
+                    required = ", ".join(task.required_capabilities)
+                    print(f"- {task.task_id}: {task.description}")
+                    print(f"  requires: {required}; depends on: {dependencies}; approval: {task.requires_approval}")
+                    if item.candidate_capabilities:
+                        for candidate in item.candidate_capabilities:
+                            print(f"  catalog candidate: {candidate['capability_id']} ({candidate['status']}); dispatchable: false")
+                    else:
+                        print("  catalog candidates: none; dispatchable: false")
+                print("Yuki > Execution remains disabled until reviewed trusted handlers and capability manifests are configured.")
+            except Exception as exc:
+                print(f"Yuki > Executive planning failed safely ({type(exc).__name__}).")
         elif command.startswith("/task-durable "):
             _run_durable_task(task_runtime, conversation_runtime, command[len("/task-durable "):].strip())
         elif command.startswith("/task "):
