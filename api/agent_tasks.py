@@ -4,11 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Mapping
 from urllib.parse import parse_qs
 
 from api.auth_headers import single_authorization_header
 from core.executive import ExecutivePlanner
 from core.task_execution_runtime import TaskExecutionRuntime
+from core.task_plan_results import validate_step_result_projection
 
 _PREFIX = "/v1/agent/tasks"
 _TASK_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -188,6 +190,28 @@ class AuthenticatedAgentTaskAPI:
         }
         payload = task.get("payload")
         binding = payload.get("executive_proposal_binding") if isinstance(payload, dict) else None
+        result = value.get("result")
+        if isinstance(result, Mapping) and (
+            "task_plan_step_results" in result
+            or "task_plan_step_result_records_omitted" in result
+        ):
+            if (not isinstance(binding, Mapping)
+                    or type(binding.get("schema_version")) is not int
+                    or binding.get("schema_version") != 1
+                    or not isinstance(binding.get("task_plan_digest"), str)):
+                raise RuntimeError("task-plan result has no trusted proposal binding")
+            try:
+                records = validate_step_result_projection(
+                    result.get("task_plan_step_results", {}),
+                    task_id=task.get("id"),
+                    omitted_step_ids=result.get("task_plan_step_result_records_omitted", []),
+                )
+                if any(record.get("plan_digest") != binding["task_plan_digest"]
+                       for record in records.values()):
+                    raise ValueError("task-plan result digest does not match its proposal")
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("task-plan result integrity validation failed") from exc
+            value["result"]["task_plan_step_results"] = records
         if (isinstance(binding, dict)
                 and binding.get("schema_version") == 1
                 and isinstance(binding.get("proposal_digest"), str)
