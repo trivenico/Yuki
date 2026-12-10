@@ -84,8 +84,20 @@ def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) 
                 )
                 if not any(marker in rendered for marker in markers):
                     raise ValueError("provider claim source sequence is absent from rendered context")
-            elif json.dumps(record_id, ensure_ascii=False) not in rendered:
-                raise ValueError("provider claim source record is absent from rendered context")
+            else:
+                identity_field = {
+                    "owner_memory": "id",
+                    "task_result": "task_id",
+                    "working_memory": "source_record_id",
+                }.get(result.source)
+                if identity_field is None:
+                    raise ValueError("provider claim source identity has no rendered identity contract")
+                identity_token = (
+                    f'"{identity_field}":'
+                    + json.dumps(record_id, ensure_ascii=False)
+                )
+                if identity_token not in rendered:
+                    raise ValueError("provider claim source record is absent from rendered context")
 
 
 def _validate_owner_memory_result(result: Any, max_chars: int) -> None:
