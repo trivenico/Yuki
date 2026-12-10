@@ -155,9 +155,28 @@ class TaskStore:
 
     @staticmethod
     def _event(db, task_id: str, event: str, details: dict[str, Any] | None = None):
+        """Append one bounded, strict-JSON event inside the caller's state transaction."""
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
+            raise ValueError("event task_id is invalid")
+        if not isinstance(event, str) or not event.strip() or len(event) > 100:
+            raise ValueError("event name is invalid")
+        if details is None:
+            details = {}
+        if not isinstance(details, dict):
+            raise TypeError("event details must be a JSON object")
+        try:
+            encoded = json.dumps(
+                details, ensure_ascii=False, allow_nan=False,
+                sort_keys=True, separators=(",", ":"),
+            )
+            encoded_bytes = encoded.encode("utf-8", errors="strict")
+        except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+            raise ValueError("event details must be finite strict UTF-8 JSON") from exc
+        if len(encoded_bytes) > 4096:
+            raise ValueError("event details exceed the durable event limit")
         db.execute(
             "INSERT INTO agent_task_events(task_id, at, event, details_json) VALUES(?,?,?,?)",
-            (task_id, _stamp(), event, json.dumps(details or {}, ensure_ascii=False, sort_keys=True)),
+            (task_id, _stamp(), event, encoded),
         )
 
     @staticmethod
