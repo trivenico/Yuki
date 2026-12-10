@@ -60,11 +60,13 @@ def reconcile_evidence(records: Sequence[Mapping[str, Any]], *, max_records: int
                 not isinstance(record_id, str) or not record_id.strip()
                 or len(record_id) > 128 or record_id != record_id.strip()
                 or any(ord(char) < 32 or ord(char) == 127 for char in record_id)
-                or type(sequence) is not int or sequence < 1
+                or ("source_sequence" in record and (type(sequence) is not int or sequence < 1))
+                or ("source_sequence" in record and "source_record_id" not in record)
             ):
-                raise ValueError("source record provenance requires a bounded identifier and positive sequence")
+                raise ValueError("source record provenance requires a bounded identifier and, when supplied, a positive sequence")
             item["source_record_id"] = record_id
-            item["source_sequence"] = sequence
+            if "source_sequence" in record:
+                item["source_sequence"] = sequence
         prepared.append(item)
         values[key][normalized].append(index)
     for alternatives in values.values():
