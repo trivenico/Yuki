@@ -21,6 +21,7 @@ from core.context_budget import allocate_context_budget
 from core.context_assembler import assemble_recent_history
 from core.context_continuity import build_continuity_context
 from core.task_orchestrator import TaskOrchestrator
+from core.task_plan import validate_task_plan
 from yuki_agent_runtime import TaskStore
 
 
@@ -121,7 +122,7 @@ class AgentTaskHandler:
                 for field in ("request_digest", "proposal_digest", "task_plan_digest"):
                     if not isinstance(binding[field], str) or re.fullmatch(r"[0-9a-f]{64}", binding[field]) is None:
                         raise ValueError("executive proposal digest is invalid")
-                canonical_plan = payload["task_plan"]
+                canonical_plan = validate_task_plan(payload["task_plan"])
                 encoded_plan = json.dumps(
                     canonical_plan, ensure_ascii=False, sort_keys=True,
                     separators=(",", ":"), allow_nan=False,
@@ -138,8 +139,16 @@ class AgentTaskHandler:
                     raise ValueError("executive proposal capability binding does not match plan steps")
                 for step_id, capabilities in required.items():
                     trusted = self._task_plan_capabilities.get(step_id)
-                    if (not isinstance(capabilities, (list, tuple)) or trusted is None
-                            or not set(capabilities) <= set(trusted)):
+                    if (
+                        not isinstance(capabilities, (list, tuple))
+                        or not 1 <= len(capabilities) <= 8
+                        or any(not isinstance(item, str)
+                               or re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", item) is None
+                               for item in capabilities)
+                        or len(set(capabilities)) != len(capabilities)
+                        or trusted is None
+                        or not set(capabilities) <= set(trusted)
+                    ):
                         raise PermissionError("executive proposal capability is not registered for this handler")
                 if (not isinstance(task.get("memory_owner_scope"), str)
                         or not task["memory_owner_scope"]
