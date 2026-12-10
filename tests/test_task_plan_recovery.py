@@ -30,6 +30,80 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def _completed_checkpoint_for_resume_validation(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "first", "title": "First", "depends_on": []},
+            {"id": "second", "title": "Second", "depends_on": []},
+        ]}
+        task = self.store.submit("agent", {"task_plan": plan}, approval_required=False)
+        self.store.claim_next("resume-validation-worker")
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"first": lambda **_: {"status": "completed", "value": 1},
+                      "second": lambda **_: {"status": "completed", "value": 2}},
+            max_steps_per_run=1,
+        )
+        outcome = runner.run(task["id"], "resume-validation-worker", plan)
+        self.assertEqual(outcome["status"], "yielded")
+        return plan, task["id"], runner
+
+    def _rewrite_resume_checkpoint(self, task_id, mutate):
+        current = self.store.get_checkpoint(task_id, "resume-validation-worker")
+        checkpoint = json.loads(json.dumps(current["checkpoint"]))
+        mutate(checkpoint["working_state"])
+        return self.store.save_checkpoint(
+            task_id, "resume-validation-worker", checkpoint,
+            expected_version=current["version"],
+        )
+
+    def test_resume_rejects_completed_step_without_result_before_dispatch(self):
+        plan, task_id, _ = self._completed_checkpoint_for_resume_validation()
+        self._rewrite_resume_checkpoint(
+            task_id, lambda state: state["task_plan_step_results"].clear(),
+        )
+        dispatched = []
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"first": lambda **_: dispatched.append("first"),
+                      "second": lambda **_: dispatched.append("second")},
+        )
+        with self.assertRaisesRegex(ValueError, "IDs and result records disagree"):
+            runner.run(task_id, "resume-validation-worker", plan)
+        self.assertEqual(dispatched, [])
+
+    def test_resume_rejects_orphan_result_before_dispatch(self):
+        plan, task_id, _ = self._completed_checkpoint_for_resume_validation()
+        def add_orphan(state):
+            state["task_plan_step_results"]["orphan"] = dict(
+                state["task_plan_step_results"]["first"]
+            )
+        self._rewrite_resume_checkpoint(task_id, add_orphan)
+        dispatched = []
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"first": lambda **_: dispatched.append("first"),
+                      "second": lambda **_: dispatched.append("second")},
+        )
+        with self.assertRaisesRegex(ValueError, "IDs and result records disagree"):
+            runner.run(task_id, "resume-validation-worker", plan)
+        self.assertEqual(dispatched, [])
+
+    def test_resume_rejects_unknown_completed_step_before_dispatch(self):
+        plan, task_id, _ = self._completed_checkpoint_for_resume_validation()
+        def replace_progress(state):
+            state["task_plan_completed_step_ids"] = ["unknown"]
+            state["task_plan_step_results"]["unknown"] = state["task_plan_step_results"].pop("first")
+        self._rewrite_resume_checkpoint(task_id, replace_progress)
+        dispatched = []
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"first": lambda **_: dispatched.append("first"),
+                      "second": lambda **_: dispatched.append("second")},
+        )
+        with self.assertRaises((ValueError, KeyError)):
+            runner.run(task_id, "resume-validation-worker", plan)
+        self.assertEqual(dispatched, [])
+
     def test_checkpoint_rejects_boolean_schema_version(self):
         checkpoint = {
             "schema_version": True, "completed_step_ids": [],
