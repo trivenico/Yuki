@@ -1265,7 +1265,8 @@ class TaskStore:
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute(
-                "SELECT status,worker_id,lease_expires_at,cancel_requested FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status,worker_id,lease_expires_at,cancel_requested,payload_json "
+                "FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
@@ -1568,9 +1569,26 @@ class TaskStore:
             self._validate_checkpoint(checkpoint)
             if checkpoint["pending_step_id"] != step_id:
                 raise ValueError("recovery step does not match the durable pending step")
+            payload = json.loads(task["payload_json"])
+            if not isinstance(payload, dict) or "task_plan" not in payload:
+                raise ValueError("task recovery task has no submitted plan")
+            from core.task_plan import ready_task_steps, validate_task_plan
+            canonical_plan = validate_task_plan(payload["task_plan"])
+            expected_plan_digest = hashlib.sha256(
+                json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
             plan_digest = checkpoint["working_state"].get("task_plan_digest")
-            if not isinstance(plan_digest, str) or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None:
-                raise ValueError("pending task-plan checkpoint has no valid plan digest")
+            if (not isinstance(plan_digest, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None
+                    or not hmac.compare_digest(plan_digest, expected_plan_digest)):
+                raise ValueError("pending task-plan checkpoint identity is invalid")
+            ready = ready_task_steps(
+                canonical_plan,
+                checkpoint["working_state"].get("task_plan_completed_step_ids", []),
+            )
+            if not any(item["id"] == step_id for item in ready):
+                raise ValueError("pending recovery step is not dependency-ready")
             updated = db.execute(
                 """UPDATE agent_tasks SET status='running',worker_id=?,lease_expires_at=?,
                    updated_at=?,error=NULL WHERE id=? AND status=?""",
@@ -1666,8 +1684,18 @@ class TaskStore:
             self._validate_checkpoint(current)
             if current["pending_step_id"] != step_id:
                 raise ValueError("recovery step does not match the durable pending step")
+            payload = json.loads(task["payload_json"])
+            if not isinstance(payload, dict) or "task_plan" not in payload:
+                raise ValueError("task recovery task has no submitted plan")
+            submitted_plan = validate_task_plan(payload["task_plan"])
+            submitted_plan_digest = hashlib.sha256(
+                json.dumps(submitted_plan, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
+            if not hmac.compare_digest(plan_digest, submitted_plan_digest):
+                raise ValueError("recovery plan does not match the submitted task plan")
             stored_plan_digest = current["working_state"].get("task_plan_digest")
-            if not isinstance(stored_plan_digest, str) or not hmac.compare_digest(stored_plan_digest, plan_digest):
+            if not isinstance(stored_plan_digest, str) or not hmac.compare_digest(stored_plan_digest, submitted_plan_digest):
                 raise ValueError("task plan identity mismatch during recovery")
             ready = ready_task_steps(
                 canonical_plan, current["working_state"].get("task_plan_completed_step_ids", [])
