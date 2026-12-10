@@ -365,3 +365,6 @@ The Brain dependency audit also verifies that the task orchestrator uses the sam
 
 
 The Brain dependency audit also covers the opt-in local specialist runtime: the coordinator, supervisor, worker, and task facade must share one runtime; worker handlers must exactly match the enabled specialist registry; and the owner-scoped task/plan APIs plus the local approval-session boundary must be present. These are structural checks only. They do not start workers, dispatch specialists, execute provider calls, or prove hosted multi-user isolation. The local operator identity remains a process-local trust boundary.
+
+
+The local specialist worker uses a distinct service principal from the interactive operator. Its cross-owner authorization is limited to task completion, failure, lease renewal, and expired-lease recovery; it does not receive task listing, result-reading, approval, or cancellation access. Completion and lease renewal remain fenced by the task's active worker lease and compare-and-swap state. This service-principal boundary is local-host trust, not a substitute for authenticated multi-tenant worker identity.
