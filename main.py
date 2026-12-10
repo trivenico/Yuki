@@ -31,6 +31,7 @@ from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
 from core.readiness import build_readiness_report
 from core.brain_status import build_brain_status
+from core.brain_dependencies import build_brain_dependency_audit
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
@@ -228,6 +229,7 @@ def print_help():
     print("""Yuki guarded core
   /help                          Show commands
   /brain                         Show composed Brain subsystem status
+  /brain dependencies            Audit actual provider/runtime dependency wiring
   /task-runtime                  Show durable task worker status
   /task-run-once                 Process at most one already-approved durable task
   /task-durable GOAL             Queue and approve a durable model-only task
@@ -469,7 +471,7 @@ def main():
             print("Yuki > Preparing a bounded plan. Every skill call requires fresh approval.")
             result = task_agent.run(goal)
             print(f"Yuki > {result.message} [status={result.status}, steps={result.steps}]")
-        elif command == "/brain":
+        elif command in {"/brain", "/brain status"}:
             report = build_brain_status(
                 {
                     "provider": ai.provider,
@@ -478,7 +480,7 @@ def main():
                     "conversation_runtime": conversation_runtime,
                     "task_runtime": task_runtime,
                     "specialist_runtime": local_workers,
-                    "memory": memory,
+                    "memory": getattr(conversation_runtime, "memory_provider", None),
                     "searchable_memory": searchable_memory,
                     "planner": executive_planner,
                     "knowledge_indexer": indexer,
@@ -497,6 +499,12 @@ def main():
             for component in report["components"]:
                 print(f"- {component['name']}: {component['status']} — {component['detail']}")
             print(f"- Tool execution: {report['tool_execution']} — {report['tool_execution_detail']}")
+        elif command == "/brain dependencies":
+            audit = build_brain_dependency_audit(ai.provider, conversation_runtime, task_runtime)
+            print(f"Yuki Brain dependency graph: {audit['status']} (side effects: {audit['side_effects']})")
+            for check in audit["checks"]:
+                print(f"- {check['key']}: {check['status']} — {check['detail']}")
+            print(f"- Tool execution: {audit['tool_execution']}")
         elif command == "/task-runtime":
             if task_runtime is None:
                 print("Yuki > Durable task runtime is unavailable.")
