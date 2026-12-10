@@ -133,6 +133,21 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertEqual(restored["sources"]["recover.md"]["status"], "recovery_review")
         self.assertEqual(evidence, [])
 
+    def test_reconcile_quarantines_source_with_missing_memory_chunk(self):
+        source = self.workspace / "partial.md"
+        source.write_text("Knowledge split across indexed chunks. " * 200, encoding="utf-8")
+        indexed = self.indexer.index_file("partial.md", workspace=self.workspace)
+        self.assertGreater(len(indexed["records"]), 1)
+        self.memory.store.delete(indexed["records"][0]["memory_id"])
+
+        result = self.indexer.reconcile(workspace=self.workspace)
+        registry = self.indexer._load_registry(self.workspace / ".yuki" / "knowledge_sources.json")
+        evidence = self.indexer.retrieve_evidence("knowledge indexed chunks", workspace=self.workspace)
+
+        self.assertEqual(result["stale_sources"], ["partial.md"])
+        self.assertEqual(registry["sources"]["partial.md"]["status"], "stale")
+        self.assertEqual(evidence, [])
+
 
 if __name__ == "__main__":
     unittest.main()
