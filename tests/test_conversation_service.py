@@ -379,6 +379,48 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(exit_types, [RuntimeError])
 
 
+    def test_memory_revocation_during_retrieval_stops_before_model_dispatch(self):
+        from contextlib import nullcontext
+        from core.memory_context import MemoryContextError
+
+        class RevokingMemory:
+            context_enabled = True
+            context_revision = 11
+
+            def __init__(self):
+                self.checks = 0
+
+            def context_consent_is_current(self, revision):
+                self.checks += 1
+                return revision == 11 and self.checks == 1
+
+            def context_consent_guard(self, revision):
+                return nullcontext()
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "note", "text": "must not reach model"}]
+
+        memory = RevokingMemory()
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=lambda owner_id: memory,
+        )
+        with self.assertRaisesRegex(MemoryContextError, "during retrieval"):
+            service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Use my saved context",
+                request_id="memory-revoked-during-retrieval",
+                expected_version=0,
+                tools=[],
+            )
+        self.assertEqual(memory.checks, 2)
+        self.assertEqual(self.observed, [])
+        self.assertEqual(
+            service.history(owner_id="owner-a",
+                            conversation_id=self.conversation["conversation_id"]),
+            [],
+        )
+
     def test_memory_retrieval_failure_stops_before_model_call_or_user_persistence(self):
         from core.memory_context import MemoryContextError
 
