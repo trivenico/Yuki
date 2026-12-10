@@ -583,7 +583,10 @@ class TaskStore:
                 SELECT agent_tasks.*,
                        COALESCE(length(CAST(result_json AS BLOB)), 0) AS result_bytes,
                        CASE WHEN result_json IS NULL OR length(CAST(result_json AS BLOB)) <= ?
-                            THEN result_json ELSE NULL END AS bounded_result_json
+                            THEN result_json ELSE NULL END AS bounded_result_json,
+                       COALESCE(length(CAST(payload_json AS BLOB)), 0) AS payload_bytes,
+                       CASE WHEN length(CAST(payload_json AS BLOB)) <= 65536
+                            THEN payload_json ELSE NULL END AS bounded_payload_json
                 FROM agent_tasks
                 WHERE id=? AND owner_hash=? AND session_hash=?
                   AND (? IS NULL OR task_type=?)
@@ -597,8 +600,11 @@ class TaskStore:
                 # plain mapping and decode the bounded JSON field explicitly.
                 record = dict(row)
                 result_json = record.pop("result_json")
+                payload_json = record.pop("bounded_payload_json")
+                record.pop("payload_json", None)
                 record.pop("result_bytes", None)
                 record["result"] = json.loads(result_json) if result_json is not None else None
+                record["payload"] = json.loads(payload_json) if payload_json is not None else None
                 record["approval_required"] = bool(record["approval_required"])
                 record["approved"] = bool(record["approved"])
                 record["cancel_requested"] = bool(record.get("cancel_requested", 0))
