@@ -103,6 +103,27 @@ effect completed; operators or an idempotent downstream system must reconcile
 the outcome before explicitly authorizing further progress.
 
 
+### Discoverable pending task-plan recovery
+
+The task store now exposes a bounded, read-only inventory of non-terminal
+checkpoints that contain a durable pending step. Each entry includes only the
+task identifier, lifecycle/lease metadata, checkpoint version and timestamp,
+pending step identifier, and immutable plan digest. It validates the checkpoint
+digest and schema before returning an entry, and fails closed on corruption.
+Task payloads, result contents, owner/session hashes, and dispatch capability
+material are never included.
+
+`TaskExecutionRuntime.refresh_recovery()` refreshes both the existing
+approved-tool recovery scan and this task-plan inventory. Its health summary
+reports only whether review is required and the candidate counts; detailed
+candidate records are available through the trusted host method
+`get_task_plan_recovery_candidates()`, not the public health projection.
+The inventory is bounded to the latest 1,000 checkpointed non-terminal tasks.
+A listed task is not automatically resumed or resolved: an operator workflow
+must still authenticate the actor, verify the downstream outcome, and invoke
+the existing `TaskPlanRecoveryService` against the current worker lease and
+checkpoint version. The inventory is discovery, not authorization or evidence.
+
 ### Explicit task-plan recovery resolution
 
 A trusted recovery workflow can resolve a durable pending step in exactly one
