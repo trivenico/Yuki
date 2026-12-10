@@ -227,6 +227,15 @@ behavior.
 
 ### Task-plan execution composition
 
+The terminal success transition is guarded inside the same SQLite write
+transaction as the result and success event. For task-plan payloads, the store
+revalidates the canonical plan digest and checkpoint digest, requires no pending
+dispatch or process-local dispatch capability, requires every plan step to be
+recorded complete in plan order, and requires the terminal result's step IDs and
+result-record keys to match. A caller cannot mark a plan successful by supplying
+an optimistic result while its durable checkpoint is incomplete or corrupted.
+
+
 The composed `TaskExecutionRuntime` can be reconstructed around the same
 persistent `TaskStore` after a worker process exits. Its new worker claims only
 ordinary queued work; interrupted dispatches remain quarantined until a trusted
