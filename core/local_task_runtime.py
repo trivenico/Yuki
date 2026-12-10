@@ -13,6 +13,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.task_execution_runtime import TaskExecutionRuntime
+from core.local_task_plan_handlers import build_local_task_plan_registry
 from core.task_tool_audit import SQLiteTaskToolAuditLog
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from providers.agent_adapter import ProviderAgentAdapter
@@ -48,6 +49,8 @@ def build_local_task_execution_runtime(
     max_turns = config.get("max_agent_steps", 8)
     loop = AgentExecutionLoop(model, protocol, max_model_turns=max_turns)
 
+    task_plan_handlers, task_plan_capabilities = build_local_task_plan_registry()
+
     try:
         return TaskExecutionRuntime(
             task_store=task_store,
@@ -56,6 +59,8 @@ def build_local_task_execution_runtime(
             tool_protocol=protocol,
             agent_loop=loop,
             tool_definitions=[],
+            task_plan_handlers=task_plan_handlers,
+            task_plan_capabilities=task_plan_capabilities,
             worker_id=worker_id,
             system_text=(
                 "You are Yuki's local durable task worker. Complete the task using "
