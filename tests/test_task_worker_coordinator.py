@@ -205,7 +205,7 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
 
         def handler(claimed, *, cancel_check, on_event):
             self.store.request_tool_approval(
-                claimed["id"], "worker-a",
+                claimed["id"], claimed["worker_id"],
                 {
                     "kind": "structured_tool_call",
                     "tool_name": "read_only_tool",
@@ -234,7 +234,7 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
 
         def handler(claimed, *, cancel_check, on_event):
             self.store.request_tool_approval(
-                claimed["id"], "worker-a",
+                claimed["id"], claimed["worker_id"],
                 {"kind": "structured_tool_call", "tool_name": "read_only_tool",
                  "call_id": "call_cancel_race", "arguments": {"item": "value"}},
             )
