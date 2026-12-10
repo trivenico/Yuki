@@ -444,6 +444,26 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(claim_event["details"]["checkpoint_version"], self.pending["version"])
         self.assertEqual(claim_event["details"]["step_id"], "publish")
 
+    def test_timezone_naive_future_lease_is_eligible_for_operator_recovery(self):
+        task = self.store.get(self.task["id"])
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2099-01-01T00:00:00", self.task["id"]),
+            )
+        claimed = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker",
+            expected_version=self.pending["version"],
+            step_id="publish", actor_id="operator-naive-lease", lease_seconds=120,
+        )
+        self.assertEqual(claimed["status"], "running")
+        self.assertTrue(claimed["worker_id"].startswith("recovery-worker:"))
+        self.assertEqual(claimed["attempts"], task["attempts"])
+        self.assertEqual(
+            self.store.events(self.task["id"])[-1]["event"],
+            "task_plan_recovery_claimed",
+        )
+
     def test_recovery_resolution_releases_lease_and_requeues_task(self):
         with self.store._session() as db:
             db.execute(
