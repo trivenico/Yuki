@@ -215,6 +215,53 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             )
         self.assertIsNone(self.store.get_checkpoint(generic["id"], "worker-generic"))
 
+    def test_owner_event_history_projects_only_bounded_audit_fields(self):
+        task = self.store.submit(
+            "agent", {"goal": "safe"}, approval_required=False,
+            owner_id="owner-a", session_id="session-a",
+        )
+        self.store._event(None, task["id"], "task_plan_recovery_claimed", {
+            "actor_id": "operator-7",
+            "resolution_reference": "incident-42",
+            "step_id": "publish",
+            "plan_digest": "a" * 64,
+            "checkpoint_version": 3,
+            "worker_id": "private-worker",
+            "owner_hash": "private-owner-hash",
+            "session_hash": "private-session-hash",
+            "step_result": {"secret": "must-not-leak"},
+            "tool_arguments": {"token": "must-not-leak"},
+        }) if False else None
+        with self.store._session() as db:
+            self.store._event(db, task["id"], "task_plan_recovery_claimed", {
+                "actor_id": "operator-7",
+                "resolution_reference": "incident-42",
+                "step_id": "publish",
+                "plan_digest": "a" * 64,
+                "checkpoint_version": 3,
+                "worker_id": "private-worker",
+                "owner_hash": "private-owner-hash",
+                "session_hash": "private-session-hash",
+                "step_result": {"secret": "must-not-leak"},
+                "tool_arguments": {"token": "must-not-leak"},
+            })
+            self.store._event(db, task["id"], "oversized", {"padding": "x" * 5000})
+        events = self.store.events_for_owner(
+            task["id"], owner_id="owner-a", session_id="session-a",
+        )
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["details"], {
+            "actor_id": "operator-7",
+            "resolution_reference": "incident-42",
+            "step_id": "publish",
+            "plan_digest": "a" * 64,
+            "checkpoint_version": 3,
+        })
+        self.assertEqual(events[1]["details"], {"details_omitted": True})
+        self.assertIsNone(self.store.events_for_owner(
+            task["id"], owner_id="owner-b", session_id="session-a",
+        ))
+
     def test_requires_authorization_before_verifying_or_resolving(self):
         calls = []
         service = TaskPlanRecoveryService(
