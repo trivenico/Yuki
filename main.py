@@ -1,5 +1,6 @@
 """Integrated guarded Yuki runtime. Optional capabilities require separate dependencies and opt-in."""
 from datetime import datetime, timezone
+import uuid
 from pathlib import Path
 import shlex
 
@@ -32,6 +33,7 @@ from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
 from automation.local_worker_runtime import build_local_worker_runtime
+from core.local_cli_runtime import build_local_conversation_runtime
 
 
 def _ask_approval(request):
@@ -113,6 +115,16 @@ def main():
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
     ai = YukiAgent(create_provider(config))
+    # Compose the durable Brain conversation loop around the same configured
+    # provider. The local CLI tool policy remains deny-all until a reviewed,
+    # owner-scoped tool registry is explicitly wired.
+    conversation_runtime = None
+    try:
+        conversation_runtime = build_local_conversation_runtime(
+            config, provider_factory=lambda _config: ai.provider,
+        )
+    except Exception as exc:
+        print(f"Yuki > Durable Brain chat unavailable ({type(exc).__name__}); guarded legacy commands remain available.")
     task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
     local_workers = build_local_worker_runtime(workspace, ai.provider)
     memory_path = workspace / "yuki_memory.json"
@@ -172,6 +184,11 @@ def main():
             continue
         if command in {"/quit", "/exit"}:
             print("Yuki > Goodbye.")
+            if conversation_runtime is not None:
+                try:
+                    conversation_runtime.close()
+                except Exception:
+                    print("Yuki > Durable conversation storage could not close cleanly.")
             return
         if command == "/help":
             print_help()
@@ -235,6 +252,54 @@ def main():
             print("Yuki > Preparing a bounded plan. Every skill call requires fresh approval.")
             result = task_agent.run(goal)
             print(f"Yuki > {result.message} [status={result.status}, steps={result.steps}]")
+        elif command == "/brain":
+            print("Yuki Brain composition:")
+            components = [
+                ("provider adapter", ai.provider, "configured"),
+                ("guarded skill agent", agent, "initialized"),
+                ("bounded task agent", task_agent, "initialized"),
+                ("durable conversation service", conversation_runtime, "initialized" if conversation_runtime else "unavailable"),
+                ("local specialist task runtime", local_workers, "initialized"),
+                ("owner-scoped memory", memory, "local JSON store"),
+                ("searchable memory", searchable_memory, "initialized"),
+                ("planner", planner, "proposal-only"),
+                ("knowledge indexer", indexer, "initialized"),
+                ("recovery engine", recovery, "approval-gated"),
+                ("voice STT/TTS", (stt, tts), "opt-in"),
+                ("wake-word listener", wakeword, "manual only" if wakeword else "not configured"),
+                ("network recon / sandbox / firewall", (recon, sandbox, firewall), "disabled unless configured"),
+            ]
+            for name, component, status in components:
+                print(f"- {name}: {status if component is not None else 'not configured'}")
+            print("Tool execution in durable chat is disabled until an explicit guarded registry is integrated.")
+        elif command.startswith("/chat "):
+            prompt = command[len("/chat "):].strip()
+            if not prompt:
+                print("Yuki > Provide a message: /chat Hello Yuki")
+                continue
+            if conversation_runtime is None:
+                print("Yuki > Durable Brain chat is unavailable; check provider and local storage configuration.")
+                continue
+            try:
+                owner_id = conversation_runtime.owner_id
+                conversations = conversation_runtime.conversations
+                items = conversations.list(owner_id=owner_id, limit=1)
+                current = items[0] if items else conversations.create(owner_id=owner_id)
+                current = conversations.store.get_conversation(
+                    owner_id=owner_id, conversation_id=current["conversation_id"],
+                )
+                result = conversations.reply(
+                    owner_id=owner_id,
+                    conversation_id=current["conversation_id"],
+                    user_text=prompt,
+                    request_id=uuid.uuid4().hex,
+                    expected_version=current["version"],
+                    tools=[],
+                )
+                print("Yuki > " + result.get("text", ""))
+                print(f"Yuki > Conversation status: {result.get('status', 'unknown')}")
+            except Exception as exc:
+                print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
         elif command.startswith("/ask "):
             prompt = command[len("/ask "):].strip()
             if not prompt:
