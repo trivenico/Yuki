@@ -106,6 +106,12 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             result["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
             ["publish"],
         )
+        stored = result["checkpoint"]["working_state"]["task_plan_step_results"]["publish"]
+        self.assertEqual(stored["result"]["external_id"], "published-1")
+        self.assertEqual(stored["provenance"]["origin"], "operator_recovery")
+        self.assertEqual(stored["provenance"]["trust"], "untrusted_data")
+        self.assertEqual(stored["provenance"]["actor_id"], "operator-1")
+        self.assertEqual(stored["provenance"]["resolution_reference"], "incident-3")
 
 
 if __name__ == "__main__":
