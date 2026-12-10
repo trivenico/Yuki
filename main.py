@@ -80,7 +80,7 @@ def _reply_to_brain(conversation_runtime, prompt):
         print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
 
 
-def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, goal, searchable_memory):
+def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, goal, searchable_memory, indexer, workspace):
     """Submit and execute a local evidence-only plan after two explicit approvals.
 
     Only explicitly indexed workspace files are eligible as research evidence.
@@ -102,7 +102,7 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
         items = conversations.list(owner_id=owner_id, limit=1)
         current = items[0] if items else conversations.create(owner_id=owner_id)
         session_id = current["conversation_id"]
-        evidence = indexer.retrieve_evidence(goal, workspace=conversation_runtime.workspace if hasattr(conversation_runtime, "workspace") else Path(load_config()["workspace"]).expanduser())
+        evidence = indexer.retrieve_evidence(goal, workspace=workspace)
         print(f"Yuki > Approved local knowledge evidence selected: {len(evidence)} item(s).")
         proposal = executive_planner.propose(goal)
         print(f"Yuki > Proposed plan: {proposal.proposal_digest}")
@@ -432,7 +432,7 @@ def main():
             for skill in agent.available_skills():
                 print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
         elif command.startswith("/plan-run "):
-            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip(), searchable_memory)
+            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip(), searchable_memory, indexer, workspace)
         elif command.startswith("/plan "):
             goal = command[len("/plan "):].strip()
             if not goal:
