@@ -97,6 +97,15 @@ class ConversationRuntime:
         self._application_closed = False
         self._task_execution_closed = task_execution_runtime is None
         self._incident_scheduler_stopped = incident_scheduler_deployment is None
+        if task_execution_runtime is not None:
+            with task_execution_runtime._deployment_lock:
+                existing_host = (
+                    task_execution_runtime._host_runtime_ref()
+                    if task_execution_runtime._host_runtime_ref is not None else None
+                )
+                if existing_host is not None:
+                    raise ValueError("task_execution_runtime_already_has_api_host")
+                task_execution_runtime._host_runtime_ref = weakref.ref(self)
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
