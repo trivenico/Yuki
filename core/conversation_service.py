@@ -751,6 +751,7 @@ class ConversationService:
                         "schema": "yuki.capability-plan-proposal.v1",
                         "goal": executive_proposal.goal,
                         "request_digest": executive_proposal.request_digest,
+                        "proposal_digest": executive_proposal.proposal_digest,
                         "status": "proposed",
                         "execution_started": False,
                         "dispatchable": executive_proposal.dispatchable,
