@@ -115,6 +115,8 @@ class ConversationRuntime:
             message = await receive()
             if message["type"] == "lifespan.startup":
                 try:
+                    if self.task_plan_recovery_service is not None:
+                        self.task_plan_recovery_service.set_available(True)
                     self.application.refresh_approval_recovery()
                     if self.task_execution_runtime is not None:
                         self.task_execution_runtime.refresh_recovery()
@@ -188,6 +190,8 @@ class ConversationRuntime:
         if self._closed:
             return
         self._closing = True
+        if self.task_plan_recovery_service is not None:
+            self.task_plan_recovery_service.set_available(False)
 
         task_worker_stopped = True
         try:
