@@ -105,13 +105,14 @@ the outcome before explicitly authorizing further progress.
 
 ### Discoverable pending task-plan recovery
 
-The task store now exposes a bounded, read-only inventory of non-terminal
-checkpoints that contain a durable pending step. Each entry includes only the
-task identifier, lifecycle/lease metadata, checkpoint version and timestamp,
-pending step identifier, and immutable plan digest. It validates the checkpoint
-digest and schema before returning an entry, and fails closed on corruption.
-Task payloads, result contents, owner/session hashes, and dispatch capability
-material are never included.
+The task store exposes a bounded, read-only inventory of non-terminal
+checkpoints. Valid pending-step entries include lifecycle/lease metadata,
+checkpoint version and timestamp, pending step identifier, and immutable plan
+digest. Checkpoint digest/schema failures are returned as sanitized
+`integrity_status=invalid` review entries with no checkpoint bytes, pending-step
+claim, or plan digest. The inventory never repairs or authorizes a corrupted
+checkpoint. Task payloads, result contents, owner/session hashes, and dispatch
+capability material are never included.
 
 `TaskExecutionRuntime.refresh_recovery()` refreshes both the existing
 approved-tool recovery scan and this task-plan inventory. Its health summary
