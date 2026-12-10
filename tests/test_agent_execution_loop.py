@@ -442,6 +442,17 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.text, "Hello")
         self.assertEqual(self.invocations, [])
 
+    def test_remaining_agent_duration_is_forwarded_as_provider_timeout(self):
+        observed = []
+        loop = AgentExecutionLoop(
+            lambda **kwargs: (observed.append(kwargs.get("timeout_seconds")) or
+                              {"text": "Done", "tool_calls": {"tool_calls": []}}),
+            self.protocol, max_duration_seconds=7,
+        )
+        result = loop.run("Hello", tools=[])
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(observed, [7])
+
     def test_model_turn_budget_stops_unfinished_agent(self):
         def model(**kwargs):
             return {"text": "", "tool_calls": {"tool_calls": [
