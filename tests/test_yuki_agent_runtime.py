@@ -783,7 +783,7 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(finalized["error"], "task plan step outcome requires recovery")
         self.assertIsNone(finalized["worker_id"])
         events = [event["event"] for event in self.store.events(task["id"])]
-        self.assertIn("failed", events)
+        self.assertIn("task_plan_step_worker_finalization_recovery_required", events)
         self.assertNotIn("cancellation_acknowledged", events)
 
     def test_finish_cancelled_quarantines_invalid_task_plan_checkpoint(self):
