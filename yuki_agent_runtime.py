@@ -1417,7 +1417,7 @@ class TaskStore:
     def resolve_task_plan_step_recovery(
         self, task_id: str, worker_id: str, plan: dict[str, Any], step_id: str,
         *, expected_version: int, resolution: str, resolution_reference: str,
-        step_result: dict[str, Any] | None = None,
+        actor_id: str, step_result: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Resolve a pending step from an authenticated recovery workflow.
 
@@ -1430,6 +1430,8 @@ class TaskStore:
 
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
+            raise ValueError("actor_id must be bounded authenticated identity text")
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
             raise ValueError("expected_version must be a positive integer")
         canonical_plan = validate_task_plan(plan)
@@ -1544,6 +1546,7 @@ class TaskStore:
                 raise ValueError("task recovery lease changed during resolution")
             self._event(db, task_id, event, {
                 "step_id": step_id, "version": next_version,
+                "plan_digest": plan_digest, "actor_id": actor_id.strip(),
                 "resolution_reference": resolution_reference,
                 "next_task_status": next_status,
             })
@@ -1603,21 +1606,8 @@ class TaskStore:
             ).fetchall()
         candidates = []
         for row in rows:
-            encoded = row["checkpoint_json"]
-            digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-            if not hmac.compare_digest(digest, row["digest"]):
-                raise ValueError("checkpoint integrity check failed during recovery inventory")
-            checkpoint = json.loads(encoded)
-            self._validate_checkpoint(checkpoint)
-            step_id = checkpoint.get("pending_step_id")
-            if step_id is None:
-                continue
-            working_state = checkpoint.get("working_state", {})
-            plan_digest = working_state.get("task_plan_digest")
-            if not isinstance(plan_digest, str) or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None:
-                raise ValueError("pending task-plan checkpoint has no valid plan digest")
             lease_expires_at = row["lease_expires_at"]
-            candidates.append({
+            base = {
                 "task_id": row["id"],
                 "task_status": row["status"],
                 "worker_id": row["worker_id"],
@@ -1625,9 +1615,29 @@ class TaskStore:
                 "lease_expired": bool(lease_expires_at and lease_expires_at <= now),
                 "checkpoint_version": row["version"],
                 "checkpoint_updated_at": row["updated_at"],
-                "pending_step_id": step_id,
-                "plan_digest": plan_digest,
-            })
+            }
+            try:
+                encoded = row["checkpoint_json"]
+                digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+                if not hmac.compare_digest(digest, row["digest"]):
+                    raise ValueError("checkpoint digest mismatch")
+                checkpoint = json.loads(encoded)
+                self._validate_checkpoint(checkpoint)
+                step_id = checkpoint.get("pending_step_id")
+                if step_id is None:
+                    continue
+                working_state = checkpoint.get("working_state", {})
+                plan_digest = working_state.get("task_plan_digest")
+                if not isinstance(plan_digest, str) or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None:
+                    raise ValueError("pending task-plan checkpoint has no valid plan digest")
+            except (TypeError, ValueError, KeyError, UnicodeError, RecursionError):
+                # Inventory is a review surface, not a repair path. Surface a
+                # sanitized integrity marker without exposing corrupt bytes.
+                candidates.append({**base, "integrity_status": "invalid",
+                                   "pending_step_id": None, "plan_digest": None})
+                continue
+            candidates.append({**base, "integrity_status": "valid",
+                               "pending_step_id": step_id, "plan_digest": plan_digest})
         return candidates
 
     def events(self, task_id: str) -> list[dict[str, Any]]:
