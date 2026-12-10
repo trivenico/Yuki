@@ -936,13 +936,19 @@ class ConversationService:
                     )
                 @contextmanager
                 def synchronized_guard():
+                    # Keep guard acquisition separate from the model invocation.
+                    # Catching around yield would relabel model failures as consent failures.
                     try:
-                        with guard_factory(memory_context_revision):
-                            yield
+                        guard = guard_factory(memory_context_revision)
+                        guard.__enter__()
                     except Exception as exc:
                         raise MemoryContextError(
                             "Persistent-memory consent changed or could not be guarded; no model request was sent."
                         ) from exc
+                    try:
+                        yield
+                    finally:
+                        guard.__exit__(None, None, None)
                 return synchronized_guard()
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
             pending_approval_ids = ()
