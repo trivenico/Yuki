@@ -191,6 +191,13 @@ class TaskOrchestratorTests(unittest.TestCase):
             self.store.save_checkpoint(
                 self.task["id"], "worker-a", cleared, expected_version=record["version"]
             )
+        tampered = dict(record["checkpoint"])
+        tampered["working_state"] = dict(tampered["working_state"])
+        tampered["working_state"]["injected"] = True
+        with self.assertRaisesRegex(ValueError, "only be resolved through the recovery service"):
+            self.store.save_checkpoint(
+                self.task["id"], "worker-a", tampered, expected_version=record["version"]
+            )
 
     def test_handler_exception_preserves_pending_step_for_reconciliation(self):
         plan = {"schema_version": 1, "steps": [
