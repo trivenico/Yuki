@@ -131,6 +131,7 @@ class TaskExecutionRuntime:
         self._closed = False
         self._recovery_candidate_count: int | None = None
         self._task_plan_recovery_candidates: tuple[dict[str, Any], ...] | None = None
+        self._task_plan_integrity_review_count: int | None = None
 
     def run_once(self) -> dict[str, Any] | None:
         """Process at most one task; the host owns scheduling and supervision."""
@@ -147,6 +148,9 @@ class TaskExecutionRuntime:
         self._recovery_candidate_count = len(candidates)
         # Keep only a bounded, sanitized inventory for operator-facing health.
         self._task_plan_recovery_candidates = tuple(dict(item) for item in plan_candidates)
+        self._task_plan_integrity_review_count = sum(
+            item.get("integrity_status") == "invalid" for item in plan_candidates
+        )
         return self._recovery_candidate_count + len(plan_candidates)
 
     def claim_task_plan_recovery(
@@ -190,6 +194,7 @@ class TaskExecutionRuntime:
                     None if self._task_plan_recovery_candidates is None
                     else len(self._task_plan_recovery_candidates)
                 ),
+                "integrity_review_count": self._task_plan_integrity_review_count,
             },
         }
 
