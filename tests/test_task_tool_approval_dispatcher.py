@@ -113,6 +113,28 @@ class TaskToolApprovalDispatcherTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
 
+    def test_cancellation_before_claim_does_not_dispatch_or_prepare_ledger(self):
+        task_id, worker = self._approved_task()
+        result = self.dispatcher.dispatch_claimed_action(
+            task_id, worker, cancel_check=lambda: True,
+        )
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.ledger.list_recoverable(), [])
+
+    def test_cancellation_after_durable_start_marks_unknown_without_handler(self):
+        task_id, worker = self._approved_task()
+        checks = iter((False, False, True))
+        result = self.dispatcher.dispatch_claimed_action(
+            task_id, worker, cancel_check=lambda: next(checks),
+        )
+        self.assertEqual(result["status"], "recovery_required")
+        self.assertEqual(result["reason"], "cancelled_after_tool_start")
+        self.assertEqual(self.calls, [])
+        rows = self.ledger.list_recoverable()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["state"], "unknown")
+
     def test_started_audit_failure_marks_unknown_without_invoking_handler(self):
         task_id, worker = self._approved_task()
         events = []
