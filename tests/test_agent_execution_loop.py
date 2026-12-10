@@ -663,6 +663,21 @@ class AgentExecutionLoopTests(unittest.TestCase):
         with self.assertRaises(AgentExecutionError):
             loop.run("Hi", tools=[], on_text_delta=lambda delta: None)
 
+    def test_invalid_stream_event_closes_provider_iterator(self):
+        closed = []
+        def stream_model(**kwargs):
+            try:
+                yield {"type": "unknown"}
+            finally:
+                closed.append(True)
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "fallback", "tool_calls": {"tool_calls": []}},
+            self.protocol, stream_model=stream_model,
+        )
+        with self.assertRaises(AgentExecutionError):
+            loop.run("Hi", tools=[], on_text_delta=lambda delta: None)
+        self.assertEqual(closed, [True])
+
     def test_streamed_text_must_match_final_provider_text(self):
         def stream_model(**kwargs):
             yield {"type": "text_delta", "text": "visible"}
