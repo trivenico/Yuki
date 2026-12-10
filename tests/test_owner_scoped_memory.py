@@ -43,6 +43,7 @@ class OwnerScopedMemoryProviderTests(unittest.TestCase):
     def test_owner_gets_stable_private_store_and_session_facade(self):
         first = self.provider("owner-a")
         self.assertIs(first, self.provider("owner-a"))
+        self.assertEqual(first.owner_id, "owner-a")
         self.assertEqual(len(self.created), 1)
         self.assertTrue(self.created[0].path.name.endswith(".enc.json"))
         self.assertNotIn("owner-a", str(self.created[0].path))
@@ -77,6 +78,8 @@ class OwnerScopedMemoryProviderTests(unittest.TestCase):
         first = self.provider("owner-a")
         second = self.provider("owner-b")
         self.assertIsNot(first, second)
+        self.assertEqual(first.owner_id, "owner-a")
+        self.assertEqual(second.owner_id, "owner-b")
         self.assertNotEqual(self.created[0].path, self.created[1].path)
         self.assertNotEqual(
             self.created[0].keyring_account, self.created[1].keyring_account
