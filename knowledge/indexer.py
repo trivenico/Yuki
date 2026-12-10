@@ -31,7 +31,13 @@ class KnowledgeIndexer:
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         if state_dir.is_symlink() or not state_dir.resolve().is_relative_to(root):
             raise ValueError("Knowledge registry must remain inside the workspace.")
-        return root, state_dir / "knowledge_sources.json"
+        registry_path = state_dir / "knowledge_sources.json"
+        if registry_path.is_symlink():
+            raise ValueError("Knowledge registry must not be a symbolic link.")
+        backup_path = registry_path.with_name(registry_path.name + ".bak")
+        if backup_path.is_symlink():
+            raise ValueError("Knowledge registry backup must not be a symbolic link.")
+        return root, registry_path
 
     @staticmethod
     def _validate_registry(data: object) -> dict:
@@ -70,10 +76,12 @@ class KnowledgeIndexer:
     @staticmethod
     def _load_registry(path: Path) -> dict:
         try:
+            if path.stat().st_size > 10_000_000:
+                raise RuntimeError("Knowledge source registry exceeds its size limit.")
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {"schema_version": 1, "sources": {}, "history": []}
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise RuntimeError("Knowledge source registry is unreadable; no data was overwritten.") from exc
         return KnowledgeIndexer._validate_registry(data)
 
@@ -104,8 +112,10 @@ class KnowledgeIndexer:
             if backup_path.is_symlink():
                 raise RuntimeError("Knowledge registry backup must not be a symbolic link.")
             try:
+                if backup_path.stat().st_size > 10_000_000:
+                    raise RuntimeError("Knowledge registry backup exceeds its size limit.")
                 backup = json.loads(backup_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
                 raise RuntimeError("No readable knowledge registry backup is available.") from exc
             restored = self._validate_registry(backup)
             for record in restored["sources"].values():
