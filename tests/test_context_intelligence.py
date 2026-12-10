@@ -365,3 +365,34 @@ def test_context_selection_matches_non_latin_terms_without_exact_phrase():
         max_chars=1000,
     )
     assert selected == [{"text": "東京 project planning notes"}]
+
+def test_context_selection_does_not_treat_punctuation_as_lexical_terms():
+    selected = select_context_entries(
+        [
+            {"text": "!!! ???"},
+            {"text": "A useful deployment note"},
+        ],
+        "!!!",
+        max_entries=2,
+        max_chars=1000,
+    )
+    # Punctuation-only queries have no lexical signal; retrieval order is
+    # preserved rather than rewarding punctuation as if it were a word.
+    assert selected == [
+        {"text": "!!! ???"},
+        {"text": "A useful deployment note"},
+    ]
+
+
+def test_context_selection_tokenizes_unicode_words_around_punctuation():
+    selected = select_context_entries(
+        [
+            {"text": "Unrelated gardening notes"},
+            {"text": "Café—deployment: 東京"},
+        ],
+        "café / 東京",
+        max_entries=1,
+        max_chars=1000,
+    )
+    assert selected == [{"text": "Café—deployment: 東京"}]
+
