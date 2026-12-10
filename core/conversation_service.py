@@ -217,6 +217,24 @@ class ConversationService:
             owner_id=owner_id, conversation_id=conversation_id, content=content, task_id=task_id, claims=claims,
         )
 
+
+    def record_continuity_claims(
+        self,
+        *,
+        owner_id: str,
+        conversation_id: str,
+        message_id: str,
+        claims: Sequence[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Attach explicit application-authored claims to an owned persisted message."""
+        if self._closed:
+            raise RuntimeError("conversation service is closed.")
+        self.store.get_conversation(owner_id=owner_id, conversation_id=conversation_id)
+        return self.store.record_message_claims(
+            owner_id=owner_id, conversation_id=conversation_id,
+            message_id=message_id, claims=claims,
+        )
+
     def working_notes(self, *, owner_id: str, conversation_id: str, task_id: str | None = None) -> list[dict[str, str]]:
         """Read only the authenticated owner's exact conversation/task scope."""
         if self._closed:
@@ -774,9 +792,17 @@ class ConversationService:
                         "Conversation continuity could not be safely resolved; no model request was sent."
                     ) from exc
             context_blocks.append(("conversation_continuity", continuity_text))
-            if continuity_text is not None:
+            continuity_claims = self.store.list_message_claims(
+                owner_id=owner_id,
+                conversation_id=conversation_id,
+                message_ids=[item["message_id"] for item in older_messages],
+                limit=32,
+            )
+            if continuity_text is not None or continuity_claims:
                 provider_results.append(ContextProviderResult(
-                    source="conversation_continuity", rendered_text=continuity_text,
+                    source="conversation_continuity",
+                    rendered_text=continuity_text,
+                    claims=continuity_claims,
                 ))
             try:
                 reconciled_claims = reconcile_context_evidence(provider_results)
