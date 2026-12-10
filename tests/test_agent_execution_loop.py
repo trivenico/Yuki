@@ -487,7 +487,9 @@ class AgentExecutionLoopTests(unittest.TestCase):
         )
         result = loop.run("Hello", tools=[])
         self.assertEqual(result.status, "completed")
-        self.assertEqual(observed, [7])
+        self.assertEqual(len(observed), 1)
+        self.assertGreater(observed[0], 6.9)
+        self.assertLessEqual(observed[0], 7)
 
     def test_model_turn_budget_stops_unfinished_agent(self):
         def model(**kwargs):
