@@ -84,6 +84,8 @@ class TaskWorkerCoordinator:
         lease_worker_id = task["worker_id"]
         task_id = task["id"]
         task_type = task["task_type"]
+        task_payload = task.get("payload")
+        is_task_plan = isinstance(task_payload, Mapping) and "task_plan" in task_payload
         handler = self._handlers.get(task_type)
         if handler is None:
             failed = self._store.fail(
@@ -180,6 +182,13 @@ class TaskWorkerCoordinator:
             finished = self._store.complete(task_id, lease_worker_id, result)
             return {"status": finished["status"], "task_id": task_id}
         except RetryableTaskError:
+            if is_task_plan:
+                # Plan checkpoints are the recovery authority. Do not turn a
+                # checkpointed or possibly-dispatched plan into an ordinary
+                # failed/retryable task; let lease expiry and reconciliation
+                # classify its durable checkpoint before any later claim.
+                return {"status": "recovery_required", "task_id": task_id,
+                        "reason": "task_plan_worker_interrupted"}
             # A failed heartbeat makes ownership uncertain. Even an explicitly
             # retryable handler error must not requeue work while lease state is
             # uncertain; a handler may already have produced external effects.
