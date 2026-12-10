@@ -819,6 +819,8 @@ class TaskStoreTests(unittest.TestCase):
             finalized["error"], "task plan checkpoint integrity requires recovery"
         )
         self.assertIsNone(finalized["worker_id"])
+        events = [event["event"] for event in self.store.events(task["id"])]
+        self.assertIn("task_plan_checkpoint_invalid_worker_finalization", events)
 
 if __name__ == "__main__":
     unittest.main()
