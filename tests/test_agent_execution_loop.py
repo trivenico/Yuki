@@ -692,19 +692,20 @@ class AgentExecutionLoopTests(unittest.TestCase):
             StructuredToolCall("second", "echo", {"value": "two"}),
         )
         execution_id = "a" * 64
+        digests = tuple(StructuredToolProtocol.call_digest(call) for call in calls)
         valid = (
-            StructuredToolResult("first", "echo", "one", "completed", execution_id),
-            StructuredToolResult("second", "echo", "two", "completed", execution_id),
+            StructuredToolResult("first", "echo", "one", "completed", execution_id, digests[0]),
+            StructuredToolResult("second", "echo", "two", "completed", execution_id, digests[1]),
         )
         StructuredToolProtocol.validate_results(valid, calls, execution_id=execution_id)
         invalid_batches = (
             valid[:1],
             (valid[0], valid[0]),
-            (valid[0], StructuredToolResult("extra", "echo", "two", "completed", execution_id)),
-            (valid[0], StructuredToolResult("second", "other", "two", "completed", execution_id)),
-            (valid[0], StructuredToolResult("second", "echo", "two", "unknown", execution_id)),
-            (valid[0], StructuredToolResult("second", "echo", "two", "completed", "b" * 64)),
-            (valid[0], StructuredToolResult("second", "echo", "x" * 5_001, "completed", execution_id)),
+            (valid[0], StructuredToolResult("extra", "echo", "two", "completed", execution_id, digests[1])),
+            (valid[0], StructuredToolResult("second", "other", "two", "completed", execution_id, digests[1])),
+            (valid[0], StructuredToolResult("second", "echo", "two", "unknown", execution_id, digests[1])),
+            (valid[0], StructuredToolResult("second", "echo", "two", "completed", "b" * 64, digests[1])),
+            (valid[0], StructuredToolResult("second", "echo", "x" * 5_001, "completed", execution_id, digests[1])),
         )
         for batch in invalid_batches:
             with self.subTest(batch=batch), self.assertRaises(ToolProtocolError):
@@ -729,7 +730,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
             results = original_dispatch(*args, **kwargs)
             item = results[0]
             return (StructuredToolResult(
-                "forged-id", item.name, item.output, item.status, item.execution_id,
+                "forged-id", item.name, item.output, item.status, item.execution_id, item.call_digest,
             ),)
 
         with patch.object(self.protocol, "dispatch", side_effect=mismatched_dispatch):
