@@ -50,6 +50,42 @@ class ProviderAgentAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapter(messages=[{"role": "user", "content": "x"}], tools=[{}] * 33)
 
+    def test_provider_receives_detached_message_and_tool_snapshots(self):
+        class MutatingProvider(FakeChatProvider):
+            def generate_chat(self, *, messages, tools, tool_choice):
+                messages[0]["content"] = "mutated"
+                tools[0]["function"]["name"] = "mutated"
+                return {"text": "ok", "tool_calls": {"tool_calls": []}}
+
+        messages = [{"role": "system", "content": "policy"}]
+        tools = [{"type": "function", "function": {"name": "safe"}}]
+        ProviderAgentAdapter(MutatingProvider())(
+            messages=messages, tools=tools, tool_choice="auto",
+        )
+        self.assertEqual(messages[0]["content"], "policy")
+        self.assertEqual(tools[0]["function"]["name"], "safe")
+
+    def test_rejects_non_json_and_oversized_tool_definitions(self):
+        adapter = ProviderAgentAdapter(FakeChatProvider())
+        for tools in (
+            [{"value": float("nan")}],
+            [{"value": object()}],
+            [{"value": "x" * 64_001}],
+        ):
+            with self.subTest(tools=tools), self.assertRaises(ValueError):
+                adapter(
+                    messages=[{"role": "user", "content": "x"}],
+                    tools=tools,
+                )
+
+    def test_rejects_unhashable_tool_choice(self):
+        adapter = ProviderAgentAdapter(FakeChatProvider())
+        with self.assertRaises(ValueError):
+            adapter(
+                messages=[{"role": "user", "content": "x"}],
+                tools=[], tool_choice=[],
+            )
+
     def test_rejects_unsupported_provider_envelopes(self):
         for response in (
             {"text": "x", "tool_calls": {}, "secret": "unexpected"},
