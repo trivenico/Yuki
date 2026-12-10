@@ -201,7 +201,7 @@ def test_context_result_only_returns_claims_for_records_admitted_to_rendered_con
     )
 
     assert result is not None
-    records = json.loads(result.rendered_text.split("\\n", 1)[1])
+    records = json.loads(result.rendered_text.split("\n", 1)[1])
     admitted_ids = {record["source_record_id"] for record in records}
     assert len(admitted_ids) == 1
     assert "deployment region is London" in result.rendered_text
