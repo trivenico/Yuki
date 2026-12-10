@@ -166,7 +166,8 @@ class StructuredToolProtocol:
                         or prepared.get("call_id") != call.call_id
                         or prepared.get("tool_name") != call.name
                         or not isinstance(prepared.get("payload_hash"), str)
-                        or len(prepared["payload_hash"]) != 64):
+                        or len(prepared["payload_hash"]) != 64
+                        or any(ch not in "0123456789abcdef" for ch in prepared["payload_hash"])):
                     raise ToolProtocolError("execution ledger returned mismatched prepared evidence.")
 
                 def recovery_result(message: str) -> StructuredToolResult:
@@ -254,8 +255,11 @@ class StructuredToolProtocol:
                 raise ToolProtocolError("tool result identity does not match its originating call.")
             if result.status not in allowed_statuses:
                 raise ToolProtocolError("tool result status is not recognized.")
-            if result.execution_state is not None and result.execution_state not in {
-                    "prepared", "claimed", "started", "completed", "unknown"}:
+            if result.execution_state is not None and (
+                    not isinstance(result.execution_state, str)
+                    or result.execution_state not in {
+                        "prepared", "claimed", "started", "completed", "unknown"
+                    }):
                 raise ToolProtocolError("tool result recovery state is not recognized.")
             if result.status == "ledger_conflict" and execution_id is not None and result.execution_state is None:
                 raise ToolProtocolError("ledger conflict result is missing its recovery state.")
