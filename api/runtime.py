@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 import threading
+import weakref
 
 from api.conversations import YukiConversationAPI
 from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
@@ -310,24 +311,24 @@ def build_conversation_runtime(
         owner_loop_resolver = agent_loop_for_owner
         usage_lock = threading.RLock()
         owner_usage_trackers: dict[str, TokenUsageTracker] = {}
-        owner_loop_scopes: dict[int, str] = {}
+        owner_loop_scopes = weakref.WeakKeyDictionary()
         owner_usage_paths: dict[str, str] = {}
-        owner_usage_tracker_ids: dict[int, str] = {}
+        owner_usage_tracker_owners = weakref.WeakKeyDictionary()
 
         def resolve_owner_loop(owner_id: str) -> AgentExecutionLoop:
             loop = wire_execution_ledger(owner_loop_resolver(owner_id))
             if token_usage_tracker_for_owner is not None:
                 with usage_lock:
-                    prior_owner = owner_loop_scopes.get(id(loop))
+                    prior_owner = owner_loop_scopes.get(loop)
                     if prior_owner is not None and prior_owner != owner_id:
                         raise ValueError("owner loop instances must not be shared across token-usage scopes.")
-                    owner_loop_scopes[id(loop)] = owner_id
+                    owner_loop_scopes[loop] = owner_id
                     tracker = owner_usage_trackers.get(owner_id)
                     if tracker is None:
                         tracker = token_usage_tracker_for_owner(owner_id)
                         if not isinstance(tracker, TokenUsageTracker):
                             raise TypeError("owner usage tracker factory must return TokenUsageTracker.")
-                        prior_tracker_owner = owner_usage_tracker_ids.get(id(tracker))
+                        prior_tracker_owner = owner_usage_tracker_owners.get(tracker)
                         if prior_tracker_owner is not None and prior_tracker_owner != owner_id:
                             raise ValueError("token usage tracker instances must not be shared across owners.")
                         if tracker.path is not None:
@@ -336,7 +337,7 @@ def build_conversation_runtime(
                             if prior_path_owner is not None and prior_path_owner != owner_id:
                                 raise ValueError("persistent token usage paths must be unique per owner.")
                             owner_usage_paths[path_key] = owner_id
-                        owner_usage_tracker_ids[id(tracker)] = owner_id
+                        owner_usage_tracker_owners[tracker] = owner_id
                         owner_usage_trackers[owner_id] = tracker
                     adapter = loop.model
                     if not isinstance(adapter, ProviderAgentAdapter):
