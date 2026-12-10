@@ -41,8 +41,9 @@ def normalize_source_claims(source: str, claims: Sequence[Mapping[str, Any]], *,
             raise ValueError("provider claims exceed their aggregate character budget")
         item = {"claim_key": claim_key, "claim_value": claim_value, "text": claim_text, "source": source}
         if "source_record_id" in claim or "source_sequence" in claim:
-            item["source_record_id"] = claim["source_record_id"]
-            item["source_sequence"] = claim["source_sequence"]
+            item["source_record_id"] = claim.get("source_record_id")
+            if "source_sequence" in claim:
+                item["source_sequence"] = claim["source_sequence"]
         if "temporal_evidence" in claim:
             temporal = validate_temporal_evidence(claim["temporal_evidence"])
             if temporal["source"] != source:
