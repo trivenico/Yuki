@@ -100,6 +100,11 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(claimed["status"], "running")
         self.assertEqual(claimed["worker_id"], "recovery-worker")
         self.assertEqual(claimed["attempts"], task["attempts"])
+        claim_event = self.store.events(self.task["id"])[-1]
+        self.assertEqual(claim_event["event"], "task_plan_recovery_claimed")
+        self.assertEqual(claim_event["details"]["actor_id"], "operator-lease")
+        self.assertEqual(claim_event["details"]["checkpoint_version"], self.pending["version"])
+        self.assertEqual(claim_event["details"]["step_id"], "publish")
 
     def test_recovery_resolution_releases_lease_and_requeues_task(self):
         with self.store._session() as db:
