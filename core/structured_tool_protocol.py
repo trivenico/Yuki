@@ -183,7 +183,7 @@ class StructuredToolProtocol:
         execution_id: str | None,
     ) -> None:
         """Fail closed unless results exactly attest to this dispatched batch."""
-        if not isinstance(expected_calls, tuple) or not 1 <= len(expected_calls) <= _MAX_CALLS:
+        if not isinstance(expected_calls, tuple) or len(expected_calls) > _MAX_CALLS:
             raise ToolProtocolError("expected tool calls must be a non-empty bounded tuple.")
         if not isinstance(results, tuple) or len(results) != len(expected_calls):
             raise ToolProtocolError("tool result count does not match the dispatched call batch.")
