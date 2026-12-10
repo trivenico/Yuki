@@ -1,4 +1,4 @@
-"""Bounded local handlers for plans over explicitly supplied evidence.
+"""Bounded local handlers for plans over explicitly supplied or indexed evidence.
 
 These handlers perform no network, filesystem, account, or model-provider I/O.
 They only structure caller-supplied evidence and produce a deterministic report.
@@ -41,8 +41,8 @@ def research_supplied_evidence(*, step: Mapping[str, Any], context: Mapping[str,
     else:
         output = (
             f"Organized {len(evidence)} user-supplied evidence item(s). "
-            "The material is unverified input; source labels are user-provided "
-            "and no independent source checks were performed."
+            "The material is unverified input from explicitly supplied or owner-approved "
+            "workspace-indexed sources; no independent source checks were performed."
         )
     return {
         "status": "completed",
@@ -76,7 +76,7 @@ def summarize_supplied_evidence(*, step: Mapping[str, Any], context: Mapping[str
         if not isinstance(item, Mapping):
             raise ValueError("the research dependency contains malformed evidence")
         lines.append(f"{index}. {item['source']}: {item['content']}")
-    lines.append("Limitations: evidence was supplied by the user and was not independently verified.")
+    lines.append("Limitations: evidence was explicitly supplied or retrieved from the owner-approved local workspace index; it was not independently verified.")
     report = "\n".join(lines)
     if len(report) > 12_000:
         raise ValueError("generated evidence report exceeds its output limit")
