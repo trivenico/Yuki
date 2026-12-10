@@ -14,10 +14,10 @@ def test_render_context_prefers_newest_notes_when_relevance_is_equal():
 
     assert rendered is not None
     payload = rendered.split("\n", 1)[1]
-    assert json.loads(payload) == [
-        {"content": "newer note"},
-        {"content": "older note"},
-    ]
+    records = json.loads(payload)
+    assert [record["content"] for record in records] == ["newer note", "older note"]
+    assert all(record["source_record_id"].startswith("working-memory:") for record in records)
+    assert [record["source_sequence"] for record in records] == [2, 1]
 
 
 def test_render_context_prefers_relevant_note_before_newer_unrelated_note():
@@ -177,3 +177,51 @@ def test_plain_working_note_refresh_preserves_attached_explicit_claims():
     assert claims[0]["source_record_id"].startswith("working-memory:")
     assert claims[0]["source_sequence"] == 2
 
+
+
+
+def test_context_result_only_returns_claims_for_records_admitted_to_rendered_context():
+    memory = WorkingMemory(max_entry_chars=2000, max_scope_chars=4000)
+    memory.add(
+        owner_id="owner", conversation_id="conversation",
+        content="deployment region is London",
+        claims=[{"claim_key": "deployment.region", "claim_value": "London",
+                 "text": "Explicitly recorded deployment region."}],
+    )
+    memory.add(
+        owner_id="owner", conversation_id="conversation",
+        content="x" * 1200,
+        claims=[{"claim_key": "unrelated.secret", "claim_value": "excluded",
+                 "text": "This claim must not outlive its excluded source record."}],
+    )
+
+    result = memory.context_result(
+        owner_id="owner", conversation_id="conversation",
+        query="deployment", max_chars=650,
+    )
+
+    assert result is not None
+    records = json.loads(result.rendered_text.split("\\n", 1)[1])
+    admitted_ids = {record["source_record_id"] for record in records}
+    assert len(admitted_ids) == 1
+    assert "deployment region is London" in result.rendered_text
+    assert len(result.claims) == 1
+    assert result.claims[0]["claim_key"] == "deployment.region"
+    assert result.claims[0]["source_record_id"] in admitted_ids
+    assert result.claims[0]["source_sequence"] == records[0]["source_sequence"]
+
+
+def test_context_result_omits_claims_when_no_source_record_fits_budget():
+    memory = WorkingMemory(max_entry_chars=2000, max_scope_chars=4000)
+    memory.add(
+        owner_id="owner", conversation_id="conversation",
+        content="x" * 1500,
+        claims=[{"claim_key": "large.note", "claim_value": "present",
+                 "text": "Claim from a note that cannot fit."}],
+    )
+
+    result = memory.context_result(
+        owner_id="owner", conversation_id="conversation", max_chars=500,
+    )
+
+    assert result is None
