@@ -419,6 +419,26 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'lease has expired'):
             self.store.mark_approved_tool_action_completed(task['id'], 'worker-a', ledger)
 
+    def test_expired_worker_lease_cannot_request_tool_approval(self):
+        task = self.store.submit('agent', {}, approval_required=False,
+                                 owner_id='owner', session_id='session')
+        self.store.claim_next('worker-a', lease_seconds=30)
+        action = {'kind': 'structured_tool_call', 'tool_name': 'calendar.create',
+                  'call_id': 'expired-request', 'arguments': {'title': 'Must not queue'}}
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",
+                (task['id'],),
+            )
+        with self.assertRaisesRegex(ValueError, 'lease has expired'):
+            self.store.request_tool_approval(
+                task['id'], 'worker-a', action, owner_id='owner', session_id='session',
+            )
+        stored = self.store.get(task['id'])
+        self.assertEqual(stored['status'], 'running')
+        self.assertFalse(stored['awaiting_tool_approval'])
+        self.assertIsNone(self.store.tool_action_recovery_metadata(task['id']))
+
     def test_task_tool_approval_requires_running_worker_and_valid_snapshot(self):
         task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         with self.assertRaisesRegex(ValueError, 'not owned'):
