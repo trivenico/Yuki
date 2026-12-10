@@ -353,7 +353,7 @@ class TaskRuntime:
         if run is None:
             raise KeyError("task not found.")
         if (not isinstance(worker_id, str) or not worker_id.strip()
-                or len(worker_id) > 200 or "\\x00" in worker_id):
+                or len(worker_id) > 200 or "\x00" in worker_id):
             raise ValueError("worker_id must be non-empty bounded text.")
         if run.state != "running" or run.lease_owner != worker_id.strip():
             raise WorkflowTransitionError("only the current worker may fail a running task.")
