@@ -111,7 +111,7 @@ class AuthenticatedAgentTaskAPI:
                 query = self._query(scope)
                 if set(query) - {"after_sequence", "limit"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                after = self._nonnegative(query.get("after_sequence", "0"))
+                after = self._sequence(query.get("after_sequence", "0"))
                 limit = self._limit(query.get("limit", "100"), maximum=199)
                 events = await asyncio.to_thread(
                     self.runtime.task_store.events_for_owner, task_id,
@@ -214,6 +214,17 @@ class AuthenticatedAgentTaskAPI:
         if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,6}", raw):
             raise ValueError("invalid integer")
         return int(raw)
+
+    @staticmethod
+    def _sequence(raw):
+        # SQLite AUTOINCREMENT uses a signed 64-bit sequence. Long-lived task
+        # histories must not inherit the six-digit bound used for page limits.
+        if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,19}", raw):
+            raise ValueError("invalid event sequence")
+        value = int(raw)
+        if value > 9_223_372_036_854_775_807:
+            raise ValueError("event sequence out of range")
+        return value
 
     @staticmethod
     def _query(scope):
