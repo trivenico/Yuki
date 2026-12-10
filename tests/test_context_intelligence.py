@@ -339,3 +339,29 @@ def test_context_assembler_bounds_source_limit_mapping_cardinality():
     oversized = {f"source_{index}": index for index in range(17)}
     with pytest.raises(ValueError, match="no more than 16 sources"):
         assemble_context_blocks("guidance", [], source_limits=oversized)
+
+
+def test_context_selection_uses_unicode_terms_for_relevance_without_phrase_match():
+    selected = select_context_entries(
+        [
+            {"text": "Café planning notes for the team"},
+            {"text": "Gardening notes for the team"},
+        ],
+        "café deployment",
+        max_entries=1,
+        max_chars=1000,
+    )
+    assert selected == [{"text": "Café planning notes for the team"}]
+
+
+def test_context_selection_matches_non_latin_terms_without_exact_phrase():
+    selected = select_context_entries(
+        [
+            {"text": "東京 project planning notes"},
+            {"text": "London project planning notes"},
+        ],
+        "東京 deployment",
+        max_entries=1,
+        max_chars=1000,
+    )
+    assert selected == [{"text": "東京 project planning notes"}]
