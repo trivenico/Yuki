@@ -1,4 +1,5 @@
 """Tests for the durable structured tool execution ledger."""
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -138,6 +139,20 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ledger.complete(self.execution_id, "call_1", "x" * 3_601)
         self.assertEqual(self.ledger.get(self.execution_id, "call_1")["state"], "started")
+
+
+    def test_existing_ledger_schema_is_migrated_for_result_recovery(self):
+        legacy_path = str(Path(self.tmp.name) / "legacy.sqlite3")
+        with sqlite3.connect(legacy_path) as db:
+            db.execute("""CREATE TABLE tool_execution_ledger (
+                execution_id TEXT NOT NULL, call_id TEXT NOT NULL, tool_name TEXT NOT NULL,
+                payload_hash TEXT NOT NULL, state TEXT NOT NULL,
+                idempotency_supported INTEGER NOT NULL, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL, PRIMARY KEY (execution_id, call_id))""")
+        migrated = SQLiteToolExecutionLedger(legacy_path)
+        with migrated._connect() as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(tool_execution_ledger)")}
+        self.assertTrue({"result_output", "result_sha256", "result_status", "result_version"} <= columns)
 
 
 if __name__ == "__main__":
