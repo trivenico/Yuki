@@ -145,3 +145,16 @@ independently queries the authoritative downstream system. No client-supplied
 resolution or step result is treated as evidence. When adapters are absent,
 task-plan recovery remains unavailable rather than falling back to permissive
 behavior.
+
+
+### Task-plan execution composition
+
+The durable task execution composition root now accepts an optional
+application-owned `task_plan_handlers` registry. When supplied, it constructs
+one `TaskOrchestrator` over the exact same `TaskStore` used by the worker,
+approval dispatcher, and recovery service, and injects it into
+`AgentTaskHandler`. Tasks containing a `task_plan` payload therefore execute
+only through this trusted registry; the plan's step IDs select registered
+handlers but cannot introduce executable code or new permissions. If the
+registry is omitted, plan-bearing tasks fail closed rather than falling back
+to model execution or an implicit handler.
