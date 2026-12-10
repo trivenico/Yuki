@@ -83,8 +83,8 @@ def select_context_entries(
     # permit tens of megabytes of adversarial text in one selection request.
     query_terms = _terms(query)
     input_chars = 0
-    deduplicated: dict[str, tuple[int, int, str]] = {}
-    candidates: list[tuple[int, int, int, dict[str, str]]] = []
+    deduplicated: dict[str, tuple[int, int, int, str]] = {}
+    candidates: list[tuple[int, int, int, int, dict[str, str]]] = []
     for index, entry in enumerate(entries):
         if not isinstance(entry, Mapping):
             raise ValueError("context entries must be mappings")
@@ -103,25 +103,28 @@ def select_context_entries(
         priority = entry.get("_selection_priority", 0)
         if isinstance(priority, bool) or not isinstance(priority, int) or not -100 <= priority <= 100:
             raise ValueError("context selection priority must be an integer from -100 to 100")
+        recency = entry.get("_recency_priority", 0)
+        if isinstance(recency, bool) or not isinstance(recency, int) or not 0 <= recency <= 100:
+            raise ValueError("context recency priority must be an integer from 0 to 100")
         identity = " ".join(unicodedata.normalize("NFC", content).casefold().split())
         if deduplicate:
             previous = deduplicated.get(identity)
             # For equivalent content, retain the strongest validated priority;
             # equal priorities preserve the earliest retrieval result.
-            if previous is None or priority > previous[0]:
-                deduplicated[identity] = (priority, index, content)
+            if previous is None or (recency, priority) > (previous[0], previous[1]):
+                deduplicated[identity] = (recency, priority, index, content)
             continue
         score = _relevance_score(query, query_terms, content)
-        candidates.append((-score, -priority, index, {"text": content}))
+        candidates.append((-score, -recency, -priority, index, {"text": content}))
 
     if deduplicate:
-        for priority, index, content in deduplicated.values():
+        for recency, priority, index, content in deduplicated.values():
             score = _relevance_score(query, query_terms, content)
-            candidates.append((-score, -priority, index, {"text": content}))
-    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+            candidates.append((-score, -recency, -priority, index, {"text": content}))
+    candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
     selected: list[dict[str, str]] = []
     used = 2  # JSON list delimiters
-    for _, _, _, item in candidates:
+    for _, _, _, _, item in candidates:
         if len(selected) >= max_entries:
             break
         encoded_cost = len(json.dumps(item["text"], ensure_ascii=False)) + record_overhead_chars + (1 if selected else 0)
