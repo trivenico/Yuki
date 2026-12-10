@@ -362,3 +362,6 @@ The `/brain dependencies` command also audits the CLI's Executive Planner-to-Pla
 
 
 The Brain dependency audit also verifies that the task orchestrator uses the same durable task store, that its registered step IDs exactly match the trusted task-plan capability registry, and that optional process-local working memory is shared with the task handler. Missing working memory is explicitly reported as disabled; a mismatched instance or untrusted plan registry is degraded. The audit never runs task handlers or recovery operations.
+
+
+The Brain dependency audit also covers the opt-in local specialist runtime: the coordinator, supervisor, worker, and task facade must share one runtime; worker handlers must exactly match the enabled specialist registry; and the owner-scoped task/plan APIs plus the local approval-session boundary must be present. These are structural checks only. They do not start workers, dispatch specialists, execute provider calls, or prove hosted multi-user isolation. The local operator identity remains a process-local trust boundary.
