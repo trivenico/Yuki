@@ -187,6 +187,11 @@ class TaskExecutionRuntime:
             "status": "closed" if self._closed else "ready",
             "worker_mode": "host_supervised_run_once",
             "agent_task_type": self.agent_task_type,
+            "task_plan": {
+                "status": "enabled" if self.task_orchestrator is not None else "disabled",
+                "registered_steps": sorted(self.task_orchestrator.registered_step_ids) if self.task_orchestrator is not None else [],
+                "capability_manifest_ids": sorted(self.task_plan_capabilities),
+            },
             "recovery": {
                 "status": (
                     "not_checked" if (
