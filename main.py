@@ -102,7 +102,7 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
         items = conversations.list(owner_id=owner_id, limit=1)
         current = items[0] if items else conversations.create(owner_id=owner_id)
         session_id = current["conversation_id"]
-        evidence = retrieve_indexed_evidence(searchable_memory, goal)
+        evidence = indexer.retrieve_evidence(goal, workspace=conversation_runtime.workspace if hasattr(conversation_runtime, "workspace") else Path(load_config()["workspace"]).expanduser())
         print(f"Yuki > Approved local knowledge evidence selected: {len(evidence)} item(s).")
         proposal = executive_planner.propose(goal)
         print(f"Yuki > Proposed plan: {proposal.proposal_digest}")
@@ -248,7 +248,7 @@ def print_help():
   /memory add TEXT               Save a local note (approval required)
   /memory list | /memory search QUERY
   /memory delete ID | /memory clear
-  /knowledge index RELATIVE_PATH Index a text file inside workspace (approval required)
+  /knowledge index RELATIVE_PATH\n  /knowledge remove RELATIVE_PATH Index a text file inside workspace (approval required)
   /reminder add ISO_DATETIME | TEXT
   /reminders | /reminders due
   /evolution status | /evolution record CATEGORY | SUMMARY
@@ -609,7 +609,7 @@ def main():
                 print(indexer.index_file(relative_path, workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
                 print(f"Yuki > Indexing failed: {exc}")
-        elif command.startswith("/reminder add "):
+        elif command.startswith("/knowledge remove "):\n            relative_path = command[len("/knowledge remove "):].strip()\n            if not _confirm("knowledge:remove", f"Remove {relative_path!r} from active knowledge retrieval; preserve its history?", "medium"):\n                print("Yuki > Removal cancelled.")\n                continue\n            try:\n                print(indexer.remove_source(relative_path, workspace=workspace))\n            except (ValueError, OSError, RuntimeError) as exc:\n                print(f"Yuki > Source removal failed: {exc}")\n        elif command.startswith("/reminder add "):
             payload = command[len("/reminder add "):]
             if "|" not in payload:
                 print("Yuki > Use /reminder add 2026-12-31T18:00:00+00:00 | reminder text")
