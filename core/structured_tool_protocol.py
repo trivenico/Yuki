@@ -153,7 +153,7 @@ class StructuredToolProtocol:
                 if started is None:
                     results.append(StructuredToolResult(
                         call.call_id, call.name, "Execution ledger could not start the claimed call.",
-                        "ledger_conflict",
+                        "ledger_conflict", execution_id,
                     ))
                     continue
             try:
