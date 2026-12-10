@@ -263,7 +263,10 @@ class TaskStore:
             self._event(db, task_id, "approved", {"approved_by": approved_by.strip()})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
-    def approve_owner_task(self, task_id: str, *, owner_id: str, session_id: str) -> dict[str, Any]:
+    def approve_owner_task(
+        self, task_id: str, *, owner_id: str, session_id: str,
+        task_type: str | None = None,
+    ) -> dict[str, Any]:
         """Approve a queued task only from its exact bound owner and session."""
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
             raise ValueError("task_id must be non-empty bounded text")
@@ -271,8 +274,9 @@ class TaskStore:
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT * FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?",
-                (task_id, owner_hash, session_hash),
+                """SELECT * FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?
+                   AND (? IS NULL OR task_type=?)""",
+                (task_id, owner_hash, session_hash, task_type, task_type),
             ).fetchone()
             if row is None:
                 raise KeyError("task not found")
@@ -281,8 +285,9 @@ class TaskStore:
             updated = db.execute(
                 """UPDATE agent_tasks SET approved=1,updated_at=?
                    WHERE id=? AND owner_hash=? AND session_hash=?
-                     AND status='queued' AND approval_required=1 AND approved=0""",
-                (_stamp(), task_id, owner_hash, session_hash),
+                     AND status='queued' AND approval_required=1 AND approved=0
+                     AND (? IS NULL OR task_type=?)""",
+                (_stamp(), task_id, owner_hash, session_hash, task_type, task_type),
             )
             if updated.rowcount != 1:
                 raise ValueError("task approval state changed concurrently")
@@ -470,6 +475,7 @@ class TaskStore:
 
     def cancel_for_owner(
         self, task_id: str, *, owner_id: str, session_id: str,
+        task_type: str | None = None,
     ) -> dict[str, Any]:
         """Request cancellation only for a task in the exact owner/session scope."""
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
@@ -480,8 +486,9 @@ class TaskStore:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 """SELECT * FROM agent_tasks
-                   WHERE id=? AND owner_hash=? AND session_hash=?""",
-                (task_id, owner_hash, session_hash),
+                   WHERE id=? AND owner_hash=? AND session_hash=?
+                     AND (? IS NULL OR task_type=?)""",
+                (task_id, owner_hash, session_hash, task_type, task_type),
             ).fetchone()
             if row is None:
                 raise KeyError("task not found")
@@ -492,8 +499,9 @@ class TaskStore:
                     db.execute(
                         """UPDATE agent_tasks SET cancel_requested=1,updated_at=?,error=?
                            WHERE id=? AND owner_hash=? AND session_hash=?
-                             AND status='running' AND cancel_requested=0""",
-                        (now, "cancellation requested", task_id, owner_hash, session_hash),
+                             AND status='running' AND cancel_requested=0
+                             AND (? IS NULL OR task_type=?)""",
+                        (now, "cancellation requested", task_id, owner_hash, session_hash, task_type, task_type),
                     )
                     self._event(db, task_id, "cancellation_requested", {
                         "requested_by_owner_hash": owner_hash,
@@ -502,8 +510,9 @@ class TaskStore:
                 updated = db.execute(
                     """UPDATE agent_tasks SET status='cancelled',awaiting_tool_approval=0,
                        updated_at=?,worker_id=NULL,lease_expires_at=NULL,error=?
-                       WHERE id=? AND owner_hash=? AND session_hash=? AND status='queued'""",
-                    (now, "cancelled by request", task_id, owner_hash, session_hash),
+                       WHERE id=? AND owner_hash=? AND session_hash=? AND status='queued'
+                         AND (? IS NULL OR task_type=?)""",
+                    (now, "cancelled by request", task_id, owner_hash, session_hash, task_type, task_type),
                 )
                 if updated.rowcount != 1:
                     raise ValueError("task state changed concurrently")
@@ -555,9 +564,9 @@ class TaskStore:
 
     def get_for_owner(
         self, task_id: str, *, owner_id: str, session_id: str,
-        max_result_bytes: int = 16_384,
+        max_result_bytes: int = 16_384, task_type: str | None = None,
     ) -> dict[str, Any] | None:
-        """Fetch a task in its exact owner/session scope with a bounded result read.
+        """Fetch a task in its exact owner/session/type scope with a bounded result read.
 
         Missing, unbound, or mismatched identities all return None so callers
         cannot distinguish another owner's task ID from a nonexistent one.
@@ -577,8 +586,9 @@ class TaskStore:
                             THEN result_json ELSE NULL END AS bounded_result_json
                 FROM agent_tasks
                 WHERE id=? AND owner_hash=? AND session_hash=?
+                  AND (? IS NULL OR task_type=?)
                 """,
-                (max_result_bytes, task_id, owner_hash, session_hash),
+                (max_result_bytes, task_id, owner_hash, session_hash, task_type, task_type),
             ).fetchone()
             if row is not None:
                 row = dict(row)
@@ -612,6 +622,7 @@ class TaskStore:
     def list_tasks_for_owner(
         self, *, owner_id: str, session_id: str, status: str | None = None,
         limit: int = 50, max_result_bytes: int = 16_384,
+        task_type: str | None = None,
     ) -> list[dict[str, Any]]:
         """List only tasks bound to the exact authenticated owner/session."""
         limit = _positive_int(limit, "limit", maximum=100)
@@ -619,6 +630,8 @@ class TaskStore:
             raise ValueError("invalid task status")
         if type(max_result_bytes) is not int or not 256 <= max_result_bytes <= 16_384:
             raise ValueError("max_result_bytes must be between 256 and 16384")
+        if task_type is not None and (not isinstance(task_type, str) or not task_type.strip() or len(task_type) > 120):
+            raise ValueError("task_type must be bounded non-empty text")
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
         with self._session() as db:
             rows = db.execute(
@@ -626,32 +639,36 @@ class TaskStore:
                 SELECT id FROM agent_tasks
                 WHERE owner_hash=? AND session_hash=?
                   AND (? IS NULL OR status=?)
+                  AND (? IS NULL OR task_type=?)
                 ORDER BY created_at DESC,id DESC LIMIT ?
                 """,
-                (owner_hash, session_hash, status, status, limit),
+                (owner_hash, session_hash, status, status, task_type, task_type, limit),
             ).fetchall()
         return [
             item for row in rows
             if (item := self.get_for_owner(
                 row["id"], owner_id=owner_id, session_id=session_id,
-                max_result_bytes=max_result_bytes,
+                max_result_bytes=max_result_bytes, task_type=task_type,
             )) is not None
         ]
 
     def events_for_owner(
         self, task_id: str, *, owner_id: str, session_id: str,
-        after_sequence: int = 0, limit: int = 100,
+        after_sequence: int = 0, limit: int = 100, task_type: str | None = None,
     ) -> list[dict[str, Any]] | None:
         """Read bounded task events only when the exact owner/session owns task."""
         if (not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160
                 or type(after_sequence) is not int or after_sequence < 0
                 or type(limit) is not int or not 1 <= limit <= 200):
             raise ValueError("invalid task event query")
+        if task_type is not None and (not isinstance(task_type, str) or not task_type.strip() or len(task_type) > 120):
+            raise ValueError("task_type must be bounded non-empty text")
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
         with self._session() as db:
             owned = db.execute(
-                "SELECT 1 FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?",
-                (task_id, owner_hash, session_hash),
+                """SELECT 1 FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?
+                   AND (? IS NULL OR task_type=?)""",
+                (task_id, owner_hash, session_hash, task_type, task_type),
             ).fetchone()
             if owned is None:
                 return None
