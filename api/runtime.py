@@ -124,12 +124,30 @@ class ConversationRuntime:
                         self.incident_scheduler_deployment.start()
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
-                    self.close()
+                    try:
+                        self.close()
+                    except Exception:
+                        # Startup remains failed; cleanup is best-effort and
+                        # the sanitized ASGI error must still reach the host.
+                        pass
                     await send({"type": "lifespan.startup.failed", "message": "runtime_startup_failed"})
                     return
             elif message["type"] == "lifespan.shutdown":
-                self.close()
-                await send({"type": "lifespan.shutdown.complete"})
+                try:
+                    self.close()
+                except Exception:
+                    await send({
+                        "type": "lifespan.shutdown.failed",
+                        "message": "runtime_shutdown_failed",
+                    })
+                    return
+                if not self._closed:
+                    await send({
+                        "type": "lifespan.shutdown.failed",
+                        "message": "runtime_shutdown_incomplete",
+                    })
+                else:
+                    await send({"type": "lifespan.shutdown.complete"})
                 return
 
     @property
