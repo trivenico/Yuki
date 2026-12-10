@@ -436,6 +436,47 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no pending'):
             self.store.approve_tool_action(task['id'], owner_id='owner', session_id='session', action_digest=pending['action_digest'], approved_by='owner')
 
+    def test_deadline_heartbeat_preserves_unresolved_approved_tool_recovery(self):
+        task = self.store.submit(
+            "agent", {}, approval_required=False,
+            owner_id="owner", session_id="session",
+        )
+        self.store.claim_next("worker-a")
+        action = {
+            "kind": "structured_tool_call", "tool_name": "files.read",
+            "call_id": "deadline-recovery-1", "arguments": {"path": "README.md"},
+        }
+        pending = self.store.request_tool_approval(
+            task["id"], "worker-a", action,
+            owner_id="owner", session_id="session",
+        )
+        self.store.approve_tool_action(
+            task["id"], owner_id="owner", session_id="session",
+            action_digest=pending["action_digest"], approved_by="owner",
+        )
+        claimed = self.store.claim_next("worker-b")
+        self.assertEqual(claimed["id"], task["id"])
+        dispatched = self.store.get_approved_tool_action(task["id"], "worker-b")
+        self.assertEqual(dispatched["action"], action)
+        self.store.cancel(task["id"], requested_by="owner")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET deadline_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+
+        expired = self.store.heartbeat(task["id"], "worker-b")
+        self.assertEqual(expired["status"], "failed")
+        self.assertEqual(
+            expired["error"], "approved tool action outcome requires recovery"
+        )
+        self.assertIsNone(expired["worker_id"])
+        events = [event["event"] for event in self.store.events(task["id"])]
+        self.assertIn(
+            "approved_tool_action_deadline_expired_recovery_required", events
+        )
+        self.assertNotIn("cancellation_finalized", events)
+
     def test_cancel_and_deadline_expiry_invalidate_pending_tool_approval(self):
         task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a')
