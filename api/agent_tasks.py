@@ -1,0 +1,225 @@
+"""Authenticated owner-scoped API for approval-gated Brain tasks."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from urllib.parse import parse_qs
+
+from api.auth_headers import single_authorization_header
+from core.executive import ExecutivePlanner
+from core.task_execution_runtime import TaskExecutionRuntime
+
+_PREFIX = "/v1/agent/tasks"
+_TASK_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+_MAX_BODY = 8_000
+
+
+class AuthenticatedAgentTaskAPI:
+    """Expose task submission, owner approval, status, and events.
+
+    Owner identity is derived exclusively from the authenticated session.
+    The host authorization callback is the authority for plan submission;
+    this API never accepts owner/session identifiers in request bodies.
+    """
+
+    def __init__(
+        self, app, auth_service, task_runtime: TaskExecutionRuntime,
+        executive_planner: ExecutivePlanner, authorize_plan_submission,
+    ):
+        if not isinstance(task_runtime, TaskExecutionRuntime):
+            raise TypeError("task_runtime must be a TaskExecutionRuntime")
+        if not isinstance(executive_planner, ExecutivePlanner):
+            raise TypeError("executive_planner must be an ExecutivePlanner")
+        if not callable(authorize_plan_submission):
+            raise TypeError("authorize_plan_submission must be callable")
+        self.app = app
+        self.auth = auth_service
+        self.runtime = task_runtime
+        self.planner = executive_planner
+        self.authorize_plan_submission = authorize_plan_submission
+
+    def __getattr__(self, name):
+        return getattr(self.app, name)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "/")
+        if path != _PREFIX and not path.startswith(_PREFIX + "/"):
+            await self.app(scope, receive, send)
+            return
+        try:
+            user, session_token = await self._user(scope)
+            if user is None:
+                return await self._respond(send, 401, {"error": "authentication_required"})
+            method = scope.get("method", "GET").upper()
+            if path == _PREFIX:
+                if method == "POST":
+                    payload = await self._body(receive)
+                    if set(payload) != {"goal", "idempotency_key"}:
+                        return await self._respond(send, 400, {"error": "invalid_request"})
+                    goal = payload["goal"]
+                    key = payload["idempotency_key"]
+                    if (not isinstance(goal, str) or not goal.strip() or len(goal) > 2000
+                            or not isinstance(key, str) or not key.strip() or len(key) > 200):
+                        return await self._respond(send, 400, {"error": "invalid_request"})
+                    task = await asyncio.to_thread(
+                        self.planner.submit_proposal_for_approval,
+                        self.planner.propose(goal),
+                        task_execution_runtime=self.runtime,
+                        actor_id=user.user_id,
+                        session_id=session_token,
+                        idempotency_key=key,
+                        authorize=lambda actor, action, digest: (
+                            self.authorize_plan_submission(user, action, digest) is True
+                        ),
+                    )
+                    return await self._respond(send, 202, {"task": self._task(task)})
+                if method == "GET":
+                    query = self._query(scope)
+                    if set(query) - {"status", "limit"}:
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    limit = self._limit(query.get("limit", "50"), maximum=100)
+                    tasks = await asyncio.to_thread(
+                        self.runtime.task_store.list_tasks_for_owner,
+                        owner_id=user.user_id, session_id=session_token,
+                        status=query.get("status"), limit=limit,
+                    )
+                    return await self._respond(send, 200, {"tasks": [self._task(item) for item in tasks]})
+                return await self._respond(send, 405, {"error": "method_not_allowed"})
+
+            match = re.fullmatch(
+                re.escape(_PREFIX) + r"/([0-9a-f-]{36})(?:/(approve|cancel|events))?", path
+            )
+            if match is None or not _TASK_ID.fullmatch(match.group(1)):
+                return await self._respond(send, 404, {"error": "not_found"})
+            task_id, action = match.groups()
+            if action is None and method == "GET":
+                task = await asyncio.to_thread(
+                    self.runtime.task_store.get_for_owner, task_id,
+                    owner_id=user.user_id, session_id=session_token,
+                )
+                return await self._respond(
+                    send, 200 if task else 404,
+                    {"task": self._task(task)} if task else {"error": "not_found"},
+                )
+            if action == "events" and method == "GET":
+                query = self._query(scope)
+                if set(query) - {"after_sequence", "limit"}:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                events = await asyncio.to_thread(
+                    self.runtime.task_store.events_for_owner, task_id,
+                    owner_id=user.user_id, session_id=session_token,
+                    after_sequence=self._nonnegative(query.get("after_sequence", "0")),
+                    limit=self._limit(query.get("limit", "100"), maximum=200),
+                )
+                if events is None:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                return await self._respond(send, 200, {"events": events})
+            if action in {"approve", "cancel"} and method == "POST":
+                payload = await self._body(receive)
+                if payload:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                if action == "approve":
+                    task = await asyncio.to_thread(
+                        self.runtime.task_store.approve_owner_task, task_id,
+                        owner_id=user.user_id, session_id=session_token,
+                    )
+                else:
+                    task = await asyncio.to_thread(
+                        self.runtime.task_store.cancel_for_owner, task_id,
+                        owner_id=user.user_id, session_id=session_token,
+                    )
+                return await self._respond(send, 200, {"task": self._task(task)})
+            return await self._respond(send, 405, {"error": "method_not_allowed"})
+        except PermissionError:
+            return await self._respond(send, 403, {"error": "forbidden"})
+        except KeyError:
+            return await self._respond(send, 404, {"error": "not_found"})
+        except ValueError as exc:
+            if "version" in str(exc).lower() or "state" in str(exc).lower():
+                return await self._respond(send, 409, {"error": "invalid_transition"})
+            return await self._respond(send, 400, {"error": "invalid_request"})
+        except (TypeError, UnicodeDecodeError, json.JSONDecodeError):
+            return await self._respond(send, 400, {"error": "invalid_request"})
+        except Exception:
+            return await self._respond(send, 500, {"error": "internal_error"})
+
+    async def _user(self, scope):
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None, None
+        raw = raw_header.decode("latin-1")
+        scheme, separator, token = raw.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+            return None, None
+        user = await asyncio.to_thread(self.auth.resolve_session, token)
+        return user, token
+
+    @staticmethod
+    def _task(task):
+        if task is None:
+            return None
+        return {
+            key: task.get(key) for key in (
+                "id", "task_id", "task_type", "status", "created_at", "updated_at",
+                "deadline_at", "max_attempts", "attempts", "approval_required",
+                "approved", "awaiting_tool_approval", "cancel_requested",
+                "result", "result_bytes", "error", "payload",
+            ) if key in task
+        }
+
+    @staticmethod
+    def _limit(raw, *, maximum):
+        value = AuthenticatedAgentTaskAPI._nonnegative(raw)
+        if not 1 <= value <= maximum:
+            raise ValueError("limit out of range")
+        return value
+
+    @staticmethod
+    def _nonnegative(raw):
+        if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,6}", raw):
+            raise ValueError("invalid integer")
+        return int(raw)
+
+    @staticmethod
+    def _query(scope):
+        raw = scope.get("query_string", b"")
+        if not isinstance(raw, bytes) or len(raw) > 2048:
+            raise ValueError("query too large")
+        parsed = parse_qs(raw.decode("ascii"), keep_blank_values=True, strict_parsing=True)
+        if any(len(values) != 1 for values in parsed.values()):
+            raise ValueError("duplicate query parameter")
+        return {key: values[0] for key, values in parsed.items()}
+
+    @staticmethod
+    async def _body(receive):
+        data = bytearray()
+        while True:
+            event = await receive()
+            if event.get("type") == "http.disconnect":
+                raise ValueError("client disconnected")
+            if event.get("type") != "http.request":
+                continue
+            data.extend(event.get("body", b""))
+            if len(data) > _MAX_BODY:
+                raise ValueError("request too large")
+            if not event.get("more_body", False):
+                break
+        value = json.loads(data.decode("utf-8") or "{}")
+        if not isinstance(value, dict):
+            raise ValueError("object required")
+        return value
+
+    @staticmethod
+    async def _respond(send, status, payload):
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        await send({"type": "http.response.start", "status": status, "headers": [
+            (b"content-type", b"application/json; charset=utf-8"),
+            (b"content-length", str(len(body)).encode("ascii")),
+            (b"cache-control", b"no-store"),
+            (b"x-content-type-options", b"nosniff"),
+        ]})
+        await send({"type": "http.response.body", "body": body})
