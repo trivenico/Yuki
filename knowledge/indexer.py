@@ -338,7 +338,7 @@ class KnowledgeIndexer:
         }
         if not registry_path.exists():
             return {
-                "status": "degraded" if imported_ids else "healthy",
+                "status": "degraded" if imported_ids or backup_path.exists() else "healthy",
                 "registry": "missing", "backup": "available" if backup_path.is_file() else "missing",
                 "sources": {"active": 0, "stale": 0, "removed": 0, "recovery_review": 0},
                 "orphaned_records": len(imported_ids), "stale_sources": [],
@@ -409,7 +409,7 @@ class KnowledgeIndexer:
                 backup_state = "valid"
             except (OSError, RuntimeError, ValueError):
                 backup_state = "invalid"
-        degraded = bool(stale_sources or orphaned or counts["recovery_review"] or backup_state == "invalid")
+        degraded = bool(stale_sources or counts["stale"] or orphaned or counts["recovery_review"] or backup_state == "invalid")
         return {
             "status": "degraded" if degraded else "healthy",
             "registry": "valid", "backup": backup_state, "sources": counts,
