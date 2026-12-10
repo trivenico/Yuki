@@ -702,3 +702,14 @@ must reference the exact `TaskStore` instance owned by the configured
 construction rather than allowing recovery and worker execution to observe
 different task/checkpoint state. Task-result context projection is likewise
 constructed from that same runtime-owned store.
+
+
+### Exclusive worker deployment ownership
+
+A `TaskExecutionRuntime` may have only one live `TaskWorkerDeployment`
+owner. Constructing a second deployment wrapper for the same runtime is
+rejected, preventing duplicate polling threads from racing on one worker
+identity. The runtime also refuses direct closure while its supervised worker
+thread is alive; the host must stop and join the worker before closing task
+execution resources. The same deployment object may be stopped and restarted
+while its runtime remains open.
