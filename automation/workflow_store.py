@@ -55,6 +55,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _parse_aware_lease_expiry(value: Any) -> datetime | None:
+    """Parse an ISO lease deadline and reject timestamps without an explicit offset."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
 def _bounded_json(value: Any, limit: int, field: str) -> str:
     try:
         encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -552,18 +565,31 @@ class WorkflowRunStore:
         cutoff = current_time.astimezone(timezone.utc).isoformat()
         changed: list[WorkflowRun] = []
         with self._connect() as db:
-            rows = db.execute("""
-                SELECT * FROM workflow_runs
-                WHERE state='running' AND lease_expires_at IS NOT NULL
-                    AND lease_expires_at < ?
-                ORDER BY lease_expires_at LIMIT ?
-            """, (cutoff, limit)).fetchall()
+            rows = db.execute(
+                "SELECT * FROM workflow_runs WHERE state='running' AND ("
+                "lease_owner IS NULL OR trim(lease_owner)='' OR lease_expires_at IS NULL "
+                "OR julianday(lease_expires_at) IS NULL "
+                "OR (lease_expires_at NOT LIKE '%+__:__' "
+                "AND lease_expires_at NOT LIKE '%-__:__' "
+                "AND upper(substr(lease_expires_at, -1)) != 'Z') "
+                "OR julianday(lease_expires_at) < julianday(?)"
+                ") ORDER BY CASE WHEN lease_expires_at IS NULL THEN 0 ELSE 1 END, "
+                "julianday(lease_expires_at) LIMIT ?",
+                (cutoff, limit),
+            ).fetchall()
             for row in rows:
+                expiry = _parse_aware_lease_expiry(row["lease_expires_at"])
+                recovery_code = (
+                    "lease_invalid"
+                    if not isinstance(row["lease_owner"], str) or not row["lease_owner"].strip()
+                    or expiry is None
+                    else "lease_expired"
+                )
                 updated = db.execute("""
-                    UPDATE workflow_runs SET state='interrupted', error_code='lease_expired',
+                    UPDATE workflow_runs SET state='interrupted', error_code=?,
                         updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
                     WHERE run_id=? AND version=? AND state='running'
-                """, (cutoff, row["run_id"], row["version"]))
+                """, (recovery_code, cutoff, row["run_id"], row["version"]))
                 if updated.rowcount == 1:
                     changed_row = db.execute(
                         "SELECT * FROM workflow_runs WHERE run_id=?", (row["run_id"],)
@@ -676,19 +702,21 @@ class WorkflowRunStore:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
                 "SELECT * FROM workflow_runs WHERE state='running' AND ("
-                "lease_owner IS NULL OR lease_expires_at IS NULL "
-                "OR julianday(lease_expires_at) IS NULL OR lease_expires_at < ?"
+                "lease_owner IS NULL OR trim(lease_owner)='' OR lease_expires_at IS NULL "
+                "OR julianday(lease_expires_at) IS NULL "
+                "OR (lease_expires_at NOT LIKE '%+__:__' "
+                "AND lease_expires_at NOT LIKE '%-__:__' "
+                "AND upper(substr(lease_expires_at, -1)) != 'Z') "
+                "OR julianday(lease_expires_at) < julianday(?)"
                 ") ORDER BY CASE WHEN lease_expires_at IS NULL THEN 0 ELSE 1 END, "
-                "lease_expires_at LIMIT ?",
+                "julianday(lease_expires_at) LIMIT ?",
                 (now, limit),
             ).fetchall()
             for row in rows:
+                parsed_expiry = _parse_aware_lease_expiry(row["lease_expires_at"])
                 lease_invalid = (
                     not isinstance(row["lease_owner"], str) or not row["lease_owner"].strip()
-                    or not isinstance(row["lease_expires_at"], str) or not row["lease_expires_at"]
-                    or db.execute(
-                        "SELECT julianday(?) IS NULL", (row["lease_expires_at"],)
-                    ).fetchone()[0] == 1
+                    or parsed_expiry is None
                 )
                 recovery_code = "lease_invalid" if lease_invalid else "lease_expired"
                 updated = db.execute(
