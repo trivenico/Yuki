@@ -122,7 +122,7 @@ class HybridMemoryRetriever:
 
         lexical_scores: dict[str, float] = {}
         if self._lexical_search is not None:
-            lexical_rows = self._lexical_search(query, limit=MAX_DOCUMENTS)
+            lexical_rows = self._lexical_search(query, entries=snapshot, limit=MAX_DOCUMENTS)
             if not isinstance(lexical_rows, (list, tuple)):
                 raise ValueError("lexical retriever must return a list or tuple.")
             for row in lexical_rows:
