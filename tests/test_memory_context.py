@@ -571,6 +571,42 @@ class MemoryContextTests(unittest.TestCase):
         self.assertEqual(temporal["age_basis"], "record_updated_at")
         self.assertEqual(temporal["record_updated_at"], "2026-12-08T10:00:00+00:00")
 
+    def test_reciprocal_pointer_mismatch_taints_later_successors(self):
+        memory = self.Memory([
+            {"id": "mem-old", "category": "note", "text": "Office fact original",
+             "superseded_by": "mem-next"},
+            {"id": "mem-other", "category": "note", "text": "Office fact other"},
+            {"id": "mem-next", "category": "note", "text": "Office fact next",
+             "supersedes": "mem-other"},
+            {"id": "mem-tail", "category": "note", "text": "Office fact tail",
+             "supersedes": "mem-next"},
+            {"id": "mem-unrelated", "category": "note", "text": "Project language is Python"},
+        ])
+        result = build_memory_context_system_text(
+            memory, "office fact project language", max_chars=3000,
+        )
+        self.assertIsNotNone(result)
+        self.assertNotIn("Office fact original", result)
+        self.assertNotIn("Office fact next", result)
+        self.assertNotIn("Office fact tail", result)
+        self.assertIn("Project language is Python", result)
+
+    def test_many_to_one_supersession_references_taint_shared_successor_chain(self):
+        memory = self.Memory([
+            {"id": "mem-old-a", "category": "note", "text": "Office fact original A",
+             "superseded_by": "mem-shared"},
+            {"id": "mem-old-b", "category": "note", "text": "Office fact original B",
+             "superseded_by": "mem-shared"},
+            {"id": "mem-shared", "category": "note", "text": "Office fact shared",
+             "supersedes": "mem-old-a"},
+            {"id": "mem-tail", "category": "note", "text": "Office fact tail",
+             "supersedes": "mem-shared"},
+        ])
+        result = build_memory_context_system_text(
+            memory, "office fact", max_chars=3000,
+        )
+        self.assertIsNone(result)
+
     def test_successors_downstream_of_branching_supersession_conflict_are_not_revived(self):
         memory = self.Memory([
             {"id": "mem-old", "category": "note", "text": "Office fact original"},
