@@ -24,11 +24,14 @@ class OwnerMemoryFactory:
     def __init__(self, config: dict[str, Any], *, embedding_provider: Any = None) -> None:
         if not isinstance(config, dict):
             raise TypeError("config must be a dictionary.")
-        for key in ("memory_enabled", "memory_semantic_retrieval", "memory_encryption"):
+        for key in ("memory_enabled", "memory_semantic_retrieval", "memory_bm25_retrieval", "memory_encryption"):
             if key in config and type(config[key]) is not bool:
                 raise TypeError(f"{key} must be a boolean.")
         self._enabled = config.get("memory_enabled", False)
         self._semantic = config.get("memory_semantic_retrieval", False)
+        self._bm25 = config.get("memory_bm25_retrieval", False)
+        if self._semantic and self._bm25:
+            raise ValueError("Choose semantic or BM25 retrieval; hybrid fusion requires an explicit ranking policy.")
         self._encrypted = config.get(
             "memory_encryption",
             os.environ.get("YUKI_MEMORY_ENCRYPTION", "").strip().lower()
@@ -76,10 +79,13 @@ class OwnerMemoryFactory:
                 store = EncryptedMemoryStore(path, keyring_account="owner-" + key)
             else:
                 store = MemoryStore(path)
-            retriever = (
-                HybridMemoryRetriever(self._embedding_provider)
-                if self._semantic else None
-            )
+            if self._semantic:
+                retriever = HybridMemoryRetriever(self._embedding_provider)
+            elif self._bm25:
+                from companion.bm25_memory_retriever import BM25MemoryRetriever
+                retriever = BM25MemoryRetriever()
+            else:
+                retriever = None
             memory = CompanionMemory(store, retriever=retriever, owner_id=owner_id)
             self._instances[key] = memory
             return memory
