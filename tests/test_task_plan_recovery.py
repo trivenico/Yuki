@@ -68,7 +68,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
     def test_requires_verified_matching_outcome(self):
         service = TaskPlanRecoveryService(
             task_store=self.store,
-            authorize=lambda **_: True,
+            authorize=lambda **kwargs: authorized_actors.append(kwargs["actor_id"]) or True,
             verify_outcome=lambda **_: {
                 "verified": True, "resolution": "confirmed_completed",
                 "step_result": {"status": "completed"},
@@ -84,6 +84,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             )
 
     def test_verified_resolution_commits_through_store(self):
+        authorized_actors = []
         service = TaskPlanRecoveryService(
             task_store=self.store,
             authorize=lambda **_: True,
@@ -94,10 +95,12 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         )
         result = service.resolve(
             self.task["id"], "worker-a", self.plan, "publish",
+            actor_id="operator-1",
             expected_version=self.pending["version"],
             resolution="confirmed_completed",
             resolution_reference="incident-3",
         )
+        self.assertEqual(authorized_actors, ["operator-1"])
         self.assertIsNone(result["checkpoint"]["pending_step_id"])
         self.assertEqual(
             result["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
