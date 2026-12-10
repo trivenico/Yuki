@@ -116,13 +116,20 @@ def _active_context_snapshot(entries: list[dict], *, now) -> list[dict]:
 class CompanionMemory:
     """Explicit user-controlled access to Yuki's local companion memory."""
 
-    def __init__(self, store: MemoryStore | None = None, *, retriever: Any | None = None) -> None:
+    def __init__(self, store: MemoryStore | None = None, *, retriever: Any | None = None, owner_id: str | None = None) -> None:
         """Inject an optional synchronous retriever; its lifecycle remains caller-owned.
 
         Providers must enforce their own network/compute deadlines. This facade does
         not create worker threads to time out arbitrary synchronous plugin code:
         abandoned threads could continue reading memory after consent revocation.
         """
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id
+            or owner_id != owner_id.strip() or len(owner_id) > 128
+            or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)
+        ):
+            raise ValueError("owner_id must be canonical non-empty bounded authenticated identity text.")
+        self._owner_id = owner_id
         if store is not None and not isinstance(store, MemoryStore):
             raise TypeError("store must be a MemoryStore instance.")
         if store is not None:
@@ -139,6 +146,11 @@ class CompanionMemory:
         self._context_enabled = False
         self._context_revision = 0
         self._consent_lock = threading.RLock()
+
+    @property
+    def owner_id(self) -> str | None:
+        """Authenticated owner binding, when supplied by an owner-scoped factory."""
+        return self._owner_id
 
     @property
     def enabled(self) -> bool:
