@@ -277,7 +277,7 @@ Routes under `/v1/agent/tasks` provide:
 - `POST /` with exactly `goal` and `idempotency_key` to create a proposal
   and enqueue it as approval-required (HTTP 202).
 - `GET /` with bounded optional status/limit filters to list only the exact
-  authenticated owner/session's tasks.
+  authenticated owner/session's tasks of the configured agent task type; unrelated task types in a shared store are excluded.
 - `GET /{task_id}` and `GET /{task_id}/events` for owner-scoped task status,
   bounded result projection, and cursor-based event reads.
 - `POST /{task_id}/approve` and `POST /{task_id}/cancel` with empty JSON
