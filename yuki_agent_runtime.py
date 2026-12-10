@@ -405,10 +405,19 @@ class TaskStore:
             lease = _stamp(now + timedelta(seconds=lease_seconds))
             # Reclaim expired leases. A task is requeued only if its retry budget remains.
             expired = db.execute(
-                "SELECT * FROM agent_tasks WHERE status='running' AND lease_expires_at <= ?",
+                "SELECT * FROM agent_tasks WHERE status='running' AND ("
+                "lease_expires_at IS NULL OR trim(lease_expires_at)='' "
+                "OR julianday(lease_expires_at) IS NULL "
+                "OR (lease_expires_at NOT LIKE '%+__:__' "
+                "AND lease_expires_at NOT LIKE '%-__:__' "
+                "AND upper(substr(lease_expires_at, -1)) != 'Z') "
+                "OR julianday(lease_expires_at) <= julianday(?)"
+                ") ORDER BY updated_at,id LIMIT 1000",
                 (now_text,),
             ).fetchall()
             for row in expired:
+                if not _lease_expired(row["lease_expires_at"], now):
+                    continue
                 approval = db.execute("SELECT status,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?", (row["id"],)).fetchone()
                 claimed_action = approval is not None and approval["status"] == "approved" and approval["claimed_at"] is not None
                 unresolved_action = claimed_action and approval["completed_at"] is None
@@ -1957,7 +1966,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not task["lease_expires_at"] or task["lease_expires_at"] <= _stamp():
+            if _lease_expired(task["lease_expires_at"], _now()):
                 raise ValueError("worker lease has expired")
             row = db.execute(
                 "SELECT version,checkpoint_json,digest,updated_at FROM agent_task_checkpoints WHERE task_id=?",
