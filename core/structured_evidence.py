@@ -27,7 +27,7 @@ def normalize_source_claims(source: str, claims: Sequence[Mapping[str, Any]], *,
     for claim in claims:
         if not isinstance(claim, Mapping):
             raise ValueError("claims must contain mappings")
-        if set(claim) - {"claim_key", "claim_value", "text", "temporal_evidence"}:
+        if set(claim) - {"claim_key", "claim_value", "text", "temporal_evidence", "source_record_id", "source_sequence"}:
             raise ValueError("claim contains unsupported fields")
         claim_key = claim.get("claim_key")
         claim_value = claim.get("claim_value")
@@ -38,6 +38,9 @@ def normalize_source_claims(source: str, claims: Sequence[Mapping[str, Any]], *,
         if input_chars > 65_536:
             raise ValueError("provider claims exceed their aggregate character budget")
         item = {"claim_key": claim_key, "claim_value": claim_value, "text": claim_text, "source": source}
+        if "source_record_id" in claim or "source_sequence" in claim:
+            item["source_record_id"] = claim["source_record_id"]
+            item["source_sequence"] = claim["source_sequence"]
         if "temporal_evidence" in claim:
             temporal = validate_temporal_evidence(claim["temporal_evidence"])
             if temporal["source"] != source:
