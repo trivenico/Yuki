@@ -35,6 +35,11 @@ from core.working_memory import WorkingMemory
 from core.task_result_context_provider import TaskResultContextError
 
 
+# Reserve room for conversation-owned trust framing and JSON encoding around
+# the provider's already bounded task-result payload.
+TASK_RESULT_CONTEXT_FRAMING_RESERVE_CHARS = 512
+
+
 def _validate_memory_owner_binding(memory: Any, owner_id: str) -> None:
     """Reject an explicitly owner-bound facade resolved for another identity."""
     bound_owner = getattr(memory, "owner_id", None)
@@ -794,9 +799,12 @@ class ConversationService:
                     raise TaskResultContextError(
                         "Task-result context is unavailable; no model request was sent."
                     )
-                if context_budget.task_result_chars < 256:
+                task_result_payload_budget = (
+                    context_budget.task_result_chars - TASK_RESULT_CONTEXT_FRAMING_RESERVE_CHARS
+                )
+                if task_result_payload_budget < 256:
                     raise TaskResultContextError(
-                        "Selected task result exceeds available context capacity; no model request was sent."
+                        "Selected task result has insufficient capacity after reserving safe context framing; no model request was sent."
                     )
                 try:
                     task_provider = self.task_result_context_for_owner(owner_id)
