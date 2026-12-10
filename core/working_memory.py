@@ -323,7 +323,7 @@ class WorkingMemory:
         if rendered is None:
             return None
         try:
-            payload = json.loads(rendered.split("\\n", 1)[1])
+            payload = json.loads(rendered.split("\n", 1)[1])
             admitted_ids = {
                 item["source_record_id"]
                 for item in payload
