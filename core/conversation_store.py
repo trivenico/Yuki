@@ -9,6 +9,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+import json
+
+from core.structured_evidence import normalize_source_claims
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 import time
@@ -69,6 +72,16 @@ class ConversationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_conversation_messages_order
                     ON conversation_messages(conversation_id, sequence);
+
+                CREATE TABLE IF NOT EXISTS conversation_message_claims (
+                    message_id TEXT PRIMARY KEY REFERENCES conversation_messages(message_id) ON DELETE CASCADE,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+                    owner_id TEXT NOT NULL,
+                    claims_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_message_claims_owner_conversation
+                    ON conversation_message_claims(owner_id, conversation_id, created_at);
                 CREATE TABLE IF NOT EXISTS conversation_generation_leases (
                     conversation_id TEXT PRIMARY KEY REFERENCES conversations(conversation_id) ON DELETE CASCADE,
                     owner_id TEXT NOT NULL,
@@ -303,6 +316,118 @@ class ConversationStore:
                 ).fetchall()
         return [self._message(row) for row in rows]
 
+
+
+    def record_message_claims(
+        self,
+        *,
+        owner_id: str,
+        conversation_id: str,
+        message_id: str,
+        claims: Any,
+    ) -> dict[str, Any]:
+        """Persist explicit application-authored claims for one owned message.
+
+        This API never extracts claims from message content. A claim record is
+        immutable once created; callers may repeat the exact payload idempotently.
+        """
+        owner = self._owner(owner_id)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must be non-empty text.")
+        if not isinstance(message_id, str) or not message_id.strip() or len(message_id) > 128:
+            raise ValueError("message_id must be non-empty bounded text.")
+        normalized = normalize_source_claims("conversation_continuity", claims, max_claims=32)
+        canonical = [{
+            "claim_key": item["claim_key"],
+            "claim_value": item["claim_value"],
+            "text": item["text"],
+        } for item in normalized]
+        payload = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                source = db.execute(
+                    """SELECT m.message_id FROM conversation_messages m
+                       JOIN conversations c ON c.conversation_id=m.conversation_id
+                       WHERE m.message_id=? AND m.conversation_id=? AND c.owner_id=?""",
+                    (message_id, conversation_id, owner),
+                ).fetchone()
+                if source is None:
+                    raise ConversationNotFound("source message not found in the authenticated conversation.")
+                previous = db.execute(
+                    "SELECT claims_json FROM conversation_message_claims WHERE message_id=?",
+                    (message_id,),
+                ).fetchone()
+                if previous is not None:
+                    if previous["claims_json"] != payload:
+                        raise ConversationConflict("explicit claim record already exists and is immutable.")
+                    db.commit()
+                    return {"message_id": message_id, "claim_count": len(canonical), "created": False}
+                db.execute(
+                    """INSERT INTO conversation_message_claims
+                       (message_id, conversation_id, owner_id, claims_json, created_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (message_id, conversation_id, owner, payload, now),
+                )
+                db.commit()
+                return {"message_id": message_id, "claim_count": len(canonical), "created": True}
+            except Exception:
+                db.rollback()
+                raise
+
+    def list_message_claims(
+        self,
+        *,
+        owner_id: str,
+        conversation_id: str,
+        message_ids: Any,
+        limit: int = 32,
+    ) -> tuple[dict[str, str], ...]:
+        """Read claims only for exact owned messages selected by the caller."""
+        owner = self._owner(owner_id)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must be non-empty text.")
+        if not isinstance(message_ids, (list, tuple)) or len(message_ids) > 200:
+            raise ValueError("message_ids must be a bounded list or tuple.")
+        if any(not isinstance(item, str) or not item.strip() or len(item) > 128 for item in message_ids):
+            raise ValueError("message_ids must contain bounded non-empty identifiers.")
+        if type(limit) is not int or not 1 <= limit <= 32:
+            raise ValueError("limit must be an integer from 1 to 32.")
+        if not message_ids:
+            return ()
+        placeholders = ",".join("?" for _ in message_ids)
+        with self._connect() as db:
+            rows = db.execute(
+                f"""SELECT mc.message_id, mc.claims_json
+                    FROM conversation_message_claims mc
+                    JOIN conversation_messages m ON m.message_id=mc.message_id
+                    JOIN conversations c ON c.conversation_id=mc.conversation_id
+                    WHERE mc.owner_id=? AND mc.conversation_id=? AND c.owner_id=?
+                      AND m.message_id IN ({placeholders})
+                    ORDER BY m.sequence ASC LIMIT 200""",
+                (owner, conversation_id, owner, *message_ids),
+            ).fetchall()
+        result: list[dict[str, str]] = []
+        for row in rows:
+            try:
+                stored = json.loads(row["claims_json"])
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise ConversationError("stored explicit continuity claims are malformed.") from exc
+            remaining = limit - len(result)
+            if remaining <= 0:
+                break
+            normalized = normalize_source_claims(
+                "conversation_continuity", stored, max_claims=min(32, remaining),
+            )
+            result.extend({
+                "claim_key": item["claim_key"],
+                "claim_value": item["claim_value"],
+                "text": item["text"],
+            } for item in normalized)
+        if len(result) > limit:
+            raise ConversationError("stored explicit continuity claims exceed the read limit.")
+        return tuple(result)
 
     def acquire_generation_lease(self, *, owner_id: str, conversation_id: str, lease_token: str, ttl_seconds: int = 600) -> dict[str, Any]:
         """Atomically claim one conversation's generation slot across processes."""
