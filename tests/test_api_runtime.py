@@ -851,6 +851,35 @@ class ConversationRuntimeTests(unittest.TestCase):
             ])
             self.assertTrue(runtime._closed)
 
+    def test_runtime_rejects_http_requests_after_shutdown_begins(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth,
+                agent_loop=_loop(),
+            )
+            runtime.close()
+            sent = []
+
+            async def receive():
+                raise AssertionError("unavailable runtime must not read request bodies")
+
+            async def send(message):
+                sent.append(message)
+
+            asyncio.run(runtime(
+                {"type": "http", "method": "GET", "path": "/v1/health",
+                 "headers": [], "query_string": b"", "http_version": "1.1"},
+                receive, send,
+            ))
+            self.assertEqual(sent[0]["status"], 503)
+            self.assertIn(b"runtime_unavailable", sent[1]["body"])
+            self.assertEqual(sent[0]["headers"][-1], (b"cache-control", b"no-store"))
+
     def test_runtime_mounts_recovery_from_shared_task_execution_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
