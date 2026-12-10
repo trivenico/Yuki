@@ -125,3 +125,23 @@ either check is absent, rejects mismatched or unsupported verifier output, and
 only then invokes the transactional TaskStore recovery method. Deployments must
 bind these callbacks to their authenticated operator/approval system and
 authoritative downstream evidence sources; permissive callbacks are not safe.
+
+
+### Authenticated actor binding and runtime composition
+
+The application recovery service now requires an explicit bounded `actor_id` on
+every resolution attempt and passes that identity to the authorization adapter.
+The actor must be derived by the host from its authenticated principal; it must
+never come from task payloads or model output. The API runtime accepts the
+authorization and authoritative evidence adapters only as a pair and binds the
+resulting service to the exact `TaskStore` owned by the configured
+`TaskExecutionRuntime`. Partial configuration and configuration without that
+task runtime are rejected.
+
+This composition does not expose a public HTTP resolution endpoint. The host
+must invoke the service from an authenticated operator workflow, derive
+`actor_id` from its verified session, and provide an evidence adapter that
+independently queries the authoritative downstream system. No client-supplied
+resolution or step result is treated as evidence. When adapters are absent,
+task-plan recovery remains unavailable rather than falling back to permissive
+behavior.
