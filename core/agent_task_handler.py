@@ -7,6 +7,8 @@ through TaskToolApprovalDispatcher on a later worker claim.
 from __future__ import annotations
 
 import json
+import hashlib
+import re
 from datetime import datetime, timezone
 
 from typing import Any, Mapping, Sequence
@@ -34,6 +36,7 @@ class AgentTaskHandler:
         dispatcher: TaskToolApprovalDispatcher | None = None,
         working_memory: WorkingMemory | None = None,
         task_orchestrator: TaskOrchestrator | None = None,
+        task_plan_capabilities: Mapping[str, tuple[str, ...]] | None = None,
         system_text: str = "You are Yuki. Propose tools only when needed.",
     ) -> None:
         if not isinstance(task_store, TaskStore):
@@ -56,8 +59,11 @@ class AgentTaskHandler:
         self._dispatcher = dispatcher
         if task_orchestrator is not None and not isinstance(task_orchestrator, TaskOrchestrator):
             raise TypeError("task_orchestrator must be a TaskOrchestrator")
+        if task_plan_capabilities is not None and not isinstance(task_plan_capabilities, Mapping):
+            raise TypeError("task_plan_capabilities must be a trusted mapping")
         self._working_memory = working_memory
         self._task_orchestrator = task_orchestrator
+        self._task_plan_capabilities = dict(task_plan_capabilities or {})
         self._system_text = system_text
 
     def __call__(
@@ -102,6 +108,44 @@ class AgentTaskHandler:
         if "task_plan" in payload:
             if self._task_orchestrator is None:
                 raise RuntimeError("task plan supplied but no trusted orchestrator is configured")
+            binding = payload.get("executive_proposal_binding")
+            if binding is not None:
+                required_binding_fields = {
+                    "schema_version", "request_digest", "proposal_digest",
+                    "task_plan_digest", "required_capabilities",
+                }
+                if not isinstance(binding, Mapping) or set(binding) != required_binding_fields:
+                    raise ValueError("executive proposal binding is malformed")
+                if type(binding["schema_version"]) is not int or binding["schema_version"] != 1:
+                    raise ValueError("unsupported executive proposal binding")
+                for field in ("request_digest", "proposal_digest", "task_plan_digest"):
+                    if not isinstance(binding[field], str) or re.fullmatch(r"[0-9a-f]{64}", binding[field]) is None:
+                        raise ValueError("executive proposal digest is invalid")
+                canonical_plan = payload["task_plan"]
+                encoded_plan = json.dumps(
+                    canonical_plan, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                )
+                actual_plan_digest = hashlib.sha256(encoded_plan.encode("utf-8")).hexdigest()
+                if actual_plan_digest != binding["task_plan_digest"]:
+                    raise ValueError("executive proposal task-plan digest mismatch")
+                required = binding["required_capabilities"]
+                plan_steps = canonical_plan.get("steps") if isinstance(canonical_plan, Mapping) else None
+                if not isinstance(required, Mapping) or not isinstance(plan_steps, (list, tuple)):
+                    raise ValueError("executive proposal capability binding is malformed")
+                step_ids = {step.get("id") for step in plan_steps if isinstance(step, Mapping)}
+                if len(step_ids) != len(plan_steps) or set(required) != step_ids:
+                    raise ValueError("executive proposal capability binding does not match plan steps")
+                for step_id, capabilities in required.items():
+                    trusted = self._task_plan_capabilities.get(step_id)
+                    if (not isinstance(capabilities, (list, tuple)) or trusted is None
+                            or not set(capabilities) <= set(trusted)):
+                        raise PermissionError("executive proposal capability is not registered for this handler")
+                if (not isinstance(task.get("memory_owner_scope"), str)
+                        or not task["memory_owner_scope"]
+                        or not isinstance(task.get("memory_conversation_scope"), str)
+                        or not task["memory_conversation_scope"]):
+                    raise PermissionError("executive proposal task is missing owner/session binding")
             task_context = payload.get("task_context", {})
             if not isinstance(task_context, Mapping):
                 raise ValueError("task_context must be an object")
