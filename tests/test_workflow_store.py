@@ -200,6 +200,40 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertIsNone(expired[0].lease_owner)
         self.assertEqual(self.store.get(run.run_id).state, "interrupted")
 
+    def test_recovery_quarantines_running_tasks_with_missing_or_malformed_leases(self):
+        missing = self.create(key="missing-worker-lease")
+        malformed = self.create(key="malformed-worker-lease")
+        missing = self.store.transition(
+            missing.run_id, expected_version=missing.version, to_state="running",
+            lease_owner="worker-missing",
+        )
+        malformed = self.store.transition(
+            malformed.run_id, expected_version=malformed.version, to_state="running",
+            lease_owner="worker-malformed",
+        )
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=NULL WHERE run_id=?",
+                (missing.run_id,),
+            )
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='not-a-timestamp' WHERE run_id=?",
+                (malformed.run_id,),
+            )
+
+        recovered = self.store.recover_expired_with_events(
+            actor_id="recovery-service", limit=10,
+        )
+        by_id = {item.run_id: item for item in recovered}
+        self.assertEqual(by_id[missing.run_id].state, "interrupted")
+        self.assertEqual(by_id[missing.run_id].error_code, "lease_invalid")
+        self.assertEqual(by_id[malformed.run_id].state, "interrupted")
+        self.assertEqual(by_id[malformed.run_id].error_code, "lease_invalid")
+        for task_id in (missing.run_id, malformed.run_id):
+            events = self.store.list_task_events(task_id)
+            self.assertEqual(events[-1].kind, "task.interrupted")
+            self.assertFalse(events[-1].payload["automatic_replay"])
+
     def test_lease_expiry_requires_timezone_aware_clock(self):
         with self.assertRaises(ValueError):
             self.store.mark_expired_running_as_interrupted(now=datetime.now())
