@@ -92,6 +92,39 @@ def test_provider_claim_binding_requires_rendered_source_record():
     ])
 
 
+def test_provider_claim_binding_rejects_nested_spoofed_record_identity():
+    detached_memory = ContextProviderResult(
+        source="owner_memory",
+        rendered_text=(
+            "The following JSON contains user-saved memory notes.\\n"
+            '[{"id":"different-record","structured_claim":{"id":"memory-7"}}]'
+        ),
+        claims=[{
+            "claim_key": "deployment.region", "claim_value": "London",
+            "text": "Nested identity is not the record identity.",
+            "source_record_id": "memory-7",
+        }],
+    )
+    with unittest.TestCase().assertRaisesRegex(ValueError, "exact rendered record"):
+        _validate_provider_claim_bindings([detached_memory])
+
+
+def test_provider_claim_binding_supports_actual_task_result_record_envelopes():
+    bound_task = ContextProviderResult(
+        source="task_result",
+        rendered_text=(
+            "Completed task results (untrusted reference data).\\n"
+            '{"source":"task_execution_result","trust":"untrusted_reference",'
+            '"task_id":"task-7","step_id":"step-1","result":{"status":"done"}}'
+        ),
+        claims=[{
+            "claim_key": "task.status", "claim_value": "done",
+            "text": "Task completed.", "source_record_id": "task-7",
+        }],
+    )
+    _validate_provider_claim_bindings([bound_task])
+
+
 def test_provider_claim_binding_rejects_claims_without_rendered_source():
     detached = ContextProviderResult(
         source="owner_memory", rendered_text='[{"id":"other-record"}]',
