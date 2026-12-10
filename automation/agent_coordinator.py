@@ -729,25 +729,42 @@ class SpecialistAgentCoordinator:
         self, plan_id: str, subtask_id: str, *, status: str,
         task_id: str | None = None, agent_id: str | None = None,
     ) -> None:
+        """Apply a monotonic projection update without resurrecting terminal work.
+
+        Multiple coordinator processes may reconcile/cancel the same plan from
+        stale snapshots. A terminal state is authoritative and immutable here;
+        task identity can only be attached once, and routing can only change
+        before a runtime task has been attached.
+        """
+        terminal = ("succeeded", "failed", "cancelled", "blocked")
         with self._connect() as db:
-            if task_id is not None and agent_id is not None:
+            current = db.execute(
+                "SELECT status, task_id FROM agent_plan_subtasks "
+                "WHERE plan_id=? AND subtask_id=?",
+                (plan_id, subtask_id),
+            ).fetchone()
+            if current is None or current["status"] in terminal:
+                return
+            if task_id is not None:
                 db.execute(
-                    "UPDATE agent_plan_subtasks SET task_id=?, agent_id=?, status=? WHERE plan_id=? AND subtask_id=?",
-                    (task_id, agent_id, status, plan_id, subtask_id),
-                )
-            elif task_id is not None:
-                db.execute(
-                    "UPDATE agent_plan_subtasks SET task_id=?, status=? WHERE plan_id=? AND subtask_id=?",
-                    (task_id, status, plan_id, subtask_id),
+                    "UPDATE agent_plan_subtasks SET task_id=?, status=? "
+                    "WHERE plan_id=? AND subtask_id=? AND status NOT IN "
+                    "('succeeded','failed','cancelled','blocked') "
+                    "AND (task_id IS NULL OR task_id=?)",
+                    (task_id, status, plan_id, subtask_id, task_id),
                 )
             elif agent_id is not None:
                 db.execute(
-                    "UPDATE agent_plan_subtasks SET agent_id=?, status=? WHERE plan_id=? AND subtask_id=?",
+                    "UPDATE agent_plan_subtasks SET agent_id=?, status=? "
+                    "WHERE plan_id=? AND subtask_id=? AND task_id IS NULL "
+                    "AND status='pending'",
                     (agent_id, status, plan_id, subtask_id),
                 )
             else:
                 db.execute(
-                    "UPDATE agent_plan_subtasks SET status=? WHERE plan_id=? AND subtask_id=?",
+                    "UPDATE agent_plan_subtasks SET status=? "
+                    "WHERE plan_id=? AND subtask_id=? AND status NOT IN "
+                    "('succeeded','failed','cancelled','blocked')",
                     (status, plan_id, subtask_id),
                 )
 
