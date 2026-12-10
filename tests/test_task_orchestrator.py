@@ -154,6 +154,42 @@ class TaskOrchestratorTests(unittest.TestCase):
             runner.run(self.task["id"], "worker-a", plan, context={"large": "x" * 70000})
         self.assertEqual(self.calls, [])
 
+    def test_interrupted_pending_step_requires_recovery_without_replay(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "side_effect", "title": "Side effect", "depends_on": []}]}
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"side_effect": lambda **_: self.calls.append("replayed") or
+                      {"status": "completed"}},
+        )
+        self.claim("worker-a")
+        initialized = self.store.initialize_task_plan(self.task["id"], "worker-a", plan)
+        checkpoint = dict(initialized["checkpoint"])
+        checkpoint["pending_step_id"] = "side_effect"
+        self.store.save_checkpoint(self.task["id"], "worker-a", checkpoint,
+                                   expected_version=initialized["version"])
+        self.store.fail(self.task["id"], "worker-a", "worker crashed", retryable=True)
+        self.claim("worker-b")
+        resumed = runner.run(self.task["id"], "worker-b", plan)
+        self.assertEqual(resumed["status"], "recovery_required")
+        self.assertEqual(resumed["reason"], "interrupted_step_outcome_unknown")
+        self.assertEqual(self.calls, [])
+
+    def test_handler_exception_preserves_pending_step_for_reconciliation(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "side_effect", "title": "Side effect", "depends_on": []}]}
+        def uncertain(**_):
+            self.calls.append("invoked")
+            raise RuntimeError("simulated interruption after external effect")
+        runner = TaskOrchestrator(task_store=self.store, handlers={"side_effect": uncertain})
+        self.claim("worker-a")
+        result = runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(result["status"], "recovery_required")
+        self.assertEqual(result["reason"], "step_handler_outcome_unknown")
+        saved = self.store.get_checkpoint(self.task["id"], "worker-a")
+        self.assertEqual(saved["checkpoint"]["pending_step_id"], "side_effect")
+        self.assertEqual(self.calls, ["invoked"])
+
     def test_unknown_step_handler_fails_closed(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "unknown", "title": "Unknown", "depends_on": []}]}
