@@ -49,6 +49,24 @@ def test_render_context_never_truncates_a_note_to_fit():
     assert "small note" in rendered
     assert "x" * 100 in rendered is False
 
+
+def test_render_context_uses_exact_serialized_size_and_keeps_smaller_ranked_notes():
+    memory = WorkingMemory(max_entry_chars=2000, max_scope_chars=4000)
+    memory.add(owner_id="owner", conversation_id="conversation", content="x" * 1200)
+    memory.add(owner_id="owner", conversation_id="conversation", content="compact useful note")
+
+    rendered = memory.render_context(
+        owner_id="owner",
+        conversation_id="conversation",
+        query="useful",
+        max_chars=650,
+    )
+
+    assert rendered is not None
+    assert len(rendered) <= 650
+    assert "compact useful note" in rendered
+    assert "x" * 100 not in rendered
+
 def test_readding_identical_note_refreshes_ttl_without_duplicate_context():
     class Clock:
         value = 100.0
