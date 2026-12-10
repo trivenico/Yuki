@@ -687,9 +687,9 @@ class TaskStore:
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
             raise ValueError("task_id must be non-empty bounded text")
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
-        now = _stamp()
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
             row = db.execute(
                 """SELECT * FROM agent_tasks
                    WHERE id=? AND owner_hash=? AND session_hash=?
@@ -723,8 +723,11 @@ class TaskStore:
                 if updated.rowcount != 1:
                     raise ValueError("task state changed concurrently")
                 db.execute(
-                    "UPDATE agent_task_tool_approvals SET status='expired',updated_at=? "
-                    "WHERE task_id=? AND status='pending'",
+                    """UPDATE agent_task_tool_approvals SET status='expired',updated_at=?
+                       WHERE task_id=? AND (
+                           status='pending' OR
+                           (status='approved' AND claimed_at IS NULL)
+                       )""",
                     (now, task_id),
                 )
                 self._event(db, task_id, "cancelled", {"requested_by": "authenticated_owner"})
@@ -735,9 +738,9 @@ class TaskStore:
     def cancel(self, task_id: str, *, requested_by: str) -> dict[str, Any]:
         if not isinstance(requested_by, str) or not requested_by.strip():
             raise ValueError("requested_by must be non-empty text")
-        now = _stamp()
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
@@ -759,7 +762,14 @@ class TaskStore:
                     "lease_expires_at=NULL,error=? WHERE id=?",
                     (now, "cancelled by request", task_id),
                 )
-                db.execute("UPDATE agent_task_tool_approvals SET status='expired',updated_at=? WHERE task_id=? AND status='pending'", (now, task_id))
+                db.execute(
+                    """UPDATE agent_task_tool_approvals SET status='expired',updated_at=?
+                       WHERE task_id=? AND (
+                           status='pending' OR
+                           (status='approved' AND claimed_at IS NULL)
+                       )""",
+                    (now, task_id),
+                )
                 self._event(db, task_id, "cancelled",
                             {"requested_by": requested_by.strip()[:200]})
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
