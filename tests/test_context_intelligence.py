@@ -396,3 +396,57 @@ def test_context_selection_tokenizes_unicode_words_around_punctuation():
     )
     assert selected == [{"text": "Café—deployment: 東京"}]
 
+
+def test_context_selection_uses_recency_only_after_relevance():
+    selected = select_context_entries(
+        [
+            {"text": "Deployment rollout plan", "_recency_priority": 0},
+            {"text": "Unrelated gardening note", "_recency_priority": 100},
+        ],
+        "deployment rollout",
+        max_entries=2,
+        max_chars=1000,
+    )
+    assert selected == [
+        {"text": "Deployment rollout plan"},
+        {"text": "Unrelated gardening note"},
+    ]
+
+
+def test_context_selection_uses_recency_before_general_priority_on_relevance_ties():
+    selected = select_context_entries(
+        [
+            {"text": "Deployment region London", "_recency_priority": 10, "_selection_priority": 100},
+            {"text": "Deployment region Paris", "_recency_priority": 90, "_selection_priority": 0},
+        ],
+        "deployment region",
+        max_entries=2,
+        max_chars=1000,
+    )
+    assert selected == [
+        {"text": "Deployment region Paris"},
+        {"text": "Deployment region London"},
+    ]
+
+
+def test_context_selection_deduplication_keeps_most_recent_duplicate():
+    selected = select_context_entries(
+        [
+            {"text": "Same deployment decision", "_recency_priority": 5},
+            {"text": " same   deployment decision ", "_recency_priority": 80},
+        ],
+        "deployment decision",
+        max_entries=2,
+        max_chars=1000,
+    )
+    assert selected == [{"text": "same   deployment decision"}]
+
+
+def test_context_selection_rejects_invalid_recency_priority():
+    for value in (True, -1, 101, "new"):
+        with pytest.raises(ValueError, match="recency priority"):
+            select_context_entries(
+                [{"text": "Deployment note", "_recency_priority": value}],
+                "deployment",
+            )
+
