@@ -138,11 +138,15 @@ class TaskExecutionRuntime:
         self._task_plan_recovery_candidates: tuple[dict[str, Any], ...] | None = None
         self._task_plan_integrity_review_count: int | None = None
 
-    def run_once(self) -> dict[str, Any] | None:
-        """Process at most one task; the host owns scheduling and supervision."""
+    def run_once(
+        self, *, owner_id: str | None = None, session_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Process at most one task, optionally within an exact owner/session scope."""
         if self._closed:
             raise RuntimeError("task_execution_runtime_closed")
-        return self.worker.run_once()
+        if (owner_id is None) != (session_id is None):
+            raise ValueError("owner_id and session_id must be provided together")
+        return self.worker.run_once(owner_id=owner_id, session_id=session_id)
 
     def refresh_recovery(self) -> int:
         """Verify the task audit chain and cache a bounded operator-review count."""
