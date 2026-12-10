@@ -319,7 +319,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             },
         )
         service.resolve(
-            task["id"], "recovery-worker", plan, "publish", actor_id="operator-resume",
+            task["id"], claimed["worker_id"], plan, "publish", actor_id="operator-resume",
             expected_version=claimed["version"], resolution="confirmed_not_executed",
             resolution_reference="incident-resume-1",
         )
