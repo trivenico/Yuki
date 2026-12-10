@@ -130,6 +130,7 @@ class TaskExecutionRuntime:
         self.agent_task_type = agent_task_type
         self._closed = False
         self._recovery_candidate_count: int | None = None
+        self._task_plan_recovery_candidates: tuple[dict[str, Any], ...] | None = None
 
     def run_once(self) -> dict[str, Any] | None:
         """Process at most one task; the host owns scheduling and supervision."""
@@ -142,8 +143,11 @@ class TaskExecutionRuntime:
         if self._closed:
             raise RuntimeError("task_execution_runtime_closed")
         candidates = self.recovery.scan(limit=1000)
+        plan_candidates = self.task_store.list_task_plan_recovery_candidates(limit=1000)
         self._recovery_candidate_count = len(candidates)
-        return self._recovery_candidate_count
+        # Keep only a bounded, sanitized inventory for operator-facing health.
+        self._task_plan_recovery_candidates = tuple(dict(item) for item in plan_candidates)
+        return self._recovery_candidate_count + len(plan_candidates)
 
     @property
     def health(self) -> dict[str, Any]:
@@ -158,6 +162,14 @@ class TaskExecutionRuntime:
                     else "review_required" if self._recovery_candidate_count else "clear"
                 ),
                 "candidate_count": self._recovery_candidate_count,
+                "task_plan_candidate_count": (
+                    None if self._task_plan_recovery_candidates is None
+                    else len(self._task_plan_recovery_candidates)
+                ),
+                "task_plan_candidates": (
+                    None if self._task_plan_recovery_candidates is None
+                    else [dict(item) for item in self._task_plan_recovery_candidates]
+                ),
             },
         }
 
