@@ -148,15 +148,17 @@ def test_source_record_provenance_survives_reconciliation_without_affecting_conf
     assert historical["conflict_resolution"] == "none_selected"
 
 
-def test_source_record_provenance_requires_both_identifier_and_positive_sequence():
+def test_source_record_provenance_accepts_record_identity_and_validates_optional_sequence():
     base = {
         "claim_key": "service.status",
         "claim_value": "healthy",
         "source": "conversation_continuity",
         "text": "Historical explicit status.",
     }
-    with pytest.raises(ValueError, match="source record provenance"):
-        reconcile_evidence([{**base, "source_record_id": "message-1"}])
+    identified = reconcile_evidence([{**base, "source_record_id": "memory-1"}])
+    assert identified[0]["source_record_id"] == "memory-1"
     with pytest.raises(ValueError, match="source record provenance"):
         reconcile_evidence([{**base, "source_record_id": "message-1", "source_sequence": 0}])
+    with pytest.raises(ValueError, match="source record provenance"):
+        reconcile_evidence([{**base, "source_sequence": 1}])
 
