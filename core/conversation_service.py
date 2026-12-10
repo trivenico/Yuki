@@ -947,7 +947,10 @@ class ConversationService:
                         ) from exc
                     try:
                         yield
-                    finally:
+                    except BaseException as exc:
+                        guard.__exit__(type(exc), exc, exc.__traceback__)
+                        raise
+                    else:
                         guard.__exit__(None, None, None)
                 return synchronized_guard()
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
