@@ -571,6 +571,22 @@ class MemoryContextTests(unittest.TestCase):
         self.assertEqual(temporal["age_basis"], "record_updated_at")
         self.assertEqual(temporal["record_updated_at"], "2026-12-08T10:00:00+00:00")
 
+    def test_successors_downstream_of_supersession_cycle_are_not_revived(self):
+        memory = self.Memory([
+            {"id": "mem-a", "category": "note", "text": "Office fact A",
+             "supersedes": "mem-b"},
+            {"id": "mem-b", "category": "note", "text": "Office fact B",
+             "supersedes": "mem-a"},
+            {"id": "mem-c", "category": "note", "text": "Office fact C",
+             "supersedes": "mem-b"},
+            {"id": "mem-d", "category": "note", "text": "Office fact D",
+             "supersedes": "mem-c"},
+        ])
+        result = build_memory_context_system_text(
+            memory, "office fact", max_chars=2400,
+        )
+        self.assertIsNone(result)
+
     def test_supersession_cycle_excludes_all_cyclic_records(self):
         memory = self.Memory([
             {"id": "mem-a", "category": "note", "text": "Fact A", "supersedes": "mem-b"},
