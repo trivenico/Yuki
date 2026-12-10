@@ -754,12 +754,22 @@ class SpecialistAgentCoordinator:
                     else "cancelled"
                 )
             except WorkflowConflict:
+                # A worker transition may have won the version race. Re-read,
+                # then retry cancellation once if the task is still active.
                 task = self.runtime.get(actor_id=actor_id, task_id=task_id)
+                if task.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+                    try:
+                        task = self.runtime.cancel(
+                            actor_id=actor_id, task_id=task_id,
+                            expected_version=task.version,
+                        )
+                    except WorkflowConflict:
+                        task = self.runtime.get(actor_id=actor_id, task_id=task_id)
                 state = (
                     "succeeded" if task.state == "succeeded"
                     else "failed" if task.state in {"failed", "interrupted"}
                     else "cancelled" if task.state == "cancelled"
-                    else "cancelled"
+                    else row["status"]
                 )
             # Terminal plan states stay monotonic; this only updates a still
             # non-terminal row and is intentionally allowed to be a no-op.
