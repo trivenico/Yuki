@@ -34,6 +34,15 @@ from core.working_memory import WorkingMemory
 from core.task_result_context_provider import TaskResultContextError
 
 
+def _validate_memory_owner_binding(memory: Any, owner_id: str) -> None:
+    """Reject an explicitly owner-bound facade resolved for another identity."""
+    bound_owner = getattr(memory, "owner_id", None)
+    if bound_owner is not None and bound_owner != owner_id:
+        raise MemoryContextError(
+            "Owner-scoped memory identity does not match the authenticated conversation owner."
+        )
+
+
 def _format_recalled_memory_entries(entries: list[dict[str, Any]]) -> str:
     """Render explicit recall results without presenting superseded facts as current."""
     def valid_id(value: Any) -> bool:
@@ -540,6 +549,7 @@ class ConversationService:
                     # when memory is disabled. That is a normal degraded mode,
                     # not a reason to block ordinary conversation.
                     if memory is not None:
+                        _validate_memory_owner_binding(memory, owner_id)
                         context_enabled = getattr(memory, "context_enabled", False)
                         if type(context_enabled) is not bool:
                             raise MemoryContextError(
