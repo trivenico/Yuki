@@ -72,6 +72,32 @@ class SpecialistWorkerTests(unittest.TestCase):
             handlers=handlers, **kwargs,
         )
 
+    def test_dispatch_recovers_task_created_before_plan_projection_commit(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-crash-window",
+            subtasks=[SubtaskSpec("implement", "Propose a safe patch", ("coding",),
+                                  requires_approval=False)],
+        )
+        pending = plan.subtasks[0]
+        # Simulate process death after TaskRuntime committed enqueue but before
+        # the coordinator persisted task_id/status in agent_plan_subtasks.
+        orphan = self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:implement",
+            name="agent-code-review-implement",
+            steps=[{
+                "name": "implement", "action": "emit",
+                "argument": "Propose a safe patch",
+                "requires_approval": False,
+            }],
+        )
+        self.assertIsNone(pending.task_id)
+        recovered = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(recovered.subtasks[0].task_id, orphan.task_id)
+        self.assertEqual(recovered.subtasks[0].status, orphan.state)
+        # A repeated recovery pass remains idempotent.
+        repeated = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(repeated.subtasks[0].task_id, orphan.task_id)
     def test_stale_coordinator_reconciliation_cannot_resurrect_terminal_subtask(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="terminal-monotonicity",
