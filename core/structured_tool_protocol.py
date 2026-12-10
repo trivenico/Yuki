@@ -198,8 +198,13 @@ class StructuredToolProtocol:
             "failed_output_truncated", "ledger_conflict_output_truncated",
         }
         for result, call in zip(results, expected_calls):
+            if not isinstance(call, StructuredToolCall):
+                raise ToolProtocolError("expected tool call has an invalid structured type.")
             if not isinstance(result, StructuredToolResult):
                 raise ToolProtocolError("tool result has an invalid structured type.")
+            if not all(isinstance(value, str) for value in
+                       (result.call_id, result.name, result.output, result.status)):
+                raise ToolProtocolError("tool result fields must be bounded text values.")
             if (result.call_id != call.call_id or result.name != call.name
                     or result.execution_id != execution_id):
                 raise ToolProtocolError("tool result identity does not match its originating call.")
