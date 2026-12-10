@@ -6,6 +6,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.task_execution_runtime import TaskExecutionRuntime
+from core.task_plan_recovery import TaskPlanRecoveryService
 from core.task_tool_audit import SQLiteTaskToolAuditLog
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from yuki_agent_runtime import TaskStore
@@ -104,6 +105,78 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         self.assertEqual(step_record["result"]["artifact"], "prepared")
         events = self.store.events(task["id"])
         self.assertTrue(any(event["event"] == "task_plan_step_completed" for event in events))
+
+    def test_composed_runtime_resumes_plan_after_worker_process_restart(self):
+        calls = []
+        plan = {"schema_version": 1, "steps": [
+            {"id": "prepare", "title": "Prepare", "depends_on": []},
+            {"id": "publish", "title": "Publish", "depends_on": ["prepare"]},
+        ]}
+        task = self.store.submit("agent", {"task_plan": plan}, approval_required=False)
+
+        def prepare(**kwargs):
+            calls.append("prepare")
+            return {"status": "completed", "artifact": "ready"}
+        def interrupted_publish(**kwargs):
+            calls.append("publish-before-restart")
+            raise RuntimeError("simulated worker process interruption")
+        first_runtime = TaskExecutionRuntime(
+            task_store=self.store, execution_ledger=self.ledger, audit_log=self.audit,
+            tool_protocol=self.protocol, agent_loop=self.loop, tool_definitions=[],
+            worker_id="brain-worker-a", task_plan_handlers={
+                "prepare": prepare, "publish": interrupted_publish,
+            },
+        )
+        first_result = first_runtime.run_once()
+        self.assertEqual(first_result["status"], "recovery_required")
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+        checkpoint = self.store.get_checkpoint(task["id"], "brain-worker-a")
+        self.assertEqual(checkpoint["checkpoint"]["completed_step_ids"], ["prepare"])
+        self.assertEqual(checkpoint["checkpoint"]["pending_step_id"], "publish")
+        first_runtime.close()
+
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+        second_runtime = TaskExecutionRuntime(
+            task_store=self.store, execution_ledger=self.ledger, audit_log=self.audit,
+            tool_protocol=self.protocol, agent_loop=self.loop, tool_definitions=[],
+            worker_id="brain-worker-b", task_plan_handlers={
+                "prepare": lambda **_: calls.append("prepare-replayed") or {"status": "completed"},
+                "publish": lambda **kwargs: calls.append("publish-after-recovery") or {
+                    "status": "completed", "external_id": "published",
+                },
+            },
+        )
+        claimed = second_runtime.claim_task_plan_recovery(
+            task["id"], "brain-recovery", expected_version=checkpoint["version"],
+            step_id="publish", actor_id="operator-runtime-test",
+        )
+        recovery = TaskPlanRecoveryService(
+            task_store=self.store, authorize=lambda **_: True,
+            verify_outcome=lambda **_: {
+                "verified": True, "resolution": "confirmed_not_executed",
+            },
+        )
+        recovery.resolve(
+            task["id"], "brain-recovery", plan, "publish",
+            actor_id="operator-runtime-test", expected_version=claimed["version"],
+            resolution="confirmed_not_executed", resolution_reference="runtime-restart-test",
+        )
+        resumed = second_runtime.run_once()
+        self.assertEqual(resumed["status"], "succeeded")
+        self.assertEqual(calls, ["prepare", "publish-before-restart", "publish-after-recovery"])
+        durable = self.store.get(task["id"])["result"]
+        self.assertEqual(durable["task_plan_completed_step_ids"], ["prepare", "publish"])
+        self.assertEqual(
+            durable["task_plan_step_results"]["prepare"]["result"]["artifact"], "ready",
+        )
+        self.assertEqual(
+            durable["task_plan_step_results"]["publish"]["result"]["external_id"], "published",
+        )
+        second_runtime.close()
 
     def test_runtime_rejects_agent_loop_with_a_different_tool_protocol(self):
         other_loop, _ = _loop()
