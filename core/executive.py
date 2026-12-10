@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import json
 from typing import Any
 
 from automation.capability_catalog import search_capabilities
@@ -23,6 +24,7 @@ class ExecutiveTaskProposal:
 @dataclass(frozen=True)
 class ExecutiveProposal:
     request_digest: str
+    proposal_digest: str
     goal: str
     tasks: tuple[ExecutiveTaskProposal, ...]
     dispatchable: bool = False
@@ -37,6 +39,29 @@ class ExecutivePlanner:
             raise ValueError("max_candidates must be between 1 and 5.")
         self.planner = planner or Planner(max_steps=5, max_goal_chars=2000)
         self.max_candidates = max_candidates
+
+    @staticmethod
+    def _proposal_digest(goal: str, tasks: tuple[ExecutiveTaskProposal, ...]) -> str:
+        """Bind the exact executable task semantics, not catalog hints, to the goal."""
+        payload = {
+            "schema": "yuki.capability-plan-proposal.v1",
+            "goal": goal,
+            "tasks": [
+                {
+                    "task_id": item.task.task_id,
+                    "description": item.task.description,
+                    "required_capabilities": list(item.task.required_capabilities),
+                    "depends_on": list(item.task.depends_on),
+                    "requires_approval": item.task.requires_approval,
+                }
+                for item in tasks
+            ],
+        }
+        encoded = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
     def propose(self, goal: str) -> ExecutiveProposal:
         if not isinstance(goal, str) or not goal.strip() or len(goal) > 2000:
@@ -57,11 +82,13 @@ class ExecutivePlanner:
                 "dispatchable": False,
             } for item in matches)
             proposals.append(ExecutiveTaskProposal(task, candidates))
+        proposal_tasks = tuple(proposals)
         digest = hashlib.sha256(normalized_goal.encode("utf-8")).hexdigest()
         return ExecutiveProposal(
             request_digest=digest,
+            proposal_digest=self._proposal_digest(normalized_goal, proposal_tasks),
             goal=normalized_goal,
-            tasks=tuple(proposals),
+            tasks=proposal_tasks,
         )
 
     def submit_proposal(self, proposal: ExecutiveProposal, *, coordinator, actor_id: str, idempotency_key: str):
@@ -82,6 +109,9 @@ class ExecutivePlanner:
             or len(proposal.goal) > 2000
             or proposal.goal != proposal.goal.strip()
             or proposal.request_digest != hashlib.sha256(proposal.goal.encode("utf-8")).hexdigest()
+            or not isinstance(proposal.proposal_digest, str)
+            or len(proposal.proposal_digest) != 64
+            or any(char not in "0123456789abcdef" for char in proposal.proposal_digest)
             or proposal.dispatchable is not False
             or proposal.activation_state != "proposal_only"
             or not isinstance(proposal.tasks, tuple)
@@ -91,6 +121,8 @@ class ExecutivePlanner:
         if len(tasks) != len(proposal.tasks):
             raise ValueError("executive proposal contains an invalid task.")
         tasks = Planner.validate_tasks(tasks, max_steps=self.planner.max_steps)
+        if proposal.proposal_digest != self._proposal_digest(proposal.goal, proposal.tasks):
+            raise ValueError("executive proposal task digest mismatch.")
         specs = tuple(
             SubtaskSpec(
                 subtask_id=task.task_id,
