@@ -107,8 +107,13 @@ class OpenAICompatibleProvider:
             raise RuntimeError("Cloud provider returned no text response.")
         return text.strip()
 
-    def generate_chat(self, *, messages, tools, tool_choice="auto") -> dict:
+    def generate_chat(self, *, messages, tools, tool_choice="auto", timeout_seconds=None) -> dict:
         """Generate from a role-preserving transcript for AgentExecutionLoop."""
+        request_timeout = self.timeout
+        if timeout_seconds is not None:
+            if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0 < timeout_seconds <= 3600:
+                raise ValueError("timeout_seconds must be between 0 and 3600 seconds.")
+            request_timeout = min(request_timeout, float(timeout_seconds))
         if not isinstance(messages, (list, tuple)) or not messages or len(messages) > 128:
             raise ValueError("messages must contain 1 to 128 entries.")
         normalized_messages = []
@@ -163,7 +168,7 @@ class OpenAICompatibleProvider:
         )
         try:
             opener = urllib.request.build_opener(_RejectRedirects())
-            with opener.open(request, timeout=self.timeout) as response:
+            with opener.open(request, timeout=request_timeout) as response:
                 raw = response.read(2_000_001)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RuntimeError("Cloud provider chat request failed; redirects are not followed.") from exc
@@ -215,7 +220,7 @@ class OpenAICompatibleProvider:
         return {"text": content or "", "tool_calls": envelope, "finish_reason": choice.get("finish_reason")}
 
 
-    def generate_chat_stream(self, *, messages, tools, tool_choice="auto", cancellation_requested=None):
+    def generate_chat_stream(self, *, messages, tools, tool_choice="auto", cancellation_requested=None, timeout_seconds=None):
         """Yield normalized text deltas and one validated final response from SSE.
 
         Cancellation is cooperative: it is checked before connecting and after each
@@ -223,6 +228,11 @@ class OpenAICompatibleProvider:
         """
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
+        request_timeout = self.timeout
+        if timeout_seconds is not None:
+            if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0 < timeout_seconds <= 3600:
+                raise ValueError("timeout_seconds must be between 0 and 3600 seconds.")
+            request_timeout = min(request_timeout, float(timeout_seconds))
         if cancellation_requested is not None and cancellation_requested():
             return
         if not isinstance(messages, (list, tuple)) or not messages or len(messages) > 128:
@@ -286,7 +296,7 @@ class OpenAICompatibleProvider:
         saw_done = False
         try:
             opener = urllib.request.build_opener(_RejectRedirects())
-            with opener.open(request, timeout=self.timeout) as response:
+            with opener.open(request, timeout=request_timeout) as response:
                 while True:
                     line = response.readline(65_537)
                     if cancellation_requested is not None and cancellation_requested():
