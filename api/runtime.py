@@ -81,6 +81,7 @@ class ConversationRuntime:
         self.application = application
         self.store = application.store
         self._closed = False
+        self._closing = False
         self.incident_scheduler_deployment = incident_scheduler_deployment
         self.task_execution_runtime = task_execution_runtime
         self.task_plan_recovery_service = task_plan_recovery_service
@@ -93,6 +94,19 @@ class ConversationRuntime:
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
+            if self._closing or self._application_closed:
+                body = b'{"error":"runtime_unavailable"}'
+                await send({
+                    "type": "http.response.start",
+                    "status": 503,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode("ascii")),
+                        (b"cache-control", b"no-store"),
+                    ],
+                })
+                await send({"type": "http.response.body", "body": body})
+                return
             await self.web(scope, receive, send)
             return
         if scope.get("type") != "lifespan":
@@ -155,6 +169,7 @@ class ConversationRuntime:
         """Cooperatively stop workers and allow timed-out shutdown to be retried."""
         if self._closed:
             return
+        self._closing = True
 
         task_worker_stopped = True
         try:
