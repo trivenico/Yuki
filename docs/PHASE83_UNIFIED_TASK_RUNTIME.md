@@ -80,3 +80,18 @@ boundary, the handler is not invoked. If it arrives after the ledger records
 returns `recovery_required`; it never assumes the side effect did not happen.
 The task worker preserves that classification rather than converting it into a
 normal task failure. Recovery must reconcile the ledger before any retry.
+
+
+### Durable task-plan step dispatch and crash recovery
+
+Before invoking a trusted task-plan handler, the orchestrator now commits the
+step ID as the checkpoint's pending step using optimistic version control.
+A replacement worker that finds a pending step does not dispatch it again:
+the prior worker may have completed an external side effect before crashing.
+Handler exceptions, unconfirmed outcomes, cancellation after dispatch, and
+completion-checkpoint failures all preserve the pending marker and return
+`recovery_required`. Completion is accepted only when the requested step
+matches the durable pending step and the checkpoint version is current.
+This is an at-most-once automatic-dispatch boundary, not proof that an external
+effect completed; operators or an idempotent downstream system must reconcile
+the outcome before explicitly authorizing further progress.
