@@ -30,8 +30,6 @@ class OwnerMemoryFactory:
         self._enabled = config.get("memory_enabled", False)
         self._semantic = config.get("memory_semantic_retrieval", False)
         self._bm25 = config.get("memory_bm25_retrieval", False)
-        if self._semantic and self._bm25:
-            raise ValueError("Choose semantic or BM25 retrieval; hybrid fusion requires an explicit ranking policy.")
         self._encrypted = config.get(
             "memory_encryption",
             os.environ.get("YUKI_MEMORY_ENCRYPTION", "").strip().lower()
@@ -80,7 +78,14 @@ class OwnerMemoryFactory:
             else:
                 store = MemoryStore(path)
             if self._semantic:
-                retriever = HybridMemoryRetriever(self._embedding_provider)
+                lexical_search = None
+                if self._bm25:
+                    from companion.bm25_memory_retriever import BM25MemoryRetriever
+                    lexical_search = BM25MemoryRetriever().search
+                retriever = HybridMemoryRetriever(
+                    self._embedding_provider,
+                    lexical_search=lexical_search,
+                )
             elif self._bm25:
                 from companion.bm25_memory_retriever import BM25MemoryRetriever
                 retriever = BM25MemoryRetriever()
