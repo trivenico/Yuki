@@ -118,6 +118,7 @@ def test_working_memory_claim_identity_and_sequence_must_share_one_record():
     detached = ContextProviderResult(
         source="working_memory",
         rendered_text=(
+            "The following JSON contains short-lived working notes.\\n"
             '[{"source_record_id":"working-memory:7","source_sequence":3},'
             '{"source_record_id":"working-memory:8","source_sequence":4}]'
         ),
@@ -135,6 +136,7 @@ def test_working_memory_claim_identity_and_sequence_accept_exact_record():
     bound = ContextProviderResult(
         source="working_memory",
         rendered_text=(
+            "The following JSON contains short-lived working notes.\\n"
             '[{"source_record_id":"working-memory:7","source_sequence":3}]'
         ),
         claims=[{
