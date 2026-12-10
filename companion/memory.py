@@ -102,7 +102,7 @@ class MemoryStore:
                 self._validate_confidence(item.get("confidence"))
                 self._validate_provenance(item.get("provenance", "legacy_unknown"))
                 self._parse_expiry(item.get("expires_at"))
-            except (TypeError, ValueError) as exc:
+            except (OverflowError, TypeError, ValueError) as exc:
                 raise RuntimeError("Memory file contains invalid lifecycle metadata.") from exc
             for relation in ("supersedes", "superseded_by"):
                 related_id = item.get(relation)
