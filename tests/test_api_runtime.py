@@ -1,4 +1,6 @@
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -536,6 +538,51 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(conversation["owner_id"], "runtime-user")
             runtime.close()
             runtime.close()
+            self.assertTrue(runtime._closed)
+
+    def test_concurrent_runtime_close_serializes_resource_shutdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+            )
+            entered = threading.Event()
+            release = threading.Event()
+            close_calls = []
+            original_close = runtime.application.close
+
+            def blocked_close():
+                close_calls.append(1)
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError("test_shutdown_release_timeout")
+                original_close()
+
+            runtime.application.close = blocked_close
+            errors = []
+
+            def close_runtime():
+                try:
+                    runtime.close()
+                except Exception as exc:
+                    errors.append(exc)
+
+            first = threading.Thread(target=close_runtime)
+            second = threading.Thread(target=close_runtime)
+            first.start()
+            self.assertTrue(entered.wait(2))
+            second.start()
+            time.sleep(0.05)
+            release.set()
+            first.join(2)
+            second.join(2)
+            self.assertFalse(first.is_alive())
+            self.assertFalse(second.is_alive())
+            self.assertEqual(errors, [])
+            self.assertEqual(close_calls, [1])
             self.assertTrue(runtime._closed)
 
     def test_runtime_owns_and_closes_injected_owner_memory_provider(self):
