@@ -142,7 +142,7 @@ The interactive guarded agent runtime starts from the repository root with:
 python main.py
 ```
 
-After startup, **just type a message and press Enter** to continue the durable multi-turn Brain conversation. You do not need to prefix normal messages with a command. Optional shortcuts include `/chat YOUR MESSAGE` (same persistent conversation), `/ask YOUR QUESTION` (stateless provider response), `/brain` (component status), `/task YOUR GOAL` (bounded, approval-gated skill execution), `/task-runtime` (durable worker status), `/task-run-once` (process at most one already-approved durable task), `/task-durable GOAL` (persist and explicitly approve a model-only task), `/help`, and `/quit`. Configure a supported provider and its credentials first; see [provider setup](docs/PROVIDER_SETUP.md). Yuki will not invent a model or download one automatically.
+After startup, **just type a message and press Enter** to continue the durable multi-turn Brain conversation. You do not need to prefix normal messages with a command. Optional shortcuts include `/chat YOUR MESSAGE` (same persistent conversation), `/ask YOUR QUESTION` (stateless provider response), `/brain` (component status), `/task YOUR GOAL` (bounded, approval-gated skill execution), `/task-runtime` (durable worker status), `/task-run-once` (process at most one already-approved durable task), `/task-durable GOAL` (persist and explicitly approve a model-only task), `/plan GOAL` (inspect an Executive Planner proposal), `/plan-run GOAL` (submit and execute an explicitly approved local evidence-only plan), `/help`, and `/quit`. Configure a supported provider and its credentials first; see [provider setup](docs/PROVIDER_SETUP.md). Yuki will not invent a model or download one automatically.
 
 The installable CLI is a separate, newer persistent-chat entry point:
 
@@ -156,7 +156,10 @@ yuki chat
 The persistent `yuki chat` path currently disables tool execution. `python main.py` is the
 unified local launcher for durable Brain conversation plus the guarded skill/task terminal.
 Durable Brain chat also keeps tool execution disabled until the explicit guarded registry is
-integrated. The durable task worker is model-only and has no enabled tools. Its CLI claims are
+integrated. The durable task worker is model-only and has no enabled tools.
+
+The local durable task runtime also registers two deliberately narrow task-plan handlers: `research` organizes only evidence explicitly supplied in the task context, and `summary` creates a report from that evidence. They do not browse the web, read local files, call external services, or verify source claims. `/plan-run GOAL` requires separate approval to submit the exact proposal and to execute the durable task; goals requiring unregistered capabilities (such as coding or testing) remain non-dispatchable. The task runtime health report lists the registered plan steps and capability manifests.
+ Its CLI claims are
 restricted to the exact local owner and active conversation, preventing one session from
 executing another session's queued task. Neither entry point means the complete Brain or all planned agent capabilities are finished.
 
