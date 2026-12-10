@@ -564,7 +564,7 @@ class TaskStore:
 
     def get_for_owner(
         self, task_id: str, *, owner_id: str, session_id: str,
-        max_result_bytes: int = 16_384, task_type: str | None = None,
+        max_result_bytes: int = 16_384, task_type: str | None = None,\n        include_payload: bool = True,
     ) -> dict[str, Any] | None:
         """Fetch a task in its exact owner/session/type scope with a bounded result read.
 
@@ -576,6 +576,8 @@ class TaskStore:
             raise ValueError("task_id must be non-empty bounded text")
         if type(max_result_bytes) is not int or not 256 <= max_result_bytes <= 16_384:
             raise ValueError("max_result_bytes must be between 256 and 16384")
+        if type(include_payload) is not bool:
+            raise TypeError("include_payload must be a boolean")
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
         with self._session() as db:
             row = db.execute(
@@ -585,13 +587,13 @@ class TaskStore:
                        CASE WHEN result_json IS NULL OR length(CAST(result_json AS BLOB)) <= ?
                             THEN result_json ELSE NULL END AS bounded_result_json,
                        COALESCE(length(CAST(payload_json AS BLOB)), 0) AS payload_bytes,
-                       CASE WHEN length(CAST(payload_json AS BLOB)) <= 65536
+                       CASE WHEN ?=1 AND length(CAST(payload_json AS BLOB)) <= 65536
                             THEN payload_json ELSE NULL END AS bounded_payload_json
                 FROM agent_tasks
                 WHERE id=? AND owner_hash=? AND session_hash=?
                   AND (? IS NULL OR task_type=?)
                 """,
-                (max_result_bytes, task_id, owner_hash, session_hash, task_type, task_type),
+                (max_result_bytes, int(include_payload), task_id, owner_hash, session_hash, task_type, task_type),
             ).fetchone()
             if row is not None:
                 row = dict(row)
@@ -655,6 +657,7 @@ class TaskStore:
             if (item := self.get_for_owner(
                 row["id"], owner_id=owner_id, session_id=session_id,
                 max_result_bytes=max_result_bytes, task_type=task_type,
+                include_payload=False,
             )) is not None
         ]
 
