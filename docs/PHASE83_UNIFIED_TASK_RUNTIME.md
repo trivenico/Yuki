@@ -70,3 +70,13 @@ transient SQLite/storage error), it returns `recovery_required` with
 committed, and it does not allow the worker loop to crash with an unclassified
 storage exception. The durable task record remains authoritative; an operator
 or recovery worker must inspect it before another attempt is scheduled.
+
+### Cancellation at approved-tool dispatch
+
+Task cancellation is checked before consuming an approved action and again after
+the durable execution-start boundary. If cancellation is observed before the
+boundary, the handler is not invoked. If it arrives after the ledger records
+`started`, the dispatcher records an opaque unknown-outcome audit event and
+returns `recovery_required`; it never assumes the side effect did not happen.
+The task worker preserves that classification rather than converting it into a
+normal task failure. Recovery must reconcile the ledger before any retry.
