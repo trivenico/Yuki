@@ -110,5 +110,35 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
             self.ledger.list_recoverable(limit=0)
 
 
+    def test_completed_result_is_atomic_bounded_and_recoverable(self):
+        self.prepare()
+        self.ledger.claim(self.execution_id, "call_1")
+        self.ledger.mark_started(self.execution_id, "call_1")
+        self.ledger.complete(self.execution_id, "call_1", "sent")
+        recovered = SQLiteToolExecutionLedger(self.path).get_result(self.execution_id, "call_1")
+        self.assertEqual(recovered["output"], "sent")
+        self.assertEqual(recovered["result_version"], 1)
+        self.assertEqual(recovered["result_status"], "completed")
+
+    def test_corrupt_completed_result_fails_closed(self):
+        self.prepare()
+        self.ledger.claim(self.execution_id, "call_1")
+        self.ledger.mark_started(self.execution_id, "call_1")
+        self.ledger.complete(self.execution_id, "call_1", "sent")
+        with self.ledger._connect() as db:
+            db.execute("UPDATE tool_execution_ledger SET result_output='forged' WHERE execution_id=? AND call_id=?",
+                       (self.execution_id, "call_1"))
+        with self.assertRaises(ExecutionLedgerConflict):
+            self.ledger.get_result(self.execution_id, "call_1")
+
+    def test_oversized_result_cannot_transition_to_completed(self):
+        self.prepare()
+        self.ledger.claim(self.execution_id, "call_1")
+        self.ledger.mark_started(self.execution_id, "call_1")
+        with self.assertRaises(ValueError):
+            self.ledger.complete(self.execution_id, "call_1", "x" * 3_601)
+        self.assertEqual(self.ledger.get(self.execution_id, "call_1")["state"], "started")
+
+
 if __name__ == "__main__":
     unittest.main()
