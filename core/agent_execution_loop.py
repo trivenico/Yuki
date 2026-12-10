@@ -471,8 +471,8 @@ class AgentExecutionLoop:
                     )
                     if "completed" in states:
                         recovery_message = (
-                            "A previous tool action is recorded as completed, but its original output was not persisted "
-                            "and cannot be reconstructed."
+                            "A previous tool action is recorded as completed, but its persisted output "
+                            "could not be validated or recovered."
                         )
                     elif any(state in {"started", "unknown"} for state in states):
                         recovery_message = (
