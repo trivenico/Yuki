@@ -211,7 +211,12 @@ class ExecutivePlanner:
             raise TypeError("task_execution_runtime must be a TaskExecutionRuntime")
         if not callable(authorize):
             raise TypeError("a trusted authorization callback is required")
-        if authorize(actor_id, "agent:plan", proposal.proposal_digest) is not True:
+        self._validate_proposal(proposal)
+        try:
+            authorized = authorize(actor_id, "agent:plan", proposal.proposal_digest) is True
+        except Exception:
+            authorized = False
+        if not authorized:
             raise PermissionError("executive plan submission is not authorized")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200:
             raise ValueError("actor_id must be bounded non-empty text")
