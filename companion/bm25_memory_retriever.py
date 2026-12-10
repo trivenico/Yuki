@@ -76,21 +76,29 @@ class BM25MemoryRetriever:
         # Import lazily so the core remains dependency-free and local lexical
         # retrieval remains available when the optional extra is not installed.
         try:
-            from rank_bm25 import BM25Okapi
+            import bm25s
         except ImportError as exc:
             raise RuntimeError(
                 "BM25 retrieval requires the optional 'memory-bm25' extra."
             ) from exc
 
-        index = BM25Okapi(corpus, k1=self.k1, b=self.b, epsilon=self.epsilon)
-        scores = index.get_scores(query_tokens)
+        index = bm25s.BM25(method="lucene", k1=self.k1, b=self.b)
+        index.index(corpus, show_progress=False)
+        results = index.retrieve(
+            [query_tokens], k=min(limit, len(corpus)), show_progress=False,
+        )
         ranked = []
-        for position, score in enumerate(scores):
+        for position, (document_id, score) in enumerate(
+            zip(results.documents[0], results.scores[0])
+        ):
             numeric = float(score)
             if not math.isfinite(numeric):
                 raise RuntimeError("BM25 returned a non-finite relevance score")
             if numeric > 0:
-                ranked.append((numeric, position, identifiers[position]))
+                document_position = int(document_id)
+                if not 0 <= document_position < len(identifiers):
+                    raise RuntimeError("BM25 returned an out-of-range document identity")
+                ranked.append((numeric, position, identifiers[document_position]))
         # Higher relevance first; newer snapshot order wins exact ties.
         ranked.sort(key=lambda item: (-item[0], -item[1]))
         return [{"id": memory_id} for _, _, memory_id in ranked[:limit]]
