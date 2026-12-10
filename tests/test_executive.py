@@ -266,15 +266,19 @@ class ExecutivePlannerTests(unittest.TestCase):
             )
             self.assertEqual(task["status"], "queued")
             self.assertFalse(task["approved"])
-            self.assertEqual(task["owner_hash"], runtime.task_store.owner_digest("owner-a"))
-            self.assertEqual(task["session_hash"], __import__("hashlib").sha256(b"session-a").hexdigest())
+            with self.assertRaises(KeyError):
+                runtime.task_store.approve_owner_task(
+                    task["id"], owner_id="owner-b", session_id="session-a",
+                )
             self.assertEqual(calls, [("owner-a", "agent:plan", proposal.proposal_digest)])
             self.assertEqual(
                 task["payload"]["executive_proposal_binding"]["proposal_digest"],
                 proposal.proposal_digest,
             )
             self.assertEqual(runtime.run_once(), None)
-            approved = runtime.task_store.approve(task["id"], approved_by="owner-a")
+            approved = runtime.task_store.approve_owner_task(
+                task["id"], owner_id="owner-a", session_id="session-a",
+            )
             self.assertTrue(approved["approved"])
             result = runtime.run_once()
             self.assertEqual(result["status"], "succeeded")
