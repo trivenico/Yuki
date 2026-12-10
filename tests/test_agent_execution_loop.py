@@ -784,5 +784,30 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(len(model_calls), 1)
         self.assertEqual(self.invocations, [{"value": "executed"}])
 
+
+    def test_durable_ledger_requires_result_recovery_interface_before_model_call(self):
+        model_calls = []
+        loop = AgentExecutionLoop(
+            lambda **kwargs: model_calls.append(True) or {
+                "text": "unused", "tool_calls": {"tool_calls": []},
+            },
+            self.protocol,
+        )
+
+        class LegacyLedger:
+            def prepare(self, *args, **kwargs): pass
+            def claim(self, *args, **kwargs): pass
+            def mark_started(self, *args, **kwargs): pass
+            def complete(self, *args, **kwargs): pass
+            def mark_unknown(self, *args, **kwargs): pass
+            def get(self, *args, **kwargs): pass
+
+        with self.assertRaisesRegex(TypeError, "required lifecycle"):
+            loop.run(
+                "Do not dispatch", tools=[], tool_execution_id="a" * 64,
+                tool_execution_ledger=LegacyLedger(),
+            )
+        self.assertEqual(model_calls, [])
+
 if __name__ == "__main__":
     unittest.main()
