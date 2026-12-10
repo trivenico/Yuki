@@ -41,6 +41,7 @@ class StructuredToolResult:
     status: str = "completed"
     execution_id: str | None = None
     call_digest: str | None = None
+    execution_state: str | None = None
 
 
 def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
@@ -144,7 +145,7 @@ class StructuredToolProtocol:
         if on_call_started is not None and not callable(on_call_started):
             raise ToolProtocolError("on_call_started must be callable.")
         if execution_ledger is not None and not all(callable(getattr(execution_ledger, method, None))
-                for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown")):
+                for method in ("prepare", "claim", "mark_started", "complete", "mark_unknown", "get")):
             raise ToolProtocolError("execution ledger does not implement the required lifecycle.")
         results = []
         for call in calls:
@@ -156,22 +157,44 @@ class StructuredToolProtocol:
                 # Persist the exact canonical arguments and trusted registry
                 # capability before the atomic claim. Existing identities must
                 # match exactly; non-prepared states cannot be replayed.
-                execution_ledger.prepare(
+                prepared = execution_ledger.prepare(
                     execution_id, call.call_id, call.name, call.arguments,
                     idempotency_supported=self._runtime.tool_supports_idempotency(call.name),
                 )
+                if (not isinstance(prepared, Mapping)
+                        or prepared.get("execution_id") != execution_id
+                        or prepared.get("call_id") != call.call_id
+                        or prepared.get("tool_name") != call.name
+                        or not isinstance(prepared.get("payload_hash"), str)
+                        or len(prepared["payload_hash"]) != 64):
+                    raise ToolProtocolError("execution ledger returned mismatched prepared evidence.")
+
+                def recovery_result(message: str) -> StructuredToolResult:
+                    record = execution_ledger.get(execution_id, call.call_id)
+                    if (not isinstance(record, Mapping)
+                            or record.get("execution_id") != execution_id
+                            or record.get("call_id") != call.call_id
+                            or record.get("tool_name") != call.name
+                            or record.get("payload_hash") != prepared["payload_hash"]):
+                        raise ToolProtocolError("execution ledger recovery identity does not match the originating call.")
+                    state = record.get("state")
+                    if state not in {"prepared", "claimed", "started", "completed", "unknown"}:
+                        raise ToolProtocolError("execution ledger recovery state is invalid.")
+                    return StructuredToolResult(
+                        call.call_id, call.name, message, "ledger_conflict",
+                        execution_id, call_digest, state,
+                    )
+
                 claimed = execution_ledger.claim(execution_id, call.call_id)
                 if claimed is None:
-                    results.append(StructuredToolResult(
-                        call.call_id, call.name, "Execution ledger refused replay or concurrent dispatch.",
-                        "ledger_conflict", execution_id, call_digest,
+                    results.append(recovery_result(
+                        "A prior execution exists; its original result is not available for safe replay."
                     ))
                     continue
                 started = execution_ledger.mark_started(execution_id, call.call_id)
                 if started is None:
-                    results.append(StructuredToolResult(
-                        call.call_id, call.name, "Execution ledger could not start the claimed call.",
-                        "ledger_conflict", execution_id, call_digest,
+                    results.append(recovery_result(
+                        "Execution could not start because its recovery state changed."
                     ))
                     continue
             try:
@@ -231,6 +254,11 @@ class StructuredToolProtocol:
                 raise ToolProtocolError("tool result identity does not match its originating call.")
             if result.status not in allowed_statuses:
                 raise ToolProtocolError("tool result status is not recognized.")
+            if result.execution_state is not None and result.execution_state not in {
+                    "prepared", "claimed", "started", "completed", "unknown"}:
+                raise ToolProtocolError("tool result recovery state is not recognized.")
+            if result.status == "ledger_conflict" and execution_id is not None and result.execution_state is None:
+                raise ToolProtocolError("ledger conflict result is missing its recovery state.")
             if not isinstance(result.output, str) or len(result.output) > 5_000:
                 raise ToolProtocolError("tool result output is invalid or exceeds its bound.")
             try:
