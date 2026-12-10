@@ -564,3 +564,12 @@ step and must retain its dispatch-capability digest; a capability without a
 pending step is rejected. Any inconsistency stops resume before extension code
 runs. The generic top-level checkpoint completion field remains separate from
 these task-plan-specific progress records.
+
+
+Terminal task-plan completion now validates more than set membership. The
+checkpoint's completed IDs must be the exact dependency-ready execution order,
+its task-plan schema version and result map must be complete, and the terminal
+result must report the same ordered progress and an explicit completed status.
+This check runs inside the task finalization transaction before a task can be
+marked succeeded; malformed terminal data leaves the task running for safe
+reconciliation rather than persisting a false success.
