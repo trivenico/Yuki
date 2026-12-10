@@ -551,21 +551,34 @@ class TaskStore:
                     checkpoint = json.loads(checkpoint_json)
                     self._validate_checkpoint(checkpoint)
                     state = checkpoint["working_state"]
+                    checkpoint_completed = state.get("task_plan_completed_step_ids")
+                    checkpoint_results = state.get("task_plan_step_results")
                     if (checkpoint["pending_step_id"] is not None
                             or "task_plan_dispatch_nonce_sha256" in state
                             or state.get("task_plan_digest") != plan_digest
-                            or not isinstance(state.get("task_plan_completed_step_ids"), list)
-                            or len(state["task_plan_completed_step_ids"]) != len(plan_step_ids)
-                            or set(state["task_plan_completed_step_ids"]) != set(plan_step_ids)):
+                            or type(state.get("task_plan_schema_version")) is not int
+                            or state.get("task_plan_schema_version") != 1
+                            or not isinstance(checkpoint_completed, list)
+                            or len(checkpoint_completed) != len(plan_step_ids)
+                            or set(checkpoint_completed) != set(plan_step_ids)
+                            or not isinstance(checkpoint_results, dict)
+                            or set(checkpoint_results) != set(plan_step_ids)):
                         raise ValueError("task plan checkpoint is incomplete at terminal completion")
+                    # Verify the exact persisted completion order is a valid
+                    # dependency-ready sequence, not merely a matching set.
+                    from core.task_plan import ready_task_steps
+                    validated_prefix = []
+                    for completed_step_id in checkpoint_completed:
+                        ready = ready_task_steps(plan, validated_prefix)
+                        if not ready or ready[0]["id"] != completed_step_id:
+                            raise ValueError("task plan checkpoint completion order is dependency-inconsistent")
+                        validated_prefix.append(completed_step_id)
                     completion = json.loads(result_json)
-                    completed_ids = completion.get("task_plan_completed_step_ids") if isinstance(completion, dict) else None
-                    if (not isinstance(completed_ids, list)
-                            or len(completed_ids) != len(plan_step_ids)
-                            or any(not isinstance(item, str) for item in completed_ids)
-                            or len(set(completed_ids)) != len(completed_ids)
-                            or set(completed_ids) != set(plan_step_ids)):
-                        raise ValueError("task plan terminal result does not match completed checkpoint")
+                    if not isinstance(completion, dict) or completion.get("status") != "completed":
+                        raise ValueError("task plan terminal result does not declare successful completion")
+                    completed_ids = completion.get("task_plan_completed_step_ids")
+                    if completed_ids != checkpoint_completed:
+                        raise ValueError("task plan terminal result does not match completed checkpoint order")
                     records = completion.get("task_plan_step_results")
                     omitted_ids = completion.get("task_plan_step_result_records_omitted")
                     if not isinstance(records, dict) or not isinstance(omitted_ids, list):
@@ -575,9 +588,7 @@ class TaskStore:
                             or set(records).intersection(omitted_ids)
                             or set(records).union(omitted_ids) != set(plan_step_ids)):
                         raise ValueError("task plan terminal result projection is incomplete")
-                    stored_records = state.get("task_plan_step_results")
-                    if not isinstance(stored_records, dict) or set(stored_records) != set(plan_step_ids):
-                        raise ValueError("task plan checkpoint result records are incomplete")
+                    stored_records = checkpoint_results
                     from core.task_plan_results import validate_step_result_record
                     projected_bytes = 0
                     for step_id in plan_step_ids:
