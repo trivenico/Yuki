@@ -83,7 +83,7 @@ def select_context_entries(
     # permit tens of megabytes of adversarial text in one selection request.
     query_terms = _terms(query)
     input_chars = 0
-    seen: set[str] = set()
+    deduplicated: dict[str, tuple[int, int, str]] = {}
     candidates: list[tuple[int, int, int, dict[str, str]]] = []
     for index, entry in enumerate(entries):
         if not isinstance(entry, Mapping):
@@ -104,12 +104,20 @@ def select_context_entries(
         if isinstance(priority, bool) or not isinstance(priority, int) or not -100 <= priority <= 100:
             raise ValueError("context selection priority must be an integer from -100 to 100")
         identity = " ".join(unicodedata.normalize("NFC", content).casefold().split())
-        if deduplicate and identity in seen:
+        if deduplicate:
+            previous = deduplicated.get(identity)
+            # For equivalent content, retain the strongest validated priority;
+            # equal priorities preserve the earliest retrieval result.
+            if previous is None or priority > previous[0]:
+                deduplicated[identity] = (priority, index, content)
             continue
-        seen.add(identity)
         score = _relevance_score(query, query_terms, content)
         candidates.append((-score, -priority, index, {"text": content}))
 
+    if deduplicate:
+        for priority, index, content in deduplicated.values():
+            score = _relevance_score(query, query_terms, content)
+            candidates.append((-score, -priority, index, {"text": content}))
     candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     selected: list[dict[str, str]] = []
     used = 2  # JSON list delimiters
