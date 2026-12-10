@@ -247,6 +247,27 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotEqual(next_page["events"][0]["sequence"], page["events"][0]["sequence"])
 
+    def test_event_cursor_supports_full_sqlite_sequence_range(self):
+        status, body = self.submit()
+        task_id = body["task"]["id"]
+        status, page = self.request(
+            "GET", f"/v1/agent/tasks/{task_id}/events",
+            token=self.one_session.token,
+            query=b"after_sequence=1000000&limit=10",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(page["events"], [])
+        self.assertFalse(page["has_more"])
+        self.assertEqual(page["next_after_sequence"], 1000000)
+        self.assertEqual(
+            self.request(
+                "GET", f"/v1/agent/tasks/{task_id}/events",
+                token=self.one_session.token,
+                query=b"after_sequence=9223372036854775808&limit=10",
+            )[0],
+            400,
+        )
+
     def test_running_task_cancel_is_cooperative_and_owner_scoped(self):
         status, body = self.submit()
         task_id = body["task"]["id"]
