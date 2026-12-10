@@ -90,6 +90,61 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertEqual(invoked, [])
         self.assertEqual(self.store.get(task["id"])["status"], "failed")
 
+    def test_cancellation_committed_before_terminal_completion_wins_race(self):
+        task = self._task()
+        original_complete = self.store.complete
+
+        def cancel_then_complete(task_id, worker_id, result):
+            # Simulate cancellation arriving after the coordinator's final
+            # cancellation poll but before TaskStore's terminal transaction.
+            self.store.cancel(task_id, requested_by="owner")
+            return original_complete(task_id, worker_id, result)
+
+        self.store.complete = cancel_then_complete
+        try:
+            worker = TaskWorkerCoordinator(
+                task_store=self.store, worker_id="worker-cancel-before-commit",
+                handlers={"read_only": lambda *_args, **_kwargs: {"should_not_persist": True}},
+            )
+            outcome = worker.run_once()
+        finally:
+            self.store.complete = original_complete
+
+        stored = self.store.get(task["id"])
+        self.assertEqual(outcome["status"], "cancelled")
+        self.assertEqual(stored["status"], "cancelled")
+        self.assertIsNone(stored["result"])
+        events = [event["event"] for event in self.store.events(task["id"])]
+        self.assertLess(events.index("cancellation_requested"),
+                        events.index("cancellation_acknowledged"))
+
+    def test_terminal_completion_committed_before_cancellation_wins_race(self):
+        task = self._task()
+        original_complete = self.store.complete
+
+        def complete_then_cancel(task_id, worker_id, result):
+            # The terminal transaction is the linearization point: a later
+            # cancellation request must not rewrite an already committed result.
+            completed = original_complete(task_id, worker_id, result)
+            self.store.cancel(task_id, requested_by="owner")
+            return completed
+
+        self.store.complete = complete_then_cancel
+        try:
+            worker = TaskWorkerCoordinator(
+                task_store=self.store, worker_id="worker-complete-before-cancel",
+                handlers={"read_only": lambda *_args, **_kwargs: {"committed": True}},
+            )
+            outcome = worker.run_once()
+        finally:
+            self.store.complete = original_complete
+
+        stored = self.store.get(task["id"])
+        self.assertEqual(outcome["status"], "succeeded")
+        self.assertEqual(stored["status"], "succeeded")
+        self.assertEqual(stored["result"], {"committed": True})
+        self.assertFalse(stored["cancel_requested"])
+
     def test_cooperative_cancellation_is_acknowledged(self):
         task = self._task()
 
