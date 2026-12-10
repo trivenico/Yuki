@@ -7,6 +7,7 @@ through TaskToolApprovalDispatcher on a later worker claim.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 from typing import Any, Mapping, Sequence
 
@@ -74,6 +75,23 @@ class AgentTaskHandler:
         if not isinstance(payload, Mapping):
             raise ValueError("agent task payload must be an object")
 
+        deadline_at = task.get("deadline_at")
+        deadline = None
+        if deadline_at is not None:
+            if not isinstance(deadline_at, str) or len(deadline_at) > 64:
+                raise ValueError("claimed task deadline is invalid")
+            try:
+                deadline = datetime.fromisoformat(deadline_at.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("claimed task deadline is invalid") from exc
+            if deadline.tzinfo is None or deadline.utcoffset() is None:
+                raise ValueError("claimed task deadline must be timezone-aware")
+
+        def task_cancel_check() -> bool:
+            return bool(cancel_check()) or (
+                deadline is not None and datetime.now(timezone.utc) >= deadline
+            )
+
         # Explicit plans run only through an injected trusted handler registry.
         if "task_plan" in payload:
             if self._task_orchestrator is None:
@@ -83,7 +101,7 @@ class AgentTaskHandler:
                 raise ValueError("task_context must be an object")
             outcome = self._task_orchestrator.run(
                 task_id, worker_id, payload["task_plan"],
-                context=task_context, cancel_check=cancel_check,
+                context=task_context, cancel_check=task_cancel_check,
                 on_step_event=lambda event, details: on_event(
                     "agent.task_plan." + event, dict(details),
                 ),
@@ -218,13 +236,25 @@ class AgentTaskHandler:
             if len(task_system_text) > 10_000:
                 raise ValueError("combined task checkpoint context exceeds the agent-loop limit")
 
+        remaining_task_seconds = None
+        if deadline is not None:
+            remaining_task_seconds = (
+                deadline - datetime.now(timezone.utc)
+            ).total_seconds()
+            if remaining_task_seconds < 0.1:
+                raise RuntimeError("task deadline expired before model dispatch")
+
         result = self._loop.run(
             user_text,
             tools=list(self._tools),
             system_text=task_system_text,
             history=history,
-            cancellation_requested=cancel_check,
+            cancellation_requested=task_cancel_check,
             allow_tool_calls=False,
+            max_duration_seconds=(
+                min(self._loop.max_duration_seconds, remaining_task_seconds)
+                if remaining_task_seconds is not None else None
+            ),
             tool_approval_requester=request_approval,
         )
         if result.status == "approval_pending":
