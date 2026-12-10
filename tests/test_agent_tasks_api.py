@@ -268,5 +268,6 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
              "idempotency_key": "research-topic-001"},
             second_session.token,
         )
-        self.assertEqual(status, 403)
-        self.assertEqual(self.store.list_tasks(), [self.store.get(first["task"]["id"])])
+        self.assertEqual(status, 202)
+        self.assertNotEqual(first["task"]["id"], other_session["task"]["id"])
+        self.assertEqual(len(self.store.list_tasks()), 2)
