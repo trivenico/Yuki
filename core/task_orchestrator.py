@@ -133,6 +133,21 @@ class TaskOrchestrator:
                 raise
             version, checkpoint = pending_record["version"], pending_record["checkpoint"]
             state = checkpoint["working_state"]
+            if cancel_check():
+                cleared = {
+                    "schema_version": 1,
+                    "completed_step_ids": list(checkpoint["completed_step_ids"]),
+                    "pending_step_id": None,
+                    "working_state": json.loads(json.dumps(state, ensure_ascii=False,
+                        sort_keys=True, separators=(",", ":"), allow_nan=False)),
+                }
+                cleared_record = self._store.save_checkpoint(
+                    task_id, worker_id, cleared, expected_version=version,
+                )
+                version, checkpoint = cleared_record["version"], cleared_record["checkpoint"]
+                state = checkpoint["working_state"]
+                return {"status": "cancelled", "completed_step_ids": list(completed),
+                        "executed_this_run": executed, "checkpoint_version": version}
             on_step_event("step_started", {"step_id": step["id"],
                                            "checkpoint_version": version})
             try:
@@ -162,9 +177,16 @@ class TaskOrchestrator:
                 encoded = json.dumps(dict(outcome), ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":"), allow_nan=False)
             except (TypeError, ValueError) as exc:
-                raise ValueError("step result must be finite JSON data") from exc
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "step_result_not_persistable",
+                        "error_type": type(exc).__name__,
+                        "completed_step_ids": list(completed),
+                        "executed_this_run": executed, "checkpoint_version": version}
             if len(encoded.encode("utf-8")) > self._max_result_bytes:
-                raise ValueError("step result exceeds configured size limit")
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "step_result_exceeds_checkpoint_limit",
+                        "completed_step_ids": list(completed),
+                        "executed_this_run": executed, "checkpoint_version": version}
             # Once the handler returned, cancellation cannot erase its
             # possible side effect. Keep the pending marker for reconciliation.
             if cancel_check():
