@@ -142,6 +142,15 @@ class TaskToolApprovalDispatcher:
                     error_type=type(exc).__name__,
                 )
             finally:
+                if (
+                    isinstance(exc, TaskToolApprovalDispatchError)
+                    and "cancellation arrived after durable start" in str(exc)
+                ):
+                    return {
+                        "status": "recovery_required",
+                        "execution_id": execution_id,
+                        "reason": "cancelled_after_tool_start",
+                    }
                 raise TaskToolApprovalDispatchError(
                     "tool outcome is ambiguous; operator recovery is required"
                 ) from exc
