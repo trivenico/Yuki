@@ -132,6 +132,9 @@ class ContextProviderResult:
             }
             if "temporal_evidence" in claim:
                 canonical["temporal_evidence"] = claim["temporal_evidence"]
+            if "source_record_id" in claim:
+                canonical["source_record_id"] = claim["source_record_id"]
+                canonical["source_sequence"] = claim["source_sequence"]
             canonical_claims.append(canonical)
         object.__setattr__(self, "claims", tuple(_freeze_json(claim) for claim in canonical_claims))
         if self.metadata is not None:
