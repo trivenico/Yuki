@@ -89,3 +89,36 @@ def test_unicode_canonical_equivalents_are_not_false_conflicts():
     ])
     assert len(result) == 2
     assert all(item["conflict_status"] == "consistent_with_supplied_evidence" for item in result)
+
+def test_newer_conflicting_evidence_never_becomes_an_automatic_winner():
+    from core.temporal_evidence import build_temporal_evidence
+
+    older = {
+        "claim_key": "service.status",
+        "claim_value": "healthy",
+        "source": "owner_memory",
+        "text": "Previously recorded service status.",
+        "temporal_evidence": build_temporal_evidence(
+            "owner_memory", event_at="2026-12-01T09:00:00Z",
+        ),
+    }
+    newer = {
+        "claim_key": "service.status",
+        "claim_value": "degraded",
+        "source": "task_result",
+        "text": "Recently observed service status.",
+        "temporal_evidence": build_temporal_evidence(
+            "task_result", event_at="2026-12-10T09:00:00Z",
+        ),
+    }
+
+    for records in ([older, newer], [newer, older]):
+        result = reconcile_evidence(records)
+        assert len(result) == 2
+        assert {item["claim_value"] for item in result} == {"healthy", "degraded"}
+        assert {item["conflict_status"] for item in result} == {"conflicting"}
+        assert {item["conflict_resolution"] for item in result} == {"none_selected"}
+        assert {
+            item["temporal_evidence"]["source"] for item in result
+        } == {"owner_memory", "task_result"}
+
