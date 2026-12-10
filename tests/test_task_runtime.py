@@ -395,6 +395,16 @@ class TaskRuntimeTests(unittest.TestCase):
                 expected_version=claimed.version, worker_id="worker-a",
                 error_code="provider_error",
             )
+        # The persistence boundary repeats the lease check inside its write
+        # transaction, closing the race between application preflight and CAS.
+        with self.assertRaises(WorkflowConflict):
+            self.store.transition_with_event(
+                task.task_id, expected_version=claimed.version,
+                to_state="failed", error_code="provider_error",
+                event_kind="task.failed", actor_id="alice",
+                event_payload={"state_version": claimed.version + 1},
+                expected_lease_owner="worker-a",
+            )
         unchanged = self.store.get(task.task_id)
         self.assertEqual(unchanged.state, "running")
         self.assertEqual(unchanged.version, claimed.version)
