@@ -1560,7 +1560,10 @@ class TaskStore:
                     "working_state": {"task_plan_digest": plan_digest},
                 }
             else:
-                encoded = row["checkpoint_json"]
+                encoded = row["bounded_checkpoint_json"]
+                payload_json = row["bounded_payload_json"]
+                if encoded is None or payload_json is None:
+                    raise ValueError("recovery candidate record exceeds the inventory read bound")
                 digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
                 if not hmac.compare_digest(digest, row["digest"]):
                     raise ValueError("checkpoint integrity check failed")
@@ -1903,8 +1906,13 @@ class TaskStore:
         now = _stamp()
         with self._session() as db:
             rows = db.execute(
-                """SELECT t.id,t.status,t.worker_id,t.lease_expires_at,t.payload_json,
-                          c.version,c.checkpoint_json,c.digest,c.updated_at
+                """SELECT t.id,t.status,t.worker_id,t.lease_expires_at,
+                          CASE WHEN length(CAST(t.payload_json AS BLOB)) <= 1048576
+                               THEN t.payload_json ELSE NULL END AS bounded_payload_json,
+                          c.version,
+                          CASE WHEN length(CAST(c.checkpoint_json AS BLOB)) <= 65536
+                               THEN c.checkpoint_json ELSE NULL END AS bounded_checkpoint_json,
+                          c.digest,c.updated_at
                    FROM agent_tasks t
                    JOIN agent_task_checkpoints c ON c.task_id=t.id
                    WHERE t.status NOT IN ('succeeded','cancelled')
@@ -1930,7 +1938,7 @@ class TaskStore:
                     raise ValueError("checkpoint digest mismatch")
                 checkpoint = json.loads(encoded)
                 self._validate_checkpoint(checkpoint)
-                payload = json.loads(row["payload_json"])
+                payload = json.loads(payload_json)
                 if not isinstance(payload, dict) or "task_plan" not in payload:
                     continue
                 from core.task_plan import validate_task_plan
