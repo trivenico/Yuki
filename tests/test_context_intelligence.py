@@ -110,6 +110,20 @@ def test_context_selection_uses_metadata_priority_only_after_relevance():
     ]
 
 
+def test_context_selection_keeps_highest_priority_duplicate():
+    selected = select_context_entries(
+        [
+            {"text": "Deployment decision recorded", "_selection_priority": 0},
+            {"text": " deployment   decision recorded ", "_selection_priority": 25},
+            {"text": "A separate deployment note", "_selection_priority": 10},
+        ],
+        "deployment",
+        max_entries=1,
+        max_chars=256,
+    )
+    assert selected == [{"text": "deployment   decision recorded"}]
+
+
 def test_context_selection_validates_metadata_on_duplicate_candidates():
     with pytest.raises(ValueError, match="selection priority"):
         select_context_entries(
