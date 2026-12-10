@@ -208,6 +208,10 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
     def test_event_cursor_reports_continuation(self):
         status, body = self.submit()
         task_id = body["task"]["id"]
+        self.store.cancel_for_owner(
+            task_id, owner_id=self.one.user_id,
+            session_id=self.one_session.token, task_type="agent",
+        )
         status, page = self.request(
             "GET", f"/v1/agent/tasks/{task_id}/events",
             token=self.one_session.token, query=b"limit=1",
