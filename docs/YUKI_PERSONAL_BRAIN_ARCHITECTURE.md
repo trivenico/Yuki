@@ -174,6 +174,20 @@ This document describes the target architecture. Existing Yuki code already prov
 
 
 
+
+## Retrieval evaluation integrity
+
+The retrieval benchmark provides owner-judgment-based Recall@k, Precision@k,
+MRR, NDCG@k, and hit-rate measurements for lexical and hybrid retrievers.
+Reports minimize retained data by storing case identifiers, query digests,
+counts, and scores rather than raw queries or memory IDs. The report verifier
+checks schema, count/score consistency, aggregate consistency, provenance
+labels, canonical ordering, and the content digest before a report is consumed.
+A valid digest means the report has not changed since it was generated; it does
+not authenticate the retriever, prove the quality of owner-supplied relevance
+labels, or certify semantic quality. Benchmark data and evaluator versions
+must remain fixed for meaningful comparisons.
+
 ## Durable model/tool context reconstruction
 
 A validated completed tool result may be recovered from the execution ledger after
