@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from core.task_result_context import build_task_result_context
@@ -174,6 +174,12 @@ class TaskResultContextProvider:
                 raise TaskResultContextError(f"Task store returned invalid {field} lifecycle metadata.") from exc
             if parsed.tzinfo is None or parsed.utcoffset() is None:
                 raise TaskResultContextError(f"Task store returned timezone-naive {field} lifecycle metadata.")
+            try:
+                parsed = parsed.astimezone(timezone.utc)
+            except (OverflowError, ValueError) as exc:
+                raise TaskResultContextError(
+                    f"Task store returned out-of-range {field} lifecycle metadata."
+                ) from exc
             parsed_lifecycle[field] = parsed
         if parsed_lifecycle["completed_at"] < parsed_lifecycle["created_at"]:
             raise TaskResultContextError(
