@@ -19,6 +19,17 @@ result = agent_loop.run(user_text, tools=advertised_tool_schemas)
 
 The application still owns construction of the guarded tool protocol and its policy. This method does not grant permissions, check user approval, dispatch tools, or create a task.
 
+
+## Request-envelope hardening
+
+The provider agent adapter now applies one shared input contract to streaming
+and non-streaming requests. It validates message roles and shapes, validates
+tool-definition objects as strict finite JSON, caps serialized tool schemas at
+64,000 UTF-8 bytes, and creates detached snapshots before passing data to a
+provider SDK. Provider-side mutation therefore cannot rewrite the caller's
+messages or registered tool definitions. This boundary supplements, rather
+than replaces, the agent loop's complete model-request budget validation.
+
 ## Provider support matrix
 
 | Provider | Text generation | Structured agent chat |
