@@ -87,6 +87,11 @@ class TaskResultContextProvider:
             raise TypeError("task_store must provide get_for_owner()")
         self._task_store = task_store
 
+    @property
+    def owner_id(self) -> str | None:
+        """Authenticated owner binding, when created by an owner-scoped factory."""
+        return self._owner_id
+
     def get_context(
         self,
         task_id: str,
