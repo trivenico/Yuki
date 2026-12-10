@@ -1346,11 +1346,13 @@ class TaskStore:
 
     def claim_task_plan_recovery(
         self, task_id: str, worker_id: str, *, expected_version: int,
-        step_id: str, lease_seconds: int = 300,
+        step_id: str, actor_id: str, lease_seconds: int = 300,
     ) -> dict[str, Any]:
         """Acquire a short recovery lease without consuming a normal task attempt."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
             raise ValueError("worker_id must be non-empty text of at most 200 characters")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
+            raise ValueError("actor_id must be bounded authenticated identity text")
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
             raise ValueError("expected_version must be a positive integer")
         if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 128:
@@ -1408,8 +1410,8 @@ class TaskStore:
             if updated.rowcount != 1:
                 raise ValueError("task recovery claim changed concurrently")
             self._event(db, task_id, "task_plan_recovery_claimed", {
-                "worker_id": worker_id.strip(), "checkpoint_version": expected_version,
-                "step_id": step_id,
+                "worker_id": worker_id.strip(), "actor_id": actor_id.strip(),
+                "checkpoint_version": expected_version, "step_id": step_id,
             })
             claimed = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             return self._decode(claimed, include_memory_scope=True)
