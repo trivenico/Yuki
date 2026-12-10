@@ -6,6 +6,8 @@ All task execution components are built around the exact same stores/protocol.
 """
 from __future__ import annotations
 
+from types import MappingProxyType
+import re
 from typing import Any, Mapping, Sequence
 
 from core.agent_execution_loop import AgentExecutionLoop
@@ -40,6 +42,7 @@ class TaskExecutionRuntime:
         working_memory: WorkingMemory | None = None,
         system_text: str = "You are Yuki. Propose tools only when needed.",
         task_plan_handlers: Mapping[str, Any] | None = None,
+        task_plan_capabilities: Mapping[str, Sequence[str]] | None = None,
     ) -> None:
         if not isinstance(task_store, TaskStore):
             raise TypeError("task_store must be a TaskStore")
@@ -66,6 +69,22 @@ class TaskExecutionRuntime:
         )
         if task_plan_handlers is not None and not isinstance(task_plan_handlers, Mapping):
             raise TypeError("task_plan_handlers must be a trusted handler mapping")
+        if task_plan_capabilities is not None and not isinstance(task_plan_capabilities, Mapping):
+            raise TypeError("task_plan_capabilities must be a trusted mapping")
+        normalized_capabilities: dict[str, tuple[str, ...]] = {}
+        if task_plan_capabilities is not None:
+            if task_plan_handlers is None or set(task_plan_capabilities) != set(task_plan_handlers):
+                raise ValueError("capability declarations must exactly match registered task-plan handlers")
+            for step_id, capabilities in task_plan_capabilities.items():
+                if (not isinstance(step_id, str) or not step_id.strip()
+                        or not isinstance(capabilities, (list, tuple))
+                        or not 1 <= len(capabilities) <= 8
+                        or any(not isinstance(item, str)
+                               or re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", item) is None
+                               for item in capabilities)
+                        or len(set(capabilities)) != len(capabilities)):
+                    raise ValueError("invalid trusted task-plan capability declaration")
+                normalized_capabilities[step_id] = tuple(sorted(capabilities))
         task_orchestrator = (
             TaskOrchestrator(task_store=task_store, handlers=task_plan_handlers)
             if task_plan_handlers is not None else None
@@ -101,6 +120,7 @@ class TaskExecutionRuntime:
         self.agent_loop = agent_loop
         self.working_memory = working_memory
         self.task_orchestrator = task_orchestrator
+        self.task_plan_capabilities = MappingProxyType(normalized_capabilities)
         self.dispatcher = dispatcher
         self.agent_handler = handler
         self.worker = worker
