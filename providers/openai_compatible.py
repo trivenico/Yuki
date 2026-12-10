@@ -185,6 +185,17 @@ class OpenAICompatibleProvider:
             raise RuntimeError("Cloud provider returned an unsupported chat response.") from exc
         if not isinstance(message, dict):
             raise RuntimeError("Cloud provider returned an invalid chat message.")
+        usage = body.get("usage")
+        normalized_usage = None
+        if usage is not None:
+            if not isinstance(usage, dict):
+                raise RuntimeError("Provider returned invalid usage metadata.")
+            input_count, output_count = usage.get("prompt_tokens"), usage.get("completion_tokens")
+            if any(type(value) is not int or not 0 <= value <= 10_000_000
+                   for value in (input_count, output_count)):
+                raise RuntimeError("Provider returned invalid usage token counts.")
+            normalized_usage = {"input_tokens": input_count, "output_tokens": output_count}
+
         content = message.get("content")
         if content is not None and not isinstance(content, str):
             raise RuntimeError("Cloud provider returned invalid message content.")
@@ -217,7 +228,10 @@ class OpenAICompatibleProvider:
             parse_tool_calls(json.dumps(envelope, ensure_ascii=False))
         except ValueError as exc:
             raise RuntimeError("Cloud provider returned tool calls outside Yuki's protocol limits.") from exc
-        return {"text": content or "", "tool_calls": envelope, "finish_reason": choice.get("finish_reason")}
+        result = {"text": content or "", "tool_calls": envelope, "finish_reason": choice.get("finish_reason")}
+        if normalized_usage is not None:
+            result["usage"] = normalized_usage
+        return result
 
 
     def generate_chat_stream(self, *, messages, tools, tool_choice="auto", cancellation_requested=None, timeout_seconds=None):
