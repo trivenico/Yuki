@@ -186,7 +186,7 @@ class KnowledgeIndexer:
                 memory_id for event in registry["history"] if event.get("event") == "orphaned_records"
                 for memory_id in event.get("record_ids", [])
             }
-            orphan_groups: dict[str, list[str]] = []
+            orphan_groups: dict[str, list[str]] = {}
             for item in memory_entries:
                 text_value = item.get("text")
                 memory_id = item.get("id")
@@ -317,6 +317,99 @@ class KnowledgeIndexer:
             self._save_registry(registry_path, registry)
         return {"source": source, "status": "removed",
                 "records_retained": len(previous.get("record_ids", []))}
+
+    def health_status(self, *, workspace: str | Path) -> dict:
+        """Return bounded, read-only registry and source-integrity diagnostics."""
+        root = Path(workspace).expanduser().resolve()
+        state_dir = root / ".yuki"
+        registry_path = state_dir / "knowledge_sources.json"
+        backup_path = state_dir / "knowledge_sources.json.bak"
+        if state_dir.is_symlink() or (state_dir.exists() and not state_dir.resolve().is_relative_to(root)):
+            return {"status": "unavailable", "registry": "unsafe_path"}
+        if registry_path.is_symlink() or backup_path.is_symlink():
+            return {"status": "unavailable", "registry": "unsafe_path"}
+
+        memory_entries = self.memory.store.export_all()
+        imported_ids = {
+            item.get("id") for item in memory_entries
+            if isinstance(item, dict) and item.get("provenance") == "imported"
+            and item.get("claim_key") == "knowledge_chunk_sha256"
+            and isinstance(item.get("id"), str)
+        }
+        if not registry_path.exists():
+            return {
+                "status": "degraded" if imported_ids else "healthy",
+                "registry": "missing", "backup": "available" if backup_path.is_file() else "missing",
+                "sources": {"active": 0, "stale": 0, "removed": 0, "recovery_review": 0},
+                "orphaned_records": len(imported_ids), "stale_sources": [],
+            }
+        try:
+            registry = self._load_registry(registry_path)
+        except (OSError, RuntimeError, ValueError):
+            return {
+                "status": "degraded", "registry": "invalid",
+                "backup": "available" if backup_path.is_file() else "missing",
+                "sources": {"active": 0, "stale": 0, "removed": 0, "recovery_review": 0},
+                "orphaned_records": len(imported_ids), "stale_sources": [],
+            }
+
+        known_ids = {
+            memory_id for record in registry["sources"].values()
+            for memory_id in record.get("record_ids", [])
+        }
+        known_ids.update(
+            memory_id for event in registry["history"]
+            for memory_id in event.get("record_ids", [])
+        )
+        counts = {"active": 0, "stale": 0, "removed": 0, "recovery_review": 0}
+        stale_sources = []
+        for source, record in registry["sources"].items():
+            state = record["status"]
+            if state == "active":
+                try:
+                    resolved, canonical = self._safe_source(root, source)
+                    digest = hashlib.sha256(self._read_source(resolved)).hexdigest()
+                except (OSError, ValueError):
+                    canonical, digest = None, None
+                complete = True
+                memory_by_id = {item.get("id"): item for item in memory_entries if isinstance(item, dict)}
+                for memory_id in record["record_ids"]:
+                    item = memory_by_id.get(memory_id)
+                    if not isinstance(item, dict):
+                        complete = False
+                        break
+                    text_value = item.get("text")
+                    if (item.get("provenance") != "imported"
+                            or item.get("claim_key") != "knowledge_chunk_sha256"
+                            or not isinstance(text_value, str)
+                            or not text_value.startswith("Source: " + source + "\\n")):
+                        complete = False
+                        break
+                    chunk = text_value.split("\\n", 1)[1]
+                    expected = item.get("claim_value")
+                    if (not isinstance(expected, str) or len(expected) != 64
+                            or hashlib.sha256(chunk.encode("utf-8")).hexdigest() != expected):
+                        complete = False
+                        break
+                if canonical != source or digest != record["source_sha256"] or not complete:
+                    state = "stale"
+                    stale_sources.append(source[:160])
+            counts[state] += 1
+        orphaned = len(imported_ids - known_ids)
+        backup_state = "missing"
+        if backup_path.is_file():
+            try:
+                self._load_registry(backup_path)
+                backup_state = "valid"
+            except (OSError, RuntimeError, ValueError):
+                backup_state = "invalid"
+        degraded = bool(stale_sources or orphaned or counts["recovery_review"] or backup_state == "invalid")
+        return {
+            "status": "degraded" if degraded else "healthy",
+            "registry": "valid", "backup": backup_state, "sources": counts,
+            "orphaned_records": orphaned, "stale_sources": stale_sources[:20],
+            "history_events": len(registry["history"]),
+        }
 
     def retrieve_evidence(self, goal: str, *, workspace: str | Path) -> list[dict[str, str]]:
         from core.local_task_plan_handlers import retrieve_indexed_evidence
