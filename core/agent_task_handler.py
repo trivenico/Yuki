@@ -151,6 +151,11 @@ class AgentTaskHandler:
                         "action_digest": dispatched["action_digest"]}
             if dispatched["status"] not in {"no_claimable_action"}:
                 raise RuntimeError("approved tool action requires recovery")
+            persisted_task = self._store.get(task_id)
+            if persisted_task is not None and persisted_task.get("status") in {
+                "succeeded", "failed", "cancelled",
+            }:
+                return {"status": persisted_task["status"]}
             if task_deadline_expired():
                 raise RuntimeError("task deadline expired before model dispatch")
             if cancel_check():
