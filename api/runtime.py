@@ -59,6 +59,7 @@ from core.approval_recovery import ApprovalRecoveryScanner
 from core.structured_tool_approvals import StructuredToolApprovalService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.task_tool_recovery import TaskToolRecoveryService
+from core.task_plan_recovery import TaskPlanRecoveryService
 from core.task_execution_runtime import TaskExecutionRuntime
 from core.task_result_context_provider import TaskResultContextProvider
 from automation.recurring_job_store import RecurringJobStore
@@ -67,7 +68,7 @@ from automation.recurring_job_store import RecurringJobStore
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None, *, task_execution_runtime: TaskExecutionRuntime | None = None):
+    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None, *, task_execution_runtime: TaskExecutionRuntime | None = None, task_plan_recovery_service: TaskPlanRecoveryService | None = None):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
@@ -75,6 +76,7 @@ class ConversationRuntime:
         self._closed = False
         self.incident_scheduler_deployment = incident_scheduler_deployment
         self.task_execution_runtime = task_execution_runtime
+        self.task_plan_recovery_service = task_plan_recovery_service
         self._incident_scheduler_shutdown_error = None
 
     async def __call__(self, scope, receive, send):
@@ -189,6 +191,8 @@ def build_conversation_runtime(
     tool_execution_ledger: SQLiteToolExecutionLedger | None = None,
     task_tool_recovery_service: TaskToolRecoveryService | None = None,
     task_execution_runtime: TaskExecutionRuntime | None = None,
+    task_plan_recovery_authorize: Callable[..., bool] | None = None,
+    task_plan_recovery_verify_outcome: Callable[..., Any] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -222,6 +226,14 @@ def build_conversation_runtime(
         raise TypeError("task_execution_runtime must be a TaskExecutionRuntime.")
     if task_execution_runtime is not None and task_tool_recovery_service is not None:
         raise ValueError("provide task_execution_runtime or task_tool_recovery_service, not both.")
+    if (task_plan_recovery_authorize is None) != (task_plan_recovery_verify_outcome is None):
+        raise ValueError("task-plan recovery authorization and evidence verifier must be configured together")
+    if task_plan_recovery_authorize is not None and (
+        not callable(task_plan_recovery_authorize) or not callable(task_plan_recovery_verify_outcome)
+    ):
+        raise TypeError("task-plan recovery adapters must be callable")
+    if task_plan_recovery_authorize is not None and task_execution_runtime is None:
+        raise ValueError("task-plan recovery adapters require task_execution_runtime")
     if task_execution_runtime is not None:
         # Conversation dispatch, task dispatch, and operator recovery must
         # observe the same durable execution ledger. Never compose two
@@ -389,6 +401,16 @@ def build_conversation_runtime(
     if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
         raise ValueError("OAuth provider catalog requires authorization service configuration")
 
+    task_plan_recovery_service = (
+        TaskPlanRecoveryService(
+            task_store=task_execution_runtime.task_store,
+            authorize=task_plan_recovery_authorize,
+            verify_outcome=task_plan_recovery_verify_outcome,
+        )
+        if task_execution_runtime is not None and task_plan_recovery_authorize is not None
+        else None
+    )
+
     task_result_context_for_owner = (
         (lambda owner_id: TaskResultContextProvider(
             task_execution_runtime.task_store, owner_id=owner_id,
@@ -481,6 +503,7 @@ def build_conversation_runtime(
         return ConversationRuntime(
             app, application, incident_scheduler_deployment,
             task_execution_runtime=task_execution_runtime,
+            task_plan_recovery_service=task_plan_recovery_service,
         )
     except Exception:
         application.close()
