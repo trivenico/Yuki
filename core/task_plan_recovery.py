@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from core.task_plan import validate_task_plan
+from core.task_plan_results import build_step_result_record
 from yuki_agent_runtime import TaskStore
 
 
@@ -97,6 +98,16 @@ class TaskPlanRecoveryService:
             raise ValueError("verified completion must include a result object")
         if resolution == "confirmed_not_executed" and step_result is not None:
             raise ValueError("not-executed verification cannot include a step result")
+        if resolution == "confirmed_completed":
+            step_result = build_step_result_record(
+                task_id=task_id,
+                step_id=step_id,
+                plan_digest=plan_digest,
+                result=step_result,
+                origin="operator_recovery",
+                actor_id=actor_id,
+                resolution_reference=resolution_reference,
+            )
         return self._store.resolve_task_plan_step_recovery(
             task_id,
             worker_id,
