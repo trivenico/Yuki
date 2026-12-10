@@ -117,6 +117,29 @@ class TaskOrchestratorTests(unittest.TestCase):
         self.assertEqual(resumed["executed_this_run"], 0)
         self.assertEqual(self.calls, ["publish"])
 
+    def test_progress_event_failure_after_checkpoint_does_not_fail_or_replay_step(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "publish", "title": "Publish", "depends_on": []},
+        ]}
+        def handler(**_):
+            self.calls.append("publish")
+            return {"status": "completed", "external_id": "published-1"}
+        def event_callback(event, details):
+            if event == "step_completed":
+                raise OSError("progress event storage unavailable")
+        self.claim("worker-a")
+        runner = TaskOrchestrator(task_store=self.store, handlers={"publish": handler})
+        outcome = runner.run(
+            self.task["id"], "worker-a", plan, on_step_event=event_callback,
+        )
+        self.assertEqual(outcome["status"], "completed")
+        self.assertEqual(outcome["completed_step_ids"], ["publish"])
+        self.assertEqual(self.calls, ["publish"])
+        resumed = runner.run(self.task["id"], "worker-a", plan)
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(resumed["executed_this_run"], 0)
+        self.assertEqual(self.calls, ["publish"])
+
     def test_exact_step_budget_still_reports_completed_plan(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "only", "title": "Only", "depends_on": []},
