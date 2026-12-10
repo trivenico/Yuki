@@ -53,6 +53,37 @@ def _validate_task_result_provider_owner(provider: Any, owner_id: str) -> None:
         )
 
 
+def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) -> None:
+    """Fail closed unless every explicit claim is anchored in its rendered source.
+
+    Providers may use an exact record ID (JSON-encoded in the rendered record)
+    or a source sequence (the continuity excerpt marker). Claims without a
+    source identity, or whose identity is absent from the actual source text,
+    must never reach reconciliation.
+    """
+    for result in results:
+        if not isinstance(result, ContextProviderResult):
+            raise ValueError("context providers must return typed results")
+        if not result.claims:
+            continue
+        rendered = result.rendered_text
+        if not isinstance(rendered, str) or not rendered.strip():
+            raise ValueError("provider claims require a rendered source record")
+        for claim in result.claims:
+            record_id = claim.get("source_record_id")
+            sequence = claim.get("source_sequence")
+            if not isinstance(record_id, str) or not record_id:
+                raise ValueError("provider claims require an exact source record identity")
+            if sequence is not None:
+                if type(sequence) is not int or sequence < 1:
+                    raise ValueError("provider claim source sequence is invalid")
+                marker = f";source:{sequence};"
+                if marker not in rendered:
+                    raise ValueError("provider claim source sequence is absent from rendered context")
+            elif json.dumps(record_id, ensure_ascii=False) not in rendered:
+                raise ValueError("provider claim source record is absent from rendered context")
+
+
 def _validate_owner_memory_result(result: Any, max_chars: int) -> None:
     """Require persistent-memory evidence to retain its application-owned source."""
     if result is not None and (
@@ -815,6 +846,7 @@ class ConversationService:
                     claims=continuity_claims,
                 ))
             try:
+                _validate_provider_claim_bindings(provider_results)
                 reconciled_claims = reconcile_context_evidence(provider_results)
                 structured_evidence_block = None
                 if reconciled_claims:
