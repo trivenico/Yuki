@@ -93,6 +93,20 @@ class TaskResultContextProviderTests(unittest.TestCase):
                         "task-123", owner_id="owner-a", session_id="conversation-a",
                     )
 
+    def test_owner_bound_provider_rejects_different_owner_before_task_lookup(self):
+        store = FakeTaskStore({"status": "succeeded"})
+        provider = TaskResultContextProvider(store, owner_id="owner-a")
+        self.assertEqual(provider.owner_id, "owner-a")
+        with self.assertRaisesRegex(TaskResultContextError, "does not match"):
+            provider.get_context("task-123", owner_id="owner-b", session_id="conversation-a")
+        self.assertEqual(store.calls, [])
+
+    def test_owner_binding_rejects_noncanonical_identity(self):
+        for owner_id in ("", " owner-a", "owner-a ", "owner-a\\n", "x" * 129):
+            with self.subTest(owner_id=owner_id):
+                with self.assertRaises(ValueError):
+                    TaskResultContextProvider(FakeTaskStore(), owner_id=owner_id)
+
     def test_invalid_context_budget_is_rejected_before_task_lookup(self):
         store = FakeTaskStore({"status": "succeeded"})
         provider = TaskResultContextProvider(store)
