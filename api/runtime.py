@@ -8,6 +8,7 @@ import weakref
 from api.conversations import YukiConversationAPI
 from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
 from api.task_tool_recovery import AuthenticatedTaskToolRecoveryAPI
+from api.agent_tasks import AuthenticatedAgentTaskAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -63,6 +64,7 @@ from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.task_tool_recovery import TaskToolRecoveryService
 from core.task_plan_recovery import TaskPlanRecoveryService
 from core.task_execution_runtime import TaskExecutionRuntime
+from core.executive import ExecutivePlanner
 from core.task_result_context_provider import TaskResultContextProvider
 from core.token_usage import TokenUsageTracker
 from providers.agent_adapter import ProviderAgentAdapter
@@ -198,6 +200,8 @@ def build_conversation_runtime(
     task_execution_runtime: TaskExecutionRuntime | None = None,
     task_plan_recovery_authorize: Callable[..., bool] | None = None,
     task_plan_recovery_verify_outcome: Callable[..., Any] | None = None,
+    executive_planner: ExecutivePlanner | None = None,
+    task_plan_submission_authorize: Callable[[Any, str, str], bool] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -234,6 +238,14 @@ def build_conversation_runtime(
         task_execution_runtime, TaskExecutionRuntime
     ):
         raise TypeError("task_execution_runtime must be a TaskExecutionRuntime.")
+    if executive_planner is not None and not isinstance(executive_planner, ExecutivePlanner):
+        raise TypeError("executive_planner must be an ExecutivePlanner.")
+    if task_plan_submission_authorize is not None and not callable(task_plan_submission_authorize):
+        raise TypeError("task_plan_submission_authorize must be callable.")
+    if (executive_planner is None) != (task_plan_submission_authorize is None):
+        raise ValueError("executive planner and submission authorization must be configured together.")
+    if executive_planner is not None and task_execution_runtime is None:
+        raise ValueError("executive task API requires task_execution_runtime.")
     if task_execution_runtime is not None and task_tool_recovery_service is not None:
         raise ValueError("provide task_execution_runtime or task_tool_recovery_service, not both.")
     if (task_plan_recovery_authorize is None) != (task_plan_recovery_verify_outcome is None):
@@ -477,6 +489,11 @@ def build_conversation_runtime(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
         )
+        if executive_planner is not None:
+            app = AuthenticatedAgentTaskAPI(
+                app, auth_service, task_execution_runtime, executive_planner,
+                task_plan_submission_authorize,
+            )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
         if device_pairing is not None:
