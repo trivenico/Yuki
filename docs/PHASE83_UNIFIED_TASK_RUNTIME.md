@@ -650,3 +650,9 @@ details at 4 KiB. Invalid or oversized event details abort the enclosing
 transaction rather than allowing a state transition without its durable event.
 Owner-facing event reads remain sequence-ordered and paginated with a bounded
 page size; oversized historical detail payloads are omitted from that projection.
+
+
+Owner-scoped event pagination reads the task ownership record and event page
+inside one SQLite read transaction. This gives each page a consistent snapshot:
+the authorization check and returned sequence range cannot observe different
+committed database states while another worker appends events.
