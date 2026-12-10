@@ -324,7 +324,9 @@ class KnowledgeIndexer:
         state_dir = root / ".yuki"
         registry_path = state_dir / "knowledge_sources.json"
         backup_path = state_dir / "knowledge_sources.json.bak"
-        if state_dir.is_symlink() or (state_dir.exists() and not state_dir.resolve().is_relative_to(root)):
+        if state_dir.is_symlink() or (state_dir.exists() and (
+                not state_dir.resolve().is_relative_to(root) or not state_dir.is_dir()
+        )):
             return {"status": "unavailable", "registry": "unsafe_path"}
         if registry_path.is_symlink() or backup_path.is_symlink():
             return {"status": "unavailable", "registry": "unsafe_path"}
@@ -369,6 +371,7 @@ class KnowledgeIndexer:
         )
         counts = {"active": 0, "stale": 0, "removed": 0, "recovery_review": 0}
         stale_sources = []
+        memory_by_id = {item.get("id"): item for item in memory_entries if isinstance(item, dict)}
         for source, record in registry["sources"].items():
             state = record["status"]
             if state == "active":
@@ -378,7 +381,6 @@ class KnowledgeIndexer:
                 except (OSError, ValueError):
                     canonical, digest = None, None
                 complete = True
-                memory_by_id = {item.get("id"): item for item in memory_entries if isinstance(item, dict)}
                 for memory_id in record["record_ids"]:
                     item = memory_by_id.get(memory_id)
                     if not isinstance(item, dict):
