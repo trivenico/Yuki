@@ -209,6 +209,19 @@ class OllamaAgentChatTests(unittest.TestCase):
         self.assertTrue(json.loads(self.requests[0][0].data)["stream"])
         self.assertEqual(self.requests[0][0].get_header("Accept"), "application/x-ndjson")
 
+    def test_native_ndjson_stream_preserves_provider_reported_usage(self):
+        chunks = [
+            {"message": {"content": "Hello"}, "done": False},
+            {"message": {"content": ""}, "done": True, "prompt_eval_count": 17,
+             "eval_count": 5, "done_reason": "stop"},
+        ]
+        opener = FakeNDJSONOpener([json.dumps(item) + "\n" for item in chunks], self.requests)
+        with patch("providers.ollama.urllib.request.build_opener", return_value=opener):
+            events = list(self.provider.generate_chat_stream(messages=self.messages, tools=self.tools))
+        self.assertEqual(events[-1]["response"]["usage"], {
+            "input_tokens": 17, "output_tokens": 5,
+        })
+
     def test_native_ndjson_stream_normalizes_guarded_tool_proposals(self):
         chunks = [
             {"message": {"content": "Checking", "tool_calls": []}, "done": False},
