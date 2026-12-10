@@ -95,6 +95,9 @@ def build_agent(config):
 def print_help():
     print("""Yuki guarded core
   /help                          Show commands
+  /brain                         Show composed Brain subsystem status
+  /chat MESSAGE                  Send a message to persistent Brain chat
+  /ask PROMPT                    Send a stateless provider request
   /status                        Show capability status
   /readiness                     Detect runtime and local model readiness
   /health                        Run read-only core health checks
@@ -206,6 +209,11 @@ def main():
             command = input("\nYou > ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nYuki > Goodbye.")
+            if conversation_runtime is not None:
+                try:
+                    conversation_runtime.close()
+                except Exception:
+                    print("Yuki > Durable conversation storage could not close cleanly.")
             return
         if not command:
             continue
