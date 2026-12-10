@@ -313,6 +313,18 @@ class TaskResultContextProviderTests(unittest.TestCase):
                 "task-123", owner_id="owner-a", session_id="conversation-a",
             )
 
+    def test_succeeded_result_rejects_lifecycle_timestamp_utc_overflow(self):
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "0001-01-01T00:00:00+23:59",
+            "updated_at": "0001-01-02T00:00:00+00:00",
+            "result": {"ok": True},
+        }))
+        with self.assertRaisesRegex(TaskResultContextError, "out-of-range"):
+            provider.get_context(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+            )
+
     def test_succeeded_result_rejects_missing_or_naive_lifecycle_timestamps(self):
         for task in (
             {"status": "succeeded", "result": {"ok": True}},
