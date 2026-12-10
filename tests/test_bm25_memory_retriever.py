@@ -57,7 +57,7 @@ def test_bm25_retriever_returns_empty_for_no_token_overlap(monkeypatch):
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"k1": True}, {"k1": float("nan")}, {"b": -0.1}, {"epsilon": 1.1},
+    {"k1": True}, {"k1": float("nan")}, {"b": -0.1}, {"b": 1.1},
 ])
 def test_bm25_configuration_rejects_invalid_parameters(kwargs):
     with pytest.raises(ValueError):
