@@ -1118,6 +1118,123 @@ class TaskStore:
                 "checkpoint": json.loads(encoded), "digest": digest, "updated_at": now,
             }
 
+    def resolve_task_plan_step_recovery(
+        self, task_id: str, worker_id: str, plan: dict[str, Any], step_id: str,
+        *, expected_version: int, resolution: str, resolution_reference: str,
+        step_result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Resolve a pending step from an authenticated recovery workflow.
+
+        The caller must independently establish the external outcome. This
+        method enforces the current worker lease, immutable plan identity,
+        pending-step identity, checkpoint CAS, and an audit reference. It does
+        not verify external systems or grant operator permissions by itself.
+        """
+        from core.task_plan import advance_task_plan_checkpoint, ready_task_steps, validate_task_plan
+
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+            raise ValueError("expected_version must be a positive integer")
+        canonical_plan = validate_task_plan(plan)
+        if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 64:
+            raise ValueError("step_id must be bounded non-empty text")
+        if resolution not in {"confirmed_completed", "confirmed_not_executed"}:
+            raise ValueError("recovery resolution is invalid")
+        if (not isinstance(resolution_reference, str) or not resolution_reference.strip()
+                or len(resolution_reference) > 160
+                or any(ord(char) < 32 for char in resolution_reference)):
+            raise ValueError("resolution_reference must be bounded non-empty text")
+        if resolution == "confirmed_completed":
+            if not isinstance(step_result, dict):
+                raise ValueError("confirmed completion requires a verified step_result object")
+        elif step_result is not None:
+            raise ValueError("not-executed resolution cannot include a step_result")
+        if step_result is not None:
+            try:
+                result_json = json.dumps(step_result, ensure_ascii=False, sort_keys=True,
+                                         separators=(",", ":"), allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("step_result must contain finite JSON values") from exc
+            if len(result_json.encode("utf-8")) > 16384:
+                raise ValueError("step_result exceeds the configured size limit")
+            step_result = json.loads(result_json)
+
+        plan_digest = hashlib.sha256(
+            json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        now = _stamp()
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            if task is None:
+                raise KeyError("task not found")
+            if task["status"] != "running" or task["worker_id"] != worker_id.strip():
+                raise ValueError("task is not owned by this running worker")
+            if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
+                raise ValueError("worker lease has expired")
+            uncertain_approval = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
+                "WHERE task_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL)",
+                (task_id,),
+            ).fetchone()[0]
+            if uncertain_approval:
+                raise ValueError("cannot resolve task plan while an approved tool outcome is uncertain")
+            row = db.execute(
+                "SELECT version,checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if row is None or row["version"] != expected_version:
+                raise ValueError("checkpoint version conflict")
+            encoded_current = row["checkpoint_json"]
+            digest_current = hashlib.sha256(encoded_current.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(digest_current, row["digest"]):
+                raise ValueError("checkpoint integrity check failed")
+            current = json.loads(encoded_current)
+            self._validate_checkpoint(current)
+            if current["pending_step_id"] != step_id:
+                raise ValueError("recovery step does not match the durable pending step")
+            stored_plan_digest = current["working_state"].get("task_plan_digest")
+            if not isinstance(stored_plan_digest, str) or not hmac.compare_digest(stored_plan_digest, plan_digest):
+                raise ValueError("task plan identity mismatch during recovery")
+            ready = ready_task_steps(
+                canonical_plan, current["working_state"].get("task_plan_completed_step_ids", [])
+            )
+            if not any(item["id"] == step_id for item in ready):
+                raise ValueError("pending recovery step is not dependency-ready")
+            if resolution == "confirmed_completed":
+                updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
+                results = updated["working_state"].setdefault("task_plan_step_results", {})
+                if not isinstance(results, dict) or step_id in results:
+                    raise ValueError("task step result already exists or is malformed")
+                results[step_id] = step_result
+                event = "task_plan_step_recovery_completed"
+            else:
+                updated = dict(current)
+                updated["pending_step_id"] = None
+                updated["working_state"] = dict(current["working_state"])
+                event = "task_plan_step_recovery_not_executed"
+            encoded, digest = self._validate_checkpoint(updated)
+            next_version = row["version"] + 1
+            db.execute(
+                "UPDATE agent_task_checkpoints SET version=?,checkpoint_json=?,digest=?,updated_at=? "
+                "WHERE task_id=? AND version=?",
+                (next_version, encoded, digest, now, task_id, row["version"]),
+            )
+            if db.total_changes < 1:
+                raise ValueError("checkpoint version conflict")
+            self._event(db, task_id, event, {
+                "step_id": step_id, "version": next_version,
+                "resolution_reference": resolution_reference,
+            })
+            return {
+                "task_id": task_id, "version": next_version,
+                "checkpoint": json.loads(encoded), "digest": digest, "updated_at": now,
+            }
+
     def get_checkpoint(self, task_id: str, worker_id: str) -> dict[str, Any] | None:
         """Read the latest checkpoint only while holding the task's current worker lease."""
         if not isinstance(worker_id, str) or not worker_id.strip():
