@@ -869,7 +869,7 @@ class ConversationService:
                 try:
                     task_result_block = validate_context_source_block(
                         "selected_task_result", task_result_block,
-                        max_chars=task_result_payload_budget,
+                        max_chars=context_budget.task_result_chars,
                     )
                 except (TypeError, ValueError) as exc:
                     raise TaskResultContextError(
