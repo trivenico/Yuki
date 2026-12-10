@@ -815,7 +815,7 @@ class ConversationService:
                     if callable(typed_reader):
                         task_result_result = typed_reader(
                             task_result_id, owner_id=owner_id, session_id=conversation_id,
-                            max_chars=context_budget.task_result_chars,
+                            max_chars=task_result_payload_budget,
                         )
                     else:
                         legacy_reader = getattr(task_provider, "get_context", None)
@@ -823,7 +823,7 @@ class ConversationService:
                             raise TypeError("task-result provider has no supported context reader")
                         legacy_text = legacy_reader(
                             task_result_id, owner_id=owner_id, session_id=conversation_id,
-                            max_chars=context_budget.task_result_chars,
+                            max_chars=task_result_payload_budget,
                         )
                         task_result_result = (
                             ContextProviderResult(source="task_result", rendered_text=legacy_text)
@@ -869,7 +869,7 @@ class ConversationService:
                 try:
                     task_result_block = validate_context_source_block(
                         "selected_task_result", task_result_block,
-                        max_chars=context_budget.task_result_chars,
+                        max_chars=task_result_payload_budget,
                     )
                 except (TypeError, ValueError) as exc:
                     raise TaskResultContextError(
