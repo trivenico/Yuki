@@ -33,6 +33,13 @@ class TaskPlanRecoveryService:
         self._store = task_store
         self._authorize = authorize
         self._verify_outcome = verify_outcome
+        self._available = True
+
+    def set_available(self, available: bool) -> None:
+        """Fence recovery operations while the owning host is starting or closing."""
+        if type(available) is not bool:
+            raise TypeError("available must be a boolean")
+        self._available = available
 
     def resolve(
         self,
@@ -47,6 +54,8 @@ class TaskPlanRecoveryService:
         resolution_reference: str,
     ) -> dict[str, Any]:
         """Authorize, verify, then atomically resolve the exact pending step."""
+        if not self._available:
+            raise RuntimeError("task-plan recovery service is unavailable")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
             raise ValueError("actor_id must be bounded authenticated identity text")
         if not isinstance(resolution, str) or resolution not in {"confirmed_completed", "confirmed_not_executed"}:
