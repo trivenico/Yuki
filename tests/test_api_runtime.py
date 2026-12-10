@@ -914,5 +914,53 @@ class ConversationRuntimeTests(unittest.TestCase):
                 )
 
 
+    def test_runtime_composes_authenticated_brain_task_api_only_with_host_authorizer(self):
+        from api.agent_tasks import AuthenticatedAgentTaskAPI
+        from core.executive import ExecutivePlanner
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            loop = _loop()
+            protocol = loop.tool_protocol
+            task_runtime = TaskExecutionRuntime(
+                task_store=TaskStore(root / "tasks.sqlite"),
+                execution_ledger=SQLiteToolExecutionLedger(str(root / "task-ledger.sqlite")),
+                audit_log=SQLiteTaskToolAuditLog(str(root / "task-audit.sqlite")),
+                tool_protocol=protocol,
+                agent_loop=loop,
+                tool_definitions=[],
+                worker_id="runtime-brain-api",
+                task_plan_handlers={"research": lambda **kwargs: {"status": "completed"}},
+                task_plan_capabilities={"research": ("research",)},
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                task_execution_runtime=task_runtime,
+                executive_planner=ExecutivePlanner(),
+                task_plan_submission_authorize=lambda user, action, digest: (
+                    action == "agent:plan" and bool(digest)
+                ),
+            )
+            try:
+                self.assertIsInstance(runtime.app, AuthenticatedAgentTaskAPI)
+                self.assertIs(runtime.task_execution_runtime, task_runtime)
+            finally:
+                runtime.close()
+
+    def test_runtime_rejects_partial_brain_task_api_configuration(self):
+        from core.executive import ExecutivePlanner
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(ValueError, "configured together"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    executive_planner=ExecutivePlanner(),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
