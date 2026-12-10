@@ -191,5 +191,70 @@ class ExecutivePlannerTests(unittest.TestCase):
             self.assertTrue(all(item.status == "pending" for item in accepted.subtasks))
 
 
+    def test_approval_dispatches_only_the_exact_persisted_proposal(self):
+        import tempfile
+        from pathlib import Path
+        from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = str(Path(tmp) / "yuki.sqlite3")
+            runtime = TaskRuntime(
+                WorkflowRunStore(database),
+                authorize=lambda actor, action, task: actor == "owner" and action in {
+                    "task:create", "task:read", "task:cancel"
+                },
+            )
+            coordinator = SpecialistAgentCoordinator(
+                runtime, database,
+                [SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit")],
+                authorize=lambda actor, action, resource: actor == "owner" and action in {
+                    "agent:plan", "agent:dispatch", "agent:read"
+                },
+            )
+            planner = ExecutivePlanner()
+            proposal = planner.propose("Research an unfamiliar topic")
+            pending = planner.submit_proposal(
+                proposal, coordinator=coordinator, actor_id="owner",
+                idempotency_key="proposal-approval-success",
+            )
+            self.assertTrue(all(item.task_id is None for item in pending.subtasks))
+
+            activated = planner.approve_proposal(
+                proposal, coordinator=coordinator, actor_id="owner",
+                plan_id=pending.plan_id,
+            )
+            self.assertTrue(all(item.task_id is not None for item in activated.subtasks))
+
+    def test_approval_rejects_a_different_proposal_for_the_persisted_plan(self):
+        import tempfile
+        from pathlib import Path
+        from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = str(Path(tmp) / "yuki.sqlite3")
+            runtime = TaskRuntime(WorkflowRunStore(database), authorize=lambda *_: True)
+            coordinator = SpecialistAgentCoordinator(
+                runtime, database,
+                [SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit")],
+                authorize=lambda *_: True,
+            )
+            planner = ExecutivePlanner()
+            original = planner.propose("Research an unfamiliar topic")
+            other = planner.propose("Research a completely different topic")
+            pending = planner.submit_proposal(
+                original, coordinator=coordinator, actor_id="owner",
+                idempotency_key="proposal-approval-mismatch",
+            )
+            with self.assertRaisesRegex(ValueError, "does not match approved proposal"):
+                planner.approve_proposal(
+                    other, coordinator=coordinator, actor_id="owner",
+                    plan_id=pending.plan_id,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
