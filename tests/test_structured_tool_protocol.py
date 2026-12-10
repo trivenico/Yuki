@@ -216,7 +216,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
             ledger.prepare(execution_id, "identity-check", "echo", {"value": "same"})
             ledger.claim(execution_id, "identity-check")
             ledger.mark_started(execution_id, "identity-check")
-            ledger.complete(execution_id, "identity-check")
+            ledger.complete(execution_id, "identity-check", "done")
 
             class MismatchedRecoveryLedger:
                 prepare = ledger.prepare
@@ -230,6 +230,9 @@ class StructuredToolProtocolTests(unittest.TestCase):
                 def get(self, current_execution_id, call_id):
                     record = ledger.get(current_execution_id, call_id)
                     return {**record, "tool_name": "forged.tool"}
+
+                def get_result(self, current_execution_id, call_id):
+                    return ledger.get_result(current_execution_id, call_id)
 
             with self.assertRaises(ToolProtocolError):
                 self.protocol.dispatch(
