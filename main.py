@@ -78,6 +78,75 @@ def _reply_to_brain(conversation_runtime, prompt):
     except Exception as exc:
         print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
 
+
+def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, goal):
+    """Submit and execute a local evidence-only plan after two explicit approvals."""
+    if task_runtime is None or conversation_runtime is None:
+        print("Yuki > Executive plan execution requires the durable Brain and task runtimes.")
+        return
+    if not isinstance(goal, str) or not goal.strip() or len(goal) > 2000:
+        print("Yuki > Provide a non-empty goal of at most 2000 characters.")
+        return
+    try:
+        if task_runtime.task_orchestrator is None:
+            print("Yuki > No trusted task-plan handler registry is configured.")
+            return
+        owner_id = conversation_runtime.owner_id
+        conversations = conversation_runtime.conversations
+        items = conversations.list(owner_id=owner_id, limit=1)
+        current = items[0] if items else conversations.create(owner_id=owner_id)
+        session_id = current["conversation_id"]
+        proposal = executive_planner.propose(goal)
+        print(f"Yuki > Proposed plan: {proposal.proposal_digest}")
+        for item in proposal.tasks:
+            print(f"- {item.task.task_id}: {item.task.description}")
+        task = executive_planner.submit_proposal_for_approval(
+            proposal,
+            task_execution_runtime=task_runtime,
+            actor_id=owner_id,
+            session_id=session_id,
+            idempotency_key="local-executive:" + uuid.uuid4().hex,
+            authorize=lambda actor, action, digest: _confirm(
+                action, f"Submit this exact Executive Planner proposal ({digest})?", "medium",
+            ),
+            task_context={"evidence": []},
+            max_attempts=1,
+        )
+        task_id = task["id"]
+        print(f"Yuki > Durable plan queued: {task_id}")
+        if not _confirm(
+            "agent_task:execute",
+            "Execute the approved local evidence-only plan? It uses supplied evidence only and has no external tools.",
+            "medium",
+        ):
+            print("Yuki > Plan remains queued and unapproved.")
+            return
+        task_runtime.task_store.approve_owner_task(
+            task_id, owner_id=owner_id, session_id=session_id,
+            task_type=task_runtime.agent_task_type,
+        )
+        outcome = task_runtime.run_once(owner_id=owner_id, session_id=session_id)
+        persisted = task_runtime.task_store.get_for_owner(
+            task_id, owner_id=owner_id, session_id=session_id,
+            task_type=task_runtime.agent_task_type,
+        )
+        if outcome is None or outcome.get("task_id") != task_id:
+            print("Yuki > Plan is approved and queued; no matching task was processed.")
+            return
+        status = persisted.get("status", outcome.get("status", "unknown")) if persisted else outcome.get("status", "unknown")
+        print(f"Yuki > Executive plan status: {status}")
+        result = persisted.get("result") if persisted else None
+        if isinstance(result, dict):
+            records = result.get("step_result_records", {})
+            if isinstance(records, dict):
+                for step_id, record in records.items():
+                    value = record.get("result") if isinstance(record, dict) else None
+                    output = value.get("output") if isinstance(value, dict) else None
+                    if isinstance(output, str):
+                        print(f"Yuki > {step_id}:\\n{output}")
+    except Exception as exc:
+        print(f"Yuki > Executive plan failed safely ({type(exc).__name__}).")
+
 def _run_durable_task(task_runtime, conversation_runtime, goal):
     """Queue, explicitly approve, and execute one owner-scoped model-only task."""
     if task_runtime is None or conversation_runtime is None:
@@ -354,6 +423,8 @@ def main():
         elif command == "/skills":
             for skill in agent.available_skills():
                 print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
+        elif command.startswith("/plan-run "):
+            _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip())
         elif command.startswith("/plan "):
             goal = command[len("/plan "):].strip()
             if not goal:
