@@ -53,14 +53,69 @@ def _validate_task_result_provider_owner(provider: Any, owner_id: str) -> None:
         )
 
 
-def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) -> None:
-    """Fail closed unless every explicit claim is anchored in its rendered source.
+def _rendered_record_has_identity(
+    result: ContextProviderResult, record_id: str, sequence: int | None,
+) -> bool:
+    """Match provenance against one decoded provider record, never substrings."""
+    rendered = result.rendered_text
+    if not isinstance(rendered, str) or not rendered.strip():
+        return False
 
-    Providers may use an exact record ID (JSON-encoded in the rendered record)
-    or a source sequence (the continuity excerpt marker). Claims without a
-    source identity, or whose identity is absent from the actual source text,
-    must never reach reconciliation.
-    """
+    # Provider-owned framing is removed before parsing. Owner memory is one
+    # JSON array; task results are newline-delimited JSON records; working
+    # memory is one JSON array. Raw JSON remains accepted for focused adapters.
+    payload = rendered
+    if result.source in {"owner_memory", "task_result", "working_memory"}:
+        _, separator, tail = rendered.partition("\n")
+        if separator and tail.strip():
+            payload = tail.strip()
+
+    try:
+        if result.source == "task_result" and "\n" in payload:
+            roots = [json.loads(line) for line in payload.splitlines() if line.strip()]
+        else:
+            roots = [json.loads(payload)]
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+    identity_field = {
+        "owner_memory": "id",
+        "task_result": "task_id",
+        "working_memory": "source_record_id",
+    }.get(result.source)
+    if identity_field is None:
+        return False
+
+    pending = [(root, 0) for root in roots]
+    visited = 0
+    while pending:
+        node, depth = pending.pop()
+        visited += 1
+        if visited > 8192 or depth > 32:
+            return False
+        if isinstance(node, dict):
+            if node.get(identity_field) == record_id:
+                if sequence is None or (
+                    type(node.get("source_sequence")) is int
+                    and node.get("source_sequence") == sequence
+                ):
+                    return True
+            pending.extend(
+                (value, depth + 1)
+                for value in node.values()
+                if isinstance(value, (dict, list))
+            )
+        elif isinstance(node, list):
+            pending.extend(
+                (value, depth + 1)
+                for value in node
+                if isinstance(value, (dict, list))
+            )
+    return False
+
+
+def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) -> None:
+    """Fail closed unless every explicit claim is anchored in its rendered source."""
     for result in results:
         if not isinstance(result, ContextProviderResult):
             raise ValueError("context providers must return typed results")
@@ -74,68 +129,10 @@ def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) 
             sequence = claim.get("source_sequence")
             if not isinstance(record_id, str) or not record_id:
                 raise ValueError("provider claims require an exact source record identity")
-            if sequence is not None:
-                if type(sequence) is not int or sequence < 1:
-                    raise ValueError("provider claim source sequence is invalid")
-                if result.source == "working_memory":
-                    _, separator, rendered_payload = rendered.partition("\n")
-                    if not separator or not rendered_payload:
-                        raise ValueError("working-memory claim source has no rendered JSON payload")
-                    try:
-                        decoded = json.loads(rendered_payload)
-                    except (TypeError, ValueError, RecursionError) as exc:
-                        raise ValueError("working-memory claim source is not valid rendered JSON") from exc
-                    pending = [(decoded, 0)]
-                    visited = 0
-                    matched = False
-                    while pending:
-                        node, depth = pending.pop()
-                        visited += 1
-                        if visited > 8192 or depth > 32:
-                            raise ValueError("working-memory rendered identity structure exceeds its validation bound")
-                        if isinstance(node, dict):
-                            if (
-                                node.get("source_record_id") == record_id
-                                and type(node.get("source_sequence")) is int
-                                and node.get("source_sequence") == sequence
-                            ):
-                                matched = True
-                                break
-                            pending.extend(
-                                (value, depth + 1)
-                                for value in node.values()
-                                if isinstance(value, (dict, list))
-                            )
-                        elif isinstance(node, list):
-                            pending.extend(
-                                (value, depth + 1)
-                                for value in node
-                                if isinstance(value, (dict, list))
-                            )
-                    if not matched:
-                        raise ValueError("provider claim record identity and sequence are not bound in the same rendered record")
-                else:
-                    markers = (
-                        f";source:{sequence};",
-                        f'"source_sequence":{sequence},',
-                        f'"source_sequence":{sequence}}}',
-                    )
-                    if not any(marker in rendered for marker in markers):
-                        raise ValueError("provider claim source sequence is absent from rendered context")
-            else:
-                identity_field = {
-                    "owner_memory": "id",
-                    "task_result": "task_id",
-                    "working_memory": "source_record_id",
-                }.get(result.source)
-                if identity_field is None:
-                    raise ValueError("provider claim source identity has no rendered identity contract")
-                identity_token = (
-                    f'"{identity_field}":'
-                    + json.dumps(record_id, ensure_ascii=False)
-                )
-                if identity_token not in rendered:
-                    raise ValueError("provider claim source record is absent from rendered context")
+            if sequence is not None and (type(sequence) is not int or sequence < 1):
+                raise ValueError("provider claim source sequence is invalid")
+            if not _rendered_record_has_identity(result, record_id, sequence):
+                raise ValueError("provider claim source identity is absent from the exact rendered record")
 
 
 def _validate_owner_memory_result(result: Any, max_chars: int) -> None:
