@@ -472,3 +472,17 @@ or usage file is created by default, and the API does not expose token totals.
 The local CLI accepts an explicitly constructed `TokenUsageTracker` and
 injects it into its single local provider adapter. Persistent logging remains
 opt-in: callers must deliberately construct a tracker with a private path.
+
+
+### Terminal completion and cancellation race ordering
+
+For a running task, the TaskStore terminal transaction is the lifecycle
+linearization point. If a cancellation request commits before terminal
+completion, the completion transaction observes `cancel_requested` and
+finalizes the task as cancelled without persisting a success result. If terminal
+completion commits first, a later cancellation request observes a terminal task
+and cannot rewrite its status or result. The coordinator's cooperative
+cancellation poll is an optimization for stopping work early; correctness at
+the final boundary is enforced atomically by TaskStore. This ordering does not
+make an in-flight external side effect reversible: ambiguous tool or task-plan
+dispatches still require their dedicated recovery workflows.
