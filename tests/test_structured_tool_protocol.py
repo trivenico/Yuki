@@ -6,6 +6,7 @@ from pathlib import Path
 from core.guarded_tool_runtime import GuardedToolRuntime, IdempotentToolHandler
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.structured_tool_protocol import (
+    StructuredToolCall,
     StructuredToolProtocol,
     StructuredToolResult,
     ToolProtocolError,
@@ -131,9 +132,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
             for index in range(5)
         )
         expected_calls = tuple(
-            __import__("core.structured_tool_protocol", fromlist=["StructuredToolCall"]).StructuredToolCall(
-                f"call_{index}", "echo", {},
-            ) for index in range(5)
+            StructuredToolCall(f"call_{index}", "echo", {}) for index in range(5)
         )
         encoded = StructuredToolProtocol.format_results(
             results, expected_calls=expected_calls, execution_id=None,
