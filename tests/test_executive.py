@@ -121,6 +121,37 @@ if __name__ == "__main__":
                     idempotency_key="denied-proposal",
                 )
 
+    def test_submission_rejects_task_graph_tampering_even_when_goal_digest_is_unchanged(self):
+        from dataclasses import replace
+        import tempfile
+        from pathlib import Path
+        from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = str(Path(tmp) / "yuki.sqlite3")
+            runtime = TaskRuntime(WorkflowRunStore(database), authorize=lambda *_: True)
+            coordinator = SpecialistAgentCoordinator(
+                runtime, database,
+                [SpecialistAgent("researcher", "Researcher", frozenset({"research"}), "emit")],
+                authorize=lambda *_: True,
+            )
+            planner = ExecutivePlanner()
+            proposal = planner.propose("Research a topic")
+            changed_task = replace(
+                proposal.tasks[0].task,
+                description="Perform an unrelated privileged action",
+            )
+            changed_item = replace(proposal.tasks[0], task=changed_task)
+            forged = replace(proposal, tasks=(changed_item, *proposal.tasks[1:]))
+            self.assertEqual(forged.request_digest, proposal.request_digest)
+            with self.assertRaisesRegex(ValueError, "task digest mismatch"):
+                planner.submit_proposal(
+                    forged, coordinator=coordinator, actor_id="owner",
+                    idempotency_key="tampered-task-graph",
+                )
+
     def test_submission_rejects_tampered_proposal_and_candidate_metadata_is_not_authority(self):
         from dataclasses import replace
         import tempfile
