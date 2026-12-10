@@ -267,7 +267,14 @@ class TaskOrchestrator:
             state = checkpoint["working_state"]
             completed = state["task_plan_completed_step_ids"]
             executed += 1
-            on_step_event("step_completed", {"step_id": step["id"],
-                                              "checkpoint_version": version})
+            # The checkpoint/result commit above is authoritative. A
+            # secondary progress-event failure must not turn a durably completed
+            # side effect into a failed task (or make the step eligible to run
+            # again). Started-event failures remain fail-closed before dispatch.
+            try:
+                on_step_event("step_completed", {"step_id": step["id"],
+                                                  "checkpoint_version": version})
+            except Exception:
+                pass
         return {"status": "yielded", "completed_step_ids": list(completed),
                 "executed_this_run": executed, "checkpoint_version": version}
