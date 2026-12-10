@@ -6,6 +6,7 @@ from pathlib import Path
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.local_owner_identity import load_or_create_local_owner_id
 from core.conversation_store import ConversationStore
+from core.token_usage import TokenUsageTracker
 
 
 class FakeProvider:
@@ -39,6 +40,33 @@ class LocalOwnerIdentityTests(unittest.TestCase):
 
 
 class LocalCliRuntimeTests(unittest.TestCase):
+    def test_runtime_injects_explicit_token_usage_tracker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class UsageProvider(FakeProvider):
+                def generate_chat(self, *, messages, tools, tool_choice):
+                    self.calls.append((messages, tools, tool_choice))
+                    return {
+                        "text": "Persistent answer", "tool_calls": {"tool_calls": []},
+                        "usage": {"input_tokens": 9, "output_tokens": 2},
+                    }
+            provider = UsageProvider()
+            tracker = TokenUsageTracker(session_id="opaque-cli-session")
+            runtime = build_local_conversation_runtime(
+                {"max_agent_steps": 3, "workspace": directory},
+                provider_factory=lambda config: provider,
+                store_factory=lambda config: ConversationStore(Path(directory) / "chat.sqlite3"),
+                owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                token_usage_tracker=tracker,
+            )
+            try:
+                runtime.conversations.agent_loop.model(
+                    messages=[{"role": "user", "content": "hello"}], tools=[],
+                )
+                self.assertEqual(tracker.summary()["total_tokens"], 11)
+                self.assertIs(runtime.conversations.agent_loop.model.usage_tracker, tracker)
+            finally:
+                runtime.close()
+
     def test_invalid_agent_step_limit_is_rejected_before_provider_initialization(self):
         with tempfile.TemporaryDirectory() as directory:
             initialized = []
