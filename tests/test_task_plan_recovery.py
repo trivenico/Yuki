@@ -66,6 +66,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_requires_verified_matching_outcome(self):
+        authorized_actors = []
         service = TaskPlanRecoveryService(
             task_store=self.store,
             authorize=lambda **kwargs: authorized_actors.append(kwargs["actor_id"]) or True,
