@@ -154,9 +154,10 @@ def validate_context_source_block(
         return None
     if not isinstance(content, str) or not content.strip():
         raise ValueError("context block content must be non-empty text or None")
-    # The per-source allocation applies to the exact JSON payload that will
-    # be transported, not the unescaped provider string. Quotes, backslashes,
-    # and control characters can expand substantially during serialization.
+    # JSON escaping can only increase payload size. Reject raw text already
+    # over budget before serialization, then enforce the exact encoded size.
+    if len(content) > max_chars:
+        raise ValueError("serialized context block exceeds its source-specific character limit")
     serialized_content = json.dumps(content, ensure_ascii=False)
     if len(serialized_content) > max_chars:
         raise ValueError("serialized context block exceeds its source-specific character limit")
