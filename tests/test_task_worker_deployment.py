@@ -71,7 +71,7 @@ class TaskWorkerDeploymentTests(unittest.TestCase):
         self.assertFalse(deployment.health["thread_alive"])
         self.assertEqual(self.store.list_tasks(), [])
 
-    def test_start_is_idempotent_while_running_and_restart_is_rejected(self):
+    def test_start_is_idempotent_while_running_and_clean_stop_can_restart(self):
         deployment = TaskWorkerDeployment(self.runtime, poll_interval=0.02)
         deployment.start()
         thread = deployment._thread
@@ -81,6 +81,29 @@ class TaskWorkerDeploymentTests(unittest.TestCase):
         deployment.start()
         self.assertEqual(deployment.health["status"], "ready")
         self.assertTrue(deployment.stop(timeout=2))
+
+    def test_unexpected_loop_errors_are_bounded_and_sanitized(self):
+        attempted = threading.Event()
+        calls = []
+        def fail_worker():
+            calls.append(1)
+            attempted.set()
+            raise RuntimeError("sensitive database path and task payload")
+        self.runtime.run_once = fail_worker
+        deployment = TaskWorkerDeployment(
+            self.runtime, poll_interval=0.01,
+            max_error_backoff=0.02, shutdown_timeout=2,
+        )
+        deployment.start()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and deployment.health["total_errors"] < 2:
+            attempted.wait(0.01)
+        self.assertTrue(deployment.stop(timeout=2))
+        health = deployment.health
+        self.assertGreaterEqual(health["total_errors"], 2)
+        self.assertEqual(health["last_error_type"], "RuntimeError")
+        self.assertNotIn("sensitive", str(health))
+        self.assertLessEqual(health["consecutive_errors"], health["total_errors"])
 
     def test_invalid_bounds_and_closed_runtime_fail_closed(self):
         with self.assertRaises(ValueError):
