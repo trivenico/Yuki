@@ -188,6 +188,52 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertIsNone(final["worker_id"])
         self.assertIsNone(final["lease_expires_at"])
 
+    def test_recovery_worker_lease_loss_preserves_pending_step_for_next_reviewer(self):
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        first = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker-a",
+            expected_version=self.pending["version"], step_id="publish",
+        )
+        self.assertEqual(first["attempts"], 1)
+
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        self.assertIsNone(self.store.claim_next("ordinary-worker"))
+        quarantined = self.store.get(self.task["id"])
+        self.assertEqual(quarantined["status"], "failed")
+        self.assertEqual(quarantined["attempts"], 1)
+        self.assertEqual(
+            self.store.events(self.task["id"])[-1]["event"],
+            "task_plan_step_worker_lease_expired",
+        )
+
+        second = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker-b",
+            expected_version=self.pending["version"], step_id="publish",
+        )
+        self.assertEqual(second["status"], "running")
+        self.assertEqual(second["worker_id"], "recovery-worker-b")
+        self.assertEqual(second["attempts"], 1)
+
+    def test_recovery_claim_rejects_expired_task_deadline(self):
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET deadline_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "deadline expired"):
+            self.store.claim_task_plan_recovery(
+                self.task["id"], "recovery-worker",
+                expected_version=self.pending["version"], step_id="publish",
+            )
+
     def test_recovery_claim_rejects_active_lease(self):
         with self.assertRaisesRegex(ValueError, "active worker lease"):
             self.store.claim_task_plan_recovery(
