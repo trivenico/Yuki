@@ -216,5 +216,38 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 )
 
 
+    def test_worker_service_is_cross_owner_only_for_lease_fenced_actions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(Path(directory), FakeProvider())
+            owner_hash = built.runtime.store.owner_digest(built.operator_actor_id)
+            task = built.runtime.store.create(
+                idempotency_key="owner-scoped-worker-test",
+                workflow_name="specialist-test",
+                definition=[{
+                    "name": "emit",
+                    "action": "emit",
+                    "argument": "bounded input",
+                    "requires_approval": True,
+                }],
+                owner_hash=owner_hash,
+            )
+            self.assertTrue(built.runtime._task_allowed(
+                WORKER_SERVICE_ACTOR, "task:complete", task.run_id,
+            ))
+            self.assertTrue(built.runtime._task_allowed(
+                WORKER_SERVICE_ACTOR, "task:lease:renew", task.run_id,
+            ))
+            self.assertFalse(built.runtime._task_allowed(
+                "untrusted-actor", "task:complete", task.run_id,
+            ))
+            self.assertFalse(built.runtime._allowed(
+                WORKER_SERVICE_ACTOR, "task:read:any", task.run_id,
+            ))
+            self.assertFalse(built.runtime._allowed(
+                WORKER_SERVICE_ACTOR, "task:cancel:any", task.run_id,
+            ))
+
+
+
 if __name__ == "__main__":
     unittest.main()
