@@ -43,6 +43,16 @@ class TemporalContextTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             classify_temporal_status("A fact", now=datetime(2026, 12, 9))
 
+    def test_utc_normalization_overflow_is_rejected_for_clock_and_expiry(self):
+        with self.assertRaisesRegex(ValueError, "reference time"):
+            classify_temporal_status(
+                "A fact", now=datetime.fromisoformat("0001-01-01T00:00:00+23:59"),
+            )
+        with self.assertRaisesRegex(ValueError, "expires_at"):
+            classify_temporal_status(
+                "A fact", expires_at="0001-01-01T00:00:00+23:59", now=self.now,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
