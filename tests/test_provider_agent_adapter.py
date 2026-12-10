@@ -29,7 +29,9 @@ class ProviderAgentAdapterTests(unittest.TestCase):
             {"id": "c1", "name": "echo", "arguments": {"value": "x"}}
         ]}})
         result = ProviderAgentAdapter(provider)(
-            messages=[{"role": "user", "content": "do"}], tools=[], tool_choice="auto")
+            messages=[{"role": "user", "content": "do"}],
+            tools=[{"type": "function", "function": {"name": "echo", "parameters": {"type": "object"}}}],
+            tool_choice="auto")
         self.assertEqual(len(result["tool_calls"]["tool_calls"]), 1)
 
     def test_rejects_invalid_message_roles_and_shapes(self):
@@ -95,6 +97,42 @@ class ProviderAgentAdapterTests(unittest.TestCase):
             with self.subTest(response=response), self.assertRaises(ValueError):
                 ProviderAgentAdapter(FakeChatProvider(response))(
                     messages=[{"role": "user", "content": "x"}], tools=[])
+
+    def test_rejects_malformed_tool_call_envelopes_at_provider_boundary(self):
+        malformed = (
+            {"tool_calls": [{"id": "bad id", "name": "echo", "arguments": {}}]},
+            {"tool_calls": [{"id": "c1", "name": "echo", "arguments": {"x": float("nan")}}]},
+            {"tool_calls": [{"id": "c1", "name": "echo", "arguments": {}},
+                            {"id": "c1", "name": "echo", "arguments": {}}]},
+            {"tool_calls": [], "unexpected": True},
+        )
+        for calls in malformed:
+            with self.subTest(calls=calls), self.assertRaises(ValueError):
+                ProviderAgentAdapter(FakeChatProvider({
+                    "text": "ok", "tool_calls": calls,
+                }))(
+                    messages=[{"role": "user", "content": "x"}],
+                    tools=[], tool_choice="auto",
+                )
+
+    def test_bounds_provider_text_and_enforces_tool_choice(self):
+        for response in (
+            {"text": "x" * 24_001, "tool_calls": {"tool_calls": []}},
+            {"text": "ok", "tool_calls": {"tool_calls": [{"id": "c1", "name": "echo", "arguments": {}}]}},
+            {"text": "ok", "tool_calls": {"tool_calls": []}, "finish_reason": []},
+        ):
+            with self.subTest(response=response), self.assertRaises(ValueError):
+                ProviderAgentAdapter(FakeChatProvider(response))(
+                    messages=[{"role": "user", "content": "x"}],
+                    tools=[], tool_choice="none" if response.get("tool_calls", {}).get("tool_calls") else "auto",
+                )
+        with self.assertRaises(ValueError):
+            ProviderAgentAdapter(FakeChatProvider({
+                "text": "ok", "tool_calls": {"tool_calls": []},
+            }))(
+                messages=[{"role": "user", "content": "x"}],
+                tools=[], tool_choice="required",
+            )
 
     def test_requires_explicit_chat_provider_contract(self):
         with self.assertRaises(TypeError):
