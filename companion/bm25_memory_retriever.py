@@ -97,8 +97,9 @@ class BM25MemoryRetriever:
                 if not 0 <= document_position < len(identifiers):
                     raise RuntimeError("BM25 returned an out-of-range document identity")
                 ranked.append((numeric, position, identifiers[document_position]))
-        # Higher relevance first; newer snapshot order wins exact ties.
-        ranked.sort(key=lambda item: (-item[0], -item[1]))
+        # BM25S already returns score order; stable sorting preserves its
+        # deterministic order for equal scores.
+        ranked.sort(key=lambda item: -item[0])
         return [{"id": memory_id} for _, _, memory_id in ranked[:limit]]
 
 
