@@ -205,3 +205,18 @@ after framing; no provider can spend the reserved application framing budget.
 ### Provider-reported token usage accounting
 
 The OpenAI-compatible and Ollama chat adapters preserve provider-reported input/output token counts in a strict `usage` envelope when the provider returns both counts. `ProviderAgentAdapter` validates the envelope and can forward exact counts to an explicitly injected `TokenUsageTracker`. Provider counts are never inferred from transcript character length; absent usage metadata remains unrecorded rather than mislabeled as exact. Streaming providers now attach usage to the normalized terminal response: OpenAI-compatible SSE requests opt into usage chunks, and Ollama reads counts from its terminal NDJSON record. `ProviderAgentAdapter` validates and records those counts through the same opt-in tracker. If a provider omits terminal usage, no estimate is substituted. Usage tracking remains opt-in through explicit adapter injection and does not alter provider dispatch or tool authorization.
+
+
+### Owner-scoped token usage composition
+
+The authenticated API accepts an optional `token_usage_tracker_for_owner`
+factory only alongside an owner-loop resolver. The runtime caches one tracker
+per authenticated owner in process memory and binds it to that owner's
+`ProviderAgentAdapter`; it rejects reuse of one agent-loop instance across
+different owner usage scopes. The host owns tracker storage paths and should
+use opaque session identifiers rather than persisting raw owner IDs. No tracker
+or usage file is created by default, and the API does not expose token totals.
+
+The local CLI accepts an explicitly constructed `TokenUsageTracker` and
+injects it into its single local provider adapter. Persistent logging remains
+opt-in: callers must deliberately construct a tracker with a private path.
