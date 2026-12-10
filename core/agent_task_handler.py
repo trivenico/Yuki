@@ -87,10 +87,16 @@ class AgentTaskHandler:
             if deadline.tzinfo is None or deadline.utcoffset() is None:
                 raise ValueError("claimed task deadline must be timezone-aware")
 
+        def task_deadline_expired() -> bool:
+            return deadline is not None and datetime.now(timezone.utc) >= deadline
+
         def task_cancel_check() -> bool:
-            return bool(cancel_check()) or (
-                deadline is not None and datetime.now(timezone.utc) >= deadline
-            )
+            return bool(cancel_check()) or task_deadline_expired()
+
+        if task_deadline_expired():
+            raise RuntimeError("task deadline expired before handler dispatch")
+        if cancel_check():
+            return {"status": "cancelled"}
 
         # Explicit plans run only through an injected trusted handler registry.
         if "task_plan" in payload:
@@ -145,6 +151,10 @@ class AgentTaskHandler:
                         "action_digest": dispatched["action_digest"]}
             if dispatched["status"] not in {"no_claimable_action"}:
                 raise RuntimeError("approved tool action requires recovery")
+            if task_deadline_expired():
+                raise RuntimeError("task deadline expired before model dispatch")
+            if cancel_check():
+                return {"status": "cancelled"}
 
         checkpoint_record = self._store.get_checkpoint(task_id, worker_id)
         checkpoint_version = checkpoint_record["version"] if checkpoint_record else 0
