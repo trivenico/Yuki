@@ -633,14 +633,18 @@ class TaskStore:
             claimed_action = approval is not None and approval["status"] == "approved" and approval["claimed_at"] is not None
             unresolved_action = claimed_action and approval["completed_at"] is None
             completed_action = claimed_action and approval["completed_at"] is not None
+            recovery_event = None
             if unresolved_action:
                 status, error, result_json = "failed", "approved tool action outcome requires recovery", None
+                recovery_event = "approved_tool_action_finalization_recovery_required"
                 retryable = False
             elif invalid_plan_checkpoint:
                 status, error, result_json = "failed", "task plan checkpoint integrity requires recovery", None
+                recovery_event = "task_plan_checkpoint_invalid_worker_finalization"
                 retryable = False
             elif pending_plan_step:
                 status, error, result_json = "failed", "task plan step outcome requires recovery", None
+                recovery_event = "task_plan_step_worker_finalization_recovery_required"
                 retryable = False
             elif row["cancel_requested"]:
                 status, error, result_json = "cancelled", "cancelled by request", None
@@ -659,8 +663,10 @@ class TaskStore:
                     result_json=?,error=? WHERE id=?
             """, (next_status, now, result_json if next_status == "succeeded" else None,
                   error if next_status == "failed" else None, task_id))
-            event_name = "cancellation_acknowledged" if next_status == "cancelled" else (
-                "retry_scheduled" if next_status == "queued" else next_status
+            event_name = recovery_event or (
+                "cancellation_acknowledged" if next_status == "cancelled" else (
+                    "retry_scheduled" if next_status == "queued" else next_status
+                )
             )
             self._event(db, task_id, event_name,
                         {"retryable": retryable} if status == "failed" else {})
