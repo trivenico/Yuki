@@ -178,14 +178,29 @@ class AuthenticatedAgentTaskAPI:
     def _task(task):
         if task is None:
             return None
-        return {
+        value = {
             key: task.get(key) for key in (
                 "id", "task_id", "task_type", "status", "created_at", "updated_at",
                 "deadline_at", "max_attempts", "attempts", "approval_required",
                 "approved", "awaiting_tool_approval", "cancel_requested",
-                "result", "result_bytes", "error", "payload",
+                "result", "result_bytes", "error",
             ) if key in task
         }
+        payload = task.get("payload")
+        binding = payload.get("executive_proposal_binding") if isinstance(payload, dict) else None
+        if (isinstance(binding, dict)
+                and binding.get("schema_version") == 1
+                and isinstance(binding.get("proposal_digest"), str)
+                and isinstance(binding.get("goal"), str)
+                and isinstance(binding.get("proposal_tasks"), list)):
+            value["proposal"] = {
+                "goal": binding["goal"],
+                "proposal_digest": binding["proposal_digest"],
+                "tasks": binding["proposal_tasks"],
+            }
+        if "payload_bytes" in task:
+            value["payload_bytes"] = task["payload_bytes"]
+        return value
 
     @staticmethod
     def _limit(raw, *, maximum):
