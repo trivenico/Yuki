@@ -634,11 +634,13 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             {"id": "notify", "title": "Notify", "depends_on": ["publish"]},
         ]}
         calls = []
+        publish_idempotency_keys = []
         def prepare(**kwargs):
             calls.append("prepare")
             return {"status": "completed", "artifact": "ready"}
         def interrupted_publish(**kwargs):
             calls.append("publish-before-crash")
+            publish_idempotency_keys.append(kwargs["idempotency_key"])
             raise RuntimeError("worker process interrupted during dispatch")
         first_runner = TaskOrchestrator(
             task_store=self.store, handlers={"prepare": prepare, "publish": interrupted_publish,
@@ -679,6 +681,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
 
         def publish(**kwargs):
             calls.append("publish-after-recovery")
+            publish_idempotency_keys.append(kwargs["idempotency_key"])
             self.assertEqual(kwargs["prior_results"]["prepare"]["result"]["artifact"], "ready")
             return {"status": "completed", "external_id": "published"}
         def notify(**kwargs):
@@ -696,6 +699,27 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(resumed["executed_this_run"], 2)
         self.assertEqual(calls, ["prepare", "publish-before-crash",
                                  "publish-after-recovery", "notify"])
+        self.assertEqual(publish_idempotency_keys, [
+            task["id"] + ":publish", task["id"] + ":publish",
+        ])
+
+        terminal_result = {
+            "status": "completed",
+            "task_plan_completed_step_ids": resumed["completed_step_ids"],
+            "task_plan_step_results": resumed["step_result_records"],
+            "task_plan_step_result_records_omitted": resumed["step_result_records_omitted"],
+        }
+        self.store.complete(task["id"], "worker-b", terminal_result)
+        durable = self.store.get(task["id"])
+        self.assertEqual(durable["status"], "succeeded")
+        self.assertEqual(
+            durable["result"]["task_plan_step_results"]["publish"]["provenance"]["origin"],
+            "handler_execution",
+        )
+        self.assertEqual(
+            durable["result"]["task_plan_step_results"]["notify"]["result"]["sent"],
+            True,
+        )
 
     def test_stale_recovery_worker_cannot_resolve_after_same_label_reclaims_lease(self):
         with self.store._session() as db:
