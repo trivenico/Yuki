@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, Callable
+import threading
 
 from api.conversations import YukiConversationAPI
 from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
@@ -62,6 +63,8 @@ from core.task_tool_recovery import TaskToolRecoveryService
 from core.task_plan_recovery import TaskPlanRecoveryService
 from core.task_execution_runtime import TaskExecutionRuntime
 from core.task_result_context_provider import TaskResultContextProvider
+from core.token_usage import TokenUsageTracker
+from providers.agent_adapter import ProviderAgentAdapter
 from automation.recurring_job_store import RecurringJobStore
 
 
@@ -149,6 +152,7 @@ def build_conversation_runtime(
     auth_service: BuiltInAuthService,
     agent_loop: AgentExecutionLoop,
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
+    token_usage_tracker_for_owner: Callable[[str], TokenUsageTracker] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
     owner_loop_lifecycle: Any | None = None,
     memory_embedding_provider: Any | None = None,
@@ -203,6 +207,11 @@ def build_conversation_runtime(
         raise TypeError("auth_service must be a BuiltInAuthService.")
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
+    if token_usage_tracker_for_owner is not None:
+        if not callable(token_usage_tracker_for_owner):
+            raise TypeError("token_usage_tracker_for_owner must be callable.")
+        if agent_loop_for_owner is None:
+            raise ValueError("owner-scoped token usage requires agent_loop_for_owner.")
     if tool_execution_ledger is None and config.get("tool_execution_ledger_path"):
         tool_execution_ledger = SQLiteToolExecutionLedger(
             str(config["tool_execution_ledger_path"])
@@ -299,9 +308,31 @@ def build_conversation_runtime(
         if not callable(agent_loop_for_owner):
             raise TypeError("agent_loop_for_owner must be callable.")
         owner_loop_resolver = agent_loop_for_owner
-        agent_loop_for_owner = lambda owner_id: wire_execution_ledger(
-            owner_loop_resolver(owner_id)
-        )
+        usage_lock = threading.RLock()
+        owner_usage_trackers: dict[str, TokenUsageTracker] = {}
+        owner_loop_scopes: dict[int, str] = {}
+
+        def resolve_owner_loop(owner_id: str) -> AgentExecutionLoop:
+            loop = wire_execution_ledger(owner_loop_resolver(owner_id))
+            if token_usage_tracker_for_owner is not None:
+                with usage_lock:
+                    prior_owner = owner_loop_scopes.get(id(loop))
+                    if prior_owner is not None and prior_owner != owner_id:
+                        raise ValueError("owner loop instances must not be shared across token-usage scopes.")
+                    owner_loop_scopes[id(loop)] = owner_id
+                    tracker = owner_usage_trackers.get(owner_id)
+                    if tracker is None:
+                        tracker = token_usage_tracker_for_owner(owner_id)
+                        if not isinstance(tracker, TokenUsageTracker):
+                            raise TypeError("owner usage tracker factory must return TokenUsageTracker.")
+                        owner_usage_trackers[owner_id] = tracker
+                    adapter = loop.model
+                    if not isinstance(adapter, ProviderAgentAdapter):
+                        raise TypeError("owner-scoped usage requires ProviderAgentAdapter model instances.")
+                    adapter.set_usage_tracker(tracker)
+            return loop
+
+        agent_loop_for_owner = resolve_owner_loop
     if memory_for_owner is not None and not callable(memory_for_owner):
         raise TypeError("memory_for_owner must be callable.")
     if memory_for_owner is None and config.get("memory_enabled", False):
