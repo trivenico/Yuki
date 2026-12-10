@@ -68,7 +68,10 @@ class TaskWorkerCoordinator:
         # every claim a fresh opaque ID so a restarted/reused worker label can
         # never authorize writes from an earlier execution attempt.
         lease_worker_id = self.worker_id[:160] + ":" + secrets.token_urlsafe(24)
-        task = self._store.claim_next(lease_worker_id, lease_seconds=self.lease_seconds)
+        task = self._store.claim_next(
+            lease_worker_id, lease_seconds=self.lease_seconds,
+            owner_id=owner_id, session_id=session_id,
+        )
         if task is None:
             return None
         lease_worker_id = task["worker_id"]
