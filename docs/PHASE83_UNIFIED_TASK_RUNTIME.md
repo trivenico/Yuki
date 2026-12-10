@@ -482,11 +482,13 @@ handler. The application store is closed once, but the runtime retains its
 incomplete-shutdown state; a subsequent host `close()` call retries worker
 shutdown and closes the task runtime only after the worker has exited. The
 ASGI host receives `lifespan.shutdown.failed` rather than a false completion
-when shutdown remains incomplete or cleanup raises. HTTP requests are rejected
-with a sanitized 503 response once shutdown begins, including while an
-in-flight worker is draining. Hosts must not interpret the timeout as
-cancellation or rollback. This is a cooperative shutdown contract, not a
-hard kill guarantee.
+when shutdown remains incomplete or cleanup raises. The incident scheduler
+deployment health is checked after its stop request; a still-live scheduler
+also remains an incomplete shutdown and can be stopped again on a later host
+`close()` call. HTTP requests are rejected with a sanitized 503 response once
+shutdown begins, including while workers are draining. Hosts must not
+interpret a timeout as cancellation or rollback. This is a cooperative
+shutdown contract, not a hard kill guarantee.
 Leave the deployment unset when a separate external worker process owns
 polling; in that mode the API runtime remains inert and can still serve task
 submission and approval requests.
