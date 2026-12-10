@@ -34,21 +34,143 @@ class KnowledgeIndexer:
         return root, state_dir / "knowledge_sources.json"
 
     @staticmethod
+    def _validate_registry(data: object) -> dict:
+        if (not isinstance(data, dict) or data.get("schema_version") != 1
+                or not isinstance(data.get("sources"), dict)
+                or not isinstance(data.get("history"), list)
+                or len(data["sources"]) > KnowledgeIndexer.MAX_FILES
+                or len(data["history"]) > KnowledgeIndexer.MAX_HISTORY):
+            raise RuntimeError("Knowledge source registry has an invalid structure.")
+        for source, record in data["sources"].items():
+            if (not isinstance(source, str) or not source or len(source) > 1024
+                    or not isinstance(record, dict)
+                    or record.get("status") not in {"active", "removed", "stale", "recovery_review"}
+                    or not isinstance(record.get("source_sha256"), str)
+                    or len(record["source_sha256"]) != 64
+                    or any(ch not in "0123456789abcdef" for ch in record["source_sha256"])
+                    or not isinstance(record.get("record_ids"), list)
+                    or len(record["record_ids"]) > 10
+                    or any(not isinstance(value, str) or not value or len(value) > 128 for value in record["record_ids"])
+                    or len(set(record["record_ids"])) != len(record["record_ids"])
+                    or isinstance(record.get("version"), bool)
+                    or not isinstance(record.get("version"), int) or record["version"] < 1
+                    or not isinstance(record.get("indexed_at"), str) or len(record["indexed_at"]) > 64):
+                raise RuntimeError("Knowledge source registry contains an invalid source record.")
+        allowed_events = {"superseded", "removed", "stale_detected", "orphaned_records", "registry_recovered"}
+        for event in data["history"]:
+            if (not isinstance(event, dict) or event.get("event") not in allowed_events
+                    or not isinstance(event.get("source"), str) or len(event["source"]) > 1024
+                    or not isinstance(event.get("recorded_at"), str) or len(event["recorded_at"]) > 64
+                    or not isinstance(event.get("record_ids", []), list)
+                    or len(event.get("record_ids", [])) > 2000
+                    or any(not isinstance(value, str) or not value or len(value) > 128 for value in event.get("record_ids", []))):
+                raise RuntimeError("Knowledge source registry contains invalid lifecycle history.")
+        return data
+
+    @staticmethod
     def _load_registry(path: Path) -> dict:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {"schema_version": 1, "sources": {}, "history": []}
         except (OSError, json.JSONDecodeError) as exc:
-            raise RuntimeError("Knowledge source registry is unreadable; no changes were made.") from exc
-        if (not isinstance(data, dict) or data.get("schema_version") != 1
-                or not isinstance(data.get("sources"), dict)
-                or not isinstance(data.get("history"), list)
-                or len(data["sources"]) > KnowledgeIndexer.MAX_FILES
-                or len(data["history"]) > KnowledgeIndexer.MAX_HISTORY
-                or any(not isinstance(key, str) or not isinstance(value, dict) for key, value in data["sources"].items())):
-            raise RuntimeError("Knowledge source registry has an invalid structure.")
-        return data
+            raise RuntimeError("Knowledge source registry is unreadable; no data was overwritten.") from exc
+        return KnowledgeIndexer._validate_registry(data)
+
+    @staticmethod
+    def _save_registry(path: Path, data: dict) -> None:
+        KnowledgeIndexer._validate_registry(data)
+        if path.exists():
+            current = KnowledgeIndexer._load_registry(path)
+            backup = path.with_name(path.name + ".bak")
+            if backup.is_symlink():
+                raise RuntimeError("Knowledge registry backup must not be a symbolic link.")
+            atomic_write_json(backup, current)
+        atomic_write_json(path, data)
+
+    def recover_registry(self, *, workspace: str | Path) -> dict:
+        root, registry_path = self._paths(workspace)
+        backup_path = registry_path.with_name(registry_path.name + ".bak")
+        with file_lock(registry_path):
+            try:
+                self._load_registry(registry_path)
+            except RuntimeError:
+                pass
+            else:
+                return {"status": "not_needed", "sources_quarantined": 0}
+            if backup_path.is_symlink():
+                raise RuntimeError("Knowledge registry backup must not be a symbolic link.")
+            try:
+                backup = json.loads(backup_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise RuntimeError("No readable knowledge registry backup is available.") from exc
+            restored = self._validate_registry(backup)
+            for record in restored["sources"].values():
+                record["status"] = "recovery_review"
+            restored["history"].append({
+                "source": "*", "event": "registry_recovered", "record_ids": [],
+                "recorded_at": self._now(),
+            })
+            restored["history"] = restored["history"][-self.MAX_HISTORY:]
+            atomic_write_json(registry_path, restored)
+            return {"status": "recovered_fail_closed",
+                    "sources_quarantined": len(restored["sources"])}
+
+    def reconcile(self, *, workspace: str | Path) -> dict:
+        root, registry_path = self._paths(workspace)
+        with file_lock(registry_path):
+            registry = self._load_registry(registry_path)
+            changed_sources = []
+            for source, record in registry["sources"].items():
+                if record.get("status") != "active":
+                    continue
+                try:
+                    resolved, canonical = self._safe_source(root, source)
+                    digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
+                except (OSError, ValueError):
+                    digest, canonical = None, None
+                if canonical != source or digest != record["source_sha256"]:
+                    record["status"] = "stale"
+                    changed_sources.append(source)
+                    registry["history"].append({
+                        "source": source, "event": "stale_detected",
+                        "source_sha256": record["source_sha256"],
+                        "record_ids": record["record_ids"], "recorded_at": self._now(),
+                    })
+            registered_ids = {
+                memory_id for record in registry["sources"].values()
+                for memory_id in record.get("record_ids", [])
+            }
+            recorded_orphans = {
+                memory_id for event in registry["history"] if event.get("event") == "orphaned_records"
+                for memory_id in event.get("record_ids", [])
+            }
+            orphan_groups: dict[str, list[str]] = {}
+            for item in self.memory.store.export_all():
+                text_value = item.get("text")
+                memory_id = item.get("id")
+                if (item.get("provenance") != "imported"
+                        or item.get("claim_key") != "knowledge_chunk_sha256"
+                        or not isinstance(text_value, str) or not text_value.startswith("Source: ")
+                        or "\n" not in text_value or not isinstance(memory_id, str)
+                        or memory_id in registered_ids or memory_id in recorded_orphans):
+                    continue
+                source = text_value.split("\n", 1)[0][len("Source: "):].strip()[:1024] or "*"
+                orphan_groups.setdefault(source, []).append(memory_id)
+            orphan_count = 0
+            for source, memory_ids in orphan_groups.items():
+                registry["history"].append({
+                    "source": source, "event": "orphaned_records",
+                    "record_ids": memory_ids[:2000], "recorded_at": self._now(),
+                })
+                orphan_count += len(memory_ids)
+            registry["history"] = registry["history"][-self.MAX_HISTORY:]
+            if changed_sources or orphan_count:
+                self._save_registry(registry_path, registry)
+            return {"status": "reconciled", "stale_sources": changed_sources,
+                    "orphaned_records": orphan_count,
+                    "active_sources": sum(1 for value in registry["sources"].values()
+                                          if value.get("status") == "active")}
 
     @staticmethod
     def _safe_source(root: Path, path: str | Path) -> tuple[Path, str]:
@@ -113,7 +235,7 @@ class KnowledgeIndexer:
                 "indexed_at": self._now(), "version": (previous or {}).get("version", 0) + 1,
             }
             registry["history"] = registry["history"][-self.MAX_HISTORY:]
-            atomic_write_json(registry_path, registry)
+            self._save_registry(registry_path, registry)
         return {"source": relative_source, "status": "indexed",
                 "chunks_indexed": len(records), "records": records}
 
