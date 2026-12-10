@@ -34,12 +34,10 @@ class ReadinessReport:
     capabilities: dict[str, Capability]
 
     def to_dict(self) -> dict:
-        data = asdict(self)
-        data["capabilities"] = {
-            name: asdict(capability)
-            for name, capability in self.capabilities.items()
-        }
-        return data
+        # dataclasses.asdict recursively converts nested Capability values.
+        # A second asdict() pass would receive plain dictionaries and crash
+        # installed CLI diagnostics (for example, yuki doctor).
+        return asdict(self)
 
 
 def _module_available(name: str, finder: Callable = importlib.util.find_spec) -> bool:
