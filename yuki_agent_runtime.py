@@ -1025,7 +1025,8 @@ class TaskStore:
 
     def complete_task_plan_step(
         self, task_id: str, worker_id: str, plan: dict[str, Any], step_id: str,
-        *, expected_version: int, step_result: dict[str, Any] | None = None,
+        *, expected_version: int, dispatch_nonce: str,
+        step_result: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Atomically record a trusted executor's confirmed plan-step outcome.
 
@@ -1041,6 +1042,9 @@ class TaskStore:
         canonical_plan = validate_task_plan(plan)
         if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 64:
             raise ValueError("step_id must be bounded non-empty text")
+        if not isinstance(dispatch_nonce, str) or not dispatch_nonce or len(dispatch_nonce) > 128:
+            raise ValueError("dispatch_nonce must be bounded non-empty text")
+        dispatch_nonce_digest = hashlib.sha256(dispatch_nonce.encode("utf-8")).hexdigest()
         if step_result is not None:
             if not isinstance(step_result, dict):
                 raise TypeError("step_result must be a JSON object")
@@ -1097,6 +1101,10 @@ class TaskStore:
                 self._validate_checkpoint(current)
                 if current["pending_step_id"] != step_id:
                     raise ValueError("task step completion does not match the durable pending step")
+                stored_nonce_digest = current["working_state"].get("task_plan_dispatch_nonce_sha256")
+                if (not isinstance(stored_nonce_digest, str)
+                        or not hmac.compare_digest(stored_nonce_digest, dispatch_nonce_digest)):
+                    raise ValueError("task step dispatch capability is invalid or expired")
                 stored_plan_digest = current["working_state"].get("task_plan_digest")
                 if stored_plan_digest is None:
                     if current["working_state"].get("task_plan_completed_step_ids"):
@@ -1105,6 +1113,7 @@ class TaskStore:
                 elif stored_plan_digest != plan_digest:
                     raise ValueError("task plan changed after progress was recorded")
             updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
+            updated["working_state"].pop("task_plan_dispatch_nonce_sha256", None)
             if step_result is not None:
                 results = updated["working_state"].setdefault("task_plan_step_results", {})
                 if not isinstance(results, dict) or step_id in results:
@@ -1219,6 +1228,7 @@ class TaskStore:
                 raise ValueError("pending recovery step is not dependency-ready")
             if resolution == "confirmed_completed":
                 updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
+                updated["working_state"].pop("task_plan_dispatch_nonce_sha256", None)
                 results = updated["working_state"].setdefault("task_plan_step_results", {})
                 if not isinstance(results, dict) or step_id in results:
                     raise ValueError("task step result already exists or is malformed")
@@ -1228,6 +1238,7 @@ class TaskStore:
                 updated = dict(current)
                 updated["pending_step_id"] = None
                 updated["working_state"] = dict(current["working_state"])
+                updated["working_state"].pop("task_plan_dispatch_nonce_sha256", None)
                 event = "task_plan_step_recovery_not_executed"
             encoded, digest = self._validate_checkpoint(updated)
             next_version = row["version"] + 1
