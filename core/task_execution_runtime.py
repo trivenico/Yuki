@@ -151,14 +151,14 @@ class TaskExecutionRuntime:
 
     def claim_task_plan_recovery(
         self, task_id: str, worker_id: str, *, expected_version: int,
-        step_id: str, lease_seconds: int = 300,
+        step_id: str, actor_id: str, lease_seconds: int = 300,
     ) -> dict[str, Any]:
         """Acquire a recovery lease for a task after trusted-host authorization."""
         if self._closed:
             raise RuntimeError("task_execution_runtime_closed")
         return self.task_store.claim_task_plan_recovery(
             task_id, worker_id, expected_version=expected_version,
-            step_id=step_id, lease_seconds=lease_seconds,
+            step_id=step_id, actor_id=actor_id, lease_seconds=lease_seconds,
         )
 
     def get_task_plan_recovery_candidates(self) -> list[dict[str, Any]]:
