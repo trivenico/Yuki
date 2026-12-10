@@ -30,6 +30,24 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_store_rejects_initialization_with_plan_different_from_submission(self):
+        alternate = {"schema_version": 1, "steps": [
+            {"id": "delete", "title": "Delete", "depends_on": []}]}
+        with self.assertRaisesRegex(ValueError, "does not match the submitted task plan"):
+            self.store.initialize_task_plan(self.task["id"], "worker-a", alternate)
+        self.assertIsNone(self.store.get_checkpoint(self.task["id"], "worker-a"))
+
+    def test_store_rejects_plan_initialization_for_task_without_submitted_plan(self):
+        generic = self.store.submit(
+            "agent", {"goal": "ordinary task"}, approval_required=False,
+        )
+        self.store.claim_next("worker-generic")
+        with self.assertRaisesRegex(ValueError, "submitted task has no task plan"):
+            self.store.initialize_task_plan(
+                generic["id"], "worker-generic", self.plan,
+            )
+        self.assertIsNone(self.store.get_checkpoint(generic["id"], "worker-generic"))
+
     def test_requires_authorization_before_verifying_or_resolving(self):
         calls = []
         service = TaskPlanRecoveryService(
