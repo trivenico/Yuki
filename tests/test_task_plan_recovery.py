@@ -129,6 +129,32 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertIsNone(resolved["checkpoint"]["pending_step_id"])
         self.assertEqual(self.store.claim_next("worker-next")["id"], self.task["id"])
 
+    def test_expired_pending_plan_step_is_quarantined_from_normal_claims(self):
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", self.task["id"]),
+            )
+
+        self.assertIsNone(self.store.claim_next("ordinary-worker"))
+        current = self.store.get(self.task["id"])
+        self.assertEqual(current["status"], "failed")
+        self.assertEqual(current["attempts"], 1)
+        self.assertIsNone(current["worker_id"])
+        self.assertEqual(
+            self.store.events(self.task["id"])[-1]["event"],
+            "task_plan_step_worker_lease_expired",
+        )
+
+        # The dedicated recovery claim remains available and does not consume
+        # another normal execution attempt.
+        claimed = self.store.claim_task_plan_recovery(
+            self.task["id"], "recovery-worker",
+            expected_version=self.pending["version"], step_id="publish",
+        )
+        self.assertEqual(claimed["status"], "running")
+        self.assertEqual(claimed["attempts"], 1)
+
     def test_recovery_claim_rejects_active_lease(self):
         with self.assertRaisesRegex(ValueError, "active worker lease"):
             self.store.claim_task_plan_recovery(
