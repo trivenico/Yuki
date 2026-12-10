@@ -131,9 +131,11 @@ authorizing the operator. The host must pass the authenticated `actor_id`; the
 claim audit event records it alongside the worker, checkpoint version, and
 pending step. Resolution events also bind the actor, plan digest, checkpoint
 version, and bounded evidence reference. The claim requires the exact checkpoint
-version and pending step, rejects an active worker lease, expired deadlines, and uncertain
-approved-tool outcomes, and does not increment the normal task
-attempt counter. When an ordinary worker encounters an expired lease, it
+version and pending step, rejects an active worker lease and uncertain
+approved-tool outcomes, and does not increment the normal task attempt counter.
+It may acquire a reconciliation lease after the task deadline: the operator
+must still establish the external outcome, but resolution leaves the task failed
+(or cancelled) and never requeues it for execution. When an ordinary worker encounters an expired lease, it
 checks the persisted checkpoint in the same queue transaction. A pending plan
 step is moved to `failed` with a recovery-required event instead of being
 requeued for ordinary execution; the dedicated recovery claim can still take
@@ -148,8 +150,9 @@ finalizes the task as `cancelled` rather than returning it to the execution queu
 
 After the existing `TaskPlanRecoveryService` verifies the outcome and commits
 the checkpoint update, the same transaction releases the recovery lease and
-returns the task to `queued` (unless its deadline expired during review, in
-which case it remains failed). The next ordinary worker claim resumes from the
+returns the task to `queued` only while its deadline remains valid (unless
+cancellation was requested). Deadline-expired tasks may still be reconciled,
+but remain failed and cannot be claimed for execution. The next ordinary worker claim resumes from the
 resolved checkpoint. A confirmed-not-executed outcome clears the pending
 dispatch fence so the step may be dispatched again; confirmed-completed records
 the verified result and advances the plan. No uncertain action is automatically
