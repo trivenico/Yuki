@@ -39,6 +39,7 @@ class StructuredToolResult:
     name: str
     output: str
     status: str = "completed"
+    execution_id: str | None = None
 
 
 def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
@@ -145,7 +146,7 @@ class StructuredToolProtocol:
                 if claimed is None:
                     results.append(StructuredToolResult(
                         call.call_id, call.name, "Execution ledger refused replay or concurrent dispatch.",
-                        "ledger_conflict",
+                        "ledger_conflict", execution_id,
                     ))
                     continue
                 started = execution_ledger.mark_started(execution_id, call.call_id)
@@ -171,11 +172,53 @@ class StructuredToolProtocol:
                         raise RuntimeError("tool execution completed but ledger completion was not committed")
                 else:
                     execution_ledger.mark_unknown(execution_id, call.call_id)
-            results.append(StructuredToolResult(call.call_id, call.name, output, status))
+            results.append(StructuredToolResult(call.call_id, call.name, output, status, execution_id))
         return tuple(results)
 
     @staticmethod
-    def format_results(results: tuple[StructuredToolResult, ...]) -> str:
+    def validate_results(
+        results: tuple[StructuredToolResult, ...],
+        expected_calls: tuple[StructuredToolCall, ...],
+        *,
+        execution_id: str | None,
+    ) -> None:
+        """Fail closed unless results exactly attest to this dispatched batch."""
+        if not isinstance(expected_calls, tuple) or not 1 <= len(expected_calls) <= _MAX_CALLS:
+            raise ToolProtocolError("expected tool calls must be a non-empty bounded tuple.")
+        if not isinstance(results, tuple) or len(results) != len(expected_calls):
+            raise ToolProtocolError("tool result count does not match the dispatched call batch.")
+        if execution_id is not None and (
+                not isinstance(execution_id, str) or len(execution_id) != 64
+                or any(ch not in "0123456789abcdef" for ch in execution_id)):
+            raise ToolProtocolError("tool result batch identity is invalid.")
+        allowed_statuses = {
+            "completed", "invalid", "not_found", "denied", "failed", "ledger_conflict",
+            "completed_output_truncated", "invalid_output_truncated",
+            "not_found_output_truncated", "denied_output_truncated",
+            "failed_output_truncated", "ledger_conflict_output_truncated",
+        }
+        for result, call in zip(results, expected_calls):
+            if not isinstance(result, StructuredToolResult):
+                raise ToolProtocolError("tool result has an invalid structured type.")
+            if (result.call_id != call.call_id or result.name != call.name
+                    or result.execution_id != execution_id):
+                raise ToolProtocolError("tool result identity does not match its originating call.")
+            if result.status not in allowed_statuses:
+                raise ToolProtocolError("tool result status is not recognized.")
+            if not isinstance(result.output, str) or len(result.output) > 5_000:
+                raise ToolProtocolError("tool result output is invalid or exceeds its bound.")
+            try:
+                result.output.encode("utf-8", errors="strict")
+            except UnicodeEncodeError as exc:
+                raise ToolProtocolError("tool result output is not valid UTF-8 text.") from exc
+
+    @staticmethod
+    def format_results(
+        results: tuple[StructuredToolResult, ...],
+        *,
+        expected_calls: tuple[StructuredToolCall, ...],
+        execution_id: str | None,
+    ) -> str:
         """Serialize bounded tool outputs as untrusted evidence for the next model turn.
 
         Bound each JSON-encoded output independently before building the envelope.
@@ -183,8 +226,9 @@ class StructuredToolProtocol:
         formatting-size exception merely because the returned text was large.
         Truncation is explicit in both the output marker and status field.
         """
-        if not isinstance(results, tuple) or len(results) > _MAX_CALLS:
-            raise ValueError("results must be a bounded tuple of structured tool results.")
+        StructuredToolProtocol.validate_results(
+            results, expected_calls, execution_id=execution_id,
+        )
 
         max_encoded_output_bytes = 3_600
         formatted = []
