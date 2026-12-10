@@ -96,6 +96,7 @@ class TaskStoreTests(unittest.TestCase):
         state["task_plan_completed_step_ids"] = ["research"]
         state["task_plan_step_results"] = {"research": durable}
         updated_checkpoint = checkpoint["checkpoint"]
+        updated_checkpoint["completed_step_ids"] = ["research"]
         encoded = json.dumps(updated_checkpoint, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":"), allow_nan=False)
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
