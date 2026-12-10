@@ -19,6 +19,11 @@ class ProviderAgentAdapter:
             raise TypeError("provider must implement generate_chat(messages, tools, tool_choice).")
         self.provider = provider
 
+    @property
+    def supports_streaming(self) -> bool:
+        """Report native streaming support from the selected provider instance."""
+        return callable(getattr(self.provider, "generate_chat_stream", None))
+
     def stream_model(
         self, *, messages: Sequence[Mapping[str, str]],
         tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
