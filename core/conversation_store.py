@@ -383,7 +383,7 @@ class ConversationStore:
         conversation_id: str,
         message_ids: Any,
         limit: int = 32,
-    ) -> tuple[dict[str, str], ...]:
+    ) -> tuple[dict[str, Any], ...]:
         """Read claims only for exact owned messages selected by the caller."""
         owner = self._owner(owner_id)
         if not isinstance(conversation_id, str) or not conversation_id.strip():
@@ -408,7 +408,7 @@ class ConversationStore:
                     ORDER BY m.sequence ASC LIMIT 200""",
                 (owner, conversation_id, owner, *message_ids),
             ).fetchall()
-        result: list[dict[str, str]] = []
+        result: list[dict[str, Any]] = []
         for row in rows:
             try:
                 stored = json.loads(row["claims_json"])
