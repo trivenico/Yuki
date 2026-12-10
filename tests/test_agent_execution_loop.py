@@ -1,7 +1,9 @@
 import json
 import unittest
 
-from core.agent_execution_loop import (\n    AgentExecutionError, AgentExecutionLoop, validate_model_request_budget,\n)
+from core.agent_execution_loop import (
+    AgentExecutionError, AgentExecutionLoop, validate_model_request_budget,
+)
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.pending_approvals import SQLitePendingApprovalStore
