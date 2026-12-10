@@ -175,6 +175,23 @@ class TaskOrchestratorTests(unittest.TestCase):
         self.assertEqual(resumed["reason"], "interrupted_step_outcome_unknown")
         self.assertEqual(self.calls, [])
 
+    def test_ordinary_checkpoint_write_cannot_clear_pending_step(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []}]}
+        self.claim("worker-a")
+        initialized = self.store.initialize_task_plan(self.task["id"], "worker-a", plan)
+        pending = dict(initialized["checkpoint"])
+        pending["pending_step_id"] = "a"
+        record = self.store.save_checkpoint(
+            self.task["id"], "worker-a", pending, expected_version=initialized["version"]
+        )
+        cleared = dict(record["checkpoint"])
+        cleared["pending_step_id"] = None
+        with self.assertRaisesRegex(ValueError, "only be resolved through the recovery service"):
+            self.store.save_checkpoint(
+                self.task["id"], "worker-a", cleared, expected_version=record["version"]
+            )
+
     def test_handler_exception_preserves_pending_step_for_reconciliation(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "side_effect", "title": "Side effect", "depends_on": []}]}
