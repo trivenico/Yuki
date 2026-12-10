@@ -60,7 +60,11 @@ class ReadinessCommandTests(unittest.TestCase):
             "operating_system": "Linux",
             "architecture": "x86_64",
             "capabilities": {
-                "knowledge_registry": {\n                    "status": "degraded",\n                    "detail": "Knowledge lifecycle: degraded; orphaned_records=2",\n                },\n                "ollama_server": {
+                "knowledge_registry": {
+                    "status": "degraded",
+                    "detail": "Knowledge lifecycle: degraded; orphaned_records=2",
+                },
+                "ollama_server": {
                     "status": "verified",
                     "detail": "tags endpoint responded; inference not tested",
                 }
@@ -71,7 +75,7 @@ class ReadinessCommandTests(unittest.TestCase):
         self.assertIn("ollama_server: verified", rendered)
         self.assertIn("inference not tested", rendered)
         self.assertIn("knowledge_registry: degraded", rendered)
-        self.assertIn("orphaned_records=2", rendered)\n        self.assertIn("knowledge_registry: degraded", rendered)\n        self.assertIn("orphaned_records=2", rendered)
+        self.assertIn("orphaned_records=2", rendered)
 
     def test_readiness_command_handles_diagnostic_failure(self):
         rendered = self._run_command(report_side_effect=RuntimeError("diagnostic failure"))
