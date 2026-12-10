@@ -93,8 +93,11 @@ intent (including cancellation immediately before handler invocation), and
 completion-checkpoint failures all preserve the pending marker and return
 `recovery_required`. Ordinary checkpoint writes cannot mutate or clear any
 checkpoint while a step is pending; only the authenticated recovery service or
-the exact trusted completion transition can resolve it. Completion is accepted only when the requested step
-matches the durable pending step and the checkpoint version is current.
+the exact trusted completion transition can resolve it. The in-flight orchestrator also holds an ephemeral random dispatch capability;
+only its hash is persisted. Normal completion requires that capability, which
+is lost on worker restart, so a replacement worker cannot impersonate the
+original dispatch. Completion also requires the exact pending step and current
+checkpoint version.
 This is an at-most-once automatic-dispatch boundary, not proof that an external
 effect completed; operators or an idempotent downstream system must reconcile
 the outcome before explicitly authorizing further progress.
