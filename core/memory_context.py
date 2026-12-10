@@ -219,6 +219,8 @@ def build_memory_context_provider_result(
                     "claim_value": validated_claim["claim_value"],
                     "text": validated_claim["text"],
                 }
+                if memory_id is not None:
+                    normalized_claim["source_record_id"] = memory_id
             except (TypeError, ValueError) as exc:
                 raise MemoryContextError("Consented memory contains malformed structured evidence claims.") from exc
         else:
