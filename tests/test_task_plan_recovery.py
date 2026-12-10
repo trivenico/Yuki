@@ -166,6 +166,31 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(claimed["status"], "running")
         self.assertEqual(claimed["attempts"], 1)
 
+    def test_retryable_worker_failure_cannot_requeue_pending_plan_dispatch(self):
+        failed = self.store.fail(
+            self.task["id"], "worker-a", "handler interrupted", retryable=True,
+        )
+        self.assertEqual(failed["status"], "failed")
+        self.assertIsNone(failed["worker_id"])
+        self.assertIsNone(failed["lease_expires_at"])
+        self.assertIsNone(failed["result"])
+        self.assertEqual(
+            self.store.events(self.task["id"])[-1]["event"],
+            "task_plan_step_worker_finalization_recovery_required",
+        )
+        self.assertIsNone(self.store.claim_next("ordinary-worker"))
+
+    def test_cooperative_cancellation_cannot_finalize_pending_plan_dispatch(self):
+        self.store.cancel(self.task["id"], requested_by="owner")
+        finalized = self.store.finish_cancelled(self.task["id"], "worker-a")
+        self.assertEqual(finalized["status"], "failed")
+        self.assertTrue(finalized["cancel_requested"])
+        self.assertEqual(
+            self.store.events(self.task["id"])[-1]["event"],
+            "task_plan_step_worker_finalization_recovery_required",
+        )
+        self.assertIsNone(self.store.claim_next("ordinary-worker"))
+
     def test_cancelled_pending_step_is_reconciled_before_cancellation_finalizes(self):
         self.store.cancel(self.task["id"], requested_by="owner")
         with self.store._session() as db:
