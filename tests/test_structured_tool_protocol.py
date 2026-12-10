@@ -127,12 +127,14 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual(json.loads(encoded), {"tool_results": []})
 
     def test_result_format_bounds_multibyte_output_and_marks_truncation(self):
-        results = tuple(
-            StructuredToolResult(f"call_{index}", "echo", "🔐" * 4_000)
-            for index in range(5)
-        )
         expected_calls = tuple(
             StructuredToolCall(f"call_{index}", "echo", {}) for index in range(5)
+        )
+        results = tuple(
+            StructuredToolResult(
+                f"call_{index}", "echo", "🔐" * 4_000, "completed", None,
+                StructuredToolProtocol.call_digest(expected_calls[index]),
+            ) for index in range(5)
         )
         encoded = StructuredToolProtocol.format_results(
             results, expected_calls=expected_calls, execution_id=None,
