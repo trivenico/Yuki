@@ -1139,7 +1139,7 @@ class TaskStore:
         canonical_plan = validate_task_plan(plan)
         if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 64:
             raise ValueError("step_id must be bounded non-empty text")
-        if resolution not in {"confirmed_completed", "confirmed_not_executed"}:
+        if not isinstance(resolution, str) or resolution not in {"confirmed_completed", "confirmed_not_executed"}:
             raise ValueError("recovery resolution is invalid")
         if (not isinstance(resolution_reference, str) or not resolution_reference.strip()
                 or len(resolution_reference) > 160
@@ -1219,12 +1219,12 @@ class TaskStore:
                 event = "task_plan_step_recovery_not_executed"
             encoded, digest = self._validate_checkpoint(updated)
             next_version = row["version"] + 1
-            db.execute(
+            updated_row = db.execute(
                 "UPDATE agent_task_checkpoints SET version=?,checkpoint_json=?,digest=?,updated_at=? "
                 "WHERE task_id=? AND version=?",
                 (next_version, encoded, digest, now, task_id, row["version"]),
             )
-            if db.total_changes < 1:
+            if updated_row.rowcount != 1:
                 raise ValueError("checkpoint version conflict")
             self._event(db, task_id, event, {
                 "step_id": step_id, "version": next_version,
