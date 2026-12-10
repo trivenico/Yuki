@@ -127,16 +127,21 @@ checkpoint version. The inventory is discovery, not authorization or evidence.
 
 The trusted host can acquire a recovery lease through
 `TaskExecutionRuntime.claim_task_plan_recovery()` after authenticating and
-authorizing the operator. The claim requires the exact checkpoint version and
-pending step, rejects an active worker lease, expired deadlines, and uncertain
+authorizing the operator. The host must pass the authenticated `actor_id`; the
+claim audit event records it alongside the worker, checkpoint version, and
+pending step. Resolution events also bind the actor, plan digest, checkpoint
+version, and bounded evidence reference. The claim requires the exact checkpoint
+version and pending step, rejects an active worker lease, expired deadlines, and uncertain
 approved-tool outcomes, and does not increment the normal task
 attempt counter. When an ordinary worker encounters an expired lease, it
 checks the persisted checkpoint in the same queue transaction. A pending plan
 step is moved to `failed` with a recovery-required event instead of being
 requeued for ordinary execution; the dedicated recovery claim can still take
 over that failed task without consuming another attempt. A checkpoint whose
-digest or schema is invalid is also quarantined and must be repaired through a
-separate trusted integrity-review procedure; it is never treated as retryable.
+digest or schema is invalid is also quarantined and surfaced as a sanitized
+integrity-review inventory item. There is no automatic or in-product repair path;
+it remains unavailable for execution until an out-of-band trusted integrity
+investigation establishes a safe disposition. It is never treated as retryable.
 A cancellation requested while a step is in flight does not bypass outcome
 reconciliation: the recovery claim remains available, and successful resolution
 finalizes the task as `cancelled` rather than returning it to the execution queue.
