@@ -122,7 +122,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
 
     def test_empty_batch_and_result_format_are_valid(self):
         self.assertEqual(self.protocol.dispatch(self.envelope([])), ())
-        encoded = self.protocol.format_results(())
+        encoded = self.protocol.format_results((), expected_calls=(), execution_id=None)
         self.assertEqual(json.loads(encoded), {"tool_results": []})
 
     def test_result_format_bounds_multibyte_output_and_marks_truncation(self):
@@ -130,7 +130,14 @@ class StructuredToolProtocolTests(unittest.TestCase):
             StructuredToolResult(f"call_{index}", "echo", "🔐" * 4_000)
             for index in range(5)
         )
-        encoded = StructuredToolProtocol.format_results(results)
+        expected_calls = tuple(
+            __import__("core.structured_tool_protocol", fromlist=["StructuredToolCall"]).StructuredToolCall(
+                f"call_{index}", "echo", {},
+            ) for index in range(5)
+        )
+        encoded = StructuredToolProtocol.format_results(
+            results, expected_calls=expected_calls, execution_id=None,
+        )
         self.assertLessEqual(len(encoded.encode("utf-8")), 24_000)
         payload = json.loads(encoded)
         self.assertEqual(len(payload["tool_results"]), 5)
@@ -141,7 +148,10 @@ class StructuredToolProtocolTests(unittest.TestCase):
 
     def test_tool_outputs_are_marked_untrusted(self):
         results = self.protocol.dispatch(self.envelope([self.call()]))
-        evidence = json.loads(self.protocol.format_results(results))
+        expected = parse_tool_calls(self.envelope([self.call()]))
+        evidence = json.loads(self.protocol.format_results(
+            results, expected_calls=expected, execution_id=None,
+        ))
         self.assertEqual(evidence["tool_results"][0]["trust"], "untrusted_tool_output")
 
     def test_dispatch_preserves_guarded_failure_status(self):
