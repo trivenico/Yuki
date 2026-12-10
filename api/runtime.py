@@ -82,6 +82,7 @@ class ConversationRuntime:
         self.store = application.store
         self._closed = False
         self._closing = False
+        self._close_lock = threading.Lock()
         self.incident_scheduler_deployment = incident_scheduler_deployment
         if task_plan_recovery_service is not None:
             if task_execution_runtime is None:
@@ -199,7 +200,12 @@ class ConversationRuntime:
         }
 
     def close(self) -> None:
-        """Cooperatively stop workers and allow timed-out shutdown to be retried."""
+        """Serialize shutdown; timed-out shutdown remains safe to retry."""
+        with self._close_lock:
+            self._close_locked()
+
+    def _close_locked(self) -> None:
+        """Stop owned resources once, retaining retry state after timeouts."""
         if self._closed:
             return
         self._closing = True
