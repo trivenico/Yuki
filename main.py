@@ -247,7 +247,7 @@ def print_help():
   /memory add TEXT               Save a local note (approval required)
   /memory list | /memory search QUERY
   /memory delete ID | /memory clear
-  /knowledge index RELATIVE_PATH\n  /knowledge remove RELATIVE_PATH\n  /knowledge reconcile | /knowledge recover
+  /knowledge status | /knowledge index RELATIVE_PATH\n  /knowledge remove RELATIVE_PATH\n  /knowledge reconcile | /knowledge recover
   /reminder add ISO_DATETIME | TEXT
   /reminders | /reminders due
   /evolution status | /evolution record CATEGORY | SUMMARY
