@@ -692,3 +692,13 @@ recovery. If any earlier step fails, recovery remains fenced while cleanup
 runs. Standalone recovery-service construction remains available by default
 for direct trusted-host integrations; hosts that manage a lifecycle should
 construct it with `available=False` and enable it only after initialization.
+
+
+### Shared task-store identity at the API boundary
+
+When the API host composes operator task-plan recovery, the recovery service
+must reference the exact `TaskStore` instance owned by the configured
+`TaskExecutionRuntime`. The host rejects mismatched stores during runtime
+construction rather than allowing recovery and worker execution to observe
+different task/checkpoint state. Task-result context projection is likewise
+constructed from that same runtime-owned store.
