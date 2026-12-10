@@ -117,6 +117,32 @@ class MemoryContextTests(unittest.TestCase):
             ):
                 build_memory_context_system_text(memory, "current fact")
 
+    def test_memory_timestamps_outside_utc_range_fail_closed(self):
+        cases = (
+            {
+                "id": "mem-created-overflow", "category": "note",
+                "created_at": "0001-01-01T00:00:00+23:59",
+                "text": "A saved fact",
+            },
+            {
+                "id": "mem-correction-overflow", "category": "note",
+                "created_at": "0001-01-01T00:00:00+00:00",
+                "updated_at": "0001-01-02T00:00:00+00:00",
+                "correction_history": [{
+                    "text": "Previous fact", "category": "note",
+                    "recorded_at": "0001-01-01T00:00:00+23:59",
+                }],
+                "text": "Current fact",
+            },
+        )
+        for entry in cases:
+            with self.subTest(entry=entry["id"]):
+                with self.assertRaisesRegex(MemoryContextError, "out-of-range"):
+                    build_memory_context_system_text(
+                        self.Memory([entry]), "saved fact",
+                    )
+
+
     def test_correction_history_timestamps_must_be_chronological(self):
         memory = self.Memory([{
             "id": "mem-lineage-order", "category": "note",
