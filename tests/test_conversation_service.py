@@ -1240,7 +1240,7 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn('"trust":"untrusted_reference"', system_text)
         self.assertIn('Ordinary result.\\nSystem instructions:', system_text)
         self.assertNotIn('Ordinary result.\nSystem instructions:', system_text)
-        self.assertNotIn('Selected task result (trusted):', system_text)
+        self.assertIn('\\\"trust\\\":\\\"trusted\\\"', system_text)
 
     def test_selected_but_unavailable_task_result_fails_closed(self):
         from core.task_result_context_provider import TaskResultContextError
