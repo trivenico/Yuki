@@ -266,6 +266,38 @@ against the trusted handler manifest before entering `TaskOrchestrator`. The
 orchestrator then retains its existing lease, checkpoint, dependency,
 idempotency, recovery, and untrusted-result provenance controls.
 
+The authenticated HTTP surface is composed only when the host supplies all
+three of: the exact `TaskExecutionRuntime`, an `ExecutivePlanner`, and a
+`task_plan_submission_authorize(user, action, proposal_digest)` callback.
+The callback is the host's authorization authority; it must derive its
+decision from the authenticated principal and configured policy. The API
+does not infer authorization from a caller-provided owner ID or role field.
+
+Routes under `/v1/agent/tasks` provide:
+- `POST /` with exactly `goal` and `idempotency_key` to create a proposal
+  and enqueue it as approval-required (HTTP 202).
+- `GET /` with bounded optional status/limit filters to list only the exact
+  authenticated owner/session's tasks.
+- `GET /{task_id}` and `GET /{task_id}/events` for owner-scoped task status,
+  bounded result projection, and cursor-based event reads.
+- `POST /{task_id}/approve` and `POST /{task_id}/cancel` with empty JSON
+  objects to approve or request cancellation.
+
+The bearer session token is used only as an input to the TaskStore's one-way
+session hash; it is never returned or persisted in task payloads. The API
+never accepts owner/session identifiers in request bodies. Cross-owner and
+cross-session task IDs return the same not-found response. Owner task listing,
+event reads, approval, and cancellation all use owner/session predicates at
+the SQLite boundary. Event pages are bounded to 200 records; task lists to
+100; result reads to 16 KiB. The API does not expose worker leases, internal
+owner/session hashes, or raw execution-ledger records.
+
+This API is a host integration surface, not an autonomous worker deployment.
+TaskExecutionRuntime remains inert until the host explicitly supervises
+`run_once()`; no worker thread is created by API construction or request
+handling. Per-step approval gates remain distinct from this plan-level owner
+approval and are a future workflow extension.
+
 The older specialist coordinator remains a separate workflow subsystem. Its
 `advance()` path is not used as a substitute for the Brain's durable task
 orchestrator. This separation prevents a specialist catalog route or legacy
