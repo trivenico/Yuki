@@ -212,8 +212,8 @@ The OpenAI-compatible and Ollama chat adapters preserve provider-reported input/
 The authenticated API accepts an optional `token_usage_tracker_for_owner`
 factory only alongside an owner-loop resolver. The runtime caches one tracker
 per authenticated owner in process memory and binds it to that owner's
-`ProviderAgentAdapter`; it rejects reuse of one agent-loop instance across
-different owner usage scopes. The host owns tracker storage paths and should
+`ProviderAgentAdapter`; it rejects reuse of one agent-loop instance or tracker
+across different owner usage scopes, and rejects persistent log-path reuse. The host owns tracker storage paths and should
 use opaque session identifiers rather than persisting raw owner IDs. No tracker
 or usage file is created by default, and the API does not expose token totals.
 
