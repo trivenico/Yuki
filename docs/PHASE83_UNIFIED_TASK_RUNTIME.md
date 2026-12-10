@@ -279,7 +279,7 @@ Routes under `/v1/agent/tasks` provide:
 - `GET /` with bounded optional status/limit filters to list only the exact
   authenticated owner/session's tasks of the configured agent task type; unrelated task types in a shared store are excluded.
 - `GET /{task_id}` and `GET /{task_id}/events` for owner-scoped task status,
-  bounded result projection, and cursor-based event reads.
+  bounded result projection, a safe proposal preview (goal, digest, and exact task descriptions/capabilities/dependencies), and cursor-based event reads. Raw task payloads, owner/session hashes, and oversized results are not exposed.
 - `POST /{task_id}/approve` and `POST /{task_id}/cancel` with empty JSON
   objects to approve or request cancellation.
 
