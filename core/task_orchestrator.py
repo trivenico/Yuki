@@ -129,7 +129,7 @@ class TaskOrchestrator:
                         # The full checkpoint remains authoritative. The terminal
                         # task-result projection is separately capped for safe
                         # retrieval by the Brain context provider.
-                        if context_result_bytes + record_bytes <= 40_000:
+                        if context_result_bytes + record_bytes <= 4_000:
                             outcome["step_result_records"][step_id] = record
                             context_result_bytes += record_bytes
                         else:
