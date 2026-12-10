@@ -352,6 +352,18 @@ class StructuredToolProtocolTests(unittest.TestCase):
             self.assertEqual(retry[0].output, first_run[0].output)
             self.assertEqual(retry[1].execution_state, "completed")
             self.assertEqual(retry[2].execution_state, None)
+            retry_context = json.loads(self.protocol.format_results(
+                retry,
+                expected_calls=parse_tool_calls(self.envelope([
+                    self.call("first", arguments={"value": "one"}),
+                    self.call("second", arguments={"value": "two"}),
+                    self.call("third", arguments={"value": "three"}),
+                ])),
+                execution_id=execution_id,
+            ))
+            self.assertEqual(
+                retry_context["tool_results"][2]["execution_origin"], "not_dispatched",
+            )
             self.assertEqual(self.calls, [])
             StructuredToolProtocol.validate_results(
                 retry,
