@@ -41,6 +41,23 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(first["id"], second["id"])
         self.assertEqual(len(self.store.list_tasks()), 1)
 
+    def test_durable_event_rejects_oversized_or_non_json_details(self):
+        task = self.store.submit("test", {}, approval_required=False)
+        invalid_details = [
+            {"value": "x" * 4097},
+            {"value": float("nan")},
+            {"value": "\ud800"},
+        ]
+        for details in invalid_details:
+            with self.subTest(details_type=type(details["value"]).__name__):
+                with self.store._session() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    with self.assertRaisesRegex(ValueError, "event details"):
+                        self.store._event(db, task["id"], "invalid_event", details)
+                    db.rollback()
+        events = self.store.events(task["id"])
+        self.assertEqual([event["event"] for event in events], ["submitted"])
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
