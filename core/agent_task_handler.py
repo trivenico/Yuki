@@ -114,8 +114,8 @@ class AgentTaskHandler:
                 raise PermissionError("capability-bound task plans require an executive proposal binding")
             if binding is not None:
                 required_binding_fields = {
-                    "schema_version", "request_digest", "proposal_digest",
-                    "task_plan_digest", "required_capabilities",
+                    "schema_version", "goal", "request_digest", "proposal_digest",
+                    "task_plan_digest", "proposal_tasks",
                 }
                 if not isinstance(binding, Mapping) or set(binding) != required_binding_fields:
                     raise ValueError("executive proposal binding is malformed")
@@ -124,6 +124,52 @@ class AgentTaskHandler:
                 for field in ("request_digest", "proposal_digest", "task_plan_digest"):
                     if not isinstance(binding[field], str) or re.fullmatch(r"[0-9a-f]{64}", binding[field]) is None:
                         raise ValueError("executive proposal digest is invalid")
+                goal = binding["goal"]
+                if (not isinstance(goal, str) or not goal.strip() or len(goal) > 2000
+                        or goal != goal.strip()
+                        or hashlib.sha256(goal.encode("utf-8")).hexdigest() != binding["request_digest"]):
+                    raise ValueError("executive proposal request digest mismatch")
+                proposal_items = binding["proposal_tasks"]
+                if not isinstance(proposal_items, (list, tuple)) or not 1 <= len(proposal_items) <= 10:
+                    raise ValueError("executive proposal task graph is malformed")
+                from core.planner import PlanTask, Planner
+                proposal_tasks = []
+                for item in proposal_items:
+                    if not isinstance(item, Mapping) or set(item) != {
+                        "task_id", "description", "required_capabilities",
+                        "depends_on", "requires_approval",
+                    }:
+                        raise ValueError("executive proposal task graph item is malformed")
+                    proposal_tasks.append(PlanTask(
+                        task_id=item["task_id"],
+                        description=item["description"],
+                        required_capabilities=tuple(item["required_capabilities"])
+                        if isinstance(item["required_capabilities"], (list, tuple)) else (),
+                        depends_on=tuple(item["depends_on"])
+                        if isinstance(item["depends_on"], (list, tuple)) else (),
+                        requires_approval=item["requires_approval"],
+                    ))
+                proposal_tasks = Planner.validate_tasks(tuple(proposal_tasks), max_steps=10)
+                digest_payload = {
+                    "schema": "yuki.capability-plan-proposal.v1",
+                    "goal": goal,
+                    "tasks": [
+                        {
+                            "task_id": item.task_id,
+                            "description": item.description,
+                            "required_capabilities": list(item.required_capabilities),
+                            "depends_on": list(item.depends_on),
+                            "requires_approval": item.requires_approval,
+                        }
+                        for item in proposal_tasks
+                    ],
+                }
+                proposal_digest = hashlib.sha256(json.dumps(
+                    digest_payload, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")).hexdigest()
+                if proposal_digest != binding["proposal_digest"]:
+                    raise ValueError("executive proposal task-graph digest mismatch")
                 canonical_plan = validate_task_plan(payload["task_plan"])
                 encoded_plan = json.dumps(
                     canonical_plan, ensure_ascii=False, sort_keys=True,
@@ -132,14 +178,21 @@ class AgentTaskHandler:
                 actual_plan_digest = hashlib.sha256(encoded_plan.encode("utf-8")).hexdigest()
                 if actual_plan_digest != binding["task_plan_digest"]:
                     raise ValueError("executive proposal task-plan digest mismatch")
-                required = binding["required_capabilities"]
                 plan_steps = canonical_plan.get("steps") if isinstance(canonical_plan, Mapping) else None
-                if not isinstance(required, Mapping) or not isinstance(plan_steps, (list, tuple)):
+                if not isinstance(plan_steps, (list, tuple)):
                     raise ValueError("executive proposal capability binding is malformed")
-                step_ids = {step.get("id") for step in plan_steps if isinstance(step, Mapping)}
-                if len(step_ids) != len(plan_steps) or set(required) != step_ids:
-                    raise ValueError("executive proposal capability binding does not match plan steps")
-                for step_id, capabilities in required.items():
+                step_by_id = {step["id"]: step for step in plan_steps}
+                if len(step_by_id) != len(plan_steps) or set(step_by_id) != {
+                    item.task_id for item in proposal_tasks
+                }:
+                    raise ValueError("executive proposal task graph does not match compiled plan")
+                for proposal_task in proposal_tasks:
+                    step = step_by_id[proposal_task.task_id]
+                    if (step["title"] != proposal_task.description.strip()
+                            or step["depends_on"] != list(proposal_task.depends_on)):
+                        raise ValueError("executive proposal task semantics do not match compiled plan")
+                    step_id = proposal_task.task_id
+                    capabilities = proposal_task.required_capabilities
                     trusted = self._task_plan_capabilities.get(step_id)
                     if (
                         not isinstance(capabilities, (list, tuple))
