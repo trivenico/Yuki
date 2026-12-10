@@ -5,7 +5,7 @@ from pathlib import Path
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import (
     ConversationService, _format_recalled_memory_entries,
-    _validate_memory_owner_binding,
+    _validate_memory_owner_binding, _validate_task_result_provider_owner,
 )
 from core.memory_context import MemoryContextError
 from core.conversation_store import ConversationConflict, ConversationNotFound, ConversationStore
@@ -25,6 +25,15 @@ def test_memory_facade_owner_binding_rejects_cross_owner_composition():
     _validate_memory_owner_binding(BoundMemory(), "owner-a")
     with unittest.TestCase().assertRaises(MemoryContextError):
         _validate_memory_owner_binding(BoundMemory(), "owner-b")
+
+
+def test_task_result_provider_owner_binding_rejects_cross_owner_composition():
+    class BoundTaskProvider:
+        owner_id = "owner-a"
+
+    _validate_task_result_provider_owner(BoundTaskProvider(), "owner-a")
+    with unittest.TestCase().assertRaises(TaskResultContextError):
+        _validate_task_result_provider_owner(BoundTaskProvider(), "owner-b")
 
 
 def test_unbound_legacy_memory_adapter_remains_compatible():
