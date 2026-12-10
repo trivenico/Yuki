@@ -49,6 +49,33 @@ def _confirm(action, reason, risk="medium"):
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
 
 
+
+def _reply_to_brain(conversation_runtime, prompt):
+    """Send a normal user message through the persistent, fail-closed Brain chat."""
+    if conversation_runtime is None:
+        print("Yuki > Durable Brain chat is unavailable; check provider and local storage configuration.")
+        return
+    try:
+        owner_id = conversation_runtime.owner_id
+        conversations = conversation_runtime.conversations
+        items = conversations.list(owner_id=owner_id, limit=1)
+        current = items[0] if items else conversations.create(owner_id=owner_id)
+        current = conversations.store.get_conversation(
+            owner_id=owner_id, conversation_id=current["conversation_id"],
+        )
+        result = conversations.reply(
+            owner_id=owner_id,
+            conversation_id=current["conversation_id"],
+            user_text=prompt,
+            request_id=uuid.uuid4().hex,
+            expected_version=current["version"],
+            tools=[],
+        )
+        print("Yuki > " + result.get("answer", ""))
+        print(f"Yuki > Conversation status: {result.get('status', 'unknown')}")
+    except Exception as exc:
+        print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
+
 def build_agent(config):
     workspace = Path(config["workspace"]).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
@@ -173,7 +200,7 @@ def main():
         return "Safe commands: /help, /status, /skills. Sensitive actions remain in the approval-gated terminal."
     
     print(DEFAULT_PERSONA.greeting)
-    print("Yuki guarded core is ready. Type /help for commands.")
+    print("Yuki is ready. Type a message to chat, or /help for optional commands.")
     while True:
         try:
             command = input("\nYou > ").strip()
@@ -277,29 +304,7 @@ def main():
             if not prompt:
                 print("Yuki > Provide a message: /chat Hello Yuki")
                 continue
-            if conversation_runtime is None:
-                print("Yuki > Durable Brain chat is unavailable; check provider and local storage configuration.")
-                continue
-            try:
-                owner_id = conversation_runtime.owner_id
-                conversations = conversation_runtime.conversations
-                items = conversations.list(owner_id=owner_id, limit=1)
-                current = items[0] if items else conversations.create(owner_id=owner_id)
-                current = conversations.store.get_conversation(
-                    owner_id=owner_id, conversation_id=current["conversation_id"],
-                )
-                result = conversations.reply(
-                    owner_id=owner_id,
-                    conversation_id=current["conversation_id"],
-                    user_text=prompt,
-                    request_id=uuid.uuid4().hex,
-                    expected_version=current["version"],
-                    tools=[],
-                )
-                print("Yuki > " + result.get("answer", ""))
-                print(f"Yuki > Conversation status: {result.get('status', 'unknown')}")
-            except Exception as exc:
-                print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
+            _reply_to_brain(conversation_runtime, prompt)
         elif command.startswith("/ask "):
             prompt = command[len("/ask "):].strip()
             if not prompt:
@@ -600,8 +605,11 @@ def main():
                 )
             except RuntimeError as exc:
                 print(f"Yuki > Dashboard unavailable: {exc}")
+        elif command.startswith("/"):
+            print("Yuki > Unknown command. Use /help to see available shortcuts.")
         else:
-            print("Yuki > No live LLM is connected yet. Use /help for supported commands.")
+            # Ordinary text is the default interaction: no /chat prefix needed.
+            _reply_to_brain(conversation_runtime, command)
 
 
 if __name__ == "__main__":
