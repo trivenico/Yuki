@@ -216,7 +216,12 @@ resolution reference. The store emits a distinct audit event for each outcome.
 The recovery API enforces storage and identity invariants; it does not itself
 authenticate an operator, inspect an external system, or establish the truth
 of the supplied resolution. Those checks must occur in the authenticated
-application recovery service before calling it.
+application recovery service before calling it. The composed
+`ConversationRuntime` retains this service only as a trusted host integration
+surface; it is not mounted as an HTTP endpoint. The service is fenced
+unavailable as soon as runtime shutdown begins and re-enabled during ASGI
+startup before recovery reconciliation. Calls attempted while the host is
+unavailable fail before reading or mutating task state.
 
 For `confirmed_completed`, the TaskStore transaction independently validates the
 full step-result envelope, including task/step/plan identity, digest, bounded
