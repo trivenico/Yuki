@@ -1,8 +1,9 @@
-"""Deterministic executive proposal layer for Yuki.
+"""Deterministic executive planning and approval-gated Brain task compilation.
 
-This layer translates a bounded goal into an inspectable DAG and discovers
-catalog candidates. Catalog entries are descriptive, not executable; this
-module never registers, approves, submits, or dispatches specialist work.
+This layer translates bounded goals into inspectable DAGs and discovers
+non-authoritative catalog candidates. Explicit submission requires a trusted
+host authorization callback and a configured TaskExecutionRuntime; TaskStore
+then enforces a separate owner/session approval before worker execution.
 """
 from __future__ import annotations
 
