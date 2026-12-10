@@ -1313,6 +1313,76 @@ class TaskStore:
                 "checkpoint": json.loads(encoded), "digest": digest, "updated_at": now,
             }
 
+    def claim_task_plan_recovery(
+        self, task_id: str, worker_id: str, *, expected_version: int,
+        step_id: str, lease_seconds: int = 300,
+    ) -> dict[str, Any]:
+        """Acquire a short recovery lease without consuming a normal task attempt."""
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
+            raise ValueError("worker_id must be non-empty text of at most 200 characters")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+            raise ValueError("expected_version must be a positive integer")
+        if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 128:
+            raise ValueError("step_id must be bounded non-empty text")
+        lease_seconds = _positive_int(lease_seconds, "lease_seconds", maximum=3600)
+        now = _now()
+        now_text = _stamp(now)
+        lease = _stamp(now + timedelta(seconds=lease_seconds))
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
+            if task is None:
+                raise KeyError("task not found")
+            if task["cancel_requested"]:
+                raise ValueError("cancelled tasks cannot be claimed for recovery")
+            if task["deadline_at"] and task["deadline_at"] <= now_text:
+                raise ValueError("task deadline expired; recovery may inspect but cannot resume execution")
+            if task["status"] == "running":
+                if task["lease_expires_at"] and task["lease_expires_at"] > now_text:
+                    raise ValueError("task still has an active worker lease")
+            elif task["status"] not in {"queued", "failed"}:
+                raise ValueError("task is not eligible for task-plan recovery")
+            elif task["status"] == "queued" and (
+                not task["approved"] or task["awaiting_tool_approval"]
+            ):
+                raise ValueError("task is not approved and ready for recovery")
+            approval = db.execute(
+                "SELECT claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if approval is not None and approval["claimed_at"] is not None and approval["completed_at"] is None:
+                raise ValueError("approved tool outcome requires its dedicated recovery workflow")
+            checkpoint_row = db.execute(
+                "SELECT version,checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if checkpoint_row is None or checkpoint_row["version"] != expected_version:
+                raise ValueError("checkpoint version conflict")
+            encoded = checkpoint_row["checkpoint_json"]
+            digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(digest, checkpoint_row["digest"]):
+                raise ValueError("checkpoint integrity check failed")
+            checkpoint = json.loads(encoded)
+            self._validate_checkpoint(checkpoint)
+            if checkpoint["pending_step_id"] != step_id:
+                raise ValueError("recovery step does not match the durable pending step")
+            plan_digest = checkpoint["working_state"].get("task_plan_digest")
+            if not isinstance(plan_digest, str) or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None:
+                raise ValueError("pending task-plan checkpoint has no valid plan digest")
+            updated = db.execute(
+                """UPDATE agent_tasks SET status='running',worker_id=?,lease_expires_at=?,
+                   updated_at=?,error=NULL WHERE id=? AND status=?""",
+                (worker_id.strip(), lease, now_text, task_id, task["status"]),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("task recovery claim changed concurrently")
+            self._event(db, task_id, "task_plan_recovery_claimed", {
+                "worker_id": worker_id.strip(), "checkpoint_version": expected_version,
+                "step_id": step_id,
+            })
+            claimed = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
+            return self._decode(claimed, include_memory_scope=True)
+
     def resolve_task_plan_step_recovery(
         self, task_id: str, worker_id: str, plan: dict[str, Any], step_id: str,
         *, expected_version: int, resolution: str, resolution_reference: str,
@@ -1423,9 +1493,22 @@ class TaskStore:
             )
             if updated_row.rowcount != 1:
                 raise ValueError("checkpoint version conflict")
+            task_deadline = db.execute(
+                "SELECT deadline_at FROM agent_tasks WHERE id=?", (task_id,)
+            ).fetchone()["deadline_at"]
+            next_status = "failed" if task_deadline and task_deadline <= now else "queued"
+            next_error = "task deadline expired during recovery" if next_status == "failed" else None
+            released = db.execute(
+                """UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
+                   updated_at=?,error=? WHERE id=? AND status='running' AND worker_id=?""",
+                (next_status, now, next_error, task_id, worker_id.strip()),
+            )
+            if released.rowcount != 1:
+                raise ValueError("task recovery lease changed during resolution")
             self._event(db, task_id, event, {
                 "step_id": step_id, "version": next_version,
                 "resolution_reference": resolution_reference,
+                "next_task_status": next_status,
             })
             return {
                 "task_id": task_id, "version": next_version,
@@ -1477,7 +1560,7 @@ class TaskStore:
                           c.version,c.checkpoint_json,c.digest,c.updated_at
                    FROM agent_tasks t
                    JOIN agent_task_checkpoints c ON c.task_id=t.id
-                   WHERE t.status NOT IN ('succeeded','failed','cancelled')
+                   WHERE t.status NOT IN ('succeeded','cancelled')
                    ORDER BY c.updated_at,t.id LIMIT ?""",
                 (limit,),
             ).fetchall()
