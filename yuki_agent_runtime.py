@@ -37,6 +37,22 @@ def _stamp(value: datetime | None = None) -> str:
     return value.astimezone(timezone.utc).isoformat()
 
 
+def _lease_expired(value: Any, now: str | datetime) -> bool:
+    """Fail closed for missing, malformed, or timezone-naive persisted leases."""
+    if not isinstance(value, str) or not value.strip():
+        return True
+    try:
+        expiry = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        current = now if isinstance(now, datetime) else datetime.fromisoformat(now)
+    except (TypeError, ValueError, OverflowError):
+        return True
+    if expiry.tzinfo is None or expiry.utcoffset() is None:
+        return True
+    if current.tzinfo is None or current.utcoffset() is None:
+        raise ValueError("lease comparison clock must be timezone-aware")
+    return expiry.astimezone(timezone.utc) <= current.astimezone(timezone.utc)
+
+
 def _positive_int(value: int, field: str, *, maximum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > maximum:
         raise ValueError(f"{field} must be an integer between 1 and {maximum}")
@@ -481,7 +497,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
+            if _lease_expired(row["lease_expires_at"], now):
                 raise ValueError("worker lease has expired")
             if row["deadline_at"] and row["deadline_at"] <= now:
                 approval = db.execute(
@@ -565,7 +581,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
+            if _lease_expired(row["lease_expires_at"], now):
                 raise ValueError("worker lease has expired")
             if status == "succeeded":
                 task_payload = json.loads(row["payload_json"])
@@ -1069,7 +1085,7 @@ class TaskStore:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
                 raise ValueError('task is not owned by this running worker')
-            if not task['lease_expires_at'] or task['lease_expires_at'] <= now:
+            if _lease_expired(task['lease_expires_at'], now):
                 raise ValueError('worker lease has expired')
             if task['deadline_at'] and task['deadline_at'] <= now:
                 raise ValueError('task deadline has expired')
@@ -1147,7 +1163,7 @@ class TaskStore:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip() or task['cancel_requested']:
                 raise ValueError('task is not owned by this active worker')
-            if not task['lease_expires_at'] or task['lease_expires_at'] <= now:
+            if _lease_expired(task['lease_expires_at'], now):
                 raise ValueError('worker lease has expired')
             if task['deadline_at'] and task['deadline_at'] <= now:
                 db.execute(
@@ -1235,7 +1251,7 @@ class TaskStore:
                 raise KeyError('task not found')
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
                 raise ValueError('task is not owned by this running worker')
-            if not task['lease_expires_at'] or task['lease_expires_at'] <= now:
+            if _lease_expired(task['lease_expires_at'], now):
                 raise ValueError('worker lease has expired')
             approval = db.execute('SELECT status,action_json,action_digest,claimed_by,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
             if approval is None or approval['status'] != 'approved' or approval['claimed_at'] is None or approval['claimed_by'] != worker_id.strip():
@@ -1274,7 +1290,7 @@ class TaskStore:
             or row["status"] != "running"
             or row["worker_id"] != worker_id.strip()
             or not row["lease_expires_at"]
-            or row["lease_expires_at"] <= _stamp()
+            or _lease_expired(row["lease_expires_at"], _now())
             or bool(row["cancel_requested"])
         )
 
@@ -1322,7 +1338,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not row["lease_expires_at"] or row["lease_expires_at"] <= now:
+            if _lease_expired(row["lease_expires_at"], now):
                 raise ValueError("worker lease has expired")
             self._event(db, task_id, event, details)
 
@@ -1414,7 +1430,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
+            if _lease_expired(task["lease_expires_at"], now):
                 raise ValueError("worker lease has expired")
             uncertain_approval = db.execute(
                 "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
@@ -1481,7 +1497,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
+            if _lease_expired(task["lease_expires_at"], now):
                 raise ValueError("worker lease has expired")
             # Bind initialization to the immutable plan submitted with the task.
             # A valid caller-supplied plan is not sufficient authorization to
@@ -1605,7 +1621,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
+            if _lease_expired(task["lease_expires_at"], now):
                 raise ValueError("worker lease has expired")
             try:
                 payload = json.loads(task["payload_json"])
@@ -1716,7 +1732,7 @@ class TaskStore:
             # side effect happened; resolution will leave the task failed (or
             # cancelled) and never requeue it for execution.
             if task["status"] == "running":
-                if task["lease_expires_at"] and task["lease_expires_at"] > now_text:
+                if not _lease_expired(task["lease_expires_at"], now_text):
                     raise ValueError("task still has an active worker lease")
             elif task["status"] not in {"queued", "failed"}:
                 raise ValueError("task is not eligible for task-plan recovery")
@@ -1836,7 +1852,7 @@ class TaskStore:
                 raise KeyError("task not found")
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
-            if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
+            if _lease_expired(task["lease_expires_at"], now):
                 raise ValueError("worker lease has expired")
             uncertain_approval = db.execute(
                 "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
@@ -1991,7 +2007,7 @@ class TaskStore:
                 "task_status": row["status"],
                 "worker_id": row["worker_id"],
                 "lease_expires_at": lease_expires_at,
-                "lease_expired": bool(lease_expires_at and lease_expires_at <= now),
+                "lease_expired": _lease_expired(lease_expires_at, now),
                 "checkpoint_version": row["version"],
                 "checkpoint_updated_at": row["updated_at"],
             }
