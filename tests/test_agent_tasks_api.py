@@ -148,6 +148,12 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
             set(body["task"]["result"]["task_plan_step_results"]),
             {"research", "summary"},
         )
+        for record in body["task"]["result"]["task_plan_step_results"].values():
+            self.assertEqual(record["provenance"], {
+                "origin": "handler_execution", "trust": "untrusted_data",
+            })
+            self.assertIn("result_sha256", record)
+        self.assertLessEqual(body["task"]["result_bytes"], 16_384)
         status, events = self.request(
             "GET", f"/v1/agent/tasks/{task_id}/events",
             token=self.one_session.token,
