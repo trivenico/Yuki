@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -60,6 +61,8 @@ def validate_step_result_record(
                 "result_sha256", "provenance", "result"}
     if not isinstance(record, Mapping) or set(record) != required:
         raise ValueError("stored task-plan step result envelope is malformed")
+    if not isinstance(plan_digest, str) or re.fullmatch(r"[0-9a-f]{64}", plan_digest) is None:
+        raise ValueError("task-plan digest must be a canonical SHA-256 value")
     if (type(record["schema_version"]) is not int or record["schema_version"] != 1
             or record["task_id"] != task_id or record["step_id"] != step_id
             or record["plan_digest"] != plan_digest):
@@ -89,4 +92,41 @@ def validate_step_result_record(
     normalized = json.loads(_canonical_json(dict(record)))
     if len(_canonical_json(normalized).encode("utf-8")) > 16_384:
         raise ValueError("stored task-plan result envelope exceeds its checkpoint limit")
+    return normalized
+
+
+def validate_step_result_projection(
+    records: Any, *, task_id: str, omitted_step_ids: Any,
+    max_total_bytes: int = 4_000,
+) -> dict[str, dict[str, Any]]:
+    """Validate the bounded terminal projection while retaining omission metadata."""
+    if not isinstance(records, Mapping) or len(records) > 32:
+        raise ValueError("task-plan result projection must be a bounded object")
+    if not isinstance(omitted_step_ids, list) or len(omitted_step_ids) > 32:
+        raise ValueError("task-plan omitted step identifiers are malformed")
+    if any(not isinstance(item, str) or not item.strip() for item in omitted_step_ids):
+        raise ValueError("task-plan omitted step identifiers are malformed")
+    if len(set(omitted_step_ids)) != len(omitted_step_ids):
+        raise ValueError("task-plan omitted step identifiers must be unique")
+    normalized: dict[str, dict[str, Any]] = {}
+    plan_digest: str | None = None
+    total = 0
+    for step_id, record in records.items():
+        if not isinstance(step_id, str) or not step_id.strip() or step_id in omitted_step_ids:
+            raise ValueError("task-plan result projection step identity is invalid")
+        if not isinstance(record, Mapping):
+            raise ValueError("task-plan result projection record is malformed")
+        current_digest = record.get("plan_digest")
+        if plan_digest is None:
+            plan_digest = current_digest
+        elif current_digest != plan_digest:
+            raise ValueError("task-plan result projection mixes plan identities")
+        validated = validate_step_result_record(
+            record, task_id=task_id, step_id=step_id, plan_digest=current_digest,
+        )
+        size = len(_canonical_json(validated).encode("utf-8"))
+        total += size
+        if total > max_total_bytes:
+            raise ValueError("task-plan result projection exceeds its aggregate budget")
+        normalized[step_id] = validated
     return normalized
