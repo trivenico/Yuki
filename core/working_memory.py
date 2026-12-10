@@ -215,8 +215,12 @@ class WorkingMemory:
         available_chars = max_chars - len(prefix) - 2
         if available_chars < 256:
             return None
+        newest_first = [
+            {**item, "_recency_priority": max(0, 100 - index)}
+            for index, item in enumerate(reversed(entries))
+        ]
         selected = select_context_entries(
-            list(reversed(entries)),
+            newest_first,
             query,
             text_key="content",
             max_entries=self.max_entries,
