@@ -127,6 +127,13 @@ def build_brain_dependency_audit(
         and isinstance(getattr(specialist_runtime, "approval_session_id", None), str)
         and bool(getattr(specialist_runtime, "approval_session_id", "").strip())
     )
+    specialist_cancellation_recovery_ok = (
+        specialist_runtime_ok
+        and callable(getattr(specialist_task_runtime, "get_by_idempotency_key", None))
+        and callable(getattr(specialist_store, "get_by_idempotency_key_for_owner", None))
+        and callable(getattr(specialist_coordinator, "cancel_plan", None))
+        and callable(getattr(specialist_coordinator, "_set_subtask", None))
+    )
 
     checks = [
         ("conversation_provider", provider is not None and conversation_provider is provider,
@@ -166,6 +173,8 @@ def build_brain_dependency_audit(
          "Worker handlers exactly match the coordinator's enabled specialist registry."),
         ("specialist_owner_session_boundary", specialist_isolation_ok,
          "Specialist task and plan APIs expose owner-scoped persistence checks and the local approval session boundary."),
+        ("specialist_cancellation_recovery", specialist_cancellation_recovery_ok,
+         "Specialist cancellation can recover exact owner-scoped idempotent enqueues and apply monotonic coordinator projection updates."),
     ]
     rows = [
         {
