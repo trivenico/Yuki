@@ -7,6 +7,8 @@ All task execution components are built around the exact same stores/protocol.
 from __future__ import annotations
 
 from types import MappingProxyType
+import threading
+import weakref
 import re
 from typing import Any, Mapping, Sequence
 
@@ -129,6 +131,8 @@ class TaskExecutionRuntime:
         self.worker_id = worker_id.strip()
         self.agent_task_type = agent_task_type
         self._closed = False
+        self._deployment_lock = threading.RLock()
+        self._worker_deployment_ref = None
         self._recovery_candidate_count: int | None = None
         self._task_plan_recovery_candidates: tuple[dict[str, Any], ...] | None = None
         self._task_plan_integrity_review_count: int | None = None
@@ -199,5 +203,12 @@ class TaskExecutionRuntime:
         }
 
     def close(self) -> None:
-        """Stop accepting work; stores use per-operation connections."""
-        self._closed = True
+        """Stop accepting work only after the supervised worker has stopped."""
+        with self._deployment_lock:
+            deployment = (
+                self._worker_deployment_ref()
+                if self._worker_deployment_ref is not None else None
+            )
+            if deployment is not None and deployment.health.get("thread_alive"):
+                raise RuntimeError("task_worker_must_stop_before_runtime_close")
+            self._closed = True
