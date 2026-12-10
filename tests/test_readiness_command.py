@@ -69,7 +69,9 @@ class ReadinessCommandTests(unittest.TestCase):
         rendered = self._run_command(report_value=fake)
         self.assertIn("Yuki runtime: Python 3.11.9", rendered)
         self.assertIn("ollama_server: verified", rendered)
-        self.assertIn("inference not tested", rendered)\n        self.assertIn("knowledge_registry: degraded", rendered)\n        self.assertIn("orphaned_records=2", rendered)
+        self.assertIn("inference not tested", rendered)
+        self.assertIn("knowledge_registry: degraded", rendered)
+        self.assertIn("orphaned_records=2", rendered)\n        self.assertIn("knowledge_registry: degraded", rendered)\n        self.assertIn("orphaned_records=2", rendered)
 
     def test_readiness_command_handles_diagnostic_failure(self):
         rendered = self._run_command(report_side_effect=RuntimeError("diagnostic failure"))
