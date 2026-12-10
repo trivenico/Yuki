@@ -134,6 +134,40 @@ class ProviderAgentAdapterTests(unittest.TestCase):
                 tools=[], tool_choice="required",
             )
 
+    def test_records_only_provider_reported_exact_usage(self):
+        class Tracker:
+            def __init__(self): self.events = []
+            def record(self, **kwargs): self.events.append(kwargs)
+        provider = FakeChatProvider({
+            "text": "ok", "tool_calls": {"tool_calls": []},
+            "usage": {"input_tokens": 12, "output_tokens": 7},
+        })
+        tracker = Tracker()
+        result = ProviderAgentAdapter(provider, usage_tracker=tracker)(
+            messages=[{"role": "user", "content": "hello"}], tools=[])
+        self.assertEqual(result["usage"], {"input_tokens": 12, "output_tokens": 7})
+        self.assertEqual(len(tracker.events), 1)
+        self.assertFalse(tracker.events[0]["estimated"])
+        self.assertEqual(tracker.events[0]["input_tokens"], 12)
+
+    def test_rejects_malformed_usage_metadata_without_recording(self):
+        class Tracker:
+            def __init__(self): self.events = []
+            def record(self, **kwargs): self.events.append(kwargs)
+        for usage in (
+            {"input_tokens": True, "output_tokens": 1},
+            {"input_tokens": -1, "output_tokens": 1},
+            {"input_tokens": 1, "output_tokens": 1, "cost": 2},
+        ):
+            tracker = Tracker()
+            provider = FakeChatProvider({
+                "text": "ok", "tool_calls": {"tool_calls": []}, "usage": usage,
+            })
+            with self.subTest(usage=usage), self.assertRaises(ValueError):
+                ProviderAgentAdapter(provider, usage_tracker=tracker)(
+                    messages=[{"role": "user", "content": "hello"}], tools=[])
+            self.assertEqual(tracker.events, [])
+
     def test_requires_explicit_chat_provider_contract(self):
         with self.assertRaises(TypeError):
             ProviderAgentAdapter(object())
