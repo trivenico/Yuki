@@ -35,7 +35,7 @@ def reconcile_evidence(records: Sequence[Mapping[str, Any]], *, max_records: int
     for index, record in enumerate(records):
         if not isinstance(record, Mapping):
             raise ValueError("evidence records must be mappings")
-        if set(record) - {"claim_key", "claim_value", "source", "text", "temporal_evidence"}:
+        if set(record) - {"claim_key", "claim_value", "source", "text", "temporal_evidence", "source_record_id", "source_sequence"}:
             raise ValueError("evidence record contains unsupported fields")
         key, value, source, text = (record.get("claim_key"), record.get("claim_value"), record.get("source"), record.get("text"))
         if not isinstance(key, str) or _KEY.fullmatch(key) is None:
@@ -53,6 +53,18 @@ def reconcile_evidence(records: Sequence[Mapping[str, Any]], *, max_records: int
             if temporal["source"] != source:
                 raise ValueError("temporal_evidence source must match the evidence source")
             item["temporal_evidence"] = temporal
+        if "source_record_id" in record or "source_sequence" in record:
+            record_id = record.get("source_record_id")
+            sequence = record.get("source_sequence")
+            if (
+                not isinstance(record_id, str) or not record_id.strip()
+                or len(record_id) > 128 or record_id != record_id.strip()
+                or any(ord(char) < 32 or ord(char) == 127 for char in record_id)
+                or type(sequence) is not int or sequence < 1
+            ):
+                raise ValueError("source record provenance requires a bounded identifier and positive sequence")
+            item["source_record_id"] = record_id
+            item["source_sequence"] = sequence
         prepared.append(item)
         values[key][normalized].append(index)
     for alternatives in values.values():
