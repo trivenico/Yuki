@@ -227,6 +227,16 @@ behavior.
 
 ### Task-plan execution composition
 
+The composed `TaskExecutionRuntime` can be reconstructed around the same
+persistent `TaskStore` after a worker process exits. Its new worker claims only
+ordinary queued work; interrupted dispatches remain quarantined until a trusted
+recovery service verifies the external outcome and resolves the exact checkpoint
+version. Once safely requeued, the replacement runtime's registered handlers
+resume from persisted completed-step IDs and result envelopes rather than
+replaying earlier steps. Runtime reconstruction alone never clears a pending
+step or grants recovery authority.
+
+
 The durable task execution composition root now accepts an optional
 application-owned `task_plan_handlers` registry. When supplied, it constructs
 one `TaskOrchestrator` over the exact same `TaskStore` used by the worker,
