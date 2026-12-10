@@ -213,6 +213,24 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.claim_next("worker"))
         self.assertEqual(self.store.get(task["id"])["status"], "cancelled")
 
+    def test_cancelling_queued_approved_action_expires_unclaimed_approval(self):
+        task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
+        self.store.claim_next('worker-a')
+        action = {'kind': 'structured_tool_call', 'tool_name': 'calendar.create', 'call_id': 'cancel-call', 'arguments': {'title': 'Do not run'}}
+        pending = self.store.request_tool_approval(task['id'], 'worker-a', action, owner_id='owner', session_id='session')
+        self.store.approve_tool_action(
+            task['id'], owner_id='owner', session_id='session',
+            action_digest=pending['action_digest'], approved_by='owner',
+        )
+        cancelled = self.store.cancel_for_owner(
+            task['id'], owner_id='owner', session_id='session', task_type='agent',
+        )
+        self.assertEqual(cancelled['status'], 'cancelled')
+        recovery = self.store.tool_action_recovery_metadata(task['id'])
+        self.assertEqual(recovery['status'], 'expired')
+        self.assertIsNone(self.store.claim_next('worker-b'))
+        self.assertEqual(self.store.get(task['id'])['status'], 'cancelled')
+
     def test_lease_expiry_requeues_until_attempt_limit(self):
         task = self.store.submit("test", {}, approval_required=False, max_attempts=2)
         first = self.store.claim_next("worker-a", lease_seconds=1)
