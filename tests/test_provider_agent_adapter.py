@@ -176,6 +176,18 @@ class ProviderAgentAdapterTests(unittest.TestCase):
         cancelled["value"] = True
         self.assertTrue(provider.cancel_callback())
 
+    def test_timeout_budget_is_forwarded_to_provider_when_supported(self):
+        class TimedProvider:
+            def __init__(self): self.timeout = None
+            def generate_chat(self, *, messages, tools, tool_choice, timeout_seconds=None):
+                self.timeout = timeout_seconds
+                return {"text": "ok", "tool_calls": {"tool_calls": []}}
+        provider = TimedProvider()
+        result = ProviderAgentAdapter(provider)(
+            messages=[{"role": "user", "content": "hello"}], tools=[], timeout_seconds=2.5)
+        self.assertEqual(result["text"], "ok")
+        self.assertEqual(provider.timeout, 2.5)
+
     def test_stream_model_fails_closed_when_provider_has_no_streaming(self):
         adapter = ProviderAgentAdapter(FakeChatProvider())
         self.assertFalse(adapter.supports_streaming)
