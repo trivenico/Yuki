@@ -550,3 +550,17 @@ Worker finalization applies the same task-plan recovery boundary as heartbeat de
 ### Shared task-plan recovery classification
 
 Lease reclamation, deadline heartbeat handling, and worker finalization now call the same TaskStore classifier for task-plan checkpoint state. It validates the checkpoint digest and schema, revalidates the canonical task plan, and checks the immutable plan digest before deciding whether a dispatch is pending or the checkpoint requires integrity review. A missing checkpoint remains valid before plan initialization; malformed or mismatched persisted checkpoint state is quarantined. This prevents lifecycle paths from drifting in how they interpret pending dispatch capabilities or plan identity.
+
+
+### Task-plan resume-state consistency
+
+Before any resumed task-plan handler can be dispatched, the orchestrator validates
+the complete persisted progress snapshot against the canonical submitted plan.
+Completed step IDs must form the deterministic dependency-ready execution prefix;
+every completed ID must have exactly one durable result envelope, and no orphan
+result records are accepted. Each envelope is revalidated for task, step, plan,
+provenance, and result digest. A pending step must be the next dependency-ready
+step and must retain its dispatch-capability digest; a capability without a
+pending step is rejected. Any inconsistency stops resume before extension code
+runs. The generic top-level checkpoint completion field remains separate from
+these task-plan-specific progress records.
