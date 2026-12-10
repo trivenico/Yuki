@@ -11,7 +11,7 @@ Reuse mature, narrow libraries behind Yuki-owned interfaces. Do not replace Yuki
 - License: MIT
 - Optional install: `pip install -e ".[memory-bm25]"`
 - Adapter: `companion/bm25_memory_retriever.py`
-- Composition: `OwnerScopedMemoryProvider(retriever_factory=BM25MemoryRetriever)`
+- Runtime composition: set `memory_enabled: true` and `memory_bm25_retrieval: true` in the private Yuki configuration; `OwnerMemoryFactory` creates one retriever per owner. The lower-level `OwnerScopedMemoryProvider` also accepts a `retriever_factory` for alternate compositions.
 
 BM25S provides fast sparse lexical retrieval. The adapter receives only the already-filtered, consented active snapshot and returns opaque memory IDs. `CompanionMemory` resolves those IDs against its canonical snapshot; retriever-returned text and metadata are never trusted. If the optional package is absent or the retrieval implementation fails, the existing bounded local lexical fallback remains available. Malformed IDs remain an integrity error and fail closed.
 
