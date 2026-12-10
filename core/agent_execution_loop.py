@@ -440,6 +440,14 @@ class AgentExecutionLoop:
                                             max(0.0, self.clock() - started))
 
             if not allow_tool_calls:
+                # Cancellation can arrive after the model response but before
+                # approval creation. Never persist a stale approval handoff.
+                reason = self._stop_reason(started, cancel_check)
+                if reason:
+                    self._event("agent.stopped", reason=reason,
+                                model_turns=turns, tool_calls=calls_total)
+                    return AgentExecutionResult(reason, "", turns, calls_total,
+                                                max(0.0, self.clock() - started))
                 if tool_approval_requester is not None:
                     handoff = tool_approval_requester(parsed)
                     if not isinstance(handoff, Mapping) or handoff.get("status") != "pending":
