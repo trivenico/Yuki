@@ -675,23 +675,33 @@ class WorkflowRunStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='running' "
-                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
-                "ORDER BY lease_expires_at LIMIT ?",
+                "SELECT * FROM workflow_runs WHERE state='running' AND ("
+                "lease_owner IS NULL OR lease_expires_at IS NULL "
+                "OR julianday(lease_expires_at) IS NULL OR lease_expires_at < ?"
+                ") ORDER BY CASE WHEN lease_expires_at IS NULL THEN 0 ELSE 1 END, "
+                "lease_expires_at LIMIT ?",
                 (now, limit),
             ).fetchall()
             for row in rows:
+                lease_invalid = (
+                    not isinstance(row["lease_owner"], str) or not row["lease_owner"].strip()
+                    or not isinstance(row["lease_expires_at"], str) or not row["lease_expires_at"]
+                    or db.execute(
+                        "SELECT julianday(?) IS NULL", (row["lease_expires_at"],)
+                    ).fetchone()[0] == 1
+                )
+                recovery_code = "lease_invalid" if lease_invalid else "lease_expired"
                 updated = db.execute(
-                    "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
+                    "UPDATE workflow_runs SET state='interrupted', error_code=?, "
                     "updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL "
                     "WHERE run_id=? AND version=? AND state='running'",
-                    (now, row["run_id"], row["version"]),
+                    (recovery_code, now, row["run_id"], row["version"]),
                 )
                 if updated.rowcount != 1:
                     continue
                 self._append_task_event_in_transaction(
                     db, row["run_id"], kind="task.interrupted", actor_id=actor_id,
-                    payload={"state": "interrupted", "error_code": "lease_expired",
+                    payload={"state": "interrupted", "error_code": recovery_code,
                              "automatic_replay": False, "state_version": row["version"] + 1},
                     expected_version=row["version"] + 1, now=now,
                 )
