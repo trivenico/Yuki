@@ -564,7 +564,8 @@ class TaskStore:
 
     def get_for_owner(
         self, task_id: str, *, owner_id: str, session_id: str,
-        max_result_bytes: int = 16_384, task_type: str | None = None,\n        include_payload: bool = True,
+        max_result_bytes: int = 16_384, task_type: str | None = None,
+        include_payload: bool = True,
     ) -> dict[str, Any] | None:
         """Fetch a task in its exact owner/session/type scope with a bounded result read.
 
