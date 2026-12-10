@@ -380,7 +380,7 @@ def main():
             print_help()
         elif command == "/readiness":
             try:
-                report = build_readiness_report().to_dict()
+                report = build_readiness_report(knowledge_status=indexer.health_status(workspace=workspace)).to_dict()
                 print(f"Yuki runtime: Python {report['python']} ({report['implementation']}); {report['operating_system']} / {report['architecture']}")
                 for name, capability in report["capabilities"].items():
                     print(f"- {name}: {capability['status']} — {capability['detail']}")
@@ -392,7 +392,10 @@ def main():
             monitor = ResilienceMonitor([
                 ("workspace_directory", lambda: workspace.is_dir()),
                 ("agent_skill_interface", lambda: callable(getattr(agent, "run_skill", None))),
-                ("readiness_report", lambda: isinstance(build_readiness_report().to_dict().get("capabilities"), dict)),
+                ("readiness_report", lambda: isinstance(build_readiness_report(
+                    knowledge_status=indexer.health_status(workspace=workspace)
+                ).to_dict().get("capabilities"), dict)),
+                ("knowledge_registry", lambda: indexer.health_status(workspace=workspace).get("status") == "healthy"),
             ])
             report = monitor.run().to_dict()
             print(f"Yuki health: {report['status']} (checked {report['checked_at']})")
@@ -599,6 +602,11 @@ def main():
                 print(f"Yuki > Deleted {memory.clear()} entries.")
             else:
                 print("Yuki > Memory clear cancelled.")
+        elif command == "/knowledge status":
+            try:
+                print(indexer.health_status(workspace=workspace))
+            except (OSError, RuntimeError, ValueError) as exc:
+                print(f"Yuki > Knowledge diagnostics unavailable ({type(exc).__name__}).")
         elif command.startswith("/knowledge index "):
             relative_path = command[len("/knowledge index "):].strip()
             if not _confirm("knowledge:index", f"Read and index {relative_path!r} inside the workspace."):
