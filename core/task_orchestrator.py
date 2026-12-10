@@ -147,16 +147,20 @@ class TaskOrchestrator:
                         "reason": "cancelled_after_dispatch_intent_before_handler",
                         "completed_step_ids": list(completed),
                         "executed_this_run": executed, "checkpoint_version": version}
-            on_step_event("step_started", {"step_id": step["id"],
-                                           "checkpoint_version": version})
             try:
+                on_step_event("step_started", {"step_id": step["id"],
+                                               "checkpoint_version": version})
                 safe_step = json.loads(json.dumps(step, ensure_ascii=False, sort_keys=True,
                                                   separators=(",", ":"), allow_nan=False))
                 safe_prior_results = json.loads(json.dumps(
                     prior_results, ensure_ascii=False, sort_keys=True,
                     separators=(",", ":"), allow_nan=False))
-            except (TypeError, ValueError) as exc:
-                raise ValueError("stored task execution data is not valid JSON") from exc
+            except Exception as exc:
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "dispatch_preparation_failed_after_intent",
+                        "error_type": type(exc).__name__,
+                        "completed_step_ids": list(completed),
+                        "executed_this_run": executed, "checkpoint_version": version}
             try:
                 outcome = handler(step=safe_step, context=json.loads(json.dumps(safe_context)),
                                   prior_results=safe_prior_results, cancel_check=cancel_check,
