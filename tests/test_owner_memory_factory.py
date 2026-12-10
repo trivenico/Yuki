@@ -106,6 +106,62 @@ class OwnerMemoryFactoryTests(unittest.TestCase):
             self.assertTrue(embedder.calls)
             factory.close()
 
+    def test_bm25_retrieval_is_opt_in_and_still_requires_context_consent(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from companion.bm25_memory_retriever import BM25MemoryRetriever
+
+        calls = []
+
+        class FakeBM25:
+            def __init__(self, **kwargs):
+                self.corpus = []
+
+            def index(self, corpus, show_progress=True):
+                self.corpus = corpus
+
+            def retrieve(self, queries, *, k, show_progress=True):
+                scores = [
+                    sum(token in document for token in queries[0])
+                    for document in self.corpus
+                ]
+                ranked = sorted(range(len(scores)), key=lambda i: (-scores[i], -i))[:k]
+                calls.append(True)
+                return SimpleNamespace(
+                    documents=[[item for item in ranked]],
+                    scores=[[scores[item] for item in ranked]],
+                )
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            sys.modules, {"bm25s": SimpleNamespace(BM25=FakeBM25)},
+        ):
+            factory = OwnerMemoryFactory({
+                "memory_enabled": True,
+                "memory_bm25_retrieval": True,
+                "memory_directory": directory,
+            })
+            memory = factory("owner-a")
+            self.assertIsInstance(memory._retriever, BM25MemoryRetriever)
+            memory.enable()
+            memory.remember("The deployment region is east.", category="note")
+            memory.remember("The favorite music is jazz.", category="note")
+            self.assertEqual(memory.context_entries(query="deployment region"), [])
+            self.assertEqual(calls, [])
+            memory.enable_context()
+            rows = memory.context_entries(query="deployment region")
+            self.assertEqual(rows[0]["text"], "The deployment region is east.")
+            self.assertTrue(calls)
+            factory.close()
+
+    def test_bm25_and_semantic_modes_cannot_be_implicitly_combined(self):
+        with self.assertRaisesRegex(ValueError, "Choose semantic or BM25"):
+            OwnerMemoryFactory({
+                "memory_enabled": True,
+                "memory_semantic_retrieval": True,
+                "memory_bm25_retrieval": True,
+            }, embedding_provider=FakeEmbedder())
+
     def test_semantic_mode_rejects_missing_embedding_provider(self):
         with self.assertRaisesRegex(ValueError, "local embedding provider"):
             OwnerMemoryFactory({
