@@ -207,6 +207,23 @@ after framing; no provider can spend the reserved application framing budget.
 The OpenAI-compatible and Ollama chat adapters preserve provider-reported input/output token counts in a strict `usage` envelope when the provider returns both counts. `ProviderAgentAdapter` validates the envelope and can forward exact counts to an explicitly injected `TokenUsageTracker`. Provider counts are never inferred from transcript character length; absent usage metadata remains unrecorded rather than mislabeled as exact. Streaming providers now attach usage to the normalized terminal response: OpenAI-compatible SSE requests opt into usage chunks, and Ollama reads counts from its terminal NDJSON record. `ProviderAgentAdapter` validates and records those counts through the same opt-in tracker. If a provider omits terminal usage, no estimate is substituted. Usage tracking remains opt-in through explicit adapter injection and does not alter provider dispatch or tool authorization.
 
 
+
+### Executive planning proposal boundary
+
+Intent-classified planning requests now take a deterministic proposal-only path in
+`ConversationService`. The bounded `Planner.decompose()` output is returned as
+`plan_proposal` (`yuki.capability-plan-proposal.v1`) with dependency edges,
+requested capability identifiers, and per-task approval requirements. The
+proposal is persisted as the assistant response, but is not converted into a
+durable executable task plan.
+
+This path returns before resolving an owner model, retrieving memory, assembling
+provider context, or entering model/tool dispatch. It reports
+`execution_started=false`, `model_turns=0`, `tool_calls=0`, and
+`memory_status=not_accessed`. Execution remains a separate explicitly
+authorized workflow; a proposal is not permission to run a specialist, tool, or
+external action.
+
 ### Owner-scoped token usage composition
 
 The authenticated API accepts an optional `token_usage_tracker_for_owner`
