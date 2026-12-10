@@ -143,7 +143,7 @@ class KnowledgeIndexer:
                     continue
                 try:
                     resolved, canonical = self._safe_source(root, source)
-                    digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
+                    digest = hashlib.sha256(self._read_source(resolved)).hexdigest()
                 except (OSError, ValueError):
                     digest, canonical = None, None
                 memory_complete = True
@@ -238,10 +238,18 @@ class KnowledgeIndexer:
             raise ValueError("File exceeds the 500 KB indexing limit.")
         return resolved, resolved.relative_to(root).as_posix()
 
+    @staticmethod
+    def _read_source(path: Path) -> bytes:
+        with path.open("rb") as handle:
+            raw = handle.read(KnowledgeIndexer.MAX_FILE_BYTES + 1)
+        if len(raw) > KnowledgeIndexer.MAX_FILE_BYTES:
+            raise ValueError("File exceeds the 500 KB indexing limit.")
+        return raw
+
     def index_file(self, path: str | Path, *, workspace: str | Path) -> dict:
         root, registry_path = self._paths(workspace)
         resolved, relative_source = self._safe_source(root, path)
-        raw = resolved.read_bytes()
+        raw = self._read_source(resolved)
         source_digest = hashlib.sha256(raw).hexdigest()
         content = raw.decode("utf-8", errors="replace").strip()
         if not content:
@@ -322,7 +330,7 @@ class KnowledgeIndexer:
                 continue
             try:
                 resolved, canonical = self._safe_source(root, source)
-                current_digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
+                current_digest = hashlib.sha256(self._read_source(resolved)).hexdigest()
             except (OSError, ValueError):
                 continue
             record_ids = record["record_ids"]
