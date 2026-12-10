@@ -164,8 +164,14 @@ class TaskExecutionRuntime:
             "agent_task_type": self.agent_task_type,
             "recovery": {
                 "status": (
-                    "not_checked" if self._recovery_candidate_count is None
-                    else "review_required" if self._recovery_candidate_count else "clear"
+                    "not_checked" if (
+                        self._recovery_candidate_count is None
+                        or self._task_plan_recovery_candidates is None
+                    )
+                    else "review_required" if (
+                        self._recovery_candidate_count
+                        or self._task_plan_recovery_candidates
+                    ) else "clear"
                 ),
                 "candidate_count": self._recovery_candidate_count,
                 "task_plan_candidate_count": (
