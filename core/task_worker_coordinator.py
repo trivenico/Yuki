@@ -115,6 +115,15 @@ class TaskWorkerCoordinator:
             # The handler is selected solely by task_type from this constructor's
             # trusted registry. Payload is data, never imported or executed.
             result = handler(task, cancel_check=cancel_check, on_event=on_event)
+            persisted_after_handler = self._store.get(task_id)
+            if (
+                persisted_after_handler is not None
+                and persisted_after_handler.get("status") in {"succeeded", "failed", "cancelled"}
+            ):
+                return {
+                    "status": persisted_after_handler["status"],
+                    "task_id": task_id,
+                }
             if (
                 (isinstance(result, Mapping) and result.get("status") == "approval_pending")
                 or getattr(result, "status", None) == "approval_pending"
