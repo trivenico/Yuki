@@ -729,3 +729,13 @@ A task execution runtime also has one API-host owner. A second
 runtime closure is rejected while an API host owns it. The owning host passes
 its identity when performing the final close after worker shutdown. This keeps
 one host from invalidating another host's task execution resources.
+
+
+### Exclusive incident scheduler deployment ownership
+
+A specialist incident scheduler worker may be attached to only one live
+`SpecialistIncidentSchedulerDeployment`. A second deployment wrapper is
+rejected during construction, before any process is started. The scheduler's
+durable scan lease remains the cross-process protection; this ownership guard
+prevents duplicate in-process lifecycle wrappers from competing for one
+worker object's process and shutdown state.
