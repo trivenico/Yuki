@@ -173,9 +173,12 @@ class TaskWorkerCoordinator:
                 )
                 return {"status": failed["status"], "task_id": task_id,
                         "reason": "retryable_handler_failure"}
-            except (KeyError, ValueError):
+            except Exception:
+                # A failed state transition, including storage errors, does not
+                # prove that retry or failure was persisted. Leave reconciliation
+                # to recovery instead of crashing the worker process.
                 return {"status": "recovery_required", "task_id": task_id,
-                        "reason": "worker_lost_ownership"}
+                        "reason": "worker_state_transition_failed"}
         except Exception as exc:
             # Do not mutate task state after a heartbeat failure: the worker may
             # no longer own the lease, and retry/failure transitions could race
@@ -192,9 +195,12 @@ class TaskWorkerCoordinator:
                 )
                 return {"status": failed["status"], "task_id": task_id,
                         "reason": "handler_failed"}
-            except (KeyError, ValueError):
+            except Exception:
+                # A failed state transition, including storage errors, does not
+                # prove that retry or failure was persisted. Leave reconciliation
+                # to recovery instead of crashing the worker process.
                 return {"status": "recovery_required", "task_id": task_id,
-                        "reason": "worker_lost_ownership"}
+                        "reason": "worker_state_transition_failed"}
         finally:
             heartbeat_stop.set()
             heartbeat_thread.join(timeout=max(1.0, heartbeat_interval * 2))
