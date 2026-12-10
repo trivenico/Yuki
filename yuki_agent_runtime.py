@@ -1565,12 +1565,9 @@ class TaskStore:
         *, expected_version: int, dispatch_nonce: str,
         step_result: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Atomically record a trusted executor's confirmed plan-step outcome.
-
-        This API records a completion assertion from trusted application code;
-        it does not execute work or accept model prose as evidence.
-        """
+        """Atomically commit one confirmed handler result and its checkpoint."""
         from core.task_plan import advance_task_plan_checkpoint, validate_task_plan
+        from core.task_plan_results import validate_step_result_record
 
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
@@ -1581,23 +1578,28 @@ class TaskStore:
             raise ValueError("step_id must be bounded non-empty text")
         if not isinstance(dispatch_nonce, str) or not dispatch_nonce or len(dispatch_nonce) > 128:
             raise ValueError("dispatch_nonce must be bounded non-empty text")
+        if not isinstance(step_result, dict):
+            raise TypeError("step_result must be a provenance-bound result record")
+        try:
+            result_json = json.dumps(step_result, ensure_ascii=False, sort_keys=True,
+                                     separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("step_result must contain finite JSON values") from exc
+        if len(result_json.encode("utf-8")) > 16384:
+            raise ValueError("step_result exceeds the configured size limit")
+        step_result = json.loads(result_json)
         dispatch_nonce_digest = hashlib.sha256(dispatch_nonce.encode("utf-8")).hexdigest()
-        if step_result is not None:
-            if not isinstance(step_result, dict):
-                raise TypeError("step_result must be a JSON object")
-            try:
-                result_json = json.dumps(step_result, ensure_ascii=False, sort_keys=True,
-                                         separators=(",", ":"), allow_nan=False)
-            except (TypeError, ValueError) as exc:
-                raise ValueError("step_result must contain finite JSON values") from exc
-            if len(result_json.encode("utf-8")) > 16384:
-                raise ValueError("step_result exceeds the configured size limit")
-            step_result = json.loads(result_json)
+        plan_digest = hashlib.sha256(
+            json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
             now = _stamp()
             task = db.execute(
-                "SELECT status,worker_id,lease_expires_at,cancel_requested FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status,worker_id,lease_expires_at,payload_json FROM agent_tasks WHERE id=?",
+                (task_id,),
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
@@ -1605,6 +1607,18 @@ class TaskStore:
                 raise ValueError("task is not owned by this running worker")
             if not task["lease_expires_at"] or task["lease_expires_at"] <= now:
                 raise ValueError("worker lease has expired")
+            try:
+                payload = json.loads(task["payload_json"])
+                submitted_plan = validate_task_plan(payload["task_plan"])
+                submitted_digest = hashlib.sha256(
+                    json.dumps(submitted_plan, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+                ).hexdigest()
+            except (KeyError, TypeError, ValueError, UnicodeError, RecursionError) as exc:
+                raise ValueError("submitted task plan is invalid") from exc
+            if not hmac.compare_digest(plan_digest, submitted_digest):
+                raise ValueError("task plan does not match the immutable submitted plan")
+
             uncertain_approval = db.execute(
                 "SELECT EXISTS(SELECT 1 FROM agent_task_tool_approvals "
                 "WHERE task_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL)",
@@ -1619,68 +1633,45 @@ class TaskStore:
             version = row["version"] if row else 0
             if version != expected_version:
                 raise ValueError("checkpoint version conflict")
-            plan_digest = hashlib.sha256(
-                json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
-                           separators=(",", ":"), allow_nan=False).encode("utf-8")
-            ).hexdigest()
             if row is None:
-                current = {
-                    "schema_version": 1, "completed_step_ids": [],
-                    "pending_step_id": step_id,
-                    "working_state": {
-                        "task_plan_digest": plan_digest,
-                        "task_plan_schema_version": 1,
-                    },
-                }
-            else:
-                encoded = row["bounded_checkpoint_json"]
-                payload_json = row["bounded_payload_json"]
-                if encoded is None or payload_json is None:
-                    raise ValueError("recovery candidate record exceeds the inventory read bound")
-                digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-                if not hmac.compare_digest(digest, row["digest"]):
-                    raise ValueError("checkpoint integrity check failed")
-                current = json.loads(encoded)
-                self._validate_checkpoint(current)
-                if current["pending_step_id"] != step_id:
-                    raise ValueError("task step completion does not match the durable pending step")
-                stored_nonce_digest = current["working_state"].get("task_plan_dispatch_nonce_sha256")
-                if (not isinstance(stored_nonce_digest, str)
-                        or not hmac.compare_digest(stored_nonce_digest, dispatch_nonce_digest)):
-                    raise ValueError("task step dispatch capability is invalid or expired")
-                stored_plan_digest = current["working_state"].get("task_plan_digest")
-                if stored_plan_digest is None:
-                    if current["working_state"].get("task_plan_completed_step_ids"):
-                        raise ValueError("task checkpoint is missing its immutable plan identity")
-                    current["working_state"]["task_plan_digest"] = plan_digest
-                elif stored_plan_digest != plan_digest:
-                    raise ValueError("task plan changed after progress was recorded")
+                raise ValueError("task-plan dispatch intent is missing")
+            encoded_current = row["checkpoint_json"]
+            digest_current = hashlib.sha256(encoded_current.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(digest_current, row["digest"]):
+                raise ValueError("checkpoint integrity check failed")
+            current = json.loads(encoded_current)
+            self._validate_checkpoint(current)
+            if current["pending_step_id"] != step_id:
+                raise ValueError("task step completion does not match the durable pending step")
+            stored_nonce_digest = current["working_state"].get("task_plan_dispatch_nonce_sha256")
+            if (not isinstance(stored_nonce_digest, str)
+                    or not hmac.compare_digest(stored_nonce_digest, dispatch_nonce_digest)):
+                raise ValueError("task step dispatch capability is invalid or expired")
+            stored_plan_digest = current["working_state"].get("task_plan_digest")
+            if not isinstance(stored_plan_digest, str) or not hmac.compare_digest(stored_plan_digest, plan_digest):
+                raise ValueError("task plan identity mismatch")
+
+            validated_result = validate_step_result_record(
+                step_result, task_id=task_id, step_id=step_id,
+                plan_digest=plan_digest,
+            )
+            if validated_result["provenance"].get("origin") != "handler_execution":
+                raise ValueError("task step result is not from trusted handler execution")
             updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
             updated["working_state"].pop("task_plan_dispatch_nonce_sha256", None)
-            if step_result is not None:
-                from core.task_plan_results import validate_step_result_record
-                validated_result = validate_step_result_record(
-                    step_result, task_id=task_id, step_id=step_id,
-                    plan_digest=submitted_plan_digest,
-                )
-                provenance = validated_result["provenance"]
-                if (provenance.get("origin") != "operator_recovery"
-                        or provenance.get("actor_id") != actor_id.strip()
-                        or provenance.get("resolution_reference") != resolution_reference):
-                    raise ValueError("recovered task result provenance does not match the recovery audit")
-                results = updated["working_state"].setdefault("task_plan_step_results", {})
-                if not isinstance(results, dict) or step_id in results:
-                    raise ValueError("task step result already exists or is malformed")
-                results[step_id] = validated_result
+            results = updated["working_state"].setdefault("task_plan_step_results", {})
+            if not isinstance(results, dict) or step_id in results:
+                raise ValueError("task step result already exists or is malformed")
+            results[step_id] = validated_result
             encoded, digest = self._validate_checkpoint(updated)
             next_version = version + 1
             db.execute("""
-                INSERT INTO agent_task_checkpoints(task_id,version,checkpoint_json,digest,created_at,updated_at)
-                VALUES(?,?,?,?,?,?)
-                ON CONFLICT(task_id) DO UPDATE SET version=excluded.version,
-                    checkpoint_json=excluded.checkpoint_json,digest=excluded.digest,
-                    updated_at=excluded.updated_at
-            """, (task_id, next_version, encoded, digest, now, now))
+                UPDATE agent_task_checkpoints
+                SET version=?,checkpoint_json=?,digest=?,updated_at=?
+                WHERE task_id=? AND version=?
+            """, (next_version, encoded, digest, now, task_id, version))
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                raise ValueError("checkpoint version conflict")
             remaining = len(canonical_plan["steps"]) - len(
                 updated["working_state"]["task_plan_completed_step_ids"]
             )
