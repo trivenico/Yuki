@@ -609,3 +609,15 @@ Recovery-candidate inventory reads are bounded before SQLite materializes stored
 
 
 Owner-scoped task reads select only bounded JSON aliases, not the original payload/result columns. Oversized payloads and results are omitted from the returned record while their byte lengths remain visible for explicit truncation handling; list reads use the same bounded projection.
+
+
+### Lease checks after SQLite lock acquisition
+
+Lease-sensitive task transitions now acquire SQLite's write lock before
+sampling the current time and deriving lease deadlines. This prevents a worker
+or recovery claimant that waited on database contention from authorizing itself
+with a timestamp captured before the wait. The rule applies to ordinary claims,
+heartbeats, task finalization, checkpoint initialization and writes, task-plan
+step completion, and recovery claim/resolution. The regression suite includes
+a completion attempt blocked behind a write lock until its lease expires; the
+stale worker must be rejected and the task must remain non-terminal.
