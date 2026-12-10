@@ -437,8 +437,16 @@ class AgentExecutionLoop:
                             model_turns=turns, tool_calls=calls_total)
                 return AgentExecutionResult(reason, "", turns, calls_total,
                                             max(0.0, self.clock() - started))
-            if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason"}:
-                raise AgentExecutionError("model response must contain only text, tool_calls, and optional finish_reason.")
+            if not isinstance(response, Mapping) or set(response) - {"text", "tool_calls", "finish_reason", "usage"}:
+                raise AgentExecutionError("model response contains unsupported fields.")
+            usage = response.get("usage")
+            if usage is not None and (
+                not isinstance(usage, Mapping)
+                or set(usage) != {"input_tokens", "output_tokens"}
+                or any(type(value) is not int or not 0 <= value <= 10_000_000
+                       for value in usage.values())
+            ):
+                raise AgentExecutionError("model usage metadata is invalid.")
             text = response.get("text", "")
             envelope = response.get("tool_calls", {"tool_calls": []})
             if not isinstance(text, str) or len(text) > 24_000:
