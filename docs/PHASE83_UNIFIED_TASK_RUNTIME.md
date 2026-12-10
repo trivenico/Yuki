@@ -61,3 +61,12 @@ the worker reports `cancelled` rather than reporting a pending approval. The
 TaskStore approval transaction independently rejects requests after cancellation,
 and cancellation expires pending approval records. These checks do not undo or
 replay a tool action that has already crossed the durable execution-start boundary.
+
+### Task-state persistence failures
+
+If the coordinator cannot persist a retry or failure transition (including a
+transient SQLite/storage error), it returns `recovery_required` with
+`worker_state_transition_failed`. It does not assume that the transition
+committed, and it does not allow the worker loop to crash with an unclassified
+storage exception. The durable task record remains authoritative; an operator
+or recovery worker must inspect it before another attempt is scheduled.
