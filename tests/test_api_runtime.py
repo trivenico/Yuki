@@ -37,6 +37,8 @@ from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAut
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.token_usage import TokenUsageTracker
+from providers.agent_adapter import ProviderAgentAdapter
 
 
 class _LifecycleEvent:
@@ -85,6 +87,67 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_runtime_injects_cached_owner_scoped_usage_tracker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            tracker = TokenUsageTracker(session_id="opaque-owner-scope")
+            class Provider:
+                model = "unit-model"
+                def generate_chat(self, *, messages, tools, tool_choice):
+                    return {
+                        "text": "ok", "tool_calls": {"tool_calls": []},
+                        "usage": {"input_tokens": 13, "output_tokens": 5},
+                    }
+            owner_loop = AgentExecutionLoop(
+                ProviderAgentAdapter(Provider()),
+                StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals())),
+            )
+            factory_calls = []
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_loop_for_owner=lambda owner_id: owner_loop,
+                token_usage_tracker_for_owner=lambda owner_id: (
+                    factory_calls.append(owner_id) or tracker
+                ),
+            )
+            try:
+                first = runtime.application.conversations.agent_loop_for_owner("owner-a")
+                second = runtime.application.conversations.agent_loop_for_owner("owner-a")
+                self.assertIs(first, second)
+                self.assertIs(first.model.usage_tracker, tracker)
+                first.model(
+                    messages=[{"role": "user", "content": "hello"}], tools=[],
+                )
+                self.assertEqual(tracker.summary()["total_tokens"], 18)
+                self.assertEqual(factory_calls, ["owner-a"])
+            finally:
+                runtime.close()
+
+    def test_runtime_rejects_shared_owner_loop_usage_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            tracker = TokenUsageTracker(session_id="opaque-owner-scope")
+            class Provider:
+                def generate_chat(self, *, messages, tools, tool_choice):
+                    return {"text": "ok", "tool_calls": {"tool_calls": []}}
+            shared_loop = AgentExecutionLoop(
+                ProviderAgentAdapter(Provider()),
+                StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals())),
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_loop_for_owner=lambda owner_id: shared_loop,
+                token_usage_tracker_for_owner=lambda owner_id: tracker,
+            )
+            try:
+                runtime.application.conversations.agent_loop_for_owner("owner-a")
+                with self.assertRaisesRegex(ValueError, "must not be shared"):
+                    runtime.application.conversations.agent_loop_for_owner("owner-b")
+            finally:
+                runtime.close()
+
 
     def test_runtime_wires_shared_ledger_into_primary_and_owner_approval_loops(self):
         with tempfile.TemporaryDirectory() as directory:
