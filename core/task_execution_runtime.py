@@ -6,7 +6,7 @@ All task execution components are built around the exact same stores/protocol.
 """
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from core.agent_execution_loop import AgentExecutionLoop
 from core.agent_task_handler import AgentTaskHandler
@@ -14,6 +14,7 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from core.task_tool_approval_dispatcher import TaskToolApprovalDispatcher
 from core.task_tool_audit import SQLiteTaskToolAuditLog
 from core.task_tool_recovery import TaskToolRecoveryService
+from core.task_orchestrator import TaskOrchestrator
 from core.task_worker_coordinator import TaskWorkerCoordinator
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.working_memory import WorkingMemory
@@ -38,6 +39,7 @@ class TaskExecutionRuntime:
         max_result_bytes: int = 64_000,
         working_memory: WorkingMemory | None = None,
         system_text: str = "You are Yuki. Propose tools only when needed.",
+        task_plan_handlers: Mapping[str, Any] | None = None,
     ) -> None:
         if not isinstance(task_store, TaskStore):
             raise TypeError("task_store must be a TaskStore")
@@ -62,12 +64,19 @@ class TaskExecutionRuntime:
             execution_ledger=execution_ledger,
             audit=audit_log,
         )
+        if task_plan_handlers is not None and not isinstance(task_plan_handlers, Mapping):
+            raise TypeError("task_plan_handlers must be a trusted handler mapping")
+        task_orchestrator = (
+            TaskOrchestrator(task_store=task_store, handlers=task_plan_handlers)
+            if task_plan_handlers is not None else None
+        )
         handler = AgentTaskHandler(
             task_store=task_store,
             agent_loop=agent_loop,
             tool_definitions=tool_definitions,
             dispatcher=dispatcher,
             working_memory=working_memory,
+            task_orchestrator=task_orchestrator,
             system_text=system_text,
         )
         worker = TaskWorkerCoordinator(
@@ -91,6 +100,7 @@ class TaskExecutionRuntime:
         self.tool_protocol = tool_protocol
         self.agent_loop = agent_loop
         self.working_memory = working_memory
+        self.task_orchestrator = task_orchestrator
         self.dispatcher = dispatcher
         self.agent_handler = handler
         self.worker = worker
