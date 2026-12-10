@@ -77,13 +77,48 @@ def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) 
             if sequence is not None:
                 if type(sequence) is not int or sequence < 1:
                     raise ValueError("provider claim source sequence is invalid")
-                markers = (
-                    f";source:{sequence};",
-                    f'"source_sequence":{sequence},',
-                    f'"source_sequence":{sequence}}}',
-                )
-                if not any(marker in rendered for marker in markers):
-                    raise ValueError("provider claim source sequence is absent from rendered context")
+                if result.source == "working_memory":
+                    try:
+                        decoded = json.loads(rendered)
+                    except (TypeError, ValueError, RecursionError) as exc:
+                        raise ValueError("working-memory claim source is not valid rendered JSON") from exc
+                    pending = [(decoded, 0)]
+                    visited = 0
+                    matched = False
+                    while pending:
+                        node, depth = pending.pop()
+                        visited += 1
+                        if visited > 8192 or depth > 32:
+                            raise ValueError("working-memory rendered identity structure exceeds its validation bound")
+                        if isinstance(node, dict):
+                            if (
+                                node.get("source_record_id") == record_id
+                                and type(node.get("source_sequence")) is int
+                                and node.get("source_sequence") == sequence
+                            ):
+                                matched = True
+                                break
+                            pending.extend(
+                                (value, depth + 1)
+                                for value in node.values()
+                                if isinstance(value, (dict, list))
+                            )
+                        elif isinstance(node, list):
+                            pending.extend(
+                                (value, depth + 1)
+                                for value in node
+                                if isinstance(value, (dict, list))
+                            )
+                    if not matched:
+                        raise ValueError("provider claim record identity and sequence are not bound in the same rendered record")
+                else:
+                    markers = (
+                        f";source:{sequence};",
+                        f'"source_sequence":{sequence},',
+                        f'"source_sequence":{sequence}}}',
+                    )
+                    if not any(marker in rendered for marker in markers):
+                        raise ValueError("provider claim source sequence is absent from rendered context")
             else:
                 identity_field = {
                     "owner_memory": "id",
