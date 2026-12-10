@@ -560,6 +560,68 @@ class TaskStore:
             record["session_id"] = session_id
             return record
 
+    def list_tasks_for_owner(
+        self, *, owner_id: str, session_id: str, status: str | None = None,
+        limit: int = 50, max_result_bytes: int = 16_384,
+    ) -> list[dict[str, Any]]:
+        """List only tasks bound to the exact authenticated owner/session."""
+        limit = _positive_int(limit, "limit", maximum=100)
+        if status is not None and status not in STATUSES:
+            raise ValueError("invalid task status")
+        if type(max_result_bytes) is not int or not 256 <= max_result_bytes <= 16_384:
+            raise ValueError("max_result_bytes must be between 256 and 16384")
+        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        with self._session() as db:
+            rows = db.execute(
+                """
+                SELECT id FROM agent_tasks
+                WHERE owner_hash=? AND session_hash=?
+                  AND (? IS NULL OR status=?)
+                ORDER BY created_at DESC,id DESC LIMIT ?
+                """,
+                (owner_hash, session_hash, status, status, limit),
+            ).fetchall()
+        return [
+            item for row in rows
+            if (item := self.get_for_owner(
+                row["id"], owner_id=owner_id, session_id=session_id,
+                max_result_bytes=max_result_bytes,
+            )) is not None
+        ]
+
+    def events_for_owner(
+        self, task_id: str, *, owner_id: str, session_id: str,
+        after_sequence: int = 0, limit: int = 100,
+    ) -> list[dict[str, Any]] | None:
+        """Read bounded task events only when the exact owner/session owns task."""
+        if (not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160
+                or type(after_sequence) is not int or after_sequence < 0
+                or type(limit) is not int or not 1 <= limit <= 200):
+            raise ValueError("invalid task event query")
+        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        with self._session() as db:
+            owned = db.execute(
+                "SELECT 1 FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?",
+                (task_id, owner_hash, session_hash),
+            ).fetchone()
+            if owned is None:
+                return None
+            rows = db.execute(
+                """SELECT sequence,task_id,at,event,details_json
+                   FROM agent_task_events
+                   WHERE task_id=? AND sequence>?
+                   ORDER BY sequence LIMIT ?""",
+                (task_id, after_sequence, limit),
+            ).fetchall()
+        return [
+            {
+                "sequence": row["sequence"], "task_id": row["task_id"],
+                "at": row["at"], "event": row["event"],
+                "details": json.loads(row["details_json"]),
+            }
+            for row in rows
+        ]
+
     def list_tasks(self, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         limit = _positive_int(limit, "limit", maximum=1000)
         if status is not None and status not in STATUSES:
