@@ -77,6 +77,59 @@ def _reply_to_brain(conversation_runtime, prompt):
     except Exception as exc:
         print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
 
+def _run_durable_task(task_runtime, conversation_runtime, goal):
+    """Queue, explicitly approve, and execute one owner-scoped model-only task."""
+    if task_runtime is None or conversation_runtime is None:
+        print("Yuki > Durable task execution requires both Brain chat and task runtime.")
+        return
+    if not isinstance(goal, str) or not goal.strip() or len(goal) > 4000:
+        print("Yuki > Provide a task goal of at most 4000 characters.")
+        return
+    try:
+        owner_id = conversation_runtime.owner_id
+        conversations = conversation_runtime.conversations
+        items = conversations.list(owner_id=owner_id, limit=1)
+        current = items[0] if items else conversations.create(owner_id=owner_id)
+        session_id = current["conversation_id"]
+        task = task_runtime.task_store.submit(
+            task_runtime.agent_task_type,
+            {"user_text": goal.strip(), "history": []},
+            idempotency_key="local-cli:" + uuid.uuid4().hex,
+            approval_required=True,
+            owner_id=owner_id,
+            session_id=session_id,
+            max_attempts=1,
+        )
+        task_id = task["id"]
+        print(f"Yuki > Durable task queued: {task_id}")
+        if not _confirm("agent_task:execute", "Run this model-only durable task? No tools are enabled in this runtime.", "medium"):
+            print("Yuki > Task remains queued and unapproved.")
+            return
+        task_runtime.task_store.approve_owner_task(
+            task_id, owner_id=owner_id, session_id=session_id,
+            task_type=task_runtime.agent_task_type,
+        )
+        outcome = task_runtime.run_once()
+        persisted = task_runtime.task_store.get_for_owner(
+            task_id, owner_id=owner_id, session_id=session_id,
+            task_type=task_runtime.agent_task_type,
+        )
+        if outcome is None or outcome.get("task_id") != task_id:
+            print("Yuki > Your task is approved and queued; another earlier task was selected or no claim was available.")
+            return
+        status = persisted.get("status", outcome.get("status", "unknown")) if persisted else outcome.get("status", "unknown")
+        print(f"Yuki > Durable task status: {status}")
+        result = persisted.get("result") if persisted else None
+        if isinstance(result, dict) and isinstance(result.get("text"), str):
+            print("Yuki > " + result["text"])
+        elif status == "failed":
+            print("Yuki > The task failed. Inspect its durable status and recovery record before retrying.")
+        elif status == "queued":
+            print("Yuki > The task is awaiting a separate tool approval or further processing.")
+    except Exception as exc:
+        print(f"Yuki > Durable task request failed safely ({type(exc).__name__}).")
+
+
 def build_agent(config):
     workspace = Path(config["workspace"]).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
@@ -98,7 +151,7 @@ def print_help():
   /help                          Show commands
   /brain                         Show composed Brain subsystem status
   /task-runtime                  Show durable task worker status
-  /task-run-once                 Process at most one already-approved durable task
+  /task-run-once                 Process at most one already-approved durable task\n  /task-durable GOAL             Queue and approve a durable model-only task
   /chat MESSAGE                  Send a message to persistent Brain chat
   /ask PROMPT                    Send a stateless provider request
   /status                        Show capability status
@@ -297,6 +350,8 @@ def main():
         elif command == "/skills":
             for skill in agent.available_skills():
                 print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
+        elif command.startswith("/task-durable "):
+            _run_durable_task(task_runtime, conversation_runtime, command[len("/task-durable "):].strip())
         elif command.startswith("/task "):
             goal = command[len("/task "):].strip()
             if not goal:
