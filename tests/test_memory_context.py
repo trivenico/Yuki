@@ -566,6 +566,7 @@ class MemoryContextTests(unittest.TestCase):
         )
         self.assertEqual(result.source, "owner_memory")
         self.assertEqual(len(result.claims), 1)
+        self.assertEqual(result.claims[0]["source_record_id"], "mem-claim")
         temporal = result.claims[0]["temporal_evidence"]
         self.assertEqual(temporal["source"], result.source)
         self.assertEqual(temporal["age_basis"], "record_updated_at")
