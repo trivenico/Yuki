@@ -6,9 +6,12 @@ and audit invariants atomically.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from core.task_plan import validate_task_plan
 from yuki_agent_runtime import TaskStore
 
 
@@ -44,6 +47,26 @@ class TaskPlanRecoveryService:
         """Authorize, verify, then atomically resolve the exact pending step."""
         if not isinstance(resolution, str) or resolution not in {"confirmed_completed", "confirmed_not_executed"}:
             raise ValueError("recovery resolution is invalid")
+        if (not isinstance(resolution_reference, str) or not resolution_reference.strip()
+                or len(resolution_reference) > 160
+                or any(ord(char) < 32 for char in resolution_reference)):
+            raise ValueError("resolution_reference must be bounded non-empty text")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+            raise ValueError("expected_version must be a positive integer")
+        checkpoint_record = self._store.get_checkpoint(task_id, worker_id)
+        if checkpoint_record is None or checkpoint_record["version"] != expected_version:
+            raise ValueError("checkpoint version conflict")
+        checkpoint = checkpoint_record["checkpoint"]
+        if checkpoint["pending_step_id"] != step_id:
+            raise ValueError("recovery step does not match the durable pending step")
+        canonical_plan = validate_task_plan(plan)
+        plan_digest = hashlib.sha256(
+            json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        stored_plan_digest = checkpoint["working_state"].get("task_plan_digest")
+        if not isinstance(stored_plan_digest, str) or stored_plan_digest != plan_digest:
+            raise ValueError("task plan identity mismatch during recovery")
         authorized = self._authorize(
             task_id=task_id,
             worker_id=worker_id,
@@ -73,7 +96,7 @@ class TaskPlanRecoveryService:
         return self._store.resolve_task_plan_step_recovery(
             task_id,
             worker_id,
-            dict(plan),
+            canonical_plan,
             step_id,
             expected_version=expected_version,
             resolution=resolution,
