@@ -468,6 +468,55 @@ class TaskStore:
             raise ValueError("task cancellation has not been requested")
         return self._finish(task_id, worker_id, "cancelled", error="cancelled by request")
 
+    def cancel_for_owner(
+        self, task_id: str, *, owner_id: str, session_id: str,
+    ) -> dict[str, Any]:
+        """Request cancellation only for a task in the exact owner/session scope."""
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
+            raise ValueError("task_id must be non-empty bounded text")
+        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        now = _stamp()
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """SELECT * FROM agent_tasks
+                   WHERE id=? AND owner_hash=? AND session_hash=?""",
+                (task_id, owner_hash, session_hash),
+            ).fetchone()
+            if row is None:
+                raise KeyError("task not found")
+            if row["status"] in TERMINAL:
+                return self._decode(row)
+            if row["status"] == "running":
+                if not row["cancel_requested"]:
+                    db.execute(
+                        """UPDATE agent_tasks SET cancel_requested=1,updated_at=?,error=?
+                           WHERE id=? AND owner_hash=? AND session_hash=?
+                             AND status='running' AND cancel_requested=0""",
+                        (now, "cancellation requested", task_id, owner_hash, session_hash),
+                    )
+                    self._event(db, task_id, "cancellation_requested", {
+                        "requested_by_owner_hash": owner_hash,
+                    })
+            else:
+                updated = db.execute(
+                    """UPDATE agent_tasks SET status='cancelled',awaiting_tool_approval=0,
+                       updated_at=?,worker_id=NULL,lease_expires_at=NULL,error=?
+                       WHERE id=? AND owner_hash=? AND session_hash=? AND status='queued'""",
+                    (now, "cancelled by request", task_id, owner_hash, session_hash),
+                )
+                if updated.rowcount != 1:
+                    raise ValueError("task state changed concurrently")
+                db.execute(
+                    "UPDATE agent_task_tool_approvals SET status='expired',updated_at=? "
+                    "WHERE task_id=? AND status='pending'",
+                    (now, task_id),
+                )
+                self._event(db, task_id, "cancelled", {"requested_by_owner_hash": owner_hash})
+            return self._decode(
+                db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
+            )
+
     def cancel(self, task_id: str, *, requested_by: str) -> dict[str, Any]:
         if not isinstance(requested_by, str) or not requested_by.strip():
             raise ValueError("requested_by must be non-empty text")
