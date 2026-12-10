@@ -121,8 +121,6 @@ class ConversationRuntime:
                     })
                     return
                 try:
-                    if self.task_plan_recovery_service is not None:
-                        self.task_plan_recovery_service.set_available(True)
                     self.application.refresh_approval_recovery()
                     if self.task_execution_runtime is not None:
                         self.task_execution_runtime.refresh_recovery()
@@ -130,6 +128,10 @@ class ConversationRuntime:
                         self.task_worker_deployment.start()
                     if self.incident_scheduler_deployment is not None:
                         self.incident_scheduler_deployment.start()
+                    # Operator recovery stays fenced until every startup
+                    # reconciliation and supervised worker has initialized.
+                    if self.task_plan_recovery_service is not None:
+                        self.task_plan_recovery_service.set_available(True)
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
                     try:
@@ -569,6 +571,7 @@ def build_conversation_runtime(
             task_store=task_execution_runtime.task_store,
             authorize=task_plan_recovery_authorize,
             verify_outcome=task_plan_recovery_verify_outcome,
+            available=False,
         )
         if task_execution_runtime is not None and task_plan_recovery_authorize is not None
         else None
