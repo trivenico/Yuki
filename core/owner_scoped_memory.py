@@ -48,12 +48,12 @@ class OwnerScopedMemoryProvider:
     @staticmethod
     def _validate_owner(owner_id: str) -> str:
         if (
-            not isinstance(owner_id, str) or not owner_id.strip()
-            or len(owner_id) > 128
+            not isinstance(owner_id, str) or not owner_id
+            or owner_id != owner_id.strip() or len(owner_id) > 128
             or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)
         ):
-            raise ValueError("owner_id must be non-empty bounded authenticated identity text.")
-        return owner_id.strip()
+            raise ValueError("owner_id must be canonical non-empty bounded authenticated identity text.")
+        return owner_id
 
     def _prepare_root(self) -> None:
         if self.root.exists() and (self.root.is_symlink() or not self.root.is_dir()):
