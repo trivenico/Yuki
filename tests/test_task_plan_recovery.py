@@ -274,6 +274,78 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertIsNone(resolved["checkpoint"]["pending_step_id"])
         self.assertIsNone(self.store.claim_next("ordinary-worker"))
 
+    def test_replacement_worker_resumes_after_verified_not_executed_recovery(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        plan = {"schema_version": 1, "steps": [
+            {"id": "prepare", "title": "Prepare", "depends_on": []},
+            {"id": "publish", "title": "Publish", "depends_on": ["prepare"]},
+            {"id": "notify", "title": "Notify", "depends_on": ["publish"]},
+        ]}
+        calls = []
+        def prepare(**kwargs):
+            calls.append("prepare")
+            return {"status": "completed", "artifact": "ready"}
+        def interrupted_publish(**kwargs):
+            calls.append("publish-before-crash")
+            raise RuntimeError("worker process interrupted during dispatch")
+        first_runner = TaskOrchestrator(
+            task_store=self.store, handlers={"prepare": prepare, "publish": interrupted_publish,
+                                               "notify": lambda **_: {"status": "completed"}},
+            max_steps_per_run=1,
+        )
+        first = first_runner.run(task["id"], "worker-a", plan)
+        self.assertEqual(first["status"], "yielded")
+        self.assertEqual(first["completed_step_ids"], ["prepare"])
+        interrupted = first_runner.run(task["id"], "worker-a", plan)
+        self.assertEqual(interrupted["status"], "recovery_required")
+        self.assertEqual(interrupted["step_id"], "publish")
+        checkpoint = self.store.get_checkpoint(task["id"], "worker-a")
+        self.assertEqual(checkpoint["checkpoint"]["completed_step_ids"], ["prepare"])
+
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+        claimed = self.store.claim_task_plan_recovery(
+            task["id"], "recovery-worker", expected_version=checkpoint["version"],
+            step_id="publish", actor_id="operator-resume",
+        )
+        service = TaskPlanRecoveryService(
+            task_store=self.store, authorize=lambda **_: True,
+            verify_outcome=lambda **_: {
+                "verified": True, "resolution": "confirmed_not_executed",
+            },
+        )
+        service.resolve(
+            task["id"], "recovery-worker", plan, "publish", actor_id="operator-resume",
+            expected_version=claimed["version"], resolution="confirmed_not_executed",
+            resolution_reference="incident-resume-1",
+        )
+        replacement_claim = self.store.claim_next("worker-b")
+        self.assertEqual(replacement_claim["id"], task["id"])
+
+        def publish(**kwargs):
+            calls.append("publish-after-recovery")
+            self.assertEqual(kwargs["prior_results"]["prepare"]["result"]["artifact"], "ready")
+            return {"status": "completed", "external_id": "published"}
+        def notify(**kwargs):
+            calls.append("notify")
+            self.assertEqual(kwargs["prior_results"]["publish"]["result"]["external_id"], "published")
+            return {"status": "completed", "sent": True}
+        replacement_runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"prepare": lambda **_: calls.append("prepare-replayed") or {"status": "completed"},
+                      "publish": publish, "notify": notify},
+        )
+        resumed = replacement_runner.run(task["id"], "worker-b", plan)
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(resumed["completed_step_ids"], ["prepare", "publish", "notify"])
+        self.assertEqual(resumed["executed_this_run"], 2)
+        self.assertEqual(calls, ["prepare", "publish-before-crash",
+                                 "publish-after-recovery", "notify"])
+
     def test_recovery_claim_rejects_active_lease(self):
         with self.assertRaisesRegex(ValueError, "active worker lease"):
             self.store.claim_task_plan_recovery(
