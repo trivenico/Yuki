@@ -79,7 +79,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
             )
             ledger.claim(batch_execution_id, "recover-me")
             ledger.mark_started(batch_execution_id, "recover-me")
-            ledger.complete(batch_execution_id, "recover-me")
+            ledger.complete(batch_execution_id, "recover-me", "persist")
 
             model_calls = []
             def model(**kwargs):
