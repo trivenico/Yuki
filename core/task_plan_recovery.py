@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -34,12 +35,14 @@ class TaskPlanRecoveryService:
         self._authorize = authorize
         self._verify_outcome = verify_outcome
         self._available = True
+        self._lifecycle_lock = threading.RLock()
 
     def set_available(self, available: bool) -> None:
         """Fence recovery operations while the owning host is starting or closing."""
         if type(available) is not bool:
             raise TypeError("available must be a boolean")
-        self._available = available
+        with self._lifecycle_lock:
+            self._available = available
 
     def resolve(
         self,
@@ -53,9 +56,31 @@ class TaskPlanRecoveryService:
         resolution: str,
         resolution_reference: str,
     ) -> dict[str, Any]:
+        """Serialize recovery with host lifecycle changes."""
+        with self._lifecycle_lock:
+            if not self._available:
+                raise RuntimeError("task-plan recovery service is unavailable")
+            return self._resolve_available(
+                task_id, worker_id, plan, step_id,
+                actor_id=actor_id,
+                expected_version=expected_version,
+                resolution=resolution,
+                resolution_reference=resolution_reference,
+            )
+
+    def _resolve_available(
+        self,
+        task_id: str,
+        worker_id: str,
+        plan: Mapping[str, Any],
+        step_id: str,
+        *,
+        actor_id: str,
+        expected_version: int,
+        resolution: str,
+        resolution_reference: str,
+    ) -> dict[str, Any]:
         """Authorize, verify, then atomically resolve the exact pending step."""
-        if not self._available:
-            raise RuntimeError("task-plan recovery service is unavailable")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
             raise ValueError("actor_id must be bounded authenticated identity text")
         if not isinstance(resolution, str) or resolution not in {"confirmed_completed", "confirmed_not_executed"}:
