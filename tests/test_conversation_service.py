@@ -1714,9 +1714,6 @@ class ConversationServiceTests(unittest.TestCase):
         ), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_explicit_continuity_claims_reach_evidence_reconciliation_with_message_provenance(self):
         conversation_id = self.conversation["conversation_id"]
         first = self.store.append_message(
@@ -1760,3 +1757,6 @@ if __name__ == "__main__":
                 message_id="not-owned", claims=[],
             )
 
+
+if __name__ == "__main__":
+    unittest.main()
