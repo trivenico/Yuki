@@ -231,6 +231,22 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(self.invocations, [])
 
 
+    def test_cancellation_before_task_approval_handoff_does_not_persist_approval(self):
+        checks = iter([False, False, True])
+        handoffs = []
+        def model(**kwargs):
+            return {"text": "", "tool_calls": {"tool_calls": [
+                {"id": "cancelled-approval", "name": "echo", "arguments": {"value": "never-persist"}}
+            ]}}
+        result = AgentExecutionLoop(model, self.protocol).run(
+            "Prepare the action", tools=self.tools, allow_tool_calls=False,
+            cancellation_requested=lambda: next(checks),
+            tool_approval_requester=lambda calls: handoffs.append(calls) or {"status": "pending", "action_digest": "a" * 64},
+        )
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(handoffs, [])
+        self.assertEqual(self.invocations, [])
+
     def test_approval_gate_persists_exact_tool_proposal_and_dispatches_after_confirmation(self):
         import tempfile
         from pathlib import Path
