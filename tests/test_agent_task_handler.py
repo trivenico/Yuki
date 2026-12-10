@@ -191,6 +191,38 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
         self.assertEqual(model_calls, [])
 
+    def test_expired_task_deadline_expires_approved_action_before_claim(self):
+        task = self.store.submit(
+            "agent", {"user_text": "Run only before the deadline."},
+            approval_required=False, owner_id="owner-a", session_id="session-a",
+        )
+        first_claim = self.store.claim_next("worker-deadline")
+        approval = self.store.request_tool_approval(
+            task["id"], "worker-deadline",
+            {
+                "kind": "structured_tool_call", "tool_name": "echo",
+                "call_id": "deadline-action", "arguments": {"value": "must-not-run"},
+            },
+        )
+        self.store.approve_tool_action(
+            task["id"], owner_id="owner-a", session_id="session-a",
+            action_digest=approval["action_digest"], approved_by="owner-a",
+        )
+        claimed = self.store.claim_next("worker-deadline")
+        self.assertEqual(claimed["status"], "running")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET deadline_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+
+        self.assertIsNone(self.store.get_approved_tool_action(task["id"], "worker-deadline"))
+        stored = self.store.get(task["id"])
+        self.assertEqual(stored["status"], "failed")
+        metadata = self.store.tool_action_recovery_metadata(task["id"])
+        self.assertEqual(metadata["status"], "expired")
+        self.assertEqual(self.tool_calls, [])
+
     def test_handler_executes_validated_plan_through_trusted_orchestrator(self):
         calls = []
         def research(**kwargs):
