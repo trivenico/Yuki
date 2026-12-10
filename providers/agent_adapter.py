@@ -92,7 +92,30 @@ class ProviderAgentAdapter:
             raise ValueError("provider returned an unsupported response envelope.")
         text = response.get("text", "")
         calls = response.get("tool_calls", {"tool_calls": []})
-        if not isinstance(text, str) or not isinstance(calls, Mapping):
-            raise ValueError("provider response fields are invalid.")
+        finish_reason = response.get("finish_reason")
+        if not isinstance(text, str) or len(text) > 24_000:
+            raise ValueError("provider response text is invalid or exceeds the 24000-character limit.")
+        try:
+            text.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError("provider response text must be valid UTF-8.") from exc
+        if not isinstance(calls, Mapping) or set(calls) != {"tool_calls"}:
+            raise ValueError("provider tool-call envelope is invalid.")
+        if finish_reason is not None and (
+                not isinstance(finish_reason, str) or len(finish_reason) > 64):
+            raise ValueError("provider finish_reason is invalid.")
+        try:
+            from core.structured_tool_protocol import parse_tool_calls
+            serialized_calls = json.dumps(
+                dict(calls), ensure_ascii=False, separators=(",", ":"),
+                allow_nan=False,
+            )
+            parsed_calls = parse_tool_calls(serialized_calls)
+        except (TypeError, ValueError, UnicodeEncodeError, RecursionError, OverflowError) as exc:
+            raise ValueError("provider returned malformed or oversized tool calls.") from exc
+        if tool_choice == "none" and parsed_calls:
+            raise ValueError("provider returned tool calls when tool_choice was none.")
+        if tool_choice == "required" and not parsed_calls:
+            raise ValueError("provider did not return a required tool call.")
         return {"text": text, "tool_calls": dict(calls),
-                "finish_reason": response.get("finish_reason")}
+                "finish_reason": finish_reason}
