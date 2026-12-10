@@ -37,6 +37,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             service.resolve(
                 self.task["id"], "worker-a", self.plan, "publish",
+                actor_id="operator-1",
                 expected_version=self.pending["version"],
                 resolution="confirmed_not_executed",
                 resolution_reference="incident-1",
@@ -57,6 +58,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not owned"):
             service.resolve(
                 self.task["id"], "worker-stale", self.plan, "publish",
+                actor_id="operator-1",
                 expected_version=self.pending["version"],
                 resolution="confirmed_not_executed",
                 resolution_reference="incident-stale",
@@ -75,6 +77,7 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             service.resolve(
                 self.task["id"], "worker-a", self.plan, "publish",
+                actor_id="operator-1",
                 expected_version=self.pending["version"],
                 resolution="confirmed_not_executed",
                 resolution_reference="incident-2",
