@@ -199,6 +199,27 @@ class TaskOrchestratorTests(unittest.TestCase):
                 self.task["id"], "worker-a", tampered, expected_version=record["version"]
             )
 
+    def test_cancellation_after_intent_requires_recovery(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []}]}
+        self.claim("worker-a")
+        checks = iter([False, True])
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"a": lambda **_: self.calls.append("a") or {"status": "completed"}},
+        )
+        result = runner.run(
+            self.task["id"], "worker-a", plan,
+            cancel_check=lambda: next(checks),
+        )
+        self.assertEqual(result["status"], "recovery_required")
+        self.assertEqual(
+            result["reason"], "cancelled_after_dispatch_intent_before_handler"
+        )
+        saved = self.store.get_checkpoint(self.task["id"], "worker-a")
+        self.assertEqual(saved["checkpoint"]["pending_step_id"], "a")
+        self.assertEqual(self.calls, [])
+
     def test_handler_exception_preserves_pending_step_for_reconciliation(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "side_effect", "title": "Side effect", "depends_on": []}]}
