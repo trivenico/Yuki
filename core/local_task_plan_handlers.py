@@ -15,13 +15,28 @@ def _evidence_items(context: Mapping[str, Any]) -> list[dict[str, str]]:
         raise ValueError("evidence must be a list containing at most 12 items")
     normalized: list[dict[str, str]] = []
     for item in raw:
-        if not isinstance(item, Mapping) or set(item) != {"source", "content"}:
-            raise ValueError("each evidence item must contain only source and content")
+        if not isinstance(item, Mapping):
+            raise ValueError("each evidence item must be a mapping")
+        if set(item) not in (
+            {"source", "content"},
+            {"source", "content", "source_id", "content_sha256"},
+        ):
+            raise ValueError("evidence item has unsupported or incomplete fields")
         source, content = item["source"], item["content"]
         if (not isinstance(source, str) or not source.strip() or len(source) > 160
                 or not isinstance(content, str) or not content.strip() or len(content) > 1200):
             raise ValueError("evidence source/content is empty or exceeds its size limit")
-        normalized.append({"source": source.strip(), "content": content.strip()})
+        normalized_item = {"source": source.strip(), "content": content.strip()}
+        if "source_id" in item:
+            source_id, digest = item["source_id"], item["content_sha256"]
+            if (
+                not isinstance(source_id, str) or not source_id.strip() or len(source_id) > 128
+                or not isinstance(digest, str) or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)
+            ):
+                raise ValueError("indexed evidence source identity or digest is malformed")
+            normalized_item.update({"source_id": source_id, "content_sha256": digest})
+        normalized.append(normalized_item)
     return normalized
 
 
