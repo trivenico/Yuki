@@ -288,6 +288,7 @@ class AgentExecutionLoop:
             )
             if dispatch_guard is None:
                 dispatch_guard = nullcontext()
+            stream_events = None
             try:
                 if self.stream_model is not None and on_text_delta is not None:
                     response = None
@@ -375,6 +376,15 @@ class AgentExecutionLoop:
             except Exception as exc:
                 self._event("agent.model_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("model adapter request failed.") from exc
+            finally:
+                # Release provider streams on every exit path, not only cancellation.
+                close_stream = getattr(stream_events, "close", None)
+                if callable(close_stream):
+                    try:
+                        close_stream()
+                    except Exception:
+                        # Cleanup must not mask the original execution outcome.
+                        pass
             turns += 1
             # A synchronous provider may only return after its request timeout.
             # If cancellation arrived while it was blocked, discard the late
