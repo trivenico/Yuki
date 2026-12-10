@@ -1002,6 +1002,53 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(store.get(task["id"])["status"], "succeeded")
             self.assertEqual(deployment.health["status"], "stopped")
 
+    def test_timed_out_task_worker_shutdown_can_be_retried_after_worker_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            loop = _loop()
+            task_runtime = TaskExecutionRuntime(
+                task_store=TaskStore(root / "tasks.sqlite"),
+                execution_ledger=SQLiteToolExecutionLedger(str(root / "task-ledger.sqlite")),
+                audit_log=SQLiteTaskToolAuditLog(str(root / "task-audit.sqlite")),
+                tool_protocol=loop.tool_protocol,
+                agent_loop=loop,
+                tool_definitions=[],
+                worker_id="retryable-shutdown-worker",
+            )
+
+            class _RetryableDeployment:
+                runtime = task_runtime
+
+                def __init__(self):
+                    self.stop_results = [False, True]
+
+                @property
+                def health(self):
+                    return {"status": "stopping" if self.stop_results else "stopped"}
+
+                def stop(self):
+                    return self.stop_results.pop(0)
+
+            deployment = _RetryableDeployment()
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth,
+                agent_loop=_loop(),
+                task_execution_runtime=task_runtime,
+                task_worker_deployment=deployment,
+            )
+
+            runtime.close()
+            self.assertFalse(runtime._closed)
+            self.assertEqual(runtime.health["task_worker_shutdown_error"], "task_worker_shutdown_timeout")
+            self.assertEqual(task_runtime.health["status"], "ready")
+
+            runtime.close()
+            self.assertTrue(runtime._closed)
+            self.assertIsNone(runtime.health["task_worker_shutdown_error"])
+            self.assertEqual(task_runtime.health["status"], "closed")
+
     def test_runtime_rejects_partial_brain_task_api_configuration(self):
         from core.executive import ExecutivePlanner
 
