@@ -267,6 +267,10 @@ The owner-approved `/knowledge index RELATIVE_PATH` command maintains a workspac
 
 Use `/knowledge remove RELATIVE_PATH` to revoke a source from active retrieval. This is a logical removal: indexed memory records are retained and the registry records the removal event and prior IDs. Registry updates are atomic and protected by a file lock. The registry is local operational metadata, not a tamper-proof audit log; protect the workspace and memory files accordingly. Indexing remains bounded to supported text files inside the workspace, with symlink paths rejected.
 
+## Knowledge lifecycle health
+
+Use `/knowledge status` for a read-only summary of registry validity, backup validity, active/stale/removed/recovery-review source counts, stale source names, and retained orphaned chunk counts. `/readiness` includes this workspace-specific knowledge capability when run from `main.py`; `/health` adds a knowledge-registry health check. These diagnostics do not repair, reindex, or delete anything. A stale source, invalid registry/backup, recovery-review source, or orphaned imported record is reported as degraded and requires an explicit owner action.
+
 ## Knowledge registry recovery and reconciliation
 
 The indexer keeps the last valid registry snapshot at `.yuki/knowledge_sources.json.bak` before replacing an existing valid registry. `/knowledge reconcile` is an explicit, approval-gated operation: it marks changed or missing active sources stale and records imported memory chunks that are not referenced by any source version as orphaned. Orphaned memory records are retained, never silently deleted. Retrieval also fails closed for a source whose registered chunk IDs are missing from memory.
