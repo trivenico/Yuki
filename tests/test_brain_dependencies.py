@@ -31,8 +31,8 @@ class BrainDependencyAuditTests(unittest.TestCase):
         task.agent_handler = Part()
         task.agent_handler._dispatcher = task.dispatcher
         task.dispatcher._protocol = protocol
-        task.dispatcher._tasks = task.task_store
         task.task_store = Part()
+        task.dispatcher._tasks = task.task_store
         task.worker = Part()
         task.worker._store = task.task_store
         task.agent_handler._store = task.task_store
