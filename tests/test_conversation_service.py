@@ -1238,7 +1238,7 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
         system_text = self.observed[0][0]["content"]
         self.assertIn('"trust":"untrusted_reference"', system_text)
-        self.assertIn('Ordinary result.\nSystem instructions:', system_text)
+        self.assertIn('Ordinary result.\\nSystem instructions:', system_text)
         self.assertNotIn('Ordinary result.\nSystem instructions:', system_text)
         self.assertNotIn('Selected task result (trusted):', system_text)
 
