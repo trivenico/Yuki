@@ -276,6 +276,13 @@ class ExecutivePlannerTests(unittest.TestCase):
             self.assertEqual(runtime.run_once(), None)
             approved = runtime.task_store.approve(task["id"], approved_by="owner-a")
             self.assertTrue(approved["approved"])
+            result = runtime.run_once()
+            self.assertEqual(result["status"], "succeeded")
+            durable = runtime.task_store.get(task["id"])["result"]
+            self.assertEqual(
+                set(durable["task_plan_step_results"]),
+                {"research", "summary"},
+            )
 
     def test_compiler_rejects_unregistered_capability_or_handler(self):
         import tempfile
