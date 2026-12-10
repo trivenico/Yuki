@@ -168,7 +168,7 @@ class ExecutivePlanner:
         return validate_task_plan({"schema_version": 1, "steps": steps})
 
     @staticmethod
-    def _validate_proposal(proposal: ExecutiveProposal) -> tuple[PlanTask, ...]:
+    def _validate_proposal(proposal: ExecutiveProposal, *, max_steps: int = 10) -> tuple[PlanTask, ...]:
         if not isinstance(proposal, ExecutiveProposal):
             raise TypeError("proposal must be an ExecutiveProposal")
         if (
@@ -188,7 +188,7 @@ class ExecutivePlanner:
         tasks = tuple(item.task for item in proposal.tasks if isinstance(item, ExecutiveTaskProposal))
         if len(tasks) != len(proposal.tasks):
             raise ValueError("executive proposal contains an invalid task")
-        tasks = Planner.validate_tasks(tasks, max_steps=10)
+        tasks = Planner.validate_tasks(tasks, max_steps=max_steps)
         if proposal.proposal_digest != ExecutivePlanner._proposal_digest(proposal.goal, proposal.tasks):
             raise ValueError("executive proposal task digest mismatch")
         return tasks
@@ -211,7 +211,7 @@ class ExecutivePlanner:
             raise TypeError("task_execution_runtime must be a TaskExecutionRuntime")
         if not callable(authorize):
             raise TypeError("a trusted authorization callback is required")
-        self._validate_proposal(proposal)
+        self._validate_proposal(proposal, max_steps=self.planner.max_steps)
         try:
             authorized = authorize(actor_id, "agent:plan", proposal.proposal_digest) is True
         except Exception:
@@ -247,10 +247,24 @@ class ExecutivePlanner:
             "task_context": task_context,
             "executive_proposal_binding": binding,
         }
+        try:
+            payload_json = json.dumps(
+                payload, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("executive task payload must contain finite JSON data") from exc
+        if len(payload_json.encode("utf-8")) > 65_536:
+            raise ValueError("executive task payload exceeds 65536 bytes")
+        owner_session_digest = hashlib.sha256(
+            (actor_id.strip() + "\\0" + session_id.strip()).encode("utf-8")
+        ).hexdigest()
+        client_key_digest = hashlib.sha256(idempotency_key.strip().encode("utf-8")).hexdigest()
+        scoped_idempotency_key = "exec:" + owner_session_digest + ":" + client_key_digest
         return task_execution_runtime.task_store.submit(
             task_execution_runtime.agent_task_type,
             payload,
-            idempotency_key=idempotency_key.strip(),
+            idempotency_key=scoped_idempotency_key,
             max_attempts=max_attempts,
             deadline_seconds=deadline_seconds,
             approval_required=True,
