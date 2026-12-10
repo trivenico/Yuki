@@ -102,6 +102,13 @@ This is an at-most-once automatic-dispatch boundary, not proof that an external
 effect completed; operators or an idempotent downstream system must reconcile
 the outcome before explicitly authorizing further progress.
 
+After a step's result and completed-step marker are durably committed, the
+checkpoint remains authoritative. Failure to append the secondary
+`step_completed` progress event is isolated and cannot mark the task failed or
+make that step eligible for replay. In contrast, failure to append
+`step_started` occurs after the dispatch intent but before the handler and
+therefore remains a recovery-required condition.
+
 
 ### Discoverable pending task-plan recovery
 
