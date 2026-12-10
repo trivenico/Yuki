@@ -784,11 +784,14 @@ class SpecialistAgentCoordinator:
                         )
                     except WorkflowConflict:
                         task = self.runtime.get(actor_id=actor_id, task_id=task_id)
+                if task.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+                    raise WorkflowConflict(
+                        "specialist cancellation compensation remains pending; retry plan cancellation."
+                    )
                 state = (
                     "succeeded" if task.state == "succeeded"
                     else "failed" if task.state in {"failed", "interrupted"}
-                    else "cancelled" if task.state == "cancelled"
-                    else row["status"]
+                    else "cancelled"
                 )
             # Terminal plan states stay monotonic; this only updates a still
             # non-terminal row and is intentionally allowed to be a no-op.
