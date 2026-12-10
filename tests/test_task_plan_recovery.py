@@ -220,18 +220,6 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             "agent", {"goal": "safe"}, approval_required=False,
             owner_id="owner-a", session_id="session-a",
         )
-        self.store._event(None, task["id"], "task_plan_recovery_claimed", {
-            "actor_id": "operator-7",
-            "resolution_reference": "incident-42",
-            "step_id": "publish",
-            "plan_digest": "a" * 64,
-            "checkpoint_version": 3,
-            "worker_id": "private-worker",
-            "owner_hash": "private-owner-hash",
-            "session_hash": "private-session-hash",
-            "step_result": {"secret": "must-not-leak"},
-            "tool_arguments": {"token": "must-not-leak"},
-        }) if False else None
         with self.store._session() as db:
             self.store._event(db, task["id"], "task_plan_recovery_claimed", {
                 "actor_id": "operator-7",
