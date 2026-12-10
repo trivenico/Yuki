@@ -186,6 +186,35 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertEqual(stored["status"], "running")
         self.assertEqual(stored["attempts"], 1)
 
+    def test_state_transition_storage_failure_returns_recovery_required(self):
+        original_fail = self.store.fail
+        try:
+            for error, worker_id in (
+                (RetryableTaskError("retry decision"), "worker-retry"),
+                (RuntimeError("handler failed"), "worker-failure"),
+            ):
+                task = self._task()
+                def failed_transition(*_args, **_kwargs):
+                    raise RuntimeError("simulated SQLite write failure")
+                self.store.fail = failed_transition
+
+                def handler(_claimed, *, cancel_check, on_event):
+                    raise error
+
+                worker = TaskWorkerCoordinator(
+                    task_store=self.store, worker_id=worker_id,
+                    handlers={"read_only": handler},
+                )
+                result = worker.run_once()
+                stored = self.store.get(task["id"])
+                self.assertEqual(result["status"], "recovery_required")
+                self.assertEqual(result["reason"], "worker_state_transition_failed")
+                self.assertEqual(stored["status"], "running")
+                self.assertEqual(stored["attempts"], 1)
+                self.store.fail = original_fail
+        finally:
+            self.store.fail = original_fail
+
     def test_explicit_retryable_failure_requeues_with_bounded_attempts(self):
         task = self.store.submit(
             "read_only", {"value": "payload"}, approval_required=False,
