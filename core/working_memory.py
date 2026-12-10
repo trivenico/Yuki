@@ -220,30 +220,37 @@ class WorkingMemory:
             query,
             text_key="content",
             max_entries=self.max_entries,
-            max_chars=min(32_000, available_chars),
-            record_overhead_chars=160,
+            # Rank complete candidates first; final admission below measures
+            # the exact serialized record, including lifecycle/provenance data.
+            max_chars=32_000,
+            record_overhead_chars=0,
         )
         if not selected:
             return None
         scope_kind = "task" if task_id is not None else "conversation"
         lifecycle_by_content = {item["content"]: item for item in entries}
+        rendered_records = []
+        for item in selected:
+            record = {
+                "source": "working_memory",
+                "trust": "untrusted_reference",
+                "scope": scope_kind,
+                "lifecycle": lifecycle_by_content[item["text"]]["lifecycle"],
+                "entry_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
+                "content": item["text"],
+            }
+            candidate_records = rendered_records + [record]
+            payload = json.dumps(
+                candidate_records, ensure_ascii=False, separators=(",", ":"),
+            )
+            if len(prefix) + len(payload) <= max_chars:
+                rendered_records.append(record)
+        if not rendered_records:
+            return None
         payload = json.dumps(
-            [
-                {
-                    "source": "working_memory",
-                    "trust": "untrusted_reference",
-                    "scope": scope_kind,
-                    "lifecycle": lifecycle_by_content[item["text"]]["lifecycle"],
-                    "entry_sha256": hashlib.sha256(item["text"].encode("utf-8")).hexdigest(),
-                    "content": item["text"],
-                }
-                for item in selected
-            ],
-            ensure_ascii=False,
-            separators=(",", ":"),
+            rendered_records, ensure_ascii=False, separators=(",", ":"),
         )
-        block = prefix + payload
-        return block if len(block) <= max_chars else None
+        return prefix + payload
 
     def clear(
         self,
