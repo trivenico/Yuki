@@ -234,13 +234,20 @@ class ExecutivePlanner:
         ).encode("utf-8")).hexdigest()
         binding = {
             "schema_version": 1,
+            "goal": proposal.goal,
             "request_digest": proposal.request_digest,
             "proposal_digest": proposal.proposal_digest,
             "task_plan_digest": plan_digest,
-            "required_capabilities": {
-                item.task.task_id: list(item.task.required_capabilities)
+            "proposal_tasks": [
+                {
+                    "task_id": item.task.task_id,
+                    "description": item.task.description,
+                    "required_capabilities": list(item.task.required_capabilities),
+                    "depends_on": list(item.task.depends_on),
+                    "requires_approval": item.task.requires_approval,
+                }
                 for item in proposal.tasks
-            },
+            ],
         }
         payload = {
             "task_plan": plan,
