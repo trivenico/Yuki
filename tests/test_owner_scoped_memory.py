@@ -40,6 +40,24 @@ class OwnerScopedMemoryProviderTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_retriever_factory_is_composed_per_owner_without_shared_instance(self):
+        created = []
+
+        class Retriever:
+            def search(self, query, *, entries, limit):
+                return []
+
+        provider = OwnerScopedMemoryProvider(
+            Path(self.temp.name) / "retriever-memory",
+            store_factory=lambda path, account: FakeEncryptedStore(path, account),
+            retriever_factory=lambda: created.append(Retriever()) or created[-1],
+        )
+        first = provider("owner-a")
+        second = provider("owner-b")
+        self.assertIs(first._retriever, created[0])
+        self.assertIs(second._retriever, created[1])
+        self.assertIsNot(first._retriever, second._retriever)
+
     def test_owner_gets_stable_private_store_and_session_facade(self):
         first = self.provider("owner-a")
         self.assertIs(first, self.provider("owner-a"))
