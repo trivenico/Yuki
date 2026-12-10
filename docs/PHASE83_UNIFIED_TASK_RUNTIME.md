@@ -713,3 +713,12 @@ identity. The runtime also refuses direct closure while its supervised worker
 thread is alive; the host must stop and join the worker before closing task
 execution resources. The same deployment object may be stopped and restarted
 while its runtime remains open.
+
+
+### Serialized API host shutdown
+
+`ConversationRuntime.close()` is guarded by a per-host shutdown lock. Concurrent
+callers now serialize through the same retryable shutdown path, so application
+storage and task execution resources cannot be closed twice by racing shutdown
+calls. A worker shutdown timeout still leaves the task runtime open and allows
+a later close call to retry.
