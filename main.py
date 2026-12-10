@@ -217,6 +217,11 @@ def main():
             command = input("\nYou > ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nYuki > Goodbye.")
+            if task_runtime is not None:
+                try:
+                    task_runtime.close()
+                except Exception:
+                    print("Yuki > Durable task runtime could not close cleanly.")
             if conversation_runtime is not None:
                 try:
                     conversation_runtime.close()
@@ -227,6 +232,11 @@ def main():
             continue
         if command in {"/quit", "/exit"}:
             print("Yuki > Goodbye.")
+            if task_runtime is not None:
+                try:
+                    task_runtime.close()
+                except Exception:
+                    print("Yuki > Durable task runtime could not close cleanly.")
             if conversation_runtime is not None:
                 try:
                     conversation_runtime.close()
