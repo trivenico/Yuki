@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from threading import RLock
 from time import monotonic
 import threading
-import weakref
 
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.specialist_incident_projector import SpecialistIncidentNotificationProjector
@@ -65,7 +64,7 @@ class SpecialistIncidentSchedulerWorker:
         self.lease_seconds = lease_seconds
         self._lock = threading.Lock()
         self._deployment_lock = RLock()
-        self._deployment_ref = None
+        self._deployment_owner = None
         self._cycles = 0
         self._last_error_code = None
 
@@ -159,13 +158,10 @@ class SpecialistIncidentSchedulerDeployment:
             raise ValueError("worker_id_invalid")
         self.worker = worker
         with worker._deployment_lock:
-            existing = (
-                worker._deployment_ref()
-                if worker._deployment_ref is not None else None
-            )
+            existing = worker._deployment_owner
             if existing is not None:
                 raise ValueError("incident_scheduler_worker_already_has_deployment")
-            worker._deployment_ref = weakref.ref(self)
+            worker._deployment_owner = self
         self.process_adapter = process_adapter
         self.worker_id = selected_id.strip()
         self.readiness_timeout_seconds = float(readiness_timeout_seconds)
