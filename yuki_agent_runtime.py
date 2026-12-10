@@ -1509,6 +1509,11 @@ class TaskStore:
                 checkpoint = json.loads(encoded)
                 self._validate_checkpoint(checkpoint)
                 state = checkpoint["working_state"]
+                if "task_plan_schema_version" not in state:
+                    if (state.get("task_plan_completed_step_ids")
+                            or state.get("task_plan_step_results")):
+                        raise ValueError("task checkpoint is missing its plan schema identity")
+                    state["task_plan_schema_version"] = 1
                 stored = state.get("task_plan_digest")
                 if stored is None:
                     if state.get("task_plan_completed_step_ids"):
@@ -1529,7 +1534,10 @@ class TaskStore:
                         "checkpoint": json.loads(encoded), "digest": checkpoint_digest}
             checkpoint = {
                 "schema_version": 1, "completed_step_ids": [],
-                "pending_step_id": None, "working_state": {"task_plan_digest": plan_digest},
+                "pending_step_id": None, "working_state": {
+                    "task_plan_digest": plan_digest,
+                    "task_plan_schema_version": 1,
+                },
             }
             encoded, checkpoint_digest = self._validate_checkpoint(checkpoint)
             db.execute(
