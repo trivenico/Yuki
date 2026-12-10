@@ -669,6 +669,82 @@ class ConversationService:
                 self.planner.decompose(user_text) if intent.name == "plan" else ()
             )
 
+            # Planning is a first-class proposal path. Do not resolve a model,
+            # retrieve memory, assemble provider context, or enter tool dispatch.
+            if intent.name == "plan":
+                serialized_tasks = [
+                    {
+                        "task_id": task.task_id,
+                        "description": task.description,
+                        "required_capabilities": list(task.required_capabilities),
+                        "depends_on": list(task.depends_on),
+                        "requires_approval": task.requires_approval,
+                    }
+                    for task in proposed_tasks
+                ]
+                lines = [f"Proposed plan: {user_text.strip()}", ""]
+                for index, task in enumerate(proposed_tasks, start=1):
+                    dependencies = (
+                        ", ".join(task.depends_on) if task.depends_on else "none"
+                    )
+                    capabilities = ", ".join(task.required_capabilities)
+                    approval = "approval required" if task.requires_approval else "no external approval required"
+                    lines.append(
+                        f"{index}. {task.task_id}: {task.description} "
+                        f"(capabilities: {capabilities}; depends on: {dependencies}; {approval})"
+                    )
+                lines.extend([
+                    "",
+                    "This is a proposal only. No tasks, tools, or external actions have been executed.",
+                    "Review the scope and explicitly approve any execution separately.",
+                ])
+                user_result = self.store.append_message(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    role="user", content=user_text, idempotency_key=request_id,
+                    expected_version=expected_version, generation_request_id=request_id,
+                )
+                if not user_result["created"]:
+                    return self._replay_or_conflict(
+                        owner_id=owner_id, conversation_id=conversation_id,
+                        user_message=user_result["message"],
+                    )
+                assistant_result = self.store.append_message(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    role="assistant", content="\\n".join(lines),
+                    idempotency_key=f"assistant:{request_id}",
+                    expected_version=user_result["version"], lease_token=lease_token,
+                )
+                self.store.finish_generation(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    request_id=request_id, status="completed",
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "status": "completed",
+                    "answer": assistant_result["message"]["content"],
+                    "version": assistant_result["version"],
+                    "model_turns": 0,
+                    "tool_calls": 0,
+                    "replayed": False,
+                    "pending_approval_ids": [],
+                    "intent": {
+                        "name": intent.name,
+                        "confidence": intent.confidence,
+                        "requires_consent": intent.requires_consent,
+                        "requires_approval": intent.requires_approval,
+                        "reason": intent.reason,
+                    },
+                    "memory_status": "not_accessed",
+                    "proposed_tasks": serialized_tasks,
+                    "plan_proposal": {
+                        "schema": "yuki.capability-plan-proposal.v1",
+                        "goal": user_text.strip(),
+                        "status": "proposed",
+                        "execution_started": False,
+                        "tasks": serialized_tasks,
+                    },
+                }
+
             # Resolve the owner-specific model only after ownership, version,
             # interrupted-generation and idempotent-replay checks have passed.
             # Replays and rejected requests must not construct provider clients.
