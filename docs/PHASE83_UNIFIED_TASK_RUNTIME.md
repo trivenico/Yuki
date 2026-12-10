@@ -250,16 +250,21 @@ shape. No candidate catalog entry is used to select or authorize a handler.
 `ExecutivePlanner.submit_proposal_for_approval()` revalidates both proposal
 digests, invokes the host's fail-closed `agent:plan` authorization callback,
 and submits the compiled plan to the exact `TaskExecutionRuntime.task_store`
-using its configured agent task type. The durable payload binds the request,
-proposal, and compiled task-plan digests plus the per-step capability
-requirements. TaskStore binds the task to the authenticated owner/session and
-sets `approval_required=true`; submission alone cannot be claimed by a worker.
-The owner must separately call the owner/session-scoped
-`TaskStore.approve_owner_task()`. The worker rechecks the plan digest,
-step-to-capability binding, and trusted handler capability manifest before
-entering `TaskOrchestrator`. The orchestrator then retains its existing
-lease, checkpoint, dependency, idempotency, recovery, and untrusted-result
-provenance controls.
+using its configured agent task type. The durable payload binds the normalized
+goal, exact proposal task graph, request/proposal/task-plan digests, and
+per-step capability requirements. TaskStore binds the task to the authenticated
+owner/session and sets `approval_required=true`; submission alone cannot be
+claimed by a worker. The authenticated API/host must derive owner and session
+identifiers from its verified session and call the owner/session-scoped
+`TaskStore.approve_owner_task()`; those identifiers must never be accepted
+from an untrusted request body. This MVP approval is one owner approval for
+the whole compiled plan, not a separate approval checkpoint for each step.
+Capability-bound workers reject a missing proposal binding. The worker
+recomputes request and task-graph digests, verifies that the compiled plan
+matches the proposal semantics, and checks the step-to-capability binding
+against the trusted handler manifest before entering `TaskOrchestrator`. The
+orchestrator then retains its existing lease, checkpoint, dependency,
+idempotency, recovery, and untrusted-result provenance controls.
 
 The older specialist coordinator remains a separate workflow subsystem. Its
 `advance()` path is not used as a substitute for the Brain's durable task
