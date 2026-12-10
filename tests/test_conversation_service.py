@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -681,7 +682,7 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["plan_proposal"]["activation_state"], "proposal_only")
         self.assertEqual(
             result["plan_proposal"]["request_digest"],
-            __import__("hashlib").sha256(
+            hashlib.sha256(
                 result["plan_proposal"]["goal"].encode("utf-8")
             ).hexdigest(),
         )
