@@ -6,7 +6,6 @@ from ASGI lifespan startup and stops it during graceful shutdown.
 from __future__ import annotations
 
 import threading
-import weakref
 from datetime import datetime, timezone
 from typing import Any
 
@@ -41,13 +40,10 @@ class TaskWorkerDeployment:
                 raise ValueError(f"{name} must be between {minimum} and {maximum}")
         self.runtime = runtime
         with runtime._deployment_lock:
-            existing = (
-                runtime._worker_deployment_ref()
-                if runtime._worker_deployment_ref is not None else None
-            )
+            existing = runtime._worker_deployment_owner
             if existing is not None:
                 raise ValueError("task_execution_runtime_already_has_worker_deployment")
-            runtime._worker_deployment_ref = weakref.ref(self)
+            runtime._worker_deployment_owner = self
         self.poll_interval = float(poll_interval)
         self.max_error_backoff = float(max_error_backoff)
         self.shutdown_timeout = float(shutdown_timeout)
