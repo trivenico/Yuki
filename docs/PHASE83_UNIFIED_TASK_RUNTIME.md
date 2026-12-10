@@ -124,6 +124,24 @@ must still authenticate the actor, verify the downstream outcome, and invoke
 the existing `TaskPlanRecoveryService` against the current worker lease and
 checkpoint version. The inventory is discovery, not authorization or evidence.
 
+The trusted host can acquire a recovery lease through
+`TaskExecutionRuntime.claim_task_plan_recovery()` after authenticating and
+authorizing the operator. The claim requires the exact checkpoint version and
+pending step, rejects an active worker lease, cancellation, expired deadlines,
+and uncertain approved-tool outcomes, and does not increment the normal task
+attempt counter. It can take over an expired running lease or a queued/failed
+task that still has a pending checkpoint.
+
+After the existing `TaskPlanRecoveryService` verifies the outcome and commits
+the checkpoint update, the same transaction releases the recovery lease and
+returns the task to `queued` (unless its deadline expired during review, in
+which case it remains failed). The next ordinary worker claim resumes from the
+resolved checkpoint. A confirmed-not-executed outcome clears the pending
+dispatch fence so the step may be dispatched again; confirmed-completed records
+the verified result and advances the plan. No uncertain action is automatically
+replayed, and recovery claims do not spend task attempts.
+
+
 ### Explicit task-plan recovery resolution
 
 A trusted recovery workflow can resolve a durable pending step in exactly one
