@@ -674,8 +674,41 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertGreaterEqual(len(result["proposed_tasks"]), 1)
         self.assertTrue(all(task["requires_approval"] for task in result["proposed_tasks"]
                             if task["task_id"] != "summary"))
-        # The planner only returns a proposal; no specialist capability is dispatched.
+        self.assertEqual(result["plan_proposal"]["schema"], "yuki.capability-plan-proposal.v1")
+        self.assertEqual(result["plan_proposal"]["status"], "proposed")
+        self.assertFalse(result["plan_proposal"]["execution_started"])
+        self.assertEqual(result["plan_proposal"]["tasks"], result["proposed_tasks"])
+        self.assertEqual(result["memory_status"], "not_accessed")
+        # Planning returns before model invocation, memory access, or tool dispatch.
+        self.assertEqual(result["model_turns"], 0)
         self.assertEqual(result["tool_calls"], 0)
+        self.assertEqual(self.observed, [])
+        self.assertIn("No tasks, tools, or external actions have been executed", result["answer"])
+        history = self.service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        )
+        self.assertEqual([item["role"] for item in history], ["user", "assistant"])
+
+    def test_plan_proposal_does_not_resolve_owner_model_or_memory(self):
+        model_resolutions = []
+        memory_resolutions = []
+        service = ConversationService(
+            self.store, self.loop,
+            agent_loop_for_owner=lambda owner_id: model_resolutions.append(owner_id),
+            memory_for_owner=lambda owner_id: memory_resolutions.append(owner_id),
+        )
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Help me plan a secure app",
+            request_id="brain-plan-no-provider",
+            expected_version=0,
+            tools=[],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["model_turns"], 0)
+        self.assertEqual(model_resolutions, [])
+        self.assertEqual(memory_resolutions, [])
 
     def test_explicit_external_action_intent_blocks_tool_dispatch(self):
         invoked = []
