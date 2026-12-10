@@ -387,6 +387,12 @@ class StructuredToolProtocol:
                 "name": item.name,
                 "output": output,
                 "status": status,
+                # A recovered ledger result is not a new handler invocation.
+                # Keep that distinction visible in model context and audit-facing
+                # consumers without treating provenance as a trust upgrade.
+                "execution_origin": (
+                    "recovered" if item.execution_state == "completed" else "dispatched"
+                ),
                 "trust": "untrusted_tool_output",
             })
 
