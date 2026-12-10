@@ -1034,6 +1034,43 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime.close()
             self.assertEqual(task_runtime.health["status"], "closed")
 
+    def test_task_execution_runtime_has_one_api_host_and_owner_only_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite"), password_iterations=100_000,
+            )
+            loop = _loop()
+            task_runtime = TaskExecutionRuntime(
+                task_store=TaskStore(root / "tasks.sqlite"),
+                execution_ledger=SQLiteToolExecutionLedger(str(root / "ledger.sqlite")),
+                audit_log=SQLiteTaskToolAuditLog(str(root / "audit.sqlite")),
+                tool_protocol=loop.tool_protocol,
+                agent_loop=loop,
+                tool_definitions=[],
+                worker_id="exclusive-api-host-worker",
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                task_execution_runtime=task_runtime,
+            )
+            with self.assertRaisesRegex(
+                RuntimeError, "close_requires_host_owner",
+            ):
+                task_runtime.close()
+            with self.assertRaisesRegex(
+                ValueError, "already_has_api_host",
+            ):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    task_execution_runtime=task_runtime,
+                )
+            self.assertEqual(task_runtime.health["status"], "ready")
+            runtime.close()
+            self.assertEqual(task_runtime.health["status"], "closed")
+
     def test_runtime_rejects_two_task_recovery_composition_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
