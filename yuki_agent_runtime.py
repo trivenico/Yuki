@@ -911,6 +911,8 @@ class TaskStore:
             raise ValueError("task_type must be bounded non-empty text")
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
         with self._session() as db:
+            # Keep authorization and page retrieval on one SQLite read snapshot.
+            db.execute("BEGIN")
             owned = db.execute(
                 """SELECT 1 FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=?
                    AND (? IS NULL OR task_type=?)""",
