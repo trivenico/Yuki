@@ -240,6 +240,18 @@ never treated as authority. The coordinator remains the authority for any
 separately reviewed submission, and the durable task orchestrator remains the
 authority for trusted handler execution.
 
+The explicit activation API is `ExecutivePlanner.approve_proposal()`. It first
+revalidates the proposal's request and task-graph digests, then reads the
+coordinator plan under the caller's coordinator read/ownership authorization.
+It compares every persisted subtask's ID, description, required capabilities,
+dependency edges, and approval flag against the exact proposal. A mismatch
+fails before dispatch. Only after this equality check does it call the
+coordinator's separately authorized `advance()`; the coordinator rechecks
+the current specialist registry and `agent:dispatch` authorization before
+creating runtime tasks. Thus submission only persists a pending plan, while
+the explicit approval/dispatch call is the activation boundary. Catalog
+candidate metadata remains excluded from both authority and comparison.
+
 ### Owner-scoped token usage composition
 
 The authenticated API accepts an optional `token_usage_tracker_for_owner`
