@@ -129,8 +129,13 @@ The trusted host can acquire a recovery lease through
 authorizing the operator. The claim requires the exact checkpoint version and
 pending step, rejects an active worker lease, cancellation, expired deadlines,
 and uncertain approved-tool outcomes, and does not increment the normal task
-attempt counter. It can take over an expired running lease or a queued/failed
-task that still has a pending checkpoint.
+attempt counter. When an ordinary worker encounters an expired lease, it
+checks the persisted checkpoint in the same queue transaction. A pending plan
+step is moved to `failed` with a recovery-required event instead of being
+requeued for ordinary execution; the dedicated recovery claim can still take
+over that failed task without consuming another attempt. A checkpoint whose
+digest or schema is invalid is also quarantined and must be repaired through a
+separate trusted integrity-review procedure; it is never treated as retryable.
 
 After the existing `TaskPlanRecoveryService` verifies the outcome and commits
 the checkpoint update, the same transaction releases the recovery lease and
