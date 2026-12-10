@@ -36,7 +36,7 @@ def build_brain_status(
     rows: list[dict[str, str]] = []
     for key, label, required in _COMPONENTS:
         present = components.get(key) is not None
-        status = "ready" if present else ("unavailable" if required else "not_configured")
+        status = "composed" if present else ("unavailable" if required else "not_configured")
         rows.append({
             "key": key,
             "name": label,
@@ -53,13 +53,13 @@ def build_brain_status(
     rows.append({
         "key": "task_plan_handlers",
         "name": "Trusted local task-plan handlers",
-        "status": "ready" if task_plan_ready else "not_configured",
+        "status": "composed" if task_plan_ready else "not_configured",
         "detail": "Supplied-evidence research/reporting only." if task_plan_ready else "No trusted task-plan handler registry is configured.",
     })
     rows.append({
         "key": "voice",
         "name": "Voice STT/TTS",
-        "status": "ready" if voice_enabled and components.get("stt") is not None and components.get("tts") is not None else "disabled",
+        "status": "configured" if voice_enabled and components.get("stt") is not None and components.get("tts") is not None else "disabled",
         "detail": "Configured; microphone and speech synthesis are not probed." if voice_enabled else "Voice is opt-in and currently disabled.",
     })
     rows.append({
