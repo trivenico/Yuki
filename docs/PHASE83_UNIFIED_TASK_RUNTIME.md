@@ -639,3 +639,14 @@ terminal cancellation. A claimed action is not rewritten by this path: claimed
 external work remains subject to the existing execution-ledger recovery rules.
 Cancellation timestamps are sampled only after acquiring the write lock, keeping
 the event and state transition ordered at the transaction boundary.
+
+
+### Durable task-event write boundary
+
+Every task event is appended within the same SQLite transaction as the state
+transition it describes. The event writer now requires a bounded task ID and
+event name, serializes finite JSON with strict UTF-8 encoding, and caps encoded
+details at 4 KiB. Invalid or oversized event details abort the enclosing
+transaction rather than allowing a state transition without its durable event.
+Owner-facing event reads remain sequence-ordered and paginated with a bounded
+page size; oversized historical detail payloads are omitted from that projection.
