@@ -297,5 +297,81 @@ class StructuredToolProtocolTests(unittest.TestCase):
             self.assertEqual(self.calls, [])
 
 
+
+    def test_batch_stops_after_corrupt_completed_result_without_dispatching_later_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "8" * 64
+            original = self.envelope([
+                self.call("first", arguments={"value": "one"}),
+                self.call("second", arguments={"value": "two"}),
+            ])
+            first_run = self.protocol.dispatch(
+                original, execution_id=execution_id, execution_ledger=ledger,
+            )
+            self.assertEqual([item.status for item in first_run], ["completed", "completed"])
+            self.calls.clear()
+            with ledger._connect() as db:
+                db.execute(
+                    "UPDATE tool_execution_ledger SET result_output='tampered' "
+                    "WHERE execution_id=? AND call_id=?",
+                    (execution_id, "second"),
+                )
+
+            retry = self.protocol.dispatch(
+                self.envelope([
+                    self.call("first", arguments={"value": "one"}),
+                    self.call("second", arguments={"value": "two"}),
+                    self.call("third", arguments={"value": "three"}),
+                ]),
+                execution_id=execution_id,
+                execution_ledger=ledger,
+            )
+            self.assertEqual(
+                [item.call_id for item in retry], ["first", "second", "third"],
+            )
+            self.assertEqual(
+                [item.status for item in retry],
+                ["completed", "ledger_conflict", "not_dispatched"],
+            )
+            self.assertEqual(retry[0].output, first_run[0].output)
+            self.assertEqual(retry[1].execution_state, "completed")
+            self.assertEqual(retry[2].execution_state, None)
+            self.assertEqual(self.calls, [])
+            StructuredToolProtocol.validate_results(
+                retry,
+                parse_tool_calls(self.envelope([
+                    self.call("first", arguments={"value": "one"}),
+                    self.call("second", arguments={"value": "two"}),
+                    self.call("third", arguments={"value": "three"}),
+                ])),
+                execution_id=execution_id,
+            )
+
+    def test_batch_stops_after_unknown_outcome(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "7" * 64
+            ledger.prepare(execution_id, "uncertain", "echo", {"value": "uncertain"})
+            ledger.claim(execution_id, "uncertain")
+            ledger.mark_started(execution_id, "uncertain")
+            ledger.mark_unknown(execution_id, "uncertain")
+            self.calls.clear()
+            results = self.protocol.dispatch(
+                self.envelope([
+                    self.call("uncertain", arguments={"value": "uncertain"}),
+                    self.call("must-not-run", arguments={"value": "later"}),
+                ]),
+                execution_id=execution_id,
+                execution_ledger=ledger,
+            )
+            self.assertEqual(
+                [item.status for item in results],
+                ["ledger_conflict", "not_dispatched"],
+            )
+            self.assertEqual(results[0].execution_state, "unknown")
+            self.assertEqual(self.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
