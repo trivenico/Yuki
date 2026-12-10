@@ -247,6 +247,34 @@ class EncryptedMemoryTests(unittest.TestCase):
                 reopened._save([dict(reopened.list()[0], retention_pinned="yes")])
                 reopened._load()
 
+    def test_memory_store_rejects_timestamps_that_overflow_utc_normalization(self):
+        overflowing = "9999-12-31T23:59:59-14:00"
+        cases = (
+            {"created_at": overflowing},
+            {"created_at": "2026-01-01T00:00:00+00:00", "updated_at": overflowing},
+            {"created_at": "2026-01-01T00:00:00+00:00", "expires_at": overflowing},
+            {
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-02T00:00:00+00:00",
+                "correction_history": [{
+                    "text": "Previous fact", "category": "note",
+                    "recorded_at": overflowing,
+                }],
+            },
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            for index, metadata in enumerate(cases):
+                entry = {
+                    "id": f"overflow-{index}", "text": "A saved fact",
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                    **metadata,
+                }
+                store._save([entry])
+                with self.subTest(metadata=metadata):
+                    with self.assertRaisesRegex(RuntimeError, "invalid lifecycle metadata"):
+                        store._load()
+
     def test_time_aware_memory_metadata_and_expiry_are_non_destructive(self):
         with tempfile.TemporaryDirectory() as directory:
             store = MemoryStore(Path(directory) / "memory.json")
