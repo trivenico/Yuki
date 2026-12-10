@@ -612,9 +612,8 @@ class TaskStore:
                         checkpoint = json.loads(encoded_checkpoint)
                         self._validate_checkpoint(checkpoint)
                         state = checkpoint["working_state"]
-                        plan = __import__("core.task_plan", fromlist=["validate_task_plan"]).validate_task_plan(
-                            task_payload["task_plan"]
-                        )
+                        from core.task_plan import validate_task_plan
+                        plan = validate_task_plan(task_payload["task_plan"])
                         expected_plan_digest = hashlib.sha256(
                             json.dumps(plan, ensure_ascii=False, sort_keys=True,
                                        separators=(",", ":"), allow_nan=False).encode("utf-8")
