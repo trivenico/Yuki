@@ -945,6 +945,7 @@ class ConversationService:
                         {"role": "user", "content": user_text.strip()},
                     ],
                     list(tools),
+                    max_transcript_chars=getattr(agent_loop, "max_transcript_chars", 80_000),
                 )
             except (TypeError, ValueError) as exc:
                 raise ValueError(
