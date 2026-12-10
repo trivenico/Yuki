@@ -40,11 +40,14 @@ class TaskPlanRecoveryService:
         plan: Mapping[str, Any],
         step_id: str,
         *,
+        actor_id: str,
         expected_version: int,
         resolution: str,
         resolution_reference: str,
     ) -> dict[str, Any]:
         """Authorize, verify, then atomically resolve the exact pending step."""
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
+            raise ValueError("actor_id must be bounded authenticated identity text")
         if not isinstance(resolution, str) or resolution not in {"confirmed_completed", "confirmed_not_executed"}:
             raise ValueError("recovery resolution is invalid")
         if (not isinstance(resolution_reference, str) or not resolution_reference.strip()
@@ -68,6 +71,7 @@ class TaskPlanRecoveryService:
         if not isinstance(stored_plan_digest, str) or stored_plan_digest != plan_digest:
             raise ValueError("task plan identity mismatch during recovery")
         authorized = self._authorize(
+            actor_id=actor_id,
             task_id=task_id,
             worker_id=worker_id,
             step_id=step_id,
