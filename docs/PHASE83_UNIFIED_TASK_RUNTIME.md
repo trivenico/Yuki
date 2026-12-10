@@ -230,10 +230,15 @@ task includes matching capability-catalog candidates (identifier, descriptive
 name/domain/status, execution mode, and approval metadata). Candidate entries
 are explicitly marked `dispatchable=false`; they are discovery hints only and
 are never converted into handler registrations or permissions. The proposal
-also exposes the executive layer's goal digest and non-dispatchable activation
-state. The coordinator remains the authority for any separately reviewed
-submission, and the durable task orchestrator remains the authority for trusted
-handler execution.
+also exposes the executive layer's goal digest, a separate SHA-256 digest
+over the exact task graph, and non-dispatchable activation state. Proposal
+submission recomputes the task-graph digest after structural validation and
+rejects changed task descriptions, capability requirements, dependencies, or
+approval flags even when the original goal digest is unchanged. Catalog
+candidate hints are intentionally excluded from the execution digest and are
+never treated as authority. The coordinator remains the authority for any
+separately reviewed submission, and the durable task orchestrator remains the
+authority for trusted handler execution.
 
 ### Owner-scoped token usage composition
 
