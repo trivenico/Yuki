@@ -40,6 +40,7 @@ class StructuredToolResult:
     output: str
     status: str = "completed"
     execution_id: str | None = None
+    call_digest: str | None = None
 
 
 def parse_tool_calls(response: str) -> tuple[StructuredToolCall, ...]:
@@ -112,6 +113,22 @@ class StructuredToolProtocol:
     def tool_supports_idempotency(self, name: str) -> bool:
         return self._runtime.tool_supports_idempotency(name)
 
+    @staticmethod
+    def call_digest(call: StructuredToolCall) -> str:
+        """Fingerprint the exact canonical call, including its arguments."""
+        if not isinstance(call, StructuredToolCall):
+            raise ToolProtocolError("tool call identity is invalid.")
+        try:
+            canonical = json.dumps(
+                {"id": call.call_id, "name": call.name, "arguments": call.arguments},
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            return hashlib.sha256(
+                ("yuki-tool-call-evidence:v1:" + canonical).encode("utf-8")
+            ).hexdigest()
+        except (TypeError, ValueError, UnicodeEncodeError, RecursionError, OverflowError) as exc:
+            raise ToolProtocolError("tool call identity cannot be fingerprinted.") from exc
+
     def dispatch(self, response: str, *, execution_id: str | None = None,
                  execution_ledger=None,
                  on_call_started: Callable[[StructuredToolCall], None] | None = None
@@ -131,6 +148,7 @@ class StructuredToolProtocol:
             raise ToolProtocolError("execution ledger does not implement the required lifecycle.")
         results = []
         for call in calls:
+            call_digest = self.call_digest(call)
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
             call_key = (hashlib.sha256(("yuki-tool-call:v1:" + execution_id + ":" + call.call_id).encode("utf-8")).hexdigest()
                         if execution_id is not None else None)
@@ -146,7 +164,7 @@ class StructuredToolProtocol:
                 if claimed is None:
                     results.append(StructuredToolResult(
                         call.call_id, call.name, "Execution ledger refused replay or concurrent dispatch.",
-                        "ledger_conflict", execution_id,
+                        "ledger_conflict", execution_id, call_digest,
                     ))
                     continue
                 started = execution_ledger.mark_started(execution_id, call.call_id)
@@ -172,7 +190,9 @@ class StructuredToolProtocol:
                         raise RuntimeError("tool execution completed but ledger completion was not committed")
                 else:
                     execution_ledger.mark_unknown(execution_id, call.call_id)
-            results.append(StructuredToolResult(call.call_id, call.name, output, status, execution_id))
+            results.append(StructuredToolResult(
+                call.call_id, call.name, output, status, execution_id, call_digest,
+            ))
         return tuple(results)
 
     @staticmethod
@@ -206,7 +226,8 @@ class StructuredToolProtocol:
                        (result.call_id, result.name, result.output, result.status)):
                 raise ToolProtocolError("tool result fields must be bounded text values.")
             if (result.call_id != call.call_id or result.name != call.name
-                    or result.execution_id != execution_id):
+                    or result.execution_id != execution_id
+                    or result.call_digest != StructuredToolProtocol.call_digest(call)):
                 raise ToolProtocolError("tool result identity does not match its originating call.")
             if result.status not in allowed_statuses:
                 raise ToolProtocolError("tool result status is not recognized.")
