@@ -382,10 +382,10 @@ class KnowledgeIndexer:
                     if (item.get("provenance") != "imported"
                             or item.get("claim_key") != "knowledge_chunk_sha256"
                             or not isinstance(text_value, str)
-                            or not text_value.startswith("Source: " + source + "\\n")):
+                            or not text_value.startswith("Source: " + source + "\n")):
                         complete = False
                         break
-                    chunk = text_value.split("\\n", 1)[1]
+                    chunk = text_value.split("\n", 1)[1]
                     expected = item.get("claim_value")
                     if (not isinstance(expected, str) or len(expected) != 64
                             or hashlib.sha256(chunk.encode("utf-8")).hexdigest() != expected):
