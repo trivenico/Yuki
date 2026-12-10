@@ -21,10 +21,28 @@ def build_brain_dependency_audit(provider: Any, conversation_runtime: Any, task_
     store = getattr(task_runtime, "task_store", None)
     worker = getattr(task_runtime, "worker", None)
     recovery = getattr(task_runtime, "recovery", None)
+    conversation_service = getattr(conversation_runtime, "conversations", None)
+    memory_factory = getattr(conversation_runtime, "memory_provider", None)
+    orchestrator = getattr(task_runtime, "task_orchestrator", None)
+
+    memory_factory_ok = memory_factory is getattr(conversation_service, "memory_for_owner", None)
+    embedding_provider = getattr(memory_factory, "_embedding_provider", None)
+    if embedding_provider is not None:
+        memory_factory_ok = memory_factory_ok and embedding_provider is provider
+    orchestrator_ok = (
+        orchestrator is not None
+        and getattr(handler, "_task_orchestrator", None) is orchestrator
+        and getattr(handler, "_loop", None) is task_loop
+        and getattr(handler, "_store", None) is store
+    )
 
     checks = [
         ("conversation_provider", provider is not None and conversation_provider is provider,
          "Conversation model adapter shares the composition-root provider."),
+        ("conversation_memory_factory", memory_factory_ok,
+         "Conversation service and application runtime share the owner-memory factory; its embedding provider is shared when configured."),
+        ("task_orchestrator", orchestrator_ok,
+         "Task handler uses the runtime's orchestrator, agent loop, and task store."),
         ("task_provider", provider is not None and task_provider is provider,
          "Task model adapter shares the composition-root provider."),
         ("task_tool_protocol", task_loop is not None and protocol is not None
