@@ -141,6 +141,14 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertTrue(any(item["event"] == "owner_approved" for item in events["events"]))
+        approval_event = next(item for item in events["events"] if item["event"] == "owner_approved")
+        self.assertEqual(approval_event["details"], {
+            "approval_scope": "authenticated_owner_session",
+        })
+        self.assertFalse(any(
+            "owner_hash" in item["details"] or "session_hash" in item["details"]
+            for item in events["events"]
+        ))
 
     def test_cross_owner_approval_and_cancel_are_not_found(self):
         status, body = self.submit()
@@ -228,3 +236,16 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["task"]["status"], "running")
         self.assertTrue(body["task"]["cancel_requested"])
+
+
+    def test_task_api_filters_other_task_types_in_shared_store(self):
+        self.store.submit(
+            "unrelated", {"private": "not part of the agent API"},
+            approval_required=True, owner_id=self.one.user_id,
+            session_id=self.one_session.token,
+        )
+        status, body = self.request(
+            "GET", "/v1/agent/tasks", token=self.one_session.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["tasks"], [])
