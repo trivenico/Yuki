@@ -130,7 +130,9 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         first_result = first_runtime.run_once()
         self.assertEqual(first_result["status"], "recovery_required")
         self.assertEqual(self.store.get(task["id"])["status"], "running")
-        checkpoint = self.store.get_checkpoint(task["id"], "brain-worker-a")
+        checkpoint = self.store.get_checkpoint(
+            task["id"], self.store.get(task["id"])["worker_id"]
+        )
         self.assertEqual(checkpoint["checkpoint"]["completed_step_ids"], ["prepare"])
         self.assertEqual(checkpoint["checkpoint"]["pending_step_id"], "publish")
         first_runtime.close()
@@ -283,16 +285,20 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.get_task_plan_recovery_candidates(), [])
 
     def test_recovery_health_counts_invalid_checkpoints_without_exposing_payload(self):
-        task = self.store.submit("agent", {}, approval_required=False)
-        claimed = self.store.claim_next("checkpoint-worker")
         plan = {"schema_version": 1, "steps": [
             {"id": "publish", "title": "Publish", "depends_on": []},
         ]}
-        checkpoint = self.store.initialize_task_plan(task["id"], "checkpoint-worker", plan)
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False
+        )
+        claimed = self.store.claim_next("checkpoint-worker")
+        checkpoint = self.store.initialize_task_plan(
+            task["id"], claimed["worker_id"], plan
+        )
         pending = dict(checkpoint["checkpoint"])
         pending["pending_step_id"] = "publish"
         self.store.save_checkpoint(
-            task["id"], "checkpoint-worker", pending,
+            task["id"], claimed["worker_id"], pending,
             expected_version=checkpoint["version"],
         )
         with self.store._session() as db:
