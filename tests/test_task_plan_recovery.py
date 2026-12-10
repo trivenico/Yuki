@@ -82,7 +82,8 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             resolution="confirmed_not_executed",
             resolution_reference="incident-123",
         )
-        self.assertEqual(resolved["resolution"], "confirmed_not_executed")
+        self.assertEqual(resolved["task_id"], self.task["id"])
+        self.assertEqual(resolved["version"], self.pending["version"] + 1)
 
     def test_resume_rejects_completed_step_without_result_before_dispatch(self):
         plan, task_id, _ = self._completed_checkpoint_for_resume_validation()
