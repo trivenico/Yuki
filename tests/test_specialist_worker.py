@@ -53,7 +53,7 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.runtime, db,
             [SpecialistAgent("code-review", "Code review", frozenset({"coding"}), "emit")],
             authorize=lambda actor, action, _plan: actor == "alice" and action in {
-                "agent:plan", "agent:dispatch", "agent:read"
+                "agent:plan", "agent:dispatch", "agent:read", "agent:cancel"
             },
         )
 
