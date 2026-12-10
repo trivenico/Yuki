@@ -418,6 +418,50 @@ class TaskStoreTests(unittest.TestCase):
             [event["event"] for event in self.store.events(task["id"])].count("checkpoint_saved"), 2
         )
 
+    def test_task_plan_recovery_inventory_is_bounded_and_sanitized(self):
+        task = self.store.submit(
+            "agent", {"private": "payload"}, approval_required=False,
+            owner_id="owner-secret", session_id="session-secret",
+        )
+        self.store.claim_next("worker-a")
+        checkpoint = {
+            "schema_version": 1,
+            "completed_step_ids": [],
+            "pending_step_id": "research",
+            "working_state": {"task_plan_digest": "a" * 64},
+        }
+        self.store.save_checkpoint(task["id"], "worker-a", checkpoint, expected_version=0)
+
+        candidates = self.store.list_task_plan_recovery_candidates(limit=10)
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate["task_id"], task["id"])
+        self.assertEqual(candidate["pending_step_id"], "research")
+        self.assertEqual(candidate["plan_digest"], "a" * 64)
+        self.assertEqual(candidate["checkpoint_version"], 1)
+        self.assertNotIn("payload", candidate)
+        self.assertNotIn("owner_hash", candidate)
+        self.assertNotIn("session_hash", candidate)
+        self.assertNotIn("working_state", candidate)
+
+    def test_task_plan_recovery_inventory_rejects_checkpoint_tampering(self):
+        task = self.store.submit("agent", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        checkpoint = {
+            "schema_version": 1,
+            "completed_step_ids": [],
+            "pending_step_id": "research",
+            "working_state": {"task_plan_digest": "b" * 64},
+        }
+        self.store.save_checkpoint(task["id"], "worker-a", checkpoint, expected_version=0)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET checkpoint_json=? WHERE task_id=?",
+                ('{"schema_version":1}', task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            self.store.list_task_plan_recovery_candidates(limit=10)
+
     def test_task_plan_step_completion_is_atomic_and_dependency_aware(self):
         task = self.store.submit("agent", {}, approval_required=False)
         self.store.claim_next("worker-a")
