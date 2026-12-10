@@ -629,3 +629,13 @@ deadline to remain valid after the SQLite write lock is acquired; an expired
 worker cannot move its task back to the approval queue. Approval expiry,
 one-time action claiming, execution confirmation, and sanitized execution-event
 writes likewise sample their decision time inside the write transaction.
+
+
+### Cancellation of queued approved-tool actions
+
+Cancelling a queued task now expires both pending owner approvals and approved
+but not-yet-claimed tool actions in the same SQLite transaction as the task's
+terminal cancellation. A claimed action is not rewritten by this path: claimed
+external work remains subject to the existing execution-ledger recovery rules.
+Cancellation timestamps are sampled only after acquiring the write lock, keeping
+the event and state transition ordered at the transaction boundary.
