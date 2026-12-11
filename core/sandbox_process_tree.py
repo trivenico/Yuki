@@ -91,31 +91,40 @@ def observe_linux_process_tree(
     consumed = 0
     complete = True
     try:
-        entries = sorted(
-            (entry for entry in root.iterdir() if _PID_NAME.fullmatch(entry.name)),
-            key=lambda entry: int(entry.name),
-        )
+        entries = []
+        with __import__("os").scandir(root) as iterator:
+            for entry in iterator:
+                if _PID_NAME.fullmatch(entry.name):
+                    entries.append((int(entry.name), Path(entry.path)))
+                    if len(entries) > max_processes:
+                        break
+        entries.sort(key=lambda item: item[0])
     except OSError:
         raise RuntimeError("sandbox_process_tree_procfs_unavailable") from None
     if len(entries) > max_processes:
         entries = entries[:max_processes]
         complete = False
         unreadable += 1
-    for entry in entries:
+    for process_pid, entry in entries:
         if scanned >= max_processes:
             complete = False
             unreadable += 1
             break
         scanned += 1
         try:
+            remaining = max_total_stat_bytes - consumed
+            if remaining <= 0:
+                complete = False
+                unreadable += 1
+                break
             with (entry / "stat").open("rb") as stream:
-                raw = stream.read(_MAX_STAT_BYTES + 1)
+                raw = stream.read(min(_MAX_STAT_BYTES + 1, remaining + 1))
             consumed += len(raw)
             if consumed > max_total_stat_bytes:
                 complete = False
                 unreadable += 1
                 break
-            processes.append(_parse_stat(int(entry.name), raw))
+            processes.append(_parse_stat(process_pid, raw))
         except (OSError, ValueError):
             # Processes can exit while /proc is being scanned. Preserve that
             # uncertainty rather than silently claiming a complete process tree.
