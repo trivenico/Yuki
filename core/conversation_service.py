@@ -916,6 +916,7 @@ class ConversationService:
                 assistant_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
                     role="assistant", content="\n".join(lines),
+                    verification=_verification_provenance(reason="direct_application_response"),
                     idempotency_key=f"assistant:{request_id}",
                     expected_version=user_result["version"], lease_token=lease_token,
                 )
@@ -1351,6 +1352,7 @@ class ConversationService:
                     "conversation_id": conversation_id,
                     "status": "completed",
                     "answer": assistant_result["message"]["content"],
+                    "verification": assistant_result["message"].get("verification"),
                     "version": assistant_result["version"],
                     "model_turns": 0,
                     "tool_calls": 0,
@@ -1406,6 +1408,7 @@ class ConversationService:
                     "conversation_id": conversation_id,
                     "status": "completed",
                     "answer": assistant_result["message"]["content"],
+                    "verification": assistant_result["message"].get("verification"),
                     "version": assistant_result["version"],
                     "model_turns": 0,
                     "tool_calls": 0,
@@ -1463,6 +1466,7 @@ class ConversationService:
                     "conversation_id": conversation_id,
                     "status": "completed",
                     "answer": assistant_result["message"]["content"],
+                    "verification": assistant_result["message"].get("verification"),
                     "version": assistant_result["version"],
                     "model_turns": 0,
                     "tool_calls": 0,
