@@ -8,7 +8,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from core.sandbox_attestation_challenges import SandboxAttestationChallengeStore
-from core.sandbox_docker_attestation import verify_docker_observation_attestation_once
+from core.sandbox_docker_attestation import (
+    docker_observation_digest,
+    verify_docker_observation_attestation_once,
+)
 from core.sandbox_runtime import SandboxRuntimeError
 
 
@@ -36,7 +39,9 @@ class DockerObservationAttestationTests(unittest.TestCase):
             ("/version", "c" * 64),
             ("/v1.41/containers/" + "d" * 64 + "/json", "e" * 64),
         )
-        self.observation_digest = "f" * 64
+        self.observation_digest = docker_observation_digest(
+            peer=self.peer, api_version="1.41", response_sha256=self.responses,
+        )
         self.claims = {
             "schema_version": 1, "nonce": self.challenge.nonce,
             "manifest_digest": self.expected["manifest_digest"],
@@ -64,7 +69,8 @@ class DockerObservationAttestationTests(unittest.TestCase):
             "challenge_store": self.store, "payload": payload, "signature": signature,
             "trusted_public_key": self.public, "expected_nonce": self.challenge.nonce,
             **self.expected, "expected_lifecycle_attempt_id": "attempt-1",
-            "expected_lifecycle_version": 4, "expected_peer_uid": 0,
+            "expected_lifecycle_version": 4, "expected_peer_pid": 55,
+            "expected_peer_start_time_ticks": 100, "expected_peer_uid": 0,
             "expected_peer_gid": 0, "expected_peer_executable_path": "/usr/bin/dockerd",
             "expected_peer_executable_sha256": "b" * 64,
             "expected_peer_host_boot_id": self.expected["host_boot_id"],
