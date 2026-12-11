@@ -992,6 +992,17 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
         self.assertEqual(audit_event["event"], "task_plan_step_recovery_completed")
         self.assertEqual(audit_event["details"]["actor_id"], "operator-1")
         self.assertEqual(audit_event["details"]["resolution_reference"], "incident-3")
+        self.assertEqual(audit_event["details"]["recovery_resolution"], "confirmed_completed")
+        self.assertEqual(audit_event["details"]["previous_version"], self.pending["version"])
+        self.assertEqual(audit_event["details"]["version"], self.pending["version"] + 1)
+        self.assertEqual(audit_event["details"]["checkpoint_digest"], result["digest"])
+        self.assertEqual(
+            audit_event["details"]["result_sha256"],
+            hashlib.sha256(json.dumps(
+                result["checkpoint"]["working_state"]["task_plan_step_results"]["publish"],
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")).hexdigest(),
+        )
         self.assertIsNone(result["checkpoint"]["pending_step_id"])
         self.assertEqual(
             result["checkpoint"]["working_state"]["task_plan_completed_step_ids"],
