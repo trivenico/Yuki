@@ -85,7 +85,7 @@ def _canonical_json(payload: bytes) -> tuple[dict[str, Any], bytes]:
             parsed, sort_keys=True, separators=(",", ":"),
             ensure_ascii=True, allow_nan=False,
         ).encode("ascii")
-    except (UnicodeError, ValueError, TypeError) as exc:
+    except (UnicodeError, ValueError, TypeError, RecursionError) as exc:
         raise SandboxRuntimeError("attestation payload is not unambiguous canonical JSON") from exc
     if type(parsed) is not dict or canonical != payload:
         raise SandboxRuntimeError("attestation payload must be a canonical JSON object")
