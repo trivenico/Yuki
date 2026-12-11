@@ -265,23 +265,11 @@ def verify_docker_observation_attestation_once(
             or issued > now or expires <= now):
         raise SandboxRuntimeError("docker observation attestation stale or malformed")
 
-    # Re-read immediately before consumption. This narrows, but cannot eliminate,
-    # the cross-database race: lifecycle and challenge ledgers are separate SQLite
-    # transactions. Strict atomic fencing requires a shared transaction authority.
-    try:
-        latest = lifecycle_store.get_verified(attempt_id=attempt_id, owner_id=owner_id)
-    except (ValueError, RuntimeError):
-        raise SandboxRuntimeError("docker observation lifecycle changed before consumption") from None
-    if (latest.version != expected_lifecycle_version
-            or latest.record.state not in {"started", "running"}
-            or latest.record.container_id != expected_runtime_instance_id
-            or latest.record.process_pid != expected_process_pid
-            or latest.record.process_start_time_ticks != expected_process_start_time_ticks
-            or latest.record.identity.manifest_digest != expected_manifest_digest
-            or latest.record.identity.supervisor.host_boot_id != expected_host_boot_id):
-        raise SandboxRuntimeError("docker observation lifecycle version fence failed")
-
-    consumed = challenge_store.consume_verified(
+    consumed = challenge_store.consume_verified_with_lifecycle(
+        lifecycle_store=lifecycle_store,
+        owner_id=owner_id,
+        attempt_id=attempt_id,
+        expected_lifecycle_version=expected_lifecycle_version,
         nonce=expected_nonce,
         manifest_digest=expected_manifest_digest,
         runtime_instance_id=expected_runtime_instance_id,
