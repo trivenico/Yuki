@@ -106,7 +106,7 @@ class EvaluationService:
                     owner_id=owner_id, experiment_id=experiment_id,
                 )
                 if (
-                    experiment.status != "running"
+                    experiment.status not in {"running", "evaluated"}
                     or experiment.candidate_id != candidate_id
                     or experiment.benchmark_id != benchmark.benchmark_id
                     or experiment.benchmark_version != benchmark.version
@@ -136,11 +136,20 @@ class EvaluationService:
                         "idempotency key was used for a different evaluation request"
                     )
                 if self.experiment_journal is not None:
-                    self.experiment_journal.transition(
+                    current_experiment = self.experiment_journal.get(
                         owner_id=owner_id, experiment_id=experiment_id,
-                        to_status="evaluated", actor="system",
-                        evaluation_run_id=previous.run_id,
                     )
+                    if current_experiment.status == "evaluated":
+                        if current_experiment.evaluation_run_id != previous.run_id:
+                            raise ResearchExperimentConflict(
+                                "evaluated experiment is linked to a different evaluation run"
+                            )
+                    else:
+                        self.experiment_journal.transition(
+                            owner_id=owner_id, experiment_id=experiment_id,
+                            to_status="evaluated", actor="system",
+                            evaluation_run_id=previous.run_id,
+                        )
                 return previous
             request_digest = self.store.request_digest_for(
                 benchmark_id=benchmark.benchmark_id,
