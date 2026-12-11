@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from main import _authenticate_specialist_reviewer
+from main import _authenticate_specialist_reviewer, _configured_specialist_handler_roles
 
 
 class SpecialistReviewerAuthenticationTests(unittest.TestCase):
@@ -24,6 +24,29 @@ class SpecialistReviewerAuthenticationTests(unittest.TestCase):
             with patch("main.getpass.getpass", return_value="wrong-token"):
                 with self.assertRaisesRegex(PermissionError, "authentication failed"):
                     _authenticate_specialist_reviewer()
+
+    def test_host_binding_configuration_accepts_only_fixed_builtin_roles(self):
+        with patch.dict("os.environ", {
+            "YUKI_SPECIALIST_HANDLER_BINDINGS": '{"translator":"research","writer":"reporting"}',
+        }):
+            self.assertEqual(
+                _configured_specialist_handler_roles(),
+                {"translator": "research", "writer": "reporting"},
+            )
+        with patch.dict("os.environ", {
+            "YUKI_SPECIALIST_HANDLER_BINDINGS": '{"shell":"execute"}',
+        }):
+            self.assertEqual(_configured_specialist_handler_roles(), {})
+
+    def test_host_binding_configuration_rejects_oversized_or_non_object_values(self):
+        with patch.dict("os.environ", {
+            "YUKI_SPECIALIST_HANDLER_BINDINGS": "[" + (" " * 8_001) + "]",
+        }):
+            self.assertEqual(_configured_specialist_handler_roles(), {})
+        with patch.dict("os.environ", {
+            "YUKI_SPECIALIST_HANDLER_BINDINGS": '["research"]',
+        }):
+            self.assertEqual(_configured_specialist_handler_roles(), {})
 
     def test_missing_or_short_reviewer_configuration_fails_closed(self):
         with patch.dict("os.environ", {
