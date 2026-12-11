@@ -177,11 +177,56 @@ def _build_semantic_verification_evidence(
                 "content_sha256": digest,
                 "content": content,
             })
+    for result in provider_results:
+        if result.source != "task_result" or not result.rendered_text:
+            continue
+        # Task-result context is a header followed by canonical JSON records.
+        # The outer digest authenticates the exact result object as rendered;
+        # specialist output remains untrusted and is never promoted to a claim.
+        _, separator, payload = result.rendered_text.partition("\\n")
+        if not separator or not payload.strip():
+            raise ValueError("task-result verification evidence is malformed")
+        lines = [line for line in payload.splitlines() if line.strip()]
+        if not 1 <= len(lines) <= 32:
+            raise ValueError("task-result verification evidence exceeds its record limit")
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except (TypeError, ValueError, RecursionError) as exc:
+                raise ValueError("task-result verification record is malformed") from exc
+            if not isinstance(record, Mapping):
+                raise ValueError("task-result verification record is malformed")
+            task_id, step_id = record.get("task_id"), record.get("step_id")
+            source, trust = record.get("source"), record.get("trust")
+            result_payload, digest = record.get("result"), record.get("result_sha256")
+            if (
+                source != "task_execution_result" or trust != "untrusted_reference"
+                or not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160
+                or not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 64
+                or not isinstance(digest, str) or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)
+            ):
+                raise ValueError("task-result verification record failed identity validation")
+            content = json.dumps(
+                result_payload, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            actual_digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            if actual_digest != digest or len(content) > 12_000:
+                raise ValueError("task-result verification record failed digest or size validation")
+            evidence.append({
+                "kind": "source_excerpt",
+                "source": "task_result",
+                "source_record_id": task_id,
+                "step_id": step_id,
+                "trust": "untrusted_reference",
+                "content_sha256": digest,
+                "content": content,
+            })
     if len(evidence) + len(reconciled_claims) > 32:
         raise ValueError("combined semantic verification evidence exceeds 32 records")
     # Claims remain available for source-key/conflict context, while actual
-    # document passages are included first so verifier references can point
-    # directly to the underlying text rather than a chunk digest.
+    # document/task passages are included first as untrusted source excerpts.
     evidence.extend(dict(item) for item in reconciled_claims)
     return evidence
 
@@ -1450,7 +1495,13 @@ class ConversationService:
                             "evidence references were invalid or a conflict was not fully represented. "
                             "Please retry after the evidence sources are checked."
                         )
-                    elif self.semantic_verifier is not None and reconciled_claims:
+                    elif self.semantic_verifier is not None and (
+                        reconciled_claims or any(
+                            result.source in {"workspace_knowledge", "task_result"}
+                            and bool(result.rendered_text)
+                            for result in provider_results
+                        )
+                    ):
                         semantic_evidence = _build_semantic_verification_evidence(
                             provider_results, reconciled_claims,
                         )
