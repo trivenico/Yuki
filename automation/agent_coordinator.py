@@ -147,6 +147,8 @@ class SpecialistAgentCoordinator:
                 db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
             if "deadline_at" not in columns:
                 db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN deadline_at TEXT")
+            if "dispatch_intent_json" not in columns:
+                db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN dispatch_intent_json TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plan_subtasks_plan_status ON agent_plan_subtasks(plan_id, status)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
@@ -427,8 +429,7 @@ class SpecialistAgentCoordinator:
     def set_health_router(self, router) -> None:
         """Install a trusted, startup-configured health-aware selection policy."""
         if router is not None and not callable(getattr(router, "select", None)):
-            raise TypeError("health_router_must_provide_select")
-        self._health_router = router
+            raise TypeError("health_router_must_provide_select")        self._health_router = router
 
     def _route(
         self, subtask: SubtaskSpec, *, use_health_router: bool = True,
@@ -664,15 +665,27 @@ class SpecialistAgentCoordinator:
                 argument += header + "\n".join(dependency_outputs)
             if dispatched_count >= max_dispatch:
                 continue
-            task = self.runtime.enqueue(
-                actor_id=actor_id,
-                idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
-                name=f"agent-{agent.agent_id}-{row['subtask_id']}",
-                steps=[{
+            proposed_intent = {
+                "name": f"agent-{agent.agent_id}-{row['subtask_id']}",
+                "steps": [{
                     "name": row["subtask_id"], "action": agent.action,
                     "argument": argument,
                     "requires_approval": bool(row["requires_approval"]),
                 }],
+            }
+            # First writer atomically fixes the complete dispatch payload. Any
+            # concurrent/recovering coordinator must replay this exact intent,
+            # never reroute or rebuild handoffs under the same idempotency key.
+            intent = self._persist_dispatch_intent(
+                plan_id=plan_id, subtask_id=row["subtask_id"],
+                proposed_intent=proposed_intent,
+            )
+            if intent is None:
+                continue
+            task = self.runtime.enqueue(
+                actor_id=actor_id,
+                idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
+                name=intent["name"], steps=intent["steps"],
             )
             attached = self._set_subtask(
                 plan_id, row["subtask_id"], task_id=task.task_id, status=task.state,
@@ -824,6 +837,65 @@ class SpecialistAgentCoordinator:
             self._set_subtask(plan_id, row["subtask_id"], status=state)
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
+
+    def _persist_dispatch_intent(
+        self, *, plan_id: str, subtask_id: str, proposed_intent: dict,
+    ) -> dict | None:
+        """Atomically establish one immutable payload for a subtask dispatch.
+
+        This durable first-writer-wins fence means every coordinator replays
+        the same payload with the same idempotency key. It avoids a time-based
+        lease and never holds this SQLite lock while calling TaskRuntime.
+        """
+        if not isinstance(proposed_intent, dict) or set(proposed_intent) != {"name", "steps"}:
+            raise ValueError("dispatch intent has an invalid shape.")
+        encoded = json.dumps(proposed_intent, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 16 * 1024:
+            raise AgentPlanError("dispatch intent exceeds the byte limit.")
+        def valid(value):
+            return (
+                isinstance(value, dict) and set(value) == {"name", "steps"}
+                and isinstance(value["name"], str) and bool(value["name"])
+                and isinstance(value["steps"], list) and len(value["steps"]) == 1
+                and isinstance(value["steps"][0], dict)
+                and set(value["steps"][0]) == {"name", "action", "argument", "requires_approval"}
+                and isinstance(value["steps"][0]["name"], str)
+                and value["steps"][0]["action"] == "emit"
+                and isinstance(value["steps"][0]["argument"], str)
+                and type(value["steps"][0]["requires_approval"]) is bool
+            )
+        try:
+            decoded = json.loads(encoded)
+        except json.JSONDecodeError as exc:
+            raise AgentPlanError("dispatch intent is malformed.") from exc
+        if not valid(decoded):
+            raise AgentPlanError("dispatch intent is malformed.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT status, task_id, dispatch_intent_json FROM agent_plan_subtasks "
+                "WHERE plan_id=? AND subtask_id=?", (plan_id, subtask_id),
+            ).fetchone()
+            if row is None or row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
+                return None
+            if row["task_id"] is not None:
+                return None
+            if row["dispatch_intent_json"] is None:
+                cursor = db.execute(
+                    "UPDATE agent_plan_subtasks SET dispatch_intent_json=? "
+                    "WHERE plan_id=? AND subtask_id=? AND dispatch_intent_json IS NULL "
+                    "AND task_id IS NULL AND status NOT IN "
+                    "('succeeded','failed','cancelled','blocked')",
+                    (encoded, plan_id, subtask_id),
+                )
+                return decoded if cursor.rowcount == 1 else None
+            try:
+                existing = json.loads(row["dispatch_intent_json"])
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise AgentPlanError("persisted dispatch intent is corrupt.") from exc
+            if not valid(existing):
+                raise AgentPlanError("persisted dispatch intent is invalid.")
+            return existing
 
     def _recover_existing_dispatch(
         self, *, actor_id: str, plan_id: str, plan_key: str, subtask_id: str,
