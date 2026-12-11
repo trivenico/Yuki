@@ -21,6 +21,7 @@ def build_brain_dependency_audit(
     knowledge_indexer: Any = None, searchable_memory: Any = None,
     recovery_engine: Any = None, recovery_audit: Any = None,
     specialist_runtime: Any = None,
+    require_semantic_verifier: bool = False,
 ) -> dict[str, Any]:
     """Verify actual object-identity edges without side effects or runtime probes."""
     conversation_provider = _provider(conversation_runtime, conversation=True)
@@ -57,6 +58,7 @@ def build_brain_dependency_audit(
     audit_database_path = getattr(semantic_audit_store, "database_path", None)
     semantic_audit_ok = (
         semantic_verifier is None and semantic_audit_store is None
+        and require_semantic_verifier is False
     ) or (
         semantic_verifier is not None
         and isinstance(semantic_audit_store, SemanticVerificationAuditStore)
@@ -292,7 +294,9 @@ def build_brain_dependency_audit(
             "key": key,
             "status": (
                 working_memory_status if key == "task_working_memory"
+                else "disconnected" if key == "semantic_claim_verification" and require_semantic_verifier and not semantic_verifier_ok
                 else "disabled" if key == "semantic_claim_verification" and not semantic_verifier_ok
+                else "disconnected" if key == "semantic_verification_audit" and require_semantic_verifier and not semantic_audit_ok
                 else "disabled" if key == "specialist_health_routing" and not specialist_health_routing_enabled
                 else "connected" if ok else "disconnected"
             ),
