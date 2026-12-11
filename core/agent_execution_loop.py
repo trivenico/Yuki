@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.memory_context import MemoryContextError
+from core.answer_grounding import apply_grounding_policy
 
 
 class AgentExecutionError(RuntimeError):
@@ -241,6 +242,7 @@ class AgentExecutionLoop:
             raise ValueError("user_text must be non-empty text of at most 20000 characters.")
         if not isinstance(system_text, str) or len(system_text) > 10_000:
             raise ValueError("system_text must be text of at most 10000 characters.")
+        system_text = apply_grounding_policy(system_text)
         if not isinstance(tools, (list, tuple)) or len(tools) > 32:
             raise ValueError("tools must contain at most 32 definitions.")
         if any(not isinstance(tool, Mapping) for tool in tools):
