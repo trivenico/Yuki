@@ -282,6 +282,7 @@ The following foundations are present and were verified in the current branch:
 - `evaluation/run_store.py`: owner-scoped, idempotent evaluation reports with
   immutable digest verification and expiring execution claims.
 - `evaluation/comparison.py`: evaluation comparison.
+- `evaluation/candidate_registry.py`: owner-scoped immutable candidate identities, artifact digests, and parent lineage.
 - `companion/evolution.py`: opt-in proposal-oriented observation analysis.
 
 The current evaluation run store's candidate identifier is a label. It does not
@@ -293,18 +294,18 @@ contract or trusted isolated experiment runner.
 ### Corrected delivery status
 
 1. **Present:** benchmark registry, evaluator, run store, and comparison tools.
-2. **Not verified on this branch:** candidate registry and immutable lineage.
+2. **Present:** immutable candidate registry and owner-scoped parent lineage; candidate content remains represented by caller-supplied digest, not stored artifact bytes.
 3. **Not verified on this branch:** candidate execution manifest/receipt contracts
    and durable receipt journal.
 4. **Partially implemented:** durable experiment records can be linked to
    integrity-verified, owner-scoped evaluation runs through `EvaluationService`.
    **Not implemented:** trusted isolated candidate execution, artifact-to-run
-   proof, durable candidate registry/lineage, or owner-authorized promotion.
+   proof, or owner-authorized promotion.
 
 ### Research experiment journal (initial Phase A slice)
 
 `evaluation/research_experiments.py` now provides a durable owner-scoped experiment record with bounded hypothesis/objective fields, benchmark version and digest references, candidate and optional parent-candidate digests, idempotent creation, explicit lifecycle transitions, and an append-only hash-chained transition event table. `tests/test_research_experiments.py` contains regression coverage authored for these contracts; tests have not been executed.
 
-When configured with the exact `EvaluationRunStore` instance, the journal resolves the run through its owner-scoped `get()` method, which verifies the persisted report and record digests. It additionally requires the run owner, candidate ID, benchmark ID, version, and benchmark digest to match the experiment before allowing the `evaluated` transition. `EvaluationService` can be configured with this journal and requires an experiment already in `running`; after recording (or replaying) the evaluation it attaches the verified run ID. The service rejects mismatched/non-running experiments and preserves idempotent replay. This verifies stored report integrity and metadata association, not the evaluator's independent identity or whether candidate code was executed in a trusted sandbox. The run store does not carry the candidate artifact digest, so candidate digest-to-executed-artifact binding remains unimplemented. Candidate and parent IDs/digests remain references, not a candidate registry. There is still no runner, sandbox, task coordinator integration, promotion path, or external tamper-proof archive. SHA-256 detects record inconsistency but is not a signature and cannot protect against full database replacement.
+When configured with the exact `EvaluationRunStore` instance, the journal resolves the run through its owner-scoped `get()` method, which verifies the persisted report and record digests. It additionally requires the run owner, candidate ID, benchmark ID, version, and benchmark digest to match the experiment before allowing the `evaluated` transition. `EvaluationService` can be configured with this journal and requires an experiment already in `running`; after recording (or replaying) the evaluation it attaches the verified run ID. The service rejects mismatched/non-running experiments and preserves idempotent replay. This verifies stored report integrity and metadata association, not the evaluator's independent identity or whether candidate code was executed in a trusted sandbox. The run store does not carry the candidate artifact digest, so candidate digest-to-executed-artifact binding remains unimplemented. `evaluation/candidate_registry.py` now stores immutable owner-scoped candidate identities, artifact types, caller-supplied content digests, metadata digests, and parent-child lineage. Parent records must already exist for the same owner and the parent digest must match. When a journal is configured with this registry, experiment creation verifies candidate and parent identities against it. The registry does not store artifact bytes or independently compute the artifact digest; the caller must hash the exact artifact and the registry cannot prove that the artifact was later executed. There is still no runner, sandbox, task coordinator integration, promotion path, or external tamper-proof archive. SHA-256 detects record inconsistency but is not a signature and cannot protect against full database replacement.
 
 This is an initial durable contract only. Caller-supplied metadata remains unverified; do not claim candidate code ran because an experiment reached `running`/`evaluated`, or because a report/run ID or digest is present.
