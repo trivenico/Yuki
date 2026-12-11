@@ -388,6 +388,76 @@ class ConversationServiceTests(unittest.TestCase):
             tools=[],
         )
 
+    def test_tool_recovery_status_reconciles_live_ledger_without_exposing_call_identity(self):
+        class Ledger:
+            def list_for_execution(self, execution_id):
+                return [{
+                    "execution_id": execution_id, "call_id": "private-call-id",
+                    "tool_name": "safe_lookup", "payload_hash": "a" * 64,
+                    "state": "completed",
+                }]
+            def get_result(self, execution_id, call_id):
+                return {
+                    "execution_id": execution_id, "call_id": call_id,
+                    "tool_name": "safe_lookup", "payload_hash": "a" * 64,
+                    "state": "completed", "output": "result",
+                }
+        self.service.tool_execution_ledger = Ledger()
+        conversation = self.service.create(owner_id="owner-a")
+        cid = conversation["conversation_id"]
+        request_id = "live-ledger-reconcile"
+        self.store.append_message(
+            owner_id="owner-a", conversation_id=cid, role="user",
+            content="Perform lookup", idempotency_key=request_id,
+            expected_version=0, generation_request_id=request_id,
+        )
+        checkpoint = {"tool_execution_id": "x" * 64, "tool_recovery": {
+            "state": "operator_review_required", "call_count": 1,
+            "completed_count": 0, "recoverable_result_count": 0,
+            "prepared_count": 0, "claimed_count": 0,
+            "started_count": 1, "unknown_count": 0,
+        }}
+        self.store.update_generation_checkpoint(
+            owner_id="owner-a", conversation_id=cid, request_id=request_id,
+            checkpoint=checkpoint,
+        )
+        self.store.finish_generation(
+            owner_id="owner-a", conversation_id=cid, request_id=request_id,
+            status="interrupted",
+        )
+        result = self.service.tool_recovery_status(owner_id="owner-a", conversation_id=cid)
+        self.assertEqual(result[0]["state"], "all_tool_calls_completed_with_results")
+        self.assertEqual(result[0]["reconciliation_source"], "live_ledger")
+        self.assertEqual(result[0]["counts"]["recoverable_result_count"], 1)
+        self.assertNotIn("execution_id", result[0])
+        self.assertNotIn("call_id", result[0])
+
+    def test_tool_recovery_status_does_not_infer_non_execution_when_ledger_records_missing(self):
+        class MissingLedger:
+            def list_for_execution(self, execution_id):
+                return []
+            def get_result(self, execution_id, call_id):
+                return None
+        self.service.tool_execution_ledger = MissingLedger()
+        conversation = self.service.create(owner_id="owner-a")
+        cid = conversation["conversation_id"]
+        request_id = "missing-ledger-reconcile"
+        self.store.append_message(
+            owner_id="owner-a", conversation_id=cid, role="user",
+            content="Perform lookup", idempotency_key=request_id,
+            expected_version=0, generation_request_id=request_id,
+        )
+        self.store.update_generation_checkpoint(
+            owner_id="owner-a", conversation_id=cid, request_id=request_id,
+            checkpoint={"tool_recovery": {"call_count": 1}},
+        )
+        self.store.finish_generation(
+            owner_id="owner-a", conversation_id=cid, request_id=request_id,
+            status="interrupted",
+        )
+        result = self.service.tool_recovery_status(owner_id="owner-a", conversation_id=cid)
+        self.assertEqual(result[0]["state"], "outcome_unknown")
+        self.assertEqual(result[0]["reconciliation_source"], "ledger_records_missing")
     def test_replayed_memory_operation_exposes_durable_outcome_without_reexecution(self):
         for request_id, operation, receipt_status, changed, expected in (
             ("replay-memory-completed", "forget", "completed", True, "forget"),
