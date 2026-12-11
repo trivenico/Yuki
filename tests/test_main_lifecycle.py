@@ -54,3 +54,53 @@ def test_repeated_shutdown_closes_each_runtime_only_once(capsys):
 
     assert calls == ["task", "conversation"]
     assert capsys.readouterr().out == ""
+
+
+def test_cli_ask_route_uses_the_brain_acceptance_pipeline():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    module = ast.parse(source)
+    main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    ask_branch = next(
+        node for node in ast.walk(main)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Call)
+        and isinstance(node.test.func, ast.Attribute)
+        and node.test.func.attr == "startswith"
+        and node.test.args
+        and isinstance(node.test.args[0], ast.Constant)
+        and node.test.args[0].value == "/ask "
+    )
+    calls = {
+        node.func.id for node in ast.walk(ask_branch)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "_reply_to_brain" in calls
+    assert "ask" not in calls
+
+
+def test_cli_direct_cloud_answer_route_is_disabled():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    module = ast.parse(source)
+    main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    cloud_branch = next(
+        node for node in ast.walk(main)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Call)
+        and isinstance(node.test.func, ast.Attribute)
+        and node.test.func.attr == "startswith"
+        and node.test.args
+        and isinstance(node.test.args[0], ast.Constant)
+        and node.test.args[0].value == "/ask-cloud "
+    )
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "generate_for"
+        for node in ast.walk(cloud_branch)
+    )
