@@ -85,6 +85,8 @@ query. The response exposes bounded ledger metadata and opaque digests only;
 tool arguments and result bodies are not returned. The API does not expose an
 owner-facing recovery-resolution route and never invokes a tool.
 
+The operator API is an ASGI-host capability only. The root `main.py` interactive CLI and desktop launcher do not start an HTTP server or expose these routes. A deployment must explicitly host `build_conversation_runtime`, provide its authenticated session service, and set both storage paths; merely setting a CLI environment variable does not enable the endpoints.
+
 The audit path is optional; without it, the operator API is not composed. This
 keeps the feature disabled unless the host deliberately configures durable
 audit storage. The local SQLite audit and execution stores are single-host
