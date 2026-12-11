@@ -55,12 +55,23 @@ def extract_factual_coverage_units(answer: str) -> list[str]:
         if "|" in line:
             pieces = [part.strip() for part in line.strip("|").split("|") if part.strip()]
         for piece in pieces:
-            for sentence in re.split(r"(?<=[.!?])\s+|;\s*", piece):
-                candidate = sentence.strip(" \t-*")
-                if len(candidate) < 12 and not _FACTUAL_VALUE.search(candidate):
-                    continue
-                if _FACTUAL_PREDICATE.search(candidate) or _FACTUAL_VALUE.search(candidate):
-                    units.append(candidate)
+            for sentence in re.split(r"(?<=[.!?])\\s+|;\\s*", piece):
+                candidate = sentence.strip(" \\t-*")
+                # Split compound clauses only when both sides independently
+                # contain factual signals; avoid splitting ordinary noun lists.
+                clauses = re.split(r"\\s+(?:and|but|whereas|while)\\s+", candidate, flags=re.IGNORECASE)
+                if len(clauses) > 1 and all(
+                    _FACTUAL_PREDICATE.search(part) or _FACTUAL_VALUE.search(part)
+                    for part in clauses
+                ):
+                    candidates = [part.strip() for part in clauses]
+                else:
+                    candidates = [candidate]
+                for factual_unit in candidates:
+                    if len(factual_unit) < 12 and not _FACTUAL_VALUE.search(factual_unit):
+                        continue
+                    if _FACTUAL_PREDICATE.search(factual_unit) or _FACTUAL_VALUE.search(factual_unit):
+                        units.append(factual_unit)
     # Stable de-duplication without losing order.
     seen = set()
     return [unit for unit in units if not (unit.casefold() in seen or seen.add(unit.casefold()))]
