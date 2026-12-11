@@ -1,6 +1,6 @@
 """Deterministic integrity checks for citations to structured Brain evidence.
 
-This verifies that cited source/key pairs exist and that conflicting alternatives
+This verifies that cited source/key/value triples exist and that conflicting alternatives
 are all represented. It does NOT prove semantic entailment of answer prose.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ def validate_answer_evidence(
     """Validate every evidence citation in an answer against its exact evidence index.
 
     Unknown/malformed citations fail closed. When an answer cites a conflicting
-    claim key, it must cite every source alternative for that key; otherwise it
+    claim key, it must cite every conflicting source/value alternative for that key; otherwise it
     could selectively present one side as settled fact.
     """
     if not isinstance(answer, str) or len(answer) > 24_000:
