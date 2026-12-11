@@ -109,13 +109,10 @@ class AuthenticatedDockerDeliveryReconciliationAPI:
                         or type(payload["decision"]) is not str
                         or type(payload["reason"]) is not str):
                     return await self._respond(send, 400, {"error": "invalid_payload"})
-                items = await asyncio.to_thread(
-                    service.list_unresolved, operator_id=operator_id, limit=500,
+                snapshot = await asyncio.to_thread(
+                    service.get_unresolved, operator_id=operator_id,
+                    certificate_sha256=certificate, delivery_id=delivery_id,
                 )
-                snapshot = next((
-                    item for item in items
-                    if item.certificate_sha256 == certificate and item.delivery_id == delivery_id
-                ), None)
                 if snapshot is None:
                     return await self._respond(send, 404, {"error": "unresolved_delivery_not_found"})
                 event_id = await asyncio.to_thread(
@@ -147,7 +144,9 @@ class AuthenticatedDockerDeliveryReconciliationAPI:
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
                 if scope.get("query_string", b""):
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                valid = await asyncio.to_thread(service.verify_audit_chain)
+                valid = await asyncio.to_thread(
+                    service.verify_audit_chain, operator_id=operator_id,
+                )
                 return await self._respond(send, 200, {"audit_chain_valid": valid})
 
             return await self._respond(send, 404, {"error": "not_found"})
