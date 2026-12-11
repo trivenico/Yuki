@@ -24,6 +24,23 @@ from core.semantic_verification_audit import SemanticVerificationAuditStore
 
 VERIFICATION_PROVENANCE_SCHEMA = "yuki.verification-provenance.v1"
 
+def _conversation_request_fingerprint(*, user_text, tools, task_result_id, working_memory_task_id, system_text):
+    """Bind a request ID to the complete caller-controlled execution context."""
+    payload = {
+        "schema": "yuki.conversation-request.v1", "user_text": user_text,
+        "tools": list(tools), "task_result_id": task_result_id,
+        "working_memory_task_id": working_memory_task_id, "system_text": system_text,
+    }
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8", errors="strict")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise ValueError("request context must be finite JSON-compatible data.") from exc
+    if len(encoded) > 128_000:
+        raise ValueError("request context exceeds the idempotency fingerprint budget.")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _verification_provenance(*, citation_integrity='not_run', independent_verifier='not_run', reason='no_claims_requiring_check'):
     """Describe checks actually performed; semantic entailment is never asserted as proven."""
     return {
@@ -734,6 +751,10 @@ class ConversationService:
             raise ValueError("user_text must be non-empty text of at most 20000 characters.")
         if not isinstance(tools, (list, tuple)) or len(tools) > 32:
             raise ValueError("tools must contain at most 32 definitions.")
+        request_fingerprint = _conversation_request_fingerprint(
+            user_text=user_text, tools=tools, task_result_id=task_result_id,
+            working_memory_task_id=working_memory_task_id, system_text=system_text,
+        )
 
         with self._lock:
             starting_version = self.store.get_conversation(
@@ -848,7 +869,8 @@ class ConversationService:
                 duplicate = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
                     role="user", content=user_text, idempotency_key=request_id,
-                    expected_version=expected_version,
+                    expected_version=expected_version, generation_request_id=request_id,
+                    request_fingerprint=request_fingerprint,
                 )
                 if duplicate["created"]:
                     raise ConversationConflict("conversation version changed.")
@@ -909,6 +931,7 @@ class ConversationService:
                     owner_id=owner_id, conversation_id=conversation_id,
                     role="user", content=user_text, idempotency_key=request_id,
                     expected_version=expected_version, generation_request_id=request_id,
+                    request_fingerprint=request_fingerprint,
                 )
                 if not user_result["created"]:
                     return self._replay_or_conflict(
@@ -1311,6 +1334,7 @@ class ConversationService:
                 owner_id=owner_id, conversation_id=conversation_id,
                 role="user", content=user_text, idempotency_key=request_id,
                 expected_version=expected_version, generation_request_id=request_id,
+                request_fingerprint=request_fingerprint,
             )
             if not user_result["created"]:
                 return self._replay_or_conflict(
