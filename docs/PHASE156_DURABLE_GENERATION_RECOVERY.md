@@ -31,3 +31,19 @@ Recovery never replays the provider request or tool calls. A crash may occur aft
 This is durable interruption detection and safe transcript reconciliation, not automatic continuation from an arbitrary model-token checkpoint. True resumable execution requires tools with durable idempotency keys and explicit checkpoint contracts, plus provider-specific resumability where available.
 
 The current store remains SQLite-oriented. PostgreSQL migrations and cross-host operational validation remain a separate production milestone.
+
+## Operator and owner review surfaces
+
+Interrupted conversation tool executions retain a bounded aggregate recovery summary in the generation checkpoint. The authenticated owner can inspect those summaries through `GET /v1/conversations/{conversation_id}/tool-operations`. The response is read-only, omits tool arguments and opaque execution identifiers, and never retries a tool.
+
+Task-scoped approved tool actions use a separate administrator-only recovery workflow. That workflow checks the audit chain and ledger together, requires an operator reason, and can record only `executed`, `not_executed`, or `unresolved` decisions when the ledger evidence permits. It does not re-run the action.
+
+## Conversation retention boundary
+
+Archiving a conversation is a reversible visibility/lifecycle flag; it does not delete messages, generation checkpoints, or memory-operation receipts. There is currently no conversation deletion endpoint and no independent TTL cleanup for memory receipts. The receipts are foreign-key children of the conversation and would cascade if a future physical deletion path is introduced.
+
+Do not add automatic expiry or physical deletion until the product defines user-visible deletion semantics, backup treatment, legal retention requirements, and a policy for unresolved operations. In particular, unresolved receipts must not be silently discarded by a generic cleanup job before a user or operator can review them.
+
+## Limits
+
+Owner-facing tool-operation summaries report the recovery classification captured during interrupted-generation reconciliation. They are not a live query of external providers and do not prove that a third-party side effect occurred. `automatic_replay` is always false. An `operator_review_required` state remains uncertain until separately reconciled through an evidence-backed workflow.
