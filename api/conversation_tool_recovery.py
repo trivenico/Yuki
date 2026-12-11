@@ -12,6 +12,7 @@ from core.conversation_tool_recovery import (
 
 _PREFIX = "/v1/conversation-tool-recovery"
 _SCOPE = re.compile(r"^([A-Za-z0-9_.@-]{1,200})/([A-Za-z0-9_-]{1,64})$")
+_HISTORY = re.compile(r"^([A-Za-z0-9_.@-]{1,200})/([A-Za-z0-9_-]{1,64})/history$")
 _CANDIDATE = re.compile(r"^([A-Za-z0-9_.@-]{1,200})/([A-Za-z0-9_-]{1,64})/([a-f0-9]{64})/([A-Za-z0-9_-]{1,64})$")
 
 
@@ -52,6 +53,14 @@ class AuthenticatedConversationToolRecoveryAPI:
                 return await self._respond(send, 400, {"error": "invalid_query"})
             method = scope.get("method", "GET").upper()
             suffix = path[len(_PREFIX) + 1:] if path.startswith(_PREFIX + "/") else ""
+            history_match = _HISTORY.fullmatch(suffix)
+            if method == "GET" and history_match:
+                owner_id, conversation_id = history_match.groups()
+                events = await asyncio.to_thread(
+                    self.recovery.history, owner_id=owner_id,
+                    conversation_id=conversation_id, limit=100,
+                )
+                return await self._respond(send, 200, {"events": list(events)})
             scope_match = _SCOPE.fullmatch(suffix)
             if method == "GET" and scope_match:
                 owner_id, conversation_id = scope_match.groups()
@@ -102,7 +111,7 @@ class AuthenticatedConversationToolRecoveryAPI:
                 )
                 # Never return tool arguments or result bodies.
                 return await self._respond(send, 200, result)
-            if not suffix or scope_match or match:
+            if not suffix or scope_match or history_match or match:
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             return await self._respond(send, 404, {"error": "not_found"})
         except (ValueError, TypeError, UnicodeDecodeError):
