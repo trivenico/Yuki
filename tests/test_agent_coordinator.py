@@ -714,7 +714,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             )
         with self.assertRaises(AgentPlanError):
             self.coordinator._persist_dispatch_intent(
-                plan_id=plan.plan_id, subtask_id="collect",
+                plan_id=plan.plan_id, subtask_id="collect", agent_id="research",
                 proposed_intent={
                     "name": "agent-research-collect",
                     "steps": [{
@@ -766,6 +766,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         finally:
             migrated.close()
         self.assertIn("dispatch_intent_json", columns)
+        self.assertIn("dispatch_agent_id", columns)
 
 if __name__ == "__main__":
     unittest.main()
