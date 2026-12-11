@@ -135,8 +135,8 @@ def verify_docker_observation_attestation_once(
     for value in (expected_process_pid, expected_peer_pid, expected_peer_uid, expected_peer_socket_device, expected_peer_socket_inode, expected_peer_start_time_ticks):
         if type(value) is not int or value < 0:
             raise SandboxRuntimeError("docker observation expected integer invalid")
-    if expected_process_pid == 0:
-        raise SandboxRuntimeError("docker observation workload PID invalid")
+    if expected_process_pid == 0 or expected_peer_pid == 0:
+        raise SandboxRuntimeError("docker observation process PID invalid")
     if expected_peer_gid is not None and (type(expected_peer_gid) is not int or expected_peer_gid < 0):
         raise SandboxRuntimeError("docker observation expected peer GID invalid")
     if type(expected_process_start_time_ticks) is not int or expected_process_start_time_ticks < 0:
@@ -145,7 +145,9 @@ def verify_docker_observation_attestation_once(
         raise SandboxRuntimeError("docker observation lifecycle version invalid")
     if type(expected_peer_host_boot_id) is not str or not re.fullmatch(r"[A-Fa-f0-9-]{16,64}", expected_peer_host_boot_id):
         raise SandboxRuntimeError("docker observation peer boot ID invalid")
-    if type(expected_peer_executable_path) is not str or not expected_peer_executable_path.startswith("/"):
+    if (type(expected_peer_executable_path) is not str
+            or not expected_peer_executable_path.startswith("/")
+            or __import__("posixpath").normpath(expected_peer_executable_path) != expected_peer_executable_path):
         raise SandboxRuntimeError("docker observation peer executable path invalid")
     if type(expected_response_sha256) is not tuple or not 1 <= len(expected_response_sha256) <= 129:
         raise SandboxRuntimeError("docker observation response digest set invalid")
@@ -200,16 +202,19 @@ def verify_docker_observation_attestation_once(
         "pid": expected_peer_pid,
         "uid": expected_peer_uid,
         "start_time_ticks": expected_peer_start_time_ticks,
-        "gid": expected_peer_gid,
         "host_boot_id": expected_peer_host_boot_id,
         "executable_path": expected_peer_executable_path,
         "executable_sha256": expected_peer_executable_sha256,
         "socket_device": expected_peer_socket_device,
         "socket_inode": expected_peer_socket_inode,
     }
+    if expected_peer_gid is not None:
+        peer_expected["gid"] = expected_peer_gid
     for key, expected in peer_expected.items():
         if type(peer.get(key)) is not type(expected) or peer[key] != expected:
             raise SandboxRuntimeError("docker observation peer claim mismatch: " + key)
+    if type(peer.get("gid")) is not int or peer["gid"] < 0:
+        raise SandboxRuntimeError("docker observation peer GID invalid")
     for key in ("pid", "start_time_ticks"):
         if type(peer.get(key)) is not int or peer[key] <= 0:
             raise SandboxRuntimeError("docker observation peer process identity invalid")
