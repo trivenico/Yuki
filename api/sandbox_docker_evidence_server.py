@@ -104,7 +104,11 @@ class _ObserverHTTPServer(ThreadingHTTPServer):
         self._request_timeout = timeout
         self._request_slots = BoundedSemaphore(16)
         super().__init__(server_address, handler, bind_and_activate=True)
-        self.socket = tls_context.wrap_socket(self.socket, server_side=True)
+        try:
+            self.socket = tls_context.wrap_socket(self.socket, server_side=True)
+        except Exception:
+            self.server_close()
+            raise
 
     def process_request(self, request, client_address):
         if not self._request_slots.acquire(blocking=False):
