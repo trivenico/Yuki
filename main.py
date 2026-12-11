@@ -756,6 +756,8 @@ def main():
             if len(agent_args) == 3 and agent_args[1] in {"enable", "disable"}:
                 if local_workers is None:
                     print("Yuki > Specialist registry is unavailable.")
+                elif agent_args[2] in local_workers.activation_registry.handler_bindings:
+                    print("Yuki > Dynamic specialists must use /agents activate or /agents deactivate so the reviewed activation pin and coordinator routing stay synchronized.")
                 elif agent_args[1] == "enable" and agent_args[2] not in local_workers.supervisor.worker.handlers:
                     print("Yuki > Cannot enable this specialist: no trusted worker handler is registered.")
                 else:
@@ -780,7 +782,10 @@ def main():
             if local_workers is not None:
                 try:
                     registrations = local_workers.coordinator.list_agents(actor_id=local_workers.operator_actor_id)
-                    handler_ids = tuple(local_workers.supervisor.worker.handlers)
+                    handler_ids = tuple(
+                        set(local_workers.supervisor.worker.handlers)
+                        | set(local_workers.activation_registry.handler_bindings)
+                    )
                 except Exception as exc:
                     print("Yuki > Specialist registry unavailable ({}); showing catalog-only status.".format(type(exc).__name__))
             report = build_agent_catalog_status(registrations, handler_ids)
