@@ -27,7 +27,7 @@ class DockerObservationAttestationTests(unittest.TestCase):
         self.store = SandboxAttestationChallengeStore(Path(self.temp.name) / "challenges.db")
         self.lifecycle_store = SandboxLifecycleStore(Path(self.temp.name) / "lifecycle.db")
         self.expected = {
-            "manifest_digest": "a" * 64, "runtime_instance_id": "runtime-1",
+            "manifest_digest": "a" * 64, "runtime_instance_id": "d" * 64,
             "process_pid": 1234, "process_start_time_ticks": 987,
             "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
         }
@@ -58,7 +58,7 @@ class DockerObservationAttestationTests(unittest.TestCase):
             "process_pid": self.expected["process_pid"],
             "process_start_time_ticks": self.expected["process_start_time_ticks"],
             "host_boot_id": self.expected["host_boot_id"],
-            "lifecycle_attempt_id": "attempt-1", "lifecycle_version": 4,
+            "lifecycle_attempt_id": "attempt-1", "lifecycle_version": 3,
             "peer": self.peer, "api_version": "1.41",
             "response_sha256": [{"path": p, "sha256": d} for p, d in self.responses],
             "observation_digest": self.observation_digest,
