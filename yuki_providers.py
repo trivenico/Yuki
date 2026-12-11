@@ -132,7 +132,11 @@ class ProviderManager:
         adapter = None
         try:
             adapter = self._build_adapter(key)
-            return adapter.is_available() is True
+            probe = getattr(adapter, "probe", None)
+            # is_available() is only a configuration/readiness hint for some
+            # providers (for example, API-key presence or CLI installation).
+            # It must never be promoted to live provider health.
+            return callable(probe) and probe() is True
         except Exception:
             return False
         finally:
