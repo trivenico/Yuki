@@ -131,11 +131,14 @@ class AuthenticatedDockerDeliveryReconciliationAPI:
             if history:
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
-                if scope.get("query_string", b""):
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
                     return await self._respond(send, 400, {"error": "invalid_query"})
+                limit = int(query.get("limit", ["100"])[0])
                 events = await asyncio.to_thread(
                     service.list_decisions, operator_id=operator_id,
                     certificate_sha256=history.group(1), delivery_id=history.group(2),
+                    limit=limit,
                 )
                 return await self._respond(send, 200, {"review_events": list(events)})
 
