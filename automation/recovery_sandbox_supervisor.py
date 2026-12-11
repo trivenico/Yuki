@@ -63,7 +63,9 @@ class ContainerRuntimeRecoverySupervisor:
             raise ValueError("recovery_supervisor_lease_token_invalid")
         return hashlib.sha256(lease_token.encode()).hexdigest()
 
-    def _run(self, *args: str) -> str:
+    def _run(self, *args: str, max_output_bytes: int = 262_144) -> str:
+        if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= 1_048_576:
+            raise ValueError("recovery_supervisor_output_limit_invalid")
         result = self._runner(
             [self.runtime_executable, *args], capture_output=True, text=True,
             timeout=self.timeout, check=False,
@@ -72,6 +74,12 @@ class ContainerRuntimeRecoverySupervisor:
             raise RuntimeError("recovery_supervisor_runtime_command_failed")
         if not isinstance(result.stdout, str):
             raise RuntimeError("recovery_supervisor_runtime_output_invalid")
+        try:
+            output_size = len(result.stdout.encode("utf-8", errors="strict"))
+        except UnicodeError:
+            raise RuntimeError("recovery_supervisor_runtime_output_invalid") from None
+        if output_size > max_output_bytes:
+            raise RuntimeError("recovery_supervisor_runtime_output_exceeded_limit")
         return result.stdout
 
     def _matching_ids(self, lease_digest: str, run_id: str) -> list[str]:
@@ -88,9 +96,18 @@ class ContainerRuntimeRecoverySupervisor:
     def _inspect(self, container_ids: list[str], *, lease_digest: str, run_id: str) -> list[dict]:
         if not container_ids:
             return []
-        output = self._run("inspect", *container_ids)
+        output = self._run("inspect", *container_ids, max_output_bytes=262_144)
+
+        def reject_duplicate_keys(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate JSON object key")
+                result[key] = value
+            return result
+
         try:
-            records = json.loads(output)
+            records = json.loads(output, object_pairs_hook=reject_duplicate_keys)
         except (TypeError, ValueError):
             raise RuntimeError("recovery_supervisor_inspect_invalid_json") from None
         if not isinstance(records, list) or len(records) != len(container_ids):
