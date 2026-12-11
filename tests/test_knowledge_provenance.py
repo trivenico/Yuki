@@ -47,7 +47,8 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertIn("page(s): 1-1", result.rendered_text)
         self.assertEqual(len(result.claims), 1)
         self.assertEqual(result.claims[0]["claim_key"][:6], "chunk_")
-        self.assertEqual(result.claims[0]["claim_value"], result.claims[0]["claim_key"][6:] + result.claims[0]["claim_value"][24:])
+        self.assertEqual(len(result.claims[0]["claim_value"]), 64)
+        self.assertTrue(result.claims[0]["claim_value"].startswith(result.claims[0]["claim_key"][6:]))
         self.assertIn("pages 1-1", result.claims[0]["text"])
 
     def test_removed_or_modified_source_is_not_returned_as_conversation_context(self):
