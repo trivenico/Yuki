@@ -124,6 +124,7 @@ def test_source_record_provenance_is_preserved_for_verification():
     {"source_record_id": None},
     {"source_sequence": 4},
     {"source_record_id": " memory-17 "},
+    {"source_record_id": "memory-17", "source_sequence": None},
     {"source_record_id": "memory-17", "source_sequence": True},
     {"source_record_id": "memory-17", "source_sequence": 0},
 ])
