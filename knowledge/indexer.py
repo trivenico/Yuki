@@ -9,14 +9,19 @@ from pathlib import Path
 
 from core.json_file_store import atomic_write_json, file_lock
 from core.vector_memory import VectorMemory
+from knowledge.document_extractor import (
+    MAX_DOCUMENT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_DOCUMENT_CHUNKS,
+    chunk_document_pages, extract_document_bytes,
+)
 
 
 class KnowledgeIndexer:
-    SUPPORTED = {".txt", ".md", ".rst", ".py", ".json", ".yaml", ".yml"}
-    MAX_FILE_BYTES = 500_000
+    SUPPORTED = {".txt", ".md", ".rst", ".py", ".json", ".yaml", ".yml", ".pdf"}
+    MAX_FILE_BYTES = MAX_DOCUMENT_BYTES
     MAX_FILES = 200
     MAX_HISTORY = 5000
-    MAX_INDEXED_TEXT_CHARS = 30_000
+    MAX_INDEXED_TEXT_CHARS = MAX_DOCUMENT_TEXT_CHARS
+    MAX_CHUNKS_PER_SOURCE = MAX_DOCUMENT_CHUNKS
 
     def __init__(self, memory: VectorMemory):
         self.memory = memory
@@ -57,7 +62,7 @@ class KnowledgeIndexer:
                     or len(record["source_sha256"]) != 64
                     or any(ch not in "0123456789abcdef" for ch in record["source_sha256"])
                     or not isinstance(record.get("record_ids"), list)
-                    or not record["record_ids"] or len(record["record_ids"]) > 10
+                    or not record["record_ids"] or len(record["record_ids"]) > KnowledgeIndexer.MAX_CHUNKS_PER_SOURCE
                     or any(not isinstance(value, str) or not value or len(value) > 128 for value in record["record_ids"])
                     or len(set(record["record_ids"])) != len(record["record_ids"])
                     or isinstance(record.get("version"), bool)
@@ -236,7 +241,7 @@ class KnowledgeIndexer:
         if resolved.suffix.lower() not in KnowledgeIndexer.SUPPORTED:
             raise ValueError("Unsupported knowledge file type.")
         if resolved.stat().st_size > KnowledgeIndexer.MAX_FILE_BYTES:
-            raise ValueError("File exceeds the 500 KB indexing limit.")
+            raise ValueError("File exceeds the 50 MB indexing limit.")
         return resolved, resolved.relative_to(root).as_posix()
 
     @staticmethod
@@ -252,15 +257,15 @@ class KnowledgeIndexer:
         resolved, relative_source = self._safe_source(root, path)
         raw = self._read_source(resolved)
         source_digest = hashlib.sha256(raw).hexdigest()
-        content = raw.decode("utf-8", errors="replace").strip()
-        if not content:
-            raise ValueError("File is empty.")
-        if len(content) > self.MAX_INDEXED_TEXT_CHARS:
-            raise ValueError(
-                "Extracted document text exceeds the 30000-character indexing limit; "
-                "the source was not partially indexed."
-            )
-        chunks = [content[i:i + 3000] for i in range(0, len(content), 3000)]
+        extracted = extract_document_bytes(raw, suffix=resolved.suffix)
+        if extracted.text_chars > self.MAX_INDEXED_TEXT_CHARS:
+            raise ValueError("Extracted document text exceeds the indexing limit; nothing was indexed.")
+        chunks = chunk_document_pages(extracted.pages, max_chunks=self.MAX_CHUNKS_PER_SOURCE)
+        # Retain exact page provenance in each independently hashed chunk.
+        chunk_bodies = [
+            f"Pages: {chunk.page_start}-{chunk.page_end}\\n{chunk.text}"
+            for chunk in chunks
+        ]
         with file_lock(registry_path):
             registry = self._load_registry(registry_path)
             previous = registry["sources"].get(relative_source)
@@ -275,11 +280,17 @@ class KnowledgeIndexer:
                     "source_sha256": previous.get("source_sha256"),
                     "record_ids": previous.get("record_ids", []), "recorded_at": self._now(),
                 })
+            existing_entries = self.memory.store.export_all()
+            if len(existing_entries) + len(chunk_bodies) > self.memory.store.MAX_ENTRIES:
+                raise ValueError(
+                    "Knowledge indexing would exceed the shared memory record limit; "
+                    "no chunks were written."
+                )
             records = []
-            for chunk in chunks:
-                digest = hashlib.sha256(chunk.encode("utf-8")).hexdigest()
+            for body in chunk_bodies:
+                digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
                 item = self.memory.remember(
-                    f"Source: {relative_source}\n{chunk}", category="lesson",
+                    f"Source: {relative_source}\\n{body}", category="lesson",
                     provenance="imported", claim_key="knowledge_chunk_sha256",
                     claim_value=digest,
                 )
