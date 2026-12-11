@@ -173,8 +173,8 @@ def reconcile_context_evidence(
     """Reconcile compact explicit claims under strict input/output budgets.
 
     Full claim prose is validated at provider boundaries but is deliberately
-    excluded from the model-facing evidence index. The index contains only
-    canonical key/value/source and conflict metadata. It is all-or-nothing:
+    excluded from the model-facing evidence index. The index contains canonical key/value/source, conflict metadata, and validated
+    temporal provenance when available. It is all-or-nothing:
     oversized evidence fails closed rather than silently dropping claims.
     """
     if not isinstance(results, (list, tuple)):
