@@ -636,6 +636,30 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(committed, first | {"agent_id": "research"})
         self.assertEqual(replayed, first | {"agent_id": "research"})
 
+    def test_routing_projection_cannot_change_after_dispatch_intent(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="intent-routing-fence",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",),
+                                  requires_approval=False)],
+        )
+        intent = {
+            "name": "agent-research-collect",
+            "steps": [{
+                "name": "collect", "action": "emit",
+                "argument": "fixed payload", "requires_approval": False,
+            }],
+        }
+        self.coordinator._persist_dispatch_intent(
+            plan_id=plan.plan_id, subtask_id="collect", agent_id="research",
+            proposed_intent=intent,
+        )
+        changed = self.coordinator._set_subtask(
+            plan.plan_id, "collect", status="pending", agent_id="general",
+        )
+        self.assertFalse(changed)
+        current = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(current.subtasks[0].agent_id, "research")
+
     def test_dispatch_intent_restores_authoritative_agent_projection(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="intent-agent-projection",
