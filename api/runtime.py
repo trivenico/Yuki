@@ -612,6 +612,9 @@ def build_conversation_runtime(
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
+            semantic_verification_audit=getattr(
+                application.conversations, "semantic_verification_audit", None,
+            ),
         )
         if executive_planner is not None:
             app = AuthenticatedAgentTaskAPI(
