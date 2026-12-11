@@ -80,3 +80,12 @@ This is discovery only. It does not inspect or stop containers, signal PIDs, cha
 `core/sandbox_process_tree.py` adds a read-only Linux process-table snapshot. It bounds the number of numeric procfs entries considered, the bytes read from each `stat` file, and the aggregate stat bytes. It parses PPID and start-time ticks while handling process names containing parentheses. The snapshot records the host boot ID and explicitly marks itself incomplete when a process disappears, a stat record is malformed, or a scan limit is reached. Descendant enumeration is over observed records only.
 
 An incomplete snapshot is never evidence that a descendant is absent. Even a complete snapshot is only a point-in-time observation: it does not pin process handles, prevent PID reuse, prove ancestry remains unchanged, or establish termination. This module does not signal, launch, or authorize processes. A future trusted supervisor must bind each action to fresh process identities and an authenticated execution-gate protocol; untrusted workload execution remains disabled.
+
+The process-tree observer also exposes a strict correlation helper. It accepts
+only a complete bounded scan from the expected host boot and requires the exact
+root PID plus expected start-time ticks before returning observed descendants.
+This rejects stale root identities and incomplete scans; it does not make procfs
+enumeration atomic. A process may exit, be reparented, or be replaced while or
+after the scan. The correlation is read-only diagnostic data, not a pidfd,
+authorization decision, signal target, or cleanup proof. No process signaling
+or execution path is enabled by this helper.
