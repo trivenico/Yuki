@@ -6,6 +6,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from cryptography.hazmat.primitives.serialization import Encoding
 
 from api.sandbox_docker_evidence_server import _peer_identity
 
@@ -33,7 +34,7 @@ def _certificate_der(*, client_auth=True, uri_sans=None):
             x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]),
             critical=False,
         )
-    return builder.sign(key, hashes.SHA256()).public_bytes(x509.Encoding.DER)
+    return builder.sign(key, hashes.SHA256()).public_bytes(Encoding.DER)
 
 
 class ObserverMTLSPeerIdentityTests(unittest.TestCase):
