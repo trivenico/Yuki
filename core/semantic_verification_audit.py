@@ -1,6 +1,7 @@
 """Privacy-minimizing durable audit records for semantic verification attempts."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -45,10 +46,14 @@ class SemanticVerificationAuditStore:
             db.execute("""CREATE INDEX IF NOT EXISTS idx_semantic_audit_owner_time
                           ON semantic_verification_audit(owner_id, created_at DESC)""")
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=10)
-        db.execute("PRAGMA busy_timeout=10000")
-        return db
+        try:
+            db.execute("PRAGMA busy_timeout=10000")
+            yield db
+        finally:
+            db.close()
 
     @staticmethod
     def _digest(value: str) -> str:
@@ -109,6 +114,31 @@ class SemanticVerificationAuditStore:
             db.execute("DELETE FROM semantic_verification_audit WHERE created_at < ?", (cutoff_iso,))
             db.commit()
         return True
+
+    def recent(self, *, owner_id: str, limit: int = 50):
+        """Return metadata-only records for exactly one owner."""
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > MAX_OWNER:
+            raise ValueError("invalid owner scope")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT event_id, conversation_id, created_at, answer_sha256,
+                          evidence_refs_json, verifier_identity_json, outcome,
+                          claim_count, supported_count, unsupported_count,
+                          uncertain_count, reason_code, schema_version
+                   FROM semantic_verification_audit
+                   WHERE owner_id=? ORDER BY created_at DESC, event_id DESC LIMIT ?""",
+                (owner_id.strip(), limit),
+            ).fetchall()
+        return [{
+            "event_id": row[0], "conversation_id": row[1], "created_at": row[2],
+            "answer_sha256": row[3], "evidence_refs": json.loads(row[4]),
+            "verifier_identity": json.loads(row[5]), "outcome": row[6],
+            "claim_count": row[7], "supported_count": row[8],
+            "unsupported_count": row[9], "uncertain_count": row[10],
+            "reason_code": row[11], "schema_version": row[12],
+        } for row in rows]
 
 
 __all__ = ["SemanticVerificationAuditStore"]
