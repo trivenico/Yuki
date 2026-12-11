@@ -13,13 +13,14 @@ from core.sandbox_docker_signer import sign_authenticated_docker_observation
 from core.sandbox_lifecycle import (
     SandboxLifecycleIdentity, SandboxLifecycleRecord, SandboxSupervisorIdentity,
 )
-from core.sandbox_lifecycle_store import StoredSandboxLifecycle
+from core.sandbox_lifecycle_store import SandboxLifecycleStore
 
 
 class DockerObservationSignerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.store = SandboxAttestationChallengeStore(Path(self.temp.name) / "challenges.db")
+        self.lifecycle_store = SandboxLifecycleStore(Path(self.temp.name) / "lifecycle.db")
         self.now = 1800000000
         self.container_id = "a" * 64
         self.supervisor = SandboxSupervisorIdentity(
@@ -32,12 +33,20 @@ class DockerObservationSignerTests(unittest.TestCase):
             manifest_digest="b" * 64, image_digest="c" * 64,
             workspace_digest="d" * 64, supervisor=self.supervisor,
         )
-        record = SandboxLifecycleRecord(
-            identity=identity, state="running", container_id=self.container_id,
-            process_pid=4321, process_start_time_ticks=9876,
+        record = SandboxLifecycleRecord(identity=identity)
+        self.lifecycle_store.create(record)
+        preparing = self.lifecycle_store.transition(
+            attempt_id="attempt-1", owner_id="owner-1", expected_version=0,
+            next_state="preparing",
         )
-        self.lifecycle = StoredSandboxLifecycle(
-            record=record, version=7, event_count=8, event_head_digest="e" * 64,
+        started = self.lifecycle_store.transition(
+            attempt_id="attempt-1", owner_id="owner-1", expected_version=preparing.version,
+            next_state="started", container_id=self.container_id, process_pid=4321,
+            process_start_time_ticks=9876,
+        )
+        self.lifecycle = self.lifecycle_store.transition(
+            attempt_id="attempt-1", owner_id="owner-1", expected_version=started.version,
+            next_state="running",
         )
         self.challenge = self.store.issue(
             manifest_digest=identity.manifest_digest,
@@ -71,7 +80,8 @@ class DockerObservationSignerTests(unittest.TestCase):
     def test_signs_claims_derived_from_exact_lifecycle_and_observation(self):
         signed = sign_authenticated_docker_observation(
             observation=self.observation, challenge=self.challenge,
-            lifecycle=self.lifecycle, signing_key=self.key, now_unix=self.now,
+            lifecycle_store=self.lifecycle_store, owner_id="owner-1", attempt_id="attempt-1",
+            signing_key=self.key, now_unix=self.now,
         )
         self.key.public_key().verify(signed.signature, signed.payload)
         self.assertEqual(len(signed.signature), 64)
@@ -79,11 +89,15 @@ class DockerObservationSignerTests(unittest.TestCase):
 
     def test_rejects_lifecycle_or_container_substitution(self):
         from dataclasses import replace
-        changed = replace(self.lifecycle, version=8)
+        changed = self.lifecycle_store.transition(
+            attempt_id="attempt-1", owner_id="owner-1", expected_version=self.lifecycle.version,
+            next_state="cancelling",
+        )
         with self.assertRaises(ValueError):
             sign_authenticated_docker_observation(
                 observation=self.observation, challenge=self.challenge,
-                lifecycle=changed, signing_key=self.key, now_unix=self.now,
+                lifecycle_store=self.lifecycle_store, owner_id="owner-1", attempt_id="attempt-1",
+                signing_key=self.key, now_unix=self.now,
             )
         bad_container = replace(
             self.observation,
@@ -92,7 +106,8 @@ class DockerObservationSignerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sign_authenticated_docker_observation(
                 observation=bad_container, challenge=self.challenge,
-                lifecycle=self.lifecycle, signing_key=self.key, now_unix=self.now,
+                lifecycle_store=self.lifecycle_store, owner_id="owner-1", attempt_id="attempt-1",
+                signing_key=self.key, now_unix=self.now,
             )
 
     def test_rejects_nonrunning_and_expired_challenge(self):
@@ -104,13 +119,14 @@ class DockerObservationSignerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sign_authenticated_docker_observation(
                 observation=stopped, challenge=self.challenge,
-                lifecycle=self.lifecycle, signing_key=self.key, now_unix=self.now,
+                lifecycle_store=self.lifecycle_store, owner_id="owner-1", attempt_id="attempt-1",
+                signing_key=self.key, now_unix=self.now,
             )
         with self.assertRaises(ValueError):
             sign_authenticated_docker_observation(
                 observation=self.observation, challenge=self.challenge,
-                lifecycle=self.lifecycle, signing_key=self.key,
-                now_unix=self.challenge.expires_at_unix,
+                lifecycle_store=self.lifecycle_store, owner_id="owner-1", attempt_id="attempt-1",
+                signing_key=self.key, now_unix=self.challenge.expires_at_unix,
             )
 
 
