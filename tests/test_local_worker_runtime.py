@@ -769,6 +769,59 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             ))
 
 
+    def test_direct_manifest_revocation_shares_specialist_execution_fence(self):
+        import threading
+        from automation.agent_activation import TrustedHandlerBinding
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(),
+                specialist_reviewer_id="reviewer",
+                specialist_reviewer_token="r" * 40,
+                trusted_specialist_handlers={
+                    "translator": TrustedHandlerBinding(
+                        lambda _: "trusted", frozenset({"translate"}), frozenset(),
+                    )
+                },
+            )
+            submitted = built.manifest_store.submit(
+                owner_id="manifest-owner",
+                manifest={
+                    "agent_id": "translator", "name": "Translator",
+                    "version": "1.0.0", "capabilities": ["translate"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = built.manifest_store.review(
+                reviewer_id="reviewer", reviewer_token="r" * 40,
+                agent_id="translator", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            self.assertIs(
+                built.manifest_store._execution_lock,
+                built.activation_registry._execution_lock,
+            )
+            started = threading.Event()
+            completed = threading.Event()
+
+            def revoke_directly():
+                started.set()
+                built.manifest_store.revoke(
+                    reviewer_id="reviewer", reviewer_token="r" * 40,
+                    agent_id="translator", version="1.0.0",
+                    expected_digest=approved["digest"],
+                )
+                completed.set()
+
+            with built.activation_registry.execution_guard():
+                thread = threading.Thread(target=revoke_directly)
+                thread.start()
+                self.assertTrue(started.wait(1.0))
+                self.assertFalse(completed.wait(0.05))
+            thread.join(1.0)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(completed.is_set())
+
 
 if __name__ == "__main__":
     unittest.main()
