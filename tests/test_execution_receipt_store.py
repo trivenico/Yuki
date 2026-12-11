@@ -120,6 +120,55 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         with self.assertRaises(SandboxRuntimeError):
             self.record(payload, signature, now_unix=self.now)
 
+    def test_runner_and_key_identity_are_bound_to_challenge(self):
+        payload, signature = self.signed(runner_id="runner-other")
+        with self.assertRaises(SandboxRuntimeError):
+            self.record(payload, signature)
+        payload, signature = self.signed(key_id="other-key")
+        with self.assertRaises(SandboxRuntimeError):
+            self.record(payload, signature)
+
+    def test_legacy_ledger_schema_is_migrated_without_trusting_old_challenges(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DROP TRIGGER verified_execution_receipts_no_update")
+            db.execute("DROP TRIGGER verified_execution_receipts_no_delete")
+            db.execute("DROP TABLE verified_execution_receipts")
+            db.execute("DROP TABLE execution_receipt_challenges")
+            db.executescript("""
+                CREATE TABLE execution_receipt_challenges (
+                    nonce_digest TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+                    experiment_id TEXT NOT NULL, candidate_digest TEXT NOT NULL,
+                    benchmark_digest TEXT NOT NULL, runner_config_digest TEXT NOT NULL,
+                    manifest_digest TEXT NOT NULL, issued_at_unix INTEGER NOT NULL,
+                    expires_at_unix INTEGER NOT NULL, status TEXT NOT NULL
+                );
+                CREATE TABLE verified_execution_receipts (
+                    receipt_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+                    experiment_id TEXT NOT NULL, nonce_digest TEXT NOT NULL UNIQUE,
+                    payload_digest TEXT NOT NULL, status TEXT NOT NULL,
+                    candidate_digest TEXT NOT NULL, benchmark_digest TEXT NOT NULL,
+                    runner_id TEXT NOT NULL, runner_config_digest TEXT NOT NULL,
+                    manifest_digest TEXT NOT NULL, output_digest TEXT NOT NULL,
+                    metrics_digest TEXT NOT NULL, completed_at_unix INTEGER NOT NULL
+                );
+            """)
+        migrated = ExecutionReceiptStore(
+            self.path, trusted_runner_keys={"runner-key-1": self.private_key.public_key().public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )},
+        )
+        with sqlite3.connect(self.path) as db:
+            challenge_columns = {row[1] for row in db.execute(
+                "PRAGMA table_info(execution_receipt_challenges)"
+            )}
+            receipt_columns = {row[1] for row in db.execute(
+                "PRAGMA table_info(verified_execution_receipts)"
+            )}
+        self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version", "runner_id"} <= challenge_columns)
+        self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version"} <= receipt_columns)
+        self.assertIsInstance(migrated, ExecutionReceiptStore)
+
     def test_receipt_rows_are_immutable(self):
         payload, signature = self.signed()
         stored = self.record(payload, signature)
