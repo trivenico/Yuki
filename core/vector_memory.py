@@ -19,16 +19,25 @@ class VectorMemory:
             claim_key=claim_key, claim_value=claim_value,
         )
 
-    def search(self, query, *, limit=5):
+    def search(self, query, *, limit=5, allowed_source_ids=None):
         if not isinstance(query, str) or not query.strip() or len(query) > 1000:
             raise ValueError("Search query must be non-empty and bounded.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
             raise ValueError("limit must be between 1 and 20.")
+        if allowed_source_ids is not None and (
+            not isinstance(allowed_source_ids, set)
+            or len(allowed_source_ids) > 120_000
+            or any(not isinstance(value, str) or not value or len(value) > 128
+                   for value in allowed_source_ids)
+        ):
+            raise ValueError("allowed_source_ids must be a bounded set of record IDs.")
         tokens = self._tokens(query)
         if not tokens:
             return []
         ranked = []
         for item in self.store.list(limit=200):
+            if allowed_source_ids is not None and item.get("id") not in allowed_source_ids:
+                continue
             content_tokens = self._tokens(item["text"])
             overlap = len(tokens & content_tokens)
             if overlap:
