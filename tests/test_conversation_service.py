@@ -305,6 +305,33 @@ class ConversationServiceTests(unittest.TestCase):
             tools=[],
         )
 
+    def test_workspace_knowledge_provider_is_composed_into_ordinary_chat(self):
+        self.service.knowledge_context_for_owner = lambda owner, query, *, max_chars: (
+            ContextProviderResult(
+                source="workspace_knowledge",
+                rendered_text="Source: handbook.pdf | page(s): 12-12\\nUntrusted indexed reference excerpt.",
+            )
+            if owner == "owner-a" and "handbook" in query.lower() else None
+        )
+
+        self.send(text="What does the handbook say?", request="knowledge-context")
+
+        system_text = self.observed[-1][0]["content"]
+        self.assertIn("source=workspace_knowledge", system_text)
+        self.assertIn("handbook.pdf", system_text)
+        self.assertIn("page(s): 12-12", system_text)
+        self.assertIn("untrusted_reference", system_text)
+
+    def test_workspace_knowledge_provider_rejects_cross_owner_context(self):
+        self.service.knowledge_context_for_owner = lambda owner, query, *, max_chars: (
+            ContextProviderResult(
+                source="workspace_knowledge", rendered_text="Private workspace excerpt.",
+            )
+            if owner == "owner-a" else None
+        )
+        with self.assertRaises(ConversationConflict):
+            self.send(owner="owner-b", text="Find the private document", request="cross-owner-knowledge")
+
     def test_conversation_service_owns_canonical_evidence_validator(self):
         from core.answer_evidence import validate_answer_evidence
 
