@@ -18,7 +18,9 @@ def retrieve_indexed_evidence(searchable_memory, goal: str, *, allowed_source_id
     if searchable_memory is None:
         return []
     evidence = []
-    for item in searchable_memory.search(goal, limit=20):
+    for item in searchable_memory.search(
+        goal, limit=20, allowed_source_ids=allowed_source_ids,
+    ):
         if not isinstance(item, Mapping):
             continue
         if allowed_source_ids is not None and item.get("id") not in allowed_source_ids:
