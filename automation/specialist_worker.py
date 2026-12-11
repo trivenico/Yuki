@@ -9,6 +9,7 @@ import math
 import re
 from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from threading import BoundedSemaphore, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -422,41 +423,42 @@ class SpecialistTaskWorker:
                 raise RuntimeError("task is no longer owned by this worker.")
             if not isinstance(output, str) or not output.strip():
                 raise ValueError("specialist returned an empty result.")
-            if isinstance(output, SpecialistInvocationOutput):
-                if output.agent_id != agent_id:
-                    raise ValueError("specialist audit metadata does not match the claimed agent.")
-                # The heartbeat is stopped before constructing the journal so its
-                # initial CAS version includes every lease renewal. A failed link
-                # fails this task visibly; the external invocation is never replayed.
-                journal = AgentTaskJournal(
-                    self.runtime, actor_id=self.service_actor_id,
-                    task_id=claimed.run_id, worker_id=self.worker_id,
-                )
-                journal.record_specialist_invocation(
-                    agent_id=output.agent_id, correlation_id=output.correlation_id,
-                )
-                current = self.runtime.store.get(claimed.run_id)
-                if current is None or current.state != "running" or current.lease_owner != self.worker_id:
-                    raise RuntimeError("task lease changed after specialist audit checkpoint.")
-            if dynamic_binding:
-                with self.activation_registry.execution_guard():
-                ensure_activation_current()
-                output = output[:_MAX_OUTPUT_CHARS]
-                envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
-                return self.runtime.complete(
-                    actor_id=self.service_actor_id, task_id=claimed.run_id,
-                    expected_version=current.version, worker_id=self.worker_id,
-                    result=envelope,
-                )
-            else:
-                ensure_activation_current()
-                output = output[:_MAX_OUTPUT_CHARS]
-                envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
-                return self.runtime.complete(
-                    actor_id=self.service_actor_id, task_id=claimed.run_id,
-                    expected_version=current.version, worker_id=self.worker_id,
-                    result=envelope,
-                )
+            with (self.activation_registry.execution_guard() if dynamic_binding else nullcontext()):
+                if isinstance(output, SpecialistInvocationOutput):
+                    if output.agent_id != agent_id:
+                        raise ValueError("specialist audit metadata does not match the claimed agent.")
+                    # The heartbeat is stopped before constructing the journal so its
+                    # initial CAS version includes every lease renewal. A failed link
+                    # fails this task visibly; the external invocation is never replayed.
+                    journal = AgentTaskJournal(
+                        self.runtime, actor_id=self.service_actor_id,
+                        task_id=claimed.run_id, worker_id=self.worker_id,
+                    )
+                    journal.record_specialist_invocation(
+                        agent_id=output.agent_id, correlation_id=output.correlation_id,
+                    )
+                    current = self.runtime.store.get(claimed.run_id)
+                    if current is None or current.state != "running" or current.lease_owner != self.worker_id:
+                        raise RuntimeError("task lease changed after specialist audit checkpoint.")
+                if dynamic_binding:
+                    with self.activation_registry.execution_guard():
+                    ensure_activation_current()
+                    output = output[:_MAX_OUTPUT_CHARS]
+                    envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
+                    return self.runtime.complete(
+                        actor_id=self.service_actor_id, task_id=claimed.run_id,
+                        expected_version=current.version, worker_id=self.worker_id,
+                        result=envelope,
+                    )
+                else:
+                    ensure_activation_current()
+                    output = output[:_MAX_OUTPUT_CHARS]
+                    envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
+                    return self.runtime.complete(
+                        actor_id=self.service_actor_id, task_id=claimed.run_id,
+                        expected_version=current.version, worker_id=self.worker_id,
+                        result=envelope,
+                    )
         except Exception:
             heartbeat_stop.set()
             heartbeat.join(timeout=self.heartbeat_interval_seconds + 1)
