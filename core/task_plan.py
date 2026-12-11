@@ -68,7 +68,7 @@ def validate_task_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
 
 def ready_task_steps(
     plan: Mapping[str, Any], completed_step_ids: list[str] | tuple[str, ...],
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Return not-yet-completed steps whose dependencies are all complete."""
     canonical = validate_task_plan(plan)
     if not isinstance(completed_step_ids, (list, tuple)):
@@ -82,7 +82,7 @@ def ready_task_steps(
         raise ValueError("completed_step_ids contains an unknown step")
     completed = set(completed_step_ids)
     return [
-        {"id": step["id"], "title": step["title"]}
+        {"id": step["id"], "title": step["title"], "depends_on": list(step["depends_on"])}
         for step in canonical["steps"]
         if step["id"] not in completed
         and all(dep in completed for dep in step["depends_on"])
