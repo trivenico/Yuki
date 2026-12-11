@@ -116,3 +116,25 @@ launch or stop containers, or authorize workload execution. The accepted
 payload limit is a parser bound only; a future collector must enforce limits
 while streaming from the runtime, before buffering the complete response.
 No container operation or untrusted execution path is enabled.
+
+### Bounded host command collection (implemented; not yet wired to Docker)
+
+`core/sandbox_command_collector.py` adds a POSIX-only host probe collector.
+It requires an absolute executable path present in an explicit allowlist,
+uses an argv vector with no shell, an empty/explicitly sanitized environment,
+`stdin=DEVNULL`, `close_fds`, and a fresh process group. Stdout and stderr
+are drained concurrently with nonblocking reads; one combined byte budget is
+enforced during collection. A deadline covers collection and process exit.
+Timeout, output overflow, or collector failure triggers process-group SIGKILL
+and bounded wait/pipe cleanup. Nonzero exit is a typed failure, not a partial
+success.
+
+The generic environment deliberately excludes Docker endpoint and context
+variables. A future Docker adapter must define and authenticate one trusted
+daemon endpoint rather than inherit CLI context selection. This collector is
+for trusted host probes only: it is not a sandbox, does not authenticate the
+binary or daemon, and process-group termination is not proof that a hostile
+descendant which deliberately escaped the group is gone. The executable must
+therefore be a host-owned trusted binary. The module is not yet connected to
+the Docker observer or any lifecycle state transition. No workload execution
+is enabled.
