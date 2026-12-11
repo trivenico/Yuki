@@ -13,7 +13,6 @@ import os
 import socket
 import stat
 import struct
-from typing import BinaryIO
 
 from core.sandbox_host_identity import observe_linux_process_identity
 
