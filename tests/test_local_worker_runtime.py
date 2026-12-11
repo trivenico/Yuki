@@ -14,6 +14,9 @@ from automation.local_worker_runtime import (
 
 
 class FakeProvider:
+    def probe(self):
+        return True
+
     def is_available(self):
         return True
 
@@ -58,6 +61,9 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
 
     def test_provider_probe_failure_fails_closed(self):
         class UnavailableProvider(FakeProvider):
+            def probe(self):
+                return False
+
             def is_available(self):
                 return False
 
