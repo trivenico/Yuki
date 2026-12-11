@@ -392,6 +392,8 @@ class ConversationServiceTests(unittest.TestCase):
         for request_id, operation, receipt_status, changed, expected in (
             ("replay-memory-completed", "forget", "completed", True, "forget"),
             ("replay-memory-not-found", "correct", "completed", False, "not_found"),
+            ("replay-memory-saved", "remember", "completed", True, "saved"),
+            ("replay-memory-not-saved", "remember", "completed", False, "not_saved"),
             ("replay-memory-unknown", "remember", "unknown", None, "outcome_unknown"),
             ("replay-memory-started", "remember", "started", None, "outcome_unknown"),
         ):
