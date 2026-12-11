@@ -53,7 +53,7 @@ class LinuxProcessTreeSnapshot:
 
 
 def _parse_stat(pid: int, raw: bytes) -> LinuxProcessObservation:
-    if not raw or len(raw) > _MAX_STAT_BYTES or b"\\x00" in raw:
+    if not raw or len(raw) > _MAX_STAT_BYTES or b"\x00" in raw:
         raise ValueError("sandbox_process_tree_stat_invalid")
     try:
         text = raw.decode("ascii").strip()
