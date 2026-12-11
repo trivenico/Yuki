@@ -181,6 +181,14 @@ This is a **signature-verification primitive, not a deployed host verifier or ex
 
 The verifier requires the existing `cryptography` dependency. It is not imported by the default CLI/runtime composition and does not add a new automatic startup service.
 
+### Durable one-time challenge ledger
+
+`core.sandbox_attestation_challenges` adds a private SQLite ledger for one-time verifier challenges. Issuance creates a cryptographically random 256-bit nonce and stores only its SHA-256 digest, bound to the manifest digest, runtime instance, host PID/start-time pair, host boot ID, and a short expiry (30 seconds by default; at most 300 seconds). The database path uses the existing owner-only SQLite file preparation helper.
+
+After signature and claim verification, `verify_host_attestation_once` consumes the matching challenge in a `BEGIN IMMEDIATE` transaction. The exact binding must match, expiry is checked in the transaction, and a conditional state transition permits only one successful consumer across concurrent processes using the same SQLite database. Invalid signatures do not consume the challenge. Expired challenges are marked; a bounded-retention prune operation removes old consumed/expired rows.
+
+This is a replay-prevention primitive, not a complete verifier service. The SQLite file must be on storage shared by every control-plane process that may verify the same challenge; separate local databases do not provide cross-host replay protection. SQLite is not a substitute for a highly available transactional ledger in a multi-host deployment. Challenge issuance must occur only after the trusted launch supervisor has established the actual runtime/process binding. The store does not authenticate that supervisor, verify the host key, or authorize execution. The current sandbox runtime remains fail-closed.
+
 ### Acceptance test protocol
 
 The canary suite must run only on a dedicated disposable test host with no owner secrets and no production credentials. Each test records its exact policy/image/runtime digests and expected denial. At minimum, test host sentinel access, source write attempts, symlink traversal, host socket/device access, host/loopback/link-local/metadata egress, namespace entry, capability escalation, seccomp-denied syscalls, LSM denials, cgroup CPU/memory/PID limits, disk/output quotas, cancellation, daemon restart, and complete cleanup. A test that cannot run is inconclusive, not a pass.
