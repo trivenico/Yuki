@@ -230,6 +230,13 @@ class SandboxLifecycleStore:
             raise SandboxLifecycleNotFound("sandbox_lifecycle_attempt_not_found")
         return self._stored(row)
 
+    def get_verified(self, *, attempt_id: str, owner_id: str) -> StoredSandboxLifecycle:
+        """Return a record only when its complete journal chain verifies."""
+        stored = self.get(attempt_id=attempt_id, owner_id=owner_id)
+        if not self.verify_event_chain(attempt_id=attempt_id, owner_id=owner_id):
+            raise ValueError("sandbox_lifecycle_event_chain_invalid")
+        return stored
+
     def transition(
         self, *, attempt_id: str, owner_id: str, expected_version: int,
         next_state: str, container_id: str | None = None,
