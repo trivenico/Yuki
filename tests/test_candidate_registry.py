@@ -122,3 +122,57 @@ def test_metadata_and_digest_inputs_are_bounded_and_validated(tmp_path):
             owner_id="owner-a", candidate_id="candidate", artifact_type="prompt",
             content_digest=_digest("valid"), metadata={"large": "x" * 20_000},
         )
+
+
+def test_register_artifact_hashes_and_persists_exact_bytes(tmp_path):
+    registry = CandidateRegistry(tmp_path / "artifacts.sqlite3")
+    artifact = b'{"prompt":"be accurate"}'
+    record = registry.register_artifact(
+        owner_id="owner-a", candidate_id="artifact-v1", artifact_type="prompt",
+        artifact_bytes=artifact, metadata={"format": "json"},
+    )
+    assert record.content_digest == _digest(artifact.decode("utf-8"))
+    assert registry.has_artifact(owner_id="owner-a", candidate_id="artifact-v1")
+    assert registry.get_artifact(owner_id="owner-a", candidate_id="artifact-v1") == artifact
+
+
+def test_digest_only_candidate_has_no_artifact_bytes(tmp_path):
+    registry = CandidateRegistry(tmp_path / "artifacts.sqlite3")
+    registry.register(
+        owner_id="owner-a", candidate_id="digest-only", artifact_type="prompt",
+        content_digest=_digest("not stored"),
+    )
+    assert not registry.has_artifact(owner_id="owner-a", candidate_id="digest-only")
+    with pytest.raises(KeyError):
+        registry.get_artifact(owner_id="owner-a", candidate_id="digest-only")
+
+
+def test_artifact_registration_is_immutable_and_rejects_different_bytes(tmp_path):
+    registry = CandidateRegistry(tmp_path / "artifacts.sqlite3")
+    registry.register_artifact(
+        owner_id="owner-a", candidate_id="artifact-v1", artifact_type="prompt",
+        artifact_bytes=b"first version",
+    )
+    assert registry.register_artifact(
+        owner_id="owner-a", candidate_id="artifact-v1", artifact_type="prompt",
+        artifact_bytes=b"first version",
+    ).content_digest == _digest("first version")
+    with pytest.raises(CandidateConflict):
+        registry.register_artifact(
+            owner_id="owner-a", candidate_id="artifact-v1", artifact_type="prompt",
+            artifact_bytes=b"second version",
+        )
+
+
+def test_artifact_size_and_type_are_bounded(tmp_path):
+    registry = CandidateRegistry(tmp_path / "artifacts.sqlite3")
+    with pytest.raises(TypeError):
+        registry.register_artifact(
+            owner_id="owner-a", candidate_id="artifact-v1", artifact_type="prompt",
+            artifact_bytes="not bytes",
+        )
+    with pytest.raises(ValueError):
+        registry.register_artifact(
+            owner_id="owner-a", candidate_id="artifact-v1", artifact_type="prompt",
+            artifact_bytes=b"x" * (5 * 1024 * 1024 + 1),
+        )
