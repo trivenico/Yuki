@@ -28,15 +28,19 @@ class SharedDesktopChatController:
         self._session_close_started = False
         self._session_close_complete = False
 
-    def respond(
+    def respond(self, message: str, **kwargs: Any) -> str:
+        """Compatibility wrapper returning only the answer text."""
+        return self.respond_with_metadata(message, **kwargs)["answer"]
+
+    def respond_with_metadata(
         self,
         message: str,
         *,
         request_id: str | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
         on_text_delta: Callable[[str], Any] | None = None,
-    ) -> str:
-        """Return the completed assistant answer for the existing desktop worker."""
+    ) -> dict[str, Any]:
+        """Return the persisted answer and its original verification provenance."""
         cancellation = Event()
         with self._lock:
             self._ensure_open()
@@ -51,16 +55,12 @@ class SharedDesktopChatController:
             try:
                 return bool(cancellation_requested())
             except Exception:
-                # A broken cancellation callback must never disable logout
-                # cancellation or keep a task running without supervision.
                 return True
 
         try:
             result = self._conversation.send(
-                message,
-                request_id=request_id,
-                cancellation_requested=should_cancel,
-                on_text_delta=on_text_delta,
+                message, request_id=request_id,
+                cancellation_requested=should_cancel, on_text_delta=on_text_delta,
             )
             self._ensure_open()
         finally:
@@ -74,8 +74,15 @@ class SharedDesktopChatController:
         answer = result.get("answer")
         if not isinstance(answer, str):
             raise RuntimeError("Yuki returned an invalid conversation response.")
-        return answer
-
+        verification = result.get("verification")
+        if verification is not None and not isinstance(verification, dict):
+            raise RuntimeError("Yuki returned invalid verification provenance.")
+        return {
+            "answer": answer,
+            "verification": dict(verification) if verification is not None else None,
+            "status": result.get("status"),
+            "replayed": bool(result.get("replayed", False)),
+        }
     def list_conversations(self, *, limit: int = 50) -> list[dict[str, Any]]:
         self._begin_operation()
         try:
