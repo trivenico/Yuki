@@ -177,6 +177,12 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["specialist"], "code-review")
         self.assertEqual(result.result["output"], "reviewed: Propose a safe patch")
         self.assertEqual(result.result["execution"], "text-only")
+        self.assertEqual(result.result["execution_identity"], {
+            "agent_id": "code-review",
+            "handler_authority": "host_registered",
+            "manifest_version": None,
+            "manifest_digest": None,
+        })
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.completed")
 
@@ -274,6 +280,12 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(active.task_id, task_id)
         self.assertEqual(active.state, "succeeded")
         self.assertEqual(active.result["output"], "host-approved-handler")
+        self.assertEqual(active.result["execution_identity"], {
+            "agent_id": "code-review",
+            "handler_authority": "reviewed_manifest",
+            "manifest_version": "1.0.0",
+            "manifest_digest": approved["digest"],
+        })
 
     def test_activation_registry_discovers_dynamic_handler_without_worker_override(self):
         catalog = AgentManifestStore(str(Path(self.tmp.name) / "dynamic-catalog.sqlite"))
