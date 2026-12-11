@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from ui.desktop.autostart import (
-    AutoStartError, _command, disable, enable, is_enabled,
+    AutoStartError, WINDOWS_RUN_KEY, _command, _linux_exec, disable, enable, is_enabled,
 )
 from ui.desktop.launch import _offer_first_run_autostart
 
@@ -82,6 +82,12 @@ class AutoStartTests(unittest.TestCase):
         self.assertTrue(is_enabled(system="darwin", home=self.home))
         self.assertTrue(disable(system="darwin", home=self.home))
         self.assertFalse(is_enabled(system="darwin", home=self.home))
+
+    def test_linux_exec_escapes_literal_percent_field_codes(self):
+        self.assertEqual(_linux_exec(["/home/user/100% ready/Yuki"]), '"\/home\/user\/100%% ready\/Yuki"')
+
+    def test_windows_run_key_uses_single_registry_separators(self):
+        self.assertEqual(WINDOWS_RUN_KEY, "Software\\Microsoft\\Windows\\CurrentVersion\\Run")
 
     def test_source_install_launches_standard_desktop_module(self):
         command = _command(
