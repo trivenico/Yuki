@@ -27,8 +27,20 @@ def test_accepts_supported_claim_with_exact_answer_and_evidence_reference():
     evidence = [{"source": "workspace_knowledge", "claim_key": "replicas", "claim_value": "3"}]
     result = validate_semantic_verification(answer, evidence, _report())
     assert result["valid"] is True
-    assert result["semantic_entailment_verified"] is True
+    assert result["semantic_entailment_verified"] is False
+    assert result["verifier_report_accepted"] is True
+    assert result["verification_scope"] == "independent_model_report_integrity_only"
     assert result["supported_count"] == 1
+
+
+def test_model_verdict_never_claims_entailment_proof():
+    result = validate_semantic_verification(
+        "The service has 3 replicas.",
+        [{"source": "workspace_knowledge", "claim_key": "replicas", "claim_value": "3"}],
+        _report(),
+    )
+    assert result["verifier_report_accepted"] is True
+    assert result["semantic_entailment_verified"] is False
 
 
 @pytest.mark.parametrize("verdict", ["unsupported", "uncertain"])
