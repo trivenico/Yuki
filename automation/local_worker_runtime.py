@@ -341,10 +341,13 @@ def build_local_worker_runtime(
         "reporting": frozenset({"reporting", "document-analyst"}),
     }
     resolved_bindings = dict(trusted_specialist_handlers)
+    if set(resolved_bindings).intersection(handlers):
+        raise ValueError("trusted_specialist_binding_cannot_override_builtin_handler")
     for agent_id, role in trusted_specialist_handler_roles.items():
-        if not isinstance(agent_id, str) or agent_id in handlers or agent_id in resolved_bindings:
+        if (not isinstance(agent_id, str) or not agent_id.strip()
+                or agent_id in handlers or agent_id in resolved_bindings):
             raise ValueError("dynamic_specialist_agent_id_invalid_or_reserved")
-        if role not in role_capabilities or role not in handlers:
+        if not isinstance(role, str) or role not in role_capabilities or role not in handlers:
             raise ValueError("dynamic_specialist_handler_role_not_allowed")
         resolved_bindings[agent_id] = TrustedHandlerBinding(
             handler=handlers[role],
