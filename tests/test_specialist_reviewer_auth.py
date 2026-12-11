@@ -13,7 +13,7 @@ class SpecialistReviewerAuthenticationTests(unittest.TestCase):
         }):
             with patch("main.getpass.getpass", return_value="r" * 40):
                 self.assertEqual(
-                    _authenticate_specialist_reviewer(), "independent-reviewer",
+                    _authenticate_specialist_reviewer(), ("independent-reviewer", "r" * 40),
                 )
 
     def test_invalid_reviewer_token_is_rejected(self):
