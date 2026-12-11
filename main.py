@@ -305,7 +305,7 @@ def print_help():
   /agents manifest submit ID VERSION CAPABILITY Submit a versioned specialist manifest
   /agents manifest list [STATE]  List pending, approved, or revoked manifests
   /agents manifest review ID VERSION DIGEST approve|reject  Separate reviewer approval
-  /agents manifest audit ID VERSION  Show manifest governance audit history
+  /agents manifest audit ID VERSION | /agents revoke ID VERSION DIGEST  Show manifest governance audit history
   /agents activate ID VERSION DIGEST  Activate an approved host-bound specialist
   /agents deactivate ID           Deactivate a dynamic specialist
   /agents enable ID              Enable a registered specialist for future routing
@@ -711,6 +711,33 @@ def main():
                         ))
                     except Exception as exc:
                         print("Yuki > Specialist activation rejected ({}).".format(type(exc).__name__))
+                continue
+            if len(agent_args) == 5 and agent_args[1] == "revoke":
+                if local_workers is None:
+                    print("Yuki > Specialist worker runtime is unavailable.")
+                else:
+                    try:
+                        reviewer_id, reviewer_token = _authenticate_specialist_reviewer()
+                        if not _confirm(
+                            "specialist:manifest-revoke",
+                            "Revoke approved manifest {}@{} ({}) and disable its active routing pin?".format(
+                                agent_args[2], agent_args[3], agent_args[4],
+                            ),
+                            "critical",
+                        ):
+                            print("Yuki > Manifest revocation cancelled.")
+                            continue
+                        result = local_workers.revoke_specialist(
+                            actor_id=local_workers.operator_actor_id,
+                            reviewer_id=reviewer_id, reviewer_token=reviewer_token,
+                            agent_id=agent_args[2], version=agent_args[3],
+                            expected_digest=agent_args[4],
+                        )
+                        print("Yuki > Manifest {}. Active routing deactivated: {}.".format(
+                            result["state"], result["routing_deactivated"],
+                        ))
+                    except Exception as exc:
+                        print("Yuki > Specialist revocation rejected ({}).".format(type(exc).__name__))
                 continue
             if len(agent_args) == 3 and agent_args[1] == "deactivate":
                 if local_workers is None:
