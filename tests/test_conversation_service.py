@@ -7,7 +7,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import (
     ConversationService, _format_recalled_memory_entries,
     _validate_memory_owner_binding, _validate_task_result_provider_owner,
-    _validate_owner_memory_result, _validate_provider_claim_bindings,
+    _validate_owner_memory_result, _validate_provider_claim_bindings, _build_semantic_verification_evidence,
 )
 from core.memory_context import MemoryContextError
 from core.context_provider_result import ContextProviderResult
@@ -275,6 +275,53 @@ def test_explicit_recall_does_not_treat_self_reference_as_supersession():
 
     assert "[note] (ID: self-linked)" in rendered
     assert "historical" not in rendered
+
+
+
+def test_semantic_verifier_receives_exact_workspace_source_excerpt():
+    content = "The contract renews annually on 1 January."
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    record = {
+        "source": "contracts/service.pdf",
+        "source_record_id": "memory-record-1",
+        "page_start": 4,
+        "page_end": 4,
+        "content_sha256": digest,
+        "content": content,
+    }
+    result = ContextProviderResult(
+        source="workspace_knowledge",
+        rendered_text=__import__("json").dumps([record]),
+        claims=[{
+            "claim_key": "chunk_" + digest[:24],
+            "claim_value": digest,
+            "text": "contracts/service.pdf pages 4-4; indexed chunk hash " + digest + ".",
+            "source_record_id": "memory-record-1",
+        }],
+    )
+    claims = [{"source": "workspace_knowledge", "claim_key": "chunk_" + digest[:24], "claim_value": digest}]
+    evidence = _build_semantic_verification_evidence([result], claims)
+    assert evidence[0]["kind"] == "source_excerpt"
+    assert evidence[0]["content"] == content
+    assert evidence[0]["source_record_id"] == "memory-record-1"
+    assert evidence[1] == claims[0]
+
+
+def test_semantic_verifier_rejects_workspace_excerpt_digest_mismatch():
+    record = {
+        "source": "contracts/service.pdf",
+        "source_record_id": "memory-record-1",
+        "page_start": 4,
+        "page_end": 4,
+        "content_sha256": "0" * 64,
+        "content": "Modified source excerpt.",
+    }
+    result = ContextProviderResult(
+        source="workspace_knowledge",
+        rendered_text=__import__("json").dumps([record]),
+    )
+    with unittest.TestCase().assertRaisesRegex(ValueError, "failed validation"):
+        _build_semantic_verification_evidence([result], [])
 
 
 class ConversationServiceTests(unittest.TestCase):
