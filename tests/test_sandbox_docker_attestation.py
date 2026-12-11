@@ -1,5 +1,7 @@
 """Challenge-bound Docker observation attestation tests; authored, not run."""
+import hashlib
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +10,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from core.sandbox_attestation_challenges import SandboxAttestationChallengeStore
+from core.sandbox_docker_delivery_receipts import SQLiteDockerEvidenceDeliveryReceipts
 from core.sandbox_docker_attestation import (
     docker_observation_digest,
     verify_docker_observation_attestation_once,
@@ -154,6 +157,88 @@ class DockerObservationAttestationTests(unittest.TestCase):
                 process_start_time_ticks=self.expected["process_start_time_ticks"],
                 host_boot_id=self.expected["host_boot_id"], now_unix=self.now,
             )
+
+    def test_delivery_receipt_and_verification_evidence_commit_atomically(self):
+        receipts = SQLiteDockerEvidenceDeliveryReceipts(self.database)
+        certificate = "1" * 64
+        delivery_id = "delivery-atomic-transaction-01"
+        envelope = "2" * 64
+        receipts.begin(
+            certificate_sha256=certificate, delivery_id=delivery_id,
+            envelope_sha256=envelope,
+        )
+        payload, signature = self.signed()
+        args = self.args(payload, signature)
+        args.update(
+            delivery_certificate_sha256=certificate,
+            delivery_id=delivery_id,
+            delivery_envelope_sha256=envelope,
+        )
+        result = verify_docker_observation_attestation_once(**args)
+        self.assertEqual(result.consumption.status, "consumed")
+        with sqlite3.connect(self.database) as db:
+            receipt = db.execute("""
+                SELECT status,receipt_json FROM sandbox_docker_delivery_receipts
+                WHERE certificate_sha256=? AND delivery_id=?
+            """, (certificate, delivery_id)).fetchone()
+            evidence = db.execute("""
+                SELECT envelope_sha256,challenge_nonce_sha256,owner_id,attempt_id,
+                       lifecycle_version,payload_sha256,consumed_at_unix
+                FROM sandbox_docker_delivery_verifications
+                WHERE certificate_sha256=? AND delivery_id=?
+            """, (certificate, delivery_id)).fetchone()
+        self.assertEqual(receipt[0], "accepted")
+        self.assertEqual(json.loads(receipt[1]), {
+            "lifecycle_attempt_id": "attempt-1",
+            "lifecycle_version": 3,
+            "payload_digest": hashlib.sha256(payload).hexdigest(),
+        })
+        self.assertEqual(evidence[:6], (
+            envelope, hashlib.sha256(self.challenge.nonce.encode("ascii")).hexdigest(),
+            "owner-1", "attempt-1", 3, hashlib.sha256(payload).hexdigest(),
+        ))
+        self.assertEqual(evidence[6], self.now)
+
+    def test_verification_record_failure_rolls_back_challenge_and_receipt_acceptance(self):
+        receipts = SQLiteDockerEvidenceDeliveryReceipts(self.database)
+        certificate = "3" * 64
+        delivery_id = "delivery-atomic-rollback-01"
+        envelope = "4" * 64
+        receipts.begin(
+            certificate_sha256=certificate, delivery_id=delivery_id,
+            envelope_sha256=envelope,
+        )
+        with sqlite3.connect(self.database) as db:
+            db.execute("""
+                CREATE TRIGGER force_delivery_evidence_failure
+                BEFORE INSERT ON sandbox_docker_delivery_verifications
+                BEGIN SELECT RAISE(ABORT, 'forced_evidence_failure'); END
+            """)
+        payload, signature = self.signed()
+        args = self.args(payload, signature)
+        args.update(
+            delivery_certificate_sha256=certificate,
+            delivery_id=delivery_id,
+            delivery_envelope_sha256=envelope,
+        )
+        with self.assertRaises(SandboxRuntimeError):
+            verify_docker_observation_attestation_once(**args)
+        with sqlite3.connect(self.database) as db:
+            challenge = db.execute(
+                "SELECT status FROM sandbox_attestation_challenges WHERE nonce_digest=?",
+                (hashlib.sha256(self.challenge.nonce.encode("ascii")).hexdigest(),),
+            ).fetchone()
+            receipt = db.execute("""
+                SELECT status,receipt_json FROM sandbox_docker_delivery_receipts
+                WHERE certificate_sha256=? AND delivery_id=?
+            """, (certificate, delivery_id)).fetchone()
+            evidence = db.execute("""
+                SELECT COUNT(*) FROM sandbox_docker_delivery_verifications
+                WHERE certificate_sha256=? AND delivery_id=?
+            """, (certificate, delivery_id)).fetchone()[0]
+        self.assertEqual(challenge, ("issued",))
+        self.assertEqual(receipt, ("started", None))
+        self.assertEqual(evidence, 0)
 
     def test_rejects_unknown_fields_and_replay(self):
         claims = dict(self.claims, untrusted_extra=True)
