@@ -114,6 +114,16 @@ def test_cli_skill_output_is_not_presented_as_semantically_verified_answer():
     assert "Skill output (tool-provided data; verify before relying on factual claims)" in source
 
 
+def test_cli_brain_response_displays_each_verification_dimension_without_claiming_proof():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    assert "Verification provenance:" in source
+    assert "citation_integrity=" in source
+    assert "independent_verifier=" in source
+    assert "semantic_entailment=" in source
+    assert "Verification provenance unavailable; no verification claim is made." in source
+
 def test_cli_required_semantic_verifier_policy_is_fail_closed():
     from pathlib import Path
 
