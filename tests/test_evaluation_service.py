@@ -250,7 +250,7 @@ class EvaluationServiceTests(unittest.TestCase):
         self.assertTrue(self.store.verify(replay))
 
 
-    def test_experiment_journal_is_completed_only_by_matching_verified_evaluation(self):
+    def test_benchmark_run_does_not_complete_experiment_without_execution_receipt(self):
         candidate_bytes = b"candidate-a"
         candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
         candidate_registry = CandidateRegistry(Path(self.temp_dir.name) / "candidates.sqlite3")
@@ -285,8 +285,10 @@ class EvaluationServiceTests(unittest.TestCase):
             experiment_id=experiment.experiment_id,
         )
         saved = journal.get(owner_id="owner-a", experiment_id=experiment.experiment_id)
-        self.assertEqual(saved.status, "evaluated")
-        self.assertEqual(saved.evaluation_run_id, result.run_id)
+        self.assertEqual(saved.status, "running")
+        self.assertIsNone(saved.evaluation_run_id)
+        self.assertIsNone(saved.execution_receipt_id)
+        self.assertEqual(saved.event_count, 3)
         replay = service.run(
             owner_id="owner-a", idempotency_key="experiment-eval-1",
             benchmark_id="smoke", benchmark_version=1,
