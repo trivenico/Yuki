@@ -108,7 +108,7 @@ def _authenticate_specialist_reviewer():
     supplied = getpass.getpass("Specialist reviewer token: ")
     if not hmac.compare_digest(supplied.encode("utf-8"), expected_token.encode("utf-8")):
         raise PermissionError("Reviewer authentication failed.")
-    return reviewer_id
+    return reviewer_id, supplied
 
 
 
@@ -424,6 +424,8 @@ def main():
         local_workers = build_local_worker_runtime(
             workspace, ai.provider, health_aware_routing=True,
             trusted_specialist_handler_roles=_configured_specialist_handler_roles(),
+            specialist_reviewer_id=os.environ.get("YUKI_SPECIALIST_REVIEWER_ID"),
+            specialist_reviewer_token=os.environ.get("YUKI_SPECIALIST_REVIEWER_TOKEN"),
         )
     except Exception as exc:
         print(f"Yuki > Specialist worker runtime unavailable ({type(exc).__name__}); chat and other guarded commands remain available.")
@@ -653,7 +655,7 @@ def main():
                         if decision not in {"approve", "reject"}:
                             print("Yuki > Review decision must be approve or reject.")
                             continue
-                        reviewer_id = _authenticate_specialist_reviewer()
+                        reviewer_id, reviewer_token = _authenticate_specialist_reviewer()
                         if not _confirm(
                             "specialist:manifest-review",
                             "Record {} for manifest {}@{} ({})?".format(
@@ -664,7 +666,8 @@ def main():
                             print("Yuki > Manifest review cancelled.")
                             continue
                         reviewed = store.review(
-                            reviewer_id=reviewer_id, agent_id=agent_id,
+                            reviewer_id=reviewer_id, reviewer_token=reviewer_token,
+                            agent_id=agent_id,
                             version=version, expected_digest=digest,
                             approve=(decision == "approve"),
                         )
