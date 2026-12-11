@@ -95,6 +95,12 @@ class SandboxEvidenceEnvelopeTests(unittest.TestCase):
             replace(envelope, evidence_digest="0" * 64)
         ))
 
+    def test_integrity_check_rejects_malformed_digest_type(self):
+        envelope = self.make_envelope()
+        self.assertFalse(verify_diagnostic_envelope_integrity(
+            replace(envelope, evidence_digest=123)
+        ))
+
     def test_integrity_check_never_accepts_attested_flag(self):
         envelope = self.make_envelope()
         self.assertFalse(verify_diagnostic_envelope_integrity(
