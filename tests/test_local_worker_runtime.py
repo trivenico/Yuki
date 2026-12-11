@@ -500,6 +500,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(
                 directory, FakeProvider(),
+                specialist_reviewer_id="reviewer", specialist_reviewer_token="r" * 40,
                 trusted_specialist_handlers={
                     "translator": TrustedHandlerBinding(
                         lambda _: "trusted", frozenset({"translate"}), frozenset(),
@@ -515,7 +516,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 },
             )
             approved = built.manifest_store.review(
-                reviewer_id="reviewer", agent_id="translator", version="1.0.0",
+                reviewer_id="reviewer", reviewer_token="r" * 40, agent_id="translator", version="1.0.0",
                 expected_digest=submitted["digest"], approve=True,
             )
             with self.assertRaises(PermissionError):
@@ -532,7 +533,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 },
             )
             approved_unbound = built.manifest_store.review(
-                reviewer_id="reviewer", agent_id="summarizer", version="1.0.0",
+                reviewer_id="reviewer", reviewer_token="r" * 40, agent_id="summarizer", version="1.0.0",
                 expected_digest=unbound["digest"], approve=True,
             )
             with self.assertRaisesRegex(Exception, "trusted_handler_not_configured"):
