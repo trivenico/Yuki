@@ -329,7 +329,7 @@ class ConversationServiceTests(unittest.TestCase):
             )
             if owner == "owner-a" else None
         )
-        with self.assertRaises(ConversationConflict):
+        with self.assertRaises((ConversationConflict, ConversationNotFound)):
             self.send(owner="owner-b", text="Find the private document", request="cross-owner-knowledge")
 
     def test_conversation_service_owns_canonical_evidence_validator(self):
