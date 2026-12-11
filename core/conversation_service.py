@@ -1348,7 +1348,7 @@ class ConversationService:
                 )
                 self.store.finish_generation(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    request_id=request_id, status="completed",
+                    request_id=request_id, status="completed", lease_token=lease_token,
                 )
                 return {
                     "conversation_id": conversation_id,
@@ -1404,7 +1404,7 @@ class ConversationService:
                 )
                 self.store.finish_generation(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    request_id=request_id, status="completed",
+                    request_id=request_id, status="completed", lease_token=lease_token,
                 )
                 return {
                     "conversation_id": conversation_id,
@@ -1462,7 +1462,7 @@ class ConversationService:
                 )
                 self.store.finish_generation(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    request_id=request_id, status="completed",
+                    request_id=request_id, status="completed", lease_token=lease_token,
                 )
                 return {
                     "conversation_id": conversation_id,
