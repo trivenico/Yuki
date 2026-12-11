@@ -90,6 +90,10 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             def __init__(self):
                 self.selected = FakeProvider()
                 self.calls = []
+                self.probed = []
+            def probe_provider(self, provider_id):
+                self.probed.append(provider_id)
+                return True
             def create_selected_adapter(self):
                 return self.selected
             def create_routed_adapter(self, *, required, preference, allow_cloud):
@@ -115,6 +119,15 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 (("text",), ("ollama",), True),
                 (("text",), ("openai",), True),
             ])
+            self.assertFalse(
+                built.provider_health.provider_available("ollama")
+            )
+            self.assertTrue(built.probe_provider_health())
+            self.assertEqual(manager.probed, ["ollama", "openai"])
+            for agent_id, provider_id in (("research", "ollama"), ("coding", "openai")):
+                self.assertTrue(built.provider_health.provider_available(provider_id))
+                handler = built.supervisor.worker.handlers[agent_id]
+                self.assertEqual(handler("bounded request"), "bounded specialist output")
 
     def test_local_runtime_requires_cloud_opt_in_for_selected_cloud_provider(self):
         from yuki_providers import ProviderManager
