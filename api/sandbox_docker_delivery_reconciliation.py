@@ -61,6 +61,9 @@ class AuthenticatedDockerDeliveryReconciliationAPI:
             operator_id = getattr(user, "user_id", None)
             if not isinstance(operator_id, str) or not operator_id.strip():
                 return await self._respond(send, 403, {"error": "operator_identity_required"})
+            permissions = frozenset(getattr(user, "permissions", ()))
+            if not ({"agents:read", "agents:manage"} & permissions):
+                return await self._respond(send, 403, {"error": "forbidden"})
             service = SQLiteDockerDeliveryReconciliation(
                 database_path=self.database_path,
                 authorization=_SessionBoundAuthorization(user),
