@@ -341,7 +341,12 @@ class SpecialistTaskWorker:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
-                error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
+                error_code=(
+                    "agent_activation_required"
+                    if self.activation_registry is not None
+                    and agent_id in self.activation_registry.handler_bindings
+                    else "unknown_specialist"
+                ),
             )
 
         heartbeat_stop = Event()
