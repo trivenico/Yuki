@@ -15,7 +15,7 @@ class LinuxSandboxHostIdentityTests(unittest.TestCase):
         self.proc = Path(self.temp.name)
         (self.proc / "sys/kernel/random").mkdir(parents=True)
         (self.proc / "sys/kernel/random/boot_id").write_text(
-            "12345678-1234-1234-1234-123456789abc\\n", encoding="ascii",
+            "12345678-1234-1234-1234-123456789abc\n", encoding="ascii",
         )
         process = self.proc / "4242"
         process.mkdir()
