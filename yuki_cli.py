@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("provider-status", help="Check the configured provider")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
 
-    ask = sub.add_parser("ask", help="Send one prompt to the configured provider")
+    ask = sub.add_parser("ask", help="Deprecated: use persistent Brain chat instead")
     ask.add_argument("prompt", help="Prompt text")
 
     sub.add_parser("chat", help="Start persistent local conversation chat")
@@ -220,6 +220,13 @@ def run_cli(
                 except Exception:
                     output_fn("Yuki: Chat storage could not close cleanly.")
 
+    if args.command == "ask":
+        output_fn(
+            "Yuki: The direct provider shortcut is disabled because it bypasses "
+            "conversation grounding and verification. Use 'yuki chat' instead."
+        )
+        return 5
+
     try:
         config = config_loader()
         provider = provider_factory(config)
@@ -280,11 +287,6 @@ def run_cli(
         }, output_fn)
         # Exit zero only when the provider's own check establishes readiness.
         return 0 if status == "ready" else 3
-
-    if args.command == "ask":
-        answer, status = _safe_ask(provider, args.prompt)
-        output_fn(answer)
-        return status
 
     return 2
 
