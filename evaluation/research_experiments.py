@@ -20,6 +20,7 @@ from typing import Any, Mapping
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 from evaluation.run_store import EvaluationRunStore
+from evaluation.candidate_registry import CandidateRegistry, CandidateConflict
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -99,12 +100,15 @@ def _optional_digest(value: str | None, field: str) -> str | None:
 class ResearchExperimentJournal:
     """SQLite experiment contract with owner-scoped idempotency and hash-chained events."""
 
-    def __init__(self, database_path: str | Path, *, evaluation_run_store: EvaluationRunStore | None = None):
+    def __init__(self, database_path: str | Path, *, evaluation_run_store: EvaluationRunStore | None = None, candidate_registry: CandidateRegistry | None = None):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path must be a non-empty path")
         if evaluation_run_store is not None and not isinstance(evaluation_run_store, EvaluationRunStore):
             raise TypeError("evaluation_run_store must be an EvaluationRunStore")
+        if candidate_registry is not None and not isinstance(candidate_registry, CandidateRegistry):
+            raise TypeError("candidate_registry must be a CandidateRegistry")
         self.evaluation_run_store = evaluation_run_store
+        self.candidate_registry = candidate_registry
         self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -223,6 +227,15 @@ class ResearchExperimentJournal:
             parent_candidate_digest = _optional_digest(parent_candidate_digest, "parent_candidate_digest")
             if parent_candidate_id == candidate:
                 raise ValueError("candidate cannot be its own parent")
+        if self.candidate_registry is not None:
+            registered = self.candidate_registry.get(owner_id=owner, candidate_id=candidate)
+            if registered.content_digest != candidate_digest:
+                raise CandidateConflict("experiment candidate digest does not match registered candidate")
+            if (
+                registered.parent_candidate_id != parent_candidate_id
+                or registered.parent_content_digest != parent_candidate_digest
+            ):
+                raise CandidateConflict("experiment parent lineage does not match registered candidate")
         now = datetime.now(timezone.utc).isoformat()
         experiment_id = secrets.token_urlsafe(18)
         fields = self._record_fields(
