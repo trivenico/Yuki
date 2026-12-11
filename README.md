@@ -136,7 +136,7 @@ A plugin must define a concrete subclass of `skills.base.Skill`, implement `run(
 
 ## Independent semantic verification (optional)
 
-The unified `python main.py` launcher can run a second model after structured-evidence citation checks. Configure both environment variables to enable it:
+The unified `python main.py` launcher can run a second model after structured-evidence citation checks and deterministic factual-coverage checks. Configure both environment variables to enable it:
 
 - `YUKI_VERIFIER_PROVIDER=openai` or `ollama`
 - `YUKI_VERIFIER_MODEL=<a model distinct from the answer model>`
@@ -144,7 +144,11 @@ The unified `python main.py` launcher can run a second model after structured-ev
 
 For OpenAI-compatible verification, provide the required API key through the provider's normal environment variable. For Ollama, the verifier model must already be installed. The verifier is disabled when these variables are absent or invalid; it never silently falls back to the answer model. Yuki rejects an identical configured provider/model/endpoint identity.
 
-This is an opt-in second-model check, not a proof of truth or complete claim extraction. The verifier's coverage declaration is self-reported, and independent durable verification audit records are not yet implemented. A distinct model can still share training data, provider infrastructure, or correlated failure modes. Do not treat this feature as a substitute for authoritative source review.
+The verification pipeline validates structured evidence references, then checks the verifier's claim report and applies a deterministic lexical coverage backstop to factual-looking answer units. The backstop recognizes bounded predicate, numeric, date, currency, percentage, URL, list, table, and compound-clause patterns. A detected factual unit not represented in the verifier report causes verification to fail closed. This is a conservative structural check, not a complete natural-language claim extractor or proof of entailment; implicit claims and unusual wording can be missed, and false positives are possible.
+
+When verification is configured, Yuki records privacy-minimized attempt metadata in a local SQLite audit ledger: answer digest, bounded evidence-reference digests, verifier identity, outcome, counts, reason code, and timestamps. Raw prompts, answers, evidence content, and credentials are not stored. The ledger supports owner-scoped reads internally, but an authenticated audit-history API/diagnostics view is not yet exposed. Retention defaults to 90 days (configurable in the store from 1 to 3650 days) and expired rows are pruned during writes. This local database is not a tamper-proof external archive.
+
+This is an opt-in second-model check, not a proof of truth. A distinct model can still share training data, provider infrastructure, or correlated failure modes. The verifier's report and the deterministic lexical backstop cannot guarantee complete claim extraction or semantic entailment. Do not treat this feature as a substitute for authoritative source review.
 
 ## Launch the integrated Yuki assistant
 
