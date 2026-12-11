@@ -263,6 +263,10 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertIs(
                 binding.handler, built.supervisor.worker.handlers["research"],
             )
+            self.assertEqual(
+                built.provider_by_agent["translator"],
+                built.provider_by_agent["research"],
+            )
             self.assertNotIn("translator", built.supervisor.worker.handlers)
 
     def test_host_role_binding_rejects_unknown_roles_and_reserved_ids(self):
@@ -365,6 +369,20 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                     actor_id=LOCAL_OPERATOR_ACTOR,
                 ) if item["agent_id"] == "translator"
             )["enabled"])
+
+    def test_host_bindings_cannot_shadow_builtin_handlers(self):
+        from automation.agent_activation import TrustedHandlerBinding
+
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "cannot_override_builtin"):
+                build_local_worker_runtime(
+                    directory, FakeProvider(),
+                    trusted_specialist_handlers={
+                        "research": TrustedHandlerBinding(
+                            lambda _: "shadow", frozenset({"research"}), frozenset(),
+                        )
+                    },
+                )
 
     def test_local_runtime_activation_rejects_untrusted_actor_and_unbound_manifest(self):
         from automation.agent_activation import TrustedHandlerBinding
