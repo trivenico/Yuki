@@ -204,3 +204,8 @@ The supervisor is not yet wired into `main.py`: the repository does not currentl
 ### Idempotent research-runner receipt delivery
 
 The authenticated receipt ingress now handles a lost-success-response retry without weakening one-time nonce consumption. First acceptance remains signature-, freshness-, challenge-, and nonce-checked in the receipt store's atomic write transaction. If a subsequent submission encounters the consumed nonce, the retry path returns the original immutable receipt only after checking the exact canonical payload digest, re-verifying its Ed25519 signature against the operator-pinned key, rechecking every challenge binding, and comparing all persisted receipt claims. The original accepted completion timestamp is used solely as the retry verification reference, so an identical retransmission is not rejected just because the normal first-submission freshness window has elapsed. Altered payloads or signatures cannot be treated as retries. Regression tests cover identical replay and tampered-payload rejection; tests remain unexecuted.
+
+
+### Stable receipt-ingress error semantics
+
+Receipt submission now separates invalid signed content from durable-ledger outages. Signature, schema, challenge, and replay rejections map to a stable client error response; unavailable receipt storage maps to a generic service-unavailable response. The HTTP adapter does not return exception strings, SQL details, signature diagnostics, or internal paths. A pure error-mapping regression test covers authorization failures, invalid receipts, malformed requests, ledger outages, and unexpected internal exceptions. Tests remain unexecuted.
