@@ -210,7 +210,8 @@ def build_brain_dependency_audit(
             and getattr(specialist_health_router, "provider_health", None) is specialist_provider_health
             and getattr(specialist_health_router, "provider_by_agent", None) == specialist_provider_mapping
             and isinstance(specialist_provider_mapping, Mapping)
-            and set(specialist_provider_mapping) == set(specialist_handlers)
+            and set(specialist_provider_mapping)
+                == (set(specialist_handlers) | set(specialist_activation_bindings))
         )
     )
     specialist_cancellation_recovery_ok = (
