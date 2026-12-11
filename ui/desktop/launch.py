@@ -350,7 +350,7 @@ def run() -> int:
     from ui.desktop.controller import DesktopCompanionController
 
     class WorkerSignals(QObject):
-        finished = Signal(str, object)
+        finished = Signal(object, object)
         phase = Signal(str)
 
     class ChatWorker(QRunnable):
@@ -363,7 +363,8 @@ def run() -> int:
         @Slot()
         def run(self):
             try:
-                self.signals.finished.emit(self.controller.respond(self.message), None)
+                respond = getattr(self.controller, "respond_with_metadata", self.controller.respond)
+                self.signals.finished.emit(respond(self.message), None)
             except Exception as exc:
                 self.signals.finished.emit("", exc)
 
@@ -1990,8 +1991,8 @@ Version: {version}",
             worker.signals.finished.connect(self._chat_finished)
             self.pool.start(worker)
 
-        @Slot(str, object)
-        def _chat_finished(self, reply: str, error: Any):
+        @Slot(object, object)
+        def _chat_finished(self, reply: Any, error: Any):
             self.busy = False
             self.send_button.setEnabled(True)
             self.message.setEnabled(True)
@@ -2005,9 +2006,24 @@ Version: {version}",
                 if isinstance(error, PermissionError):
                     self._return_to_login()
             else:
-                self.transcript.appendPlainText("Yuki: " + reply)
-                self.chat_status.setText("Ready")
-                self._start_spoken_reply(reply)
+                answer = reply.get("answer") if isinstance(reply, dict) else reply
+                verification = reply.get("verification") if isinstance(reply, dict) else None
+                if not isinstance(answer, str):
+                    self.chat_status.setText("Yuki returned an invalid response.")
+                    return
+                self.transcript.appendPlainText("Yuki: " + answer)
+                if isinstance(verification, dict):
+                    citation = verification.get("citation_integrity", "not_run")
+                    verifier = verification.get("independent_verifier", "not_run")
+                    entailment = verification.get("semantic_entailment", "not_proven")
+                    self.chat_status.setText(
+                        "Ready · Citation integrity: " + citation
+                        + " · Independent verifier: " + verifier
+                        + " · Semantic entailment: " + entailment.replace("_", " ")
+                    )
+                else:
+                    self.chat_status.setText("Ready · Verification provenance unavailable")
+                self._start_spoken_reply(answer)
 
         def _clear_authenticated_session_ui(self):
             if self.voice_session is not None:
