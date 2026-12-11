@@ -116,6 +116,24 @@ def test_runner_ingress_binds_mtls_identity_challenge_and_signed_receipt(tmp_pat
     assert stored.owner_id == owner
     assert stored.runner_id == "runner-1"
     assert stored.evaluation_run_id == run.run_id
+    # A lost 200 response may cause the runner to submit the exact signed
+    # envelope again. It must resolve to the original immutable receipt.
+    retried = ingress.receive(
+        authenticated_peer=AuthenticatedResearchRunnerPeer(fingerprint, spiffe),
+        envelope=envelope,
+    )
+    assert retried.receipt_id == stored.receipt_id
+    assert retried.payload_digest == stored.payload_digest
+    altered_envelope = json.dumps({
+        "schema_version": 1, "nonce": challenge.nonce,
+        "payload": base64.b64encode(payload + b" ").decode("ascii"),
+        "signature": base64.b64encode(private.sign(payload + b" ")).decode("ascii"),
+    }, sort_keys=True, separators=(",", ":")).encode("ascii")
+    with pytest.raises(Exception):
+        ingress.receive(
+            authenticated_peer=AuthenticatedResearchRunnerPeer(fingerprint, spiffe),
+            envelope=altered_envelope,
+        )
     completed = coordinator.complete(
         owner_id=owner, experiment_id=experiment.experiment_id,
         evaluation_run_id=run.run_id, receipt_id=stored.receipt_id,
