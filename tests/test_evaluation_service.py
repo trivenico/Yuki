@@ -7,6 +7,7 @@ from pathlib import Path
 from evaluation.benchmark_registry import BenchmarkDefinition, BenchmarkRegistry
 from evaluation.model_eval import EvalCase, ModelEvaluator
 from evaluation.run_store import EvaluationRunStore
+from evaluation.research_experiments import ResearchExperimentJournal, ResearchExperimentConflict
 from evaluation.service import (
     EvaluationCapacityError,
     EvaluationService,
@@ -245,6 +246,62 @@ class EvaluationServiceTests(unittest.TestCase):
         self.assertEqual(replay.run_id, result.run_id)
         self.assertEqual(len(calls), 8)
         self.assertTrue(self.store.verify(replay))
+
+
+    def test_experiment_journal_is_completed_only_by_matching_verified_evaluation(self):
+        journal = ResearchExperimentJournal(
+            Path(self.temp_dir.name) / "experiments.sqlite3",
+            evaluation_run_store=self.store,
+        )
+        experiment = journal.create(
+            owner_id="owner-a", idempotency_key="experiment-1",
+            hypothesis="The candidate satisfies the smoke benchmark.",
+            objective="Verify the candidate against the registered benchmark.",
+            benchmark_id="smoke", benchmark_version=1,
+            benchmark_digest=self.benchmark.digest,
+            baseline_candidate_id="baseline",
+            candidate_id="candidate-a", candidate_digest="a" * 64,
+        )
+        journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="queued")
+        journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="running")
+        adapter = TrustedEvaluationAdapter(
+            "provider-a", "model-a", lambda prompt, *, timeout_seconds: "A bounded retry is safe."
+        )
+        service = self._service(adapter, experiment_journal=journal)
+        result = service.run(
+            owner_id="owner-a", idempotency_key="experiment-eval-1",
+            benchmark_id="smoke", benchmark_version=1,
+            benchmark_digest=self.benchmark.digest, candidate_id="candidate-a",
+            experiment_id=experiment.experiment_id,
+        )
+        saved = journal.get(owner_id="owner-a", experiment_id=experiment.experiment_id)
+        self.assertEqual(saved.status, "evaluated")
+        self.assertEqual(saved.evaluation_run_id, result.run_id)
+
+    def test_experiment_journal_rejects_mismatched_or_non_running_experiment(self):
+        journal = ResearchExperimentJournal(
+            Path(self.temp_dir.name) / "experiments.sqlite3",
+            evaluation_run_store=self.store,
+        )
+        experiment = journal.create(
+            owner_id="owner-a", idempotency_key="experiment-2",
+            hypothesis="A test hypothesis.", objective="A test objective.",
+            benchmark_id="smoke", benchmark_version=1,
+            benchmark_digest=self.benchmark.digest,
+            baseline_candidate_id="baseline",
+            candidate_id="different-candidate", candidate_digest="b" * 64,
+        )
+        adapter = TrustedEvaluationAdapter(
+            "provider-a", "model-a", lambda prompt, *, timeout_seconds: "retry"
+        )
+        service = self._service(adapter, experiment_journal=journal)
+        with self.assertRaises(ResearchExperimentConflict):
+            service.run(
+                owner_id="owner-a", idempotency_key="experiment-eval-2",
+                benchmark_id="smoke", benchmark_version=1,
+                benchmark_digest=self.benchmark.digest, candidate_id="candidate-a",
+                experiment_id=experiment.experiment_id,
+            )
 
 if __name__ == "__main__":
     unittest.main()
