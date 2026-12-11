@@ -252,18 +252,43 @@ class TaskResultContextProvider:
                 raise TaskResultContextError(
                     "Task store cannot verify operator-recovery journal provenance; no model request should be sent."
                 )
+            recovery_events = []
+            after_sequence = 0
+            page_size = 200
+            max_pages = 10
+            journal_complete = False
             try:
-                recovery_events = events_getter(
-                    task_id, owner_id=owner_id, session_id=session_id,
-                    after_sequence=0, limit=200,
-                )
+                for _ in range(max_pages):
+                    page = events_getter(
+                        task_id, owner_id=owner_id, session_id=session_id,
+                        after_sequence=after_sequence, limit=page_size,
+                    )
+                    if not isinstance(page, list) or len(page) > page_size:
+                        raise ValueError("invalid recovery journal page")
+                    previous_sequence = after_sequence
+                    for event_record in page:
+                        if not isinstance(event_record, Mapping):
+                            raise ValueError("invalid recovery journal event")
+                        sequence = event_record.get("sequence")
+                        if type(sequence) is not int or sequence <= previous_sequence:
+                            raise ValueError("non-monotonic recovery journal sequence")
+                        if event_record.get("task_id") != task_id:
+                            raise ValueError("recovery journal task scope mismatch")
+                        previous_sequence = sequence
+                    recovery_events.extend(page)
+                    if len(recovery_events) > page_size * max_pages:
+                        raise ValueError("recovery journal exceeds bounded history")
+                    if len(page) < page_size:
+                        journal_complete = True
+                        break
+                    after_sequence = previous_sequence
             except Exception as exc:
                 raise TaskResultContextError(
                     "Operator-recovery journal could not be safely resolved; no model request should be sent."
                 ) from exc
-            if not isinstance(recovery_events, list) or len(recovery_events) > 200:
+            if not journal_complete:
                 raise TaskResultContextError(
-                    "Operator-recovery journal projection is invalid; no model request should be sent."
+                    "Operator-recovery journal exceeds the bounded verification window; no model request should be sent."
                 )
             for record in recovered_records:
                 provenance = record["provenance"]
