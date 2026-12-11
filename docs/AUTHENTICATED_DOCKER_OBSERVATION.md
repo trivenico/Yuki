@@ -84,3 +84,21 @@ The ingress maps the verified certificate fingerprint and SPIFFE ID through an o
 
 This is a transport-neutral ingress contract, not a running HTTP server, certificate authority, SPIFFE workload-identity deployment, or production registry implementation. No TLS socket is opened by this module. Until a real adapter supplies authenticated peer identity from its TLS stack and the registries are provisioned and operated securely, this path must not be exposed on a network or treated as production authentication. No execution authorization is granted.
 
+## Dedicated mTLS server and certificate registry
+
+The transport adapter now has two additional concrete pieces:
+
+- `api/sandbox_docker_evidence_server.py` creates a dedicated HTTP/1.1 server for `POST /v1/sandbox/docker-observations`. It requires a client certificate signed by the configured client CA, requires a CRL and enables leaf-certificate CRL checking, checks client-auth EKU and exactly one URI SAN, derives the SHA-256 certificate fingerprint from the TLS peer certificate, rejects ambiguous/unsupported request framing, requires a bounded Content-Length JSON body, enforces a request deadline, caps concurrent connections, and returns only a minimal verification receipt. It does not expose a general API router.
+- `core/sandbox_observer_identity_registry.py` stores certificate fingerprint to SPIFFE ID, owner, attempt and signing-key scope in a private SQLite database. Provisioning is idempotent only for the exact active mapping. Revocation is durable and checked on every request; a revoked fingerprint cannot be rebound. Certificate rotation uses a newly issued certificate/fingerprint and explicit provisioning, followed by revocation of the old fingerprint.
+
+The server is constructed with `create_observer_mtls_server(config=..., ingress=...)`; construction does not start it. A supervisor must explicitly call `serve_forever()`, monitor it, and close it during shutdown. Configuration requires explicit non-wildcard bind host, server certificate/private key, client CA, and CRL paths. The TLS listener validates the chain and CRL; application code separately validates client-auth EKU and URI SAN, then checks the durable fingerprint/SPIFFE allowlist.
+
+Operational requirements before deployment:
+1. Use a dedicated observer client CA and narrowly scoped certificate issuance. Protect the server private key and registry database with host-level permissions and encrypted backups.
+2. Publish and rotate signed CRLs; restart/reload the listener after CRL updates so new handshakes use the current revocation data. Registry revocation is checked per request and takes effect without restart.
+3. Provision a distinct certificate mapping for each observer host and exact sandbox attempt/key scope. Never reuse one client certificate across unrelated owners or attempts.
+4. Place the listener behind host/network firewall rules, expose only the configured endpoint, and monitor certificate expiry, CRL freshness, rejected identities, verification failures and saturation. The built-in connection cap is not a substitute for network-level rate limiting or DDoS protection.
+5. Run it under a dedicated least-privileged service identity, supervise restarts, and test TLS/CRL behavior against the exact production OpenSSL/Python build before enabling any traffic.
+
+This is now a concrete server and registry implementation, but it has not been executed or integration-tested in this change set. The repository does not yet provide certificate issuance, CA/CRL rotation automation, production supervisor wiring, deployment firewall policy, or a production key-registry integration. Do not expose the endpoint or treat the overall Docker observation path as production-ready until those operational controls and independent security review are complete. Verification still does not authorize execution.
+
