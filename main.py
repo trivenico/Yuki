@@ -371,6 +371,10 @@ def _close_runtime_resources(task_runtime=None, conversation_runtime=None):
             print(f"Yuki > {label} could not close cleanly.")
 
 def main():
+    require_semantic_verifier_raw = os.environ.get("YUKI_REQUIRE_SEMANTIC_VERIFIER", "false").strip().lower()
+    if require_semantic_verifier_raw not in {"true", "false"}:
+        raise RuntimeError("YUKI_REQUIRE_SEMANTIC_VERIFIER must be exactly 'true' or 'false'.")
+    require_semantic_verifier = require_semantic_verifier_raw == "true"
     config = load_config()
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
@@ -404,6 +408,11 @@ def main():
             print("Yuki > Independent semantic verifier configured.")
         except Exception as exc:
             print(f"Yuki > Independent semantic verifier unavailable ({type(exc).__name__}); verification remains disabled.")
+    if require_semantic_verifier and semantic_verifier is None:
+        raise RuntimeError(
+            "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but an independent verifier "
+            "could not be configured; refusing to start without semantic verification."
+        )
     # Compose the durable Brain conversation loop around the same configured
     # answer provider. The local CLI tool policy remains deny-all.
     conversation_runtime = None
@@ -414,6 +423,11 @@ def main():
         )
     except Exception as exc:
         print(f"Yuki > Durable Brain chat unavailable ({type(exc).__name__}); guarded legacy commands remain available.")
+    if require_semantic_verifier and conversation_runtime is None:
+        raise RuntimeError(
+            "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but the verified Brain conversation "
+            "runtime could not be composed; refusing to continue."
+        )
     # Register conversation cleanup before optional worker composition can fail.
     atexit.register(_close_runtime_resources, None, conversation_runtime)
     task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
@@ -987,6 +1001,7 @@ def main():
                 knowledge_indexer=indexer, searchable_memory=searchable_memory,
                 recovery_engine=recovery, recovery_audit=recovery_audit,
                 specialist_runtime=local_workers,
+                require_semantic_verifier=require_semantic_verifier,
             )
             print(f"Yuki Brain dependency graph: {audit['status']} (side effects: {audit['side_effects']})")
             for check in audit["checks"]:
