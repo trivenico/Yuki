@@ -170,6 +170,38 @@ class SandboxLifecycleStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "event_chain_invalid"):
             self.store.get_verified(attempt_id="attempt-store-1", owner_id="owner-store-1")
 
+    def test_recovery_candidates_are_verified_and_flag_prior_boot(self):
+        self.store.create(self.record)
+        self.store.transition(
+            attempt_id="attempt-store-1", owner_id="owner-store-1",
+            expected_version=0, next_state="preparing",
+        )
+        self.store.transition(
+            attempt_id="attempt-store-1", owner_id="owner-store-1",
+            expected_version=1, next_state="started",
+            container_id="d" * 64, process_pid=321,
+            process_start_time_ticks=654321,
+        )
+        candidates = self.store.list_recovery_candidates(
+            owner_id="owner-store-1", supervisor_id="host-supervisor",
+            current_host_boot_id="abcdefab-cdef-abcd-efab-cdefabcdefab",
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertTrue(candidates[0].prior_host_boot)
+        self.assertEqual(candidates[0].stored.record.state, "started")
+        self.assertEqual(candidates[0].stored.record.process_pid, 321)
+
+    def test_recovery_candidates_are_owner_and_supervisor_scoped(self):
+        self.store.create(self.record)
+        self.assertEqual(self.store.list_recovery_candidates(
+            owner_id="other-owner", supervisor_id="host-supervisor",
+            current_host_boot_id="12345678-1234-1234-1234-123456789abc",
+        ), ())
+        self.assertEqual(self.store.list_recovery_candidates(
+            owner_id="owner-store-1", supervisor_id="other-supervisor",
+            current_host_boot_id="12345678-1234-1234-1234-123456789abc",
+        ), ())
+
 
 if __name__ == "__main__":
     unittest.main()
