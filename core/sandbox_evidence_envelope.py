@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import re
 from typing import Any
@@ -177,5 +178,5 @@ def verify_diagnostic_envelope_integrity(envelope: SandboxEvidenceEnvelope) -> b
     return (
         rebuilt.process_pid == envelope.process_pid
         and rebuilt.process_start_time_ticks == envelope.process_start_time_ticks
-        and hashlib.compare_digest(rebuilt.evidence_digest, envelope.evidence_digest)
+        and hmac.compare_digest(rebuilt.evidence_digest, envelope.evidence_digest)
     )
