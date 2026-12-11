@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from automation.capability_catalog import catalog_summary
+
 
 def build_integration_report(
     components: Mapping[str, Any],
@@ -63,8 +65,16 @@ def build_integration_report(
         "detail": f"{max(0, int(registered_skill_count))} skill descriptors; count does not prove end-to-end readiness.",
         "required": False,
     })
+    catalog = catalog_summary()
     return {
         "status": "degraded" if any(row["status"] == "unavailable" for row in rows) else "composed",
         "semantics": "Composition and configuration only; no network, model, device, or tool execution probes were performed.",
         "integrations": rows,
+        "agent_catalog": {
+            "total": catalog["total"],
+            "domains": catalog["domains"],
+            "statuses": catalog["statuses"],
+            "execution_enabled": False,
+            "detail": "Catalog entries are specialist role specifications, not running agents or executable handlers.",
+        },
     }
