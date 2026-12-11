@@ -245,6 +245,7 @@ def print_help():
   /integrations                  Inventory composed, disabled, and missing integrations
   /agents [QUERY]                Discover specialist roles and registry status
   /agents health                 Show persisted supervised-worker heartbeats
+  /agents worker start|stop|status Manage the explicit local worker lifecycle
   /agents register ID CAPABILITY Register a metadata-only specialist role
   /agents enable ID              Enable a registered specialist for future routing
   /agents disable ID             Disable a registered specialist for future routing
@@ -428,6 +429,27 @@ def main():
             except ValueError:
                 print("Yuki > Invalid quoting. Use /agents [QUERY] or /agents health.")
                 continue
+            if len(agent_args) == 3 and agent_args[1] == "worker" and agent_args[2] in {"start", "stop", "status"}:
+                if local_workers is None:
+                    print("Yuki > Specialist worker runtime is unavailable.")
+                elif agent_args[2] == "start":
+                    if not _confirm("worker:start", "Start the local specialist supervisor? It processes only already-approved queued work.", "medium"):
+                        print("Yuki > Worker start cancelled.")
+                    else:
+                        try:
+                            started = local_workers.controller.start()
+                            print("Yuki > Specialist worker {}.".format("started" if started else "already running"))
+                        except RuntimeError as exc:
+                            print("Yuki > Worker could not start ({}).".format(type(exc).__name__))
+                elif agent_args[2] == "stop":
+                    if not _confirm("worker:stop", "Request cooperative shutdown of the local specialist supervisor. An in-flight provider call may finish before shutdown.", "medium"):
+                        print("Yuki > Worker stop cancelled.")
+                    else:
+                        stopped = local_workers.controller.stop(timeout_seconds=10.0)
+                        print("Yuki > {}".format("Worker stopped." if stopped else "Stop requested; worker is still finishing an in-flight operation."))
+                else:
+                    print("Yuki > Worker service: {}".format(local_workers.controller.status()))
+                continue
             if len(agent_args) == 2 and agent_args[1] == "health":
                 if local_workers is None:
                     print("Yuki > Specialist health is unavailable because the worker runtime did not initialize.")
@@ -486,7 +508,7 @@ def main():
                         print("Yuki > Specialist lifecycle change rejected: {}".format(type(exc).__name__))
                 continue
             if len(agent_args) > 2:
-                print("Usage: /agents [QUERY] | /agents register ID CAPABILITY | /agents enable ID | /agents disable ID")
+                print("Usage: /agents [QUERY] | /agents health | /agents worker start|stop|status | /agents register ID CAPABILITY | /agents enable ID | /agents disable ID")
                 continue
             query = agent_args[1] if len(agent_args) == 2 else ""
             registrations = ()
