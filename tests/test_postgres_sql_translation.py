@@ -12,6 +12,30 @@ class PostgresSQLTranslationTests(unittest.TestCase):
             "UPDATE conversations SET archived=TRUE WHERE conversation_id=%s",
         )
 
+    def test_memory_history_join_query_remains_postgres_compatible(self):
+        translated = PostgresConversationStore._postgres_sql(
+            """SELECT m.*, mo.operation AS memory_operation,
+                      mo.status AS memory_operation_status,
+                      mo.result_json AS memory_result_json
+               FROM conversation_messages AS m
+               LEFT JOIN conversation_generation_runs AS gr
+                 ON m.role='assistant' AND gr.user_message_id=(
+                     SELECT u.message_id FROM conversation_messages AS u
+                     WHERE u.conversation_id=m.conversation_id AND u.role='user'
+                       AND u.sequence<m.sequence
+                     ORDER BY u.sequence DESC LIMIT 1
+                 )
+               LEFT JOIN conversation_memory_operations AS mo
+                 ON mo.owner_id=? AND mo.conversation_id=m.conversation_id
+                    AND mo.request_id=gr.request_id
+               WHERE m.conversation_id=? AND m.sequence>?
+               ORDER BY m.sequence ASC LIMIT ?"""
+        )
+        self.assertIn("LEFT JOIN conversation_memory_operations AS mo", translated)
+        self.assertIn("SELECT u.message_id FROM conversation_messages AS u", translated)
+        self.assertEqual(translated.count("%s"), 4)
+        self.assertNotIn("?", translated)
+
     def test_archive_query_is_translated(self):
         self.assertEqual(
             PostgresConversationStore._postgres_sql(
