@@ -57,7 +57,7 @@ def extract_factual_coverage_units(answer: str) -> list[str]:
         for piece in pieces:
             for sentence in re.split(r"(?<=[.!?])\s+|;\s*", piece):
                 candidate = sentence.strip(" \t-*")
-                if len(candidate) < 12:
+                if len(candidate) < 12 and not _FACTUAL_VALUE.search(candidate):
                     continue
                 if _FACTUAL_PREDICATE.search(candidate) or _FACTUAL_VALUE.search(candidate):
                     units.append(candidate)
