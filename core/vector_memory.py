@@ -34,8 +34,14 @@ class VectorMemory:
         tokens = self._tokens(query)
         if not tokens:
             return []
+
+        # Search the complete bounded memory snapshot, not only the newest 200
+        # entries. Knowledge chunks can be older than ordinary notes; limiting
+        # the candidate window before applying the trusted-source allowlist
+        # silently made those active documents undiscoverable.
+        entries = self.store.export_all()
         ranked = []
-        for item in self.store.list(limit=200):
+        for item in entries:
             if allowed_source_ids is not None and item.get("id") not in allowed_source_ids:
                 continue
             content_tokens = self._tokens(item["text"])
