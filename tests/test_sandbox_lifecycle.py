@@ -82,6 +82,7 @@ class SandboxLifecycleContractTests(unittest.TestCase):
         record = create_sandbox_lifecycle(identity(), profile(), owner_id="owner-1")
         with self.assertRaisesRegex(ValueError, "terminal_failure_requires_reason"):
             transition_sandbox_lifecycle(record, "failed")
+        record = transition_sandbox_lifecycle(record, "preparing")
         record = transition_sandbox_lifecycle(record, "cleanup_unknown", failure_code="cleanup_unknown")
         with self.assertRaisesRegex(ValueError, "lifecycle_transition_not_allowed"):
             transition_sandbox_lifecycle(record, "cleanup_verified")
