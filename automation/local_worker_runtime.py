@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_urlsafe
 import threading
+from typing import Mapping
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
@@ -107,6 +108,8 @@ class LocalWorkerRuntime:
     controller: LocalWorkerController
     provider_health: ProviderHealthStore
     provider_ids: tuple[str, ...]
+    provider_by_agent: Mapping[str, str]
+    health_aware_routing: bool
     provider_probe: object | None = None
 
     def probe_provider_health(self) -> bool:
@@ -276,5 +279,7 @@ def build_local_worker_runtime(
         controller=controller,
         provider_health=provider_health,
         provider_ids=tuple(sorted(set(provider_ids.values()))),
+        provider_by_agent=dict(provider_ids),
+        health_aware_routing=health_aware_routing,
         provider_probe=provider_probe,
     )
