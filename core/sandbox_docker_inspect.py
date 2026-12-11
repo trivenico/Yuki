@@ -144,6 +144,10 @@ def inspect_docker_container_configuration(
     if pids != policy.max_processes:
         raise SandboxRuntimeError("Docker PID limit differs from requested policy")
 
+    if any(type(m) is not dict for m in mounts):
+        raise SandboxRuntimeError("Docker inspect contains a malformed mount record")
+    if any(m.get("Destination") not in ("/workspace", "/tmp") for m in mounts):
+        raise SandboxRuntimeError("unexpected host or additional container mount is present")
     workspace = [m for m in mounts if type(m) is dict and m.get("Destination") == "/workspace"]
     if len(workspace) != 1:
         raise SandboxRuntimeError("Docker workspace mount is missing or ambiguous")
