@@ -361,6 +361,7 @@ def main():
             )
 
         conversation_runtime.conversations.knowledge_context_for_owner = retrieve_owner_knowledge
+        conversation_runtime.conversations.knowledge_indexer = indexer
     planner = Planner(max_steps=config["max_agent_steps"])
     executive_planner = ExecutivePlanner(planner=planner)
     recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
