@@ -599,5 +599,58 @@ class ConversationStoreTests(unittest.TestCase):
             )
 
 
+    def test_history_exposes_memory_receipt_status_only_on_matching_assistant_message(self):
+        cases = (
+            ("remember", "completed", {"changed": True}, "saved"),
+            ("remember", "completed", {"changed": False}, "not_saved"),
+            ("forget", "completed", {"changed": True}, "forget"),
+            ("correct", "completed", {"changed": False}, "not_found"),
+            ("remember", "unknown", None, "outcome_unknown"),
+            ("remember", "started", None, "outcome_unknown"),
+        )
+        for index, (operation, receipt_status, result, expected_status) in enumerate(cases):
+            with self.subTest(operation=operation, receipt_status=receipt_status, expected=expected_status):
+                conversation = self.store.create_conversation(owner_id=self.owner)
+                conversation_id = conversation["conversation_id"]
+                request_id = f"history-memory-{index}"
+                lease_token = f"history-lease-{index}"
+                user = self.store.append_message(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    role="user", content="Update memory",
+                    idempotency_key=request_id, expected_version=0,
+                    generation_request_id=request_id,
+                )
+                self.store.acquire_generation_lease(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    lease_token=lease_token, ttl_seconds=30,
+                )
+                self.store.begin_memory_operation(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    request_id=request_id, operation=operation,
+                    fingerprint="b" * 64, lease_token=lease_token,
+                )
+                if receipt_status != "started":
+                    self.store.finish_memory_operation(
+                        owner_id=self.owner, conversation_id=conversation_id,
+                        request_id=request_id, status=receipt_status,
+                        result=result, lease_token=lease_token,
+                    )
+                self.store.append_message(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    role="assistant", content="Memory operation processed.",
+                    idempotency_key="assistant:" + request_id,
+                    expected_version=user["version"], lease_token=lease_token,
+                )
+                history = self.store.list_messages(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                )
+                self.assertNotIn("memory_status", history[0])
+                self.assertEqual(history[1]["memory_status"], expected_status)
+                self.store.release_generation_lease(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    lease_token=lease_token,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
