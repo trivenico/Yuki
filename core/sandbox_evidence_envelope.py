@@ -163,6 +163,8 @@ def verify_diagnostic_envelope_integrity(envelope: SandboxEvidenceEnvelope) -> b
         return False
     if envelope.schema_version != 1:
         return False
+    if type(envelope.evidence_digest) is not str or not _DIGEST_RE.fullmatch(envelope.evidence_digest):
+        return False
     try:
         rebuilt = create_diagnostic_evidence_envelope(
             nonce=envelope.nonce,
