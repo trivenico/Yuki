@@ -30,6 +30,8 @@ class ResearchRunnerServerSupervisor:
         self._state = "created"
         self._thread: Thread | None = None
         self._failure: BaseException | None = None
+        self._cancel_start = False
+        self._entering_serve_loop = False
         self._closed = False
 
     @property
@@ -43,6 +45,11 @@ class ResearchRunnerServerSupervisor:
             return self._failure
 
     def _serve(self) -> None:
+        with self._lock:
+            if self._cancel_start:
+                self._state = "stopped"
+                return
+            self._entering_serve_loop = True
         try:
             self._server.serve_forever(poll_interval=0.25)
         except BaseException as exc:
@@ -104,11 +111,21 @@ class ResearchRunnerServerSupervisor:
                 self._state = "stopped"
             elif state in {"starting", "running"}:
                 self._state = "stopping"
+            entering = self._entering_serve_loop
+            if state == "starting" and not entering:
+                # Cancel before the serving thread crosses the serve_forever
+                # boundary; never call shutdown() before its loop is active.
+                self._cancel_start = True
         if thread is not None and thread.is_alive():
-            # shutdown() is safe only after the serve loop has entered its poll
-            # cycle; wait_until_serving is the server adapter's readiness gate.
-            if state in {"starting", "running"}:
+            if state == "running":
                 self._server.shutdown()
+            elif state == "starting" and entering:
+                if not self._server.wait_until_serving(self._shutdown_timeout):
+                    thread.join(self._shutdown_timeout)
+                    if thread.is_alive():
+                        raise TimeoutError("research_runner_server_start_abort_timeout")
+                else:
+                    self._server.shutdown()
             thread.join(self._shutdown_timeout)
             if thread.is_alive():
                 raise TimeoutError("research_runner_server_shutdown_timeout")
