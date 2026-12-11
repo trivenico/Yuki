@@ -139,10 +139,17 @@ class _EvidenceHandler(BaseHTTPRequestHandler):
         if self.headers.get("Transfer-Encoding") is not None:
             self._reply(400, {"error": "transfer_encoding_not_supported"})
             return
+        if self.headers.get("Content-Encoding") is not None:
+            self._reply(415, {"error": "content_encoding_not_supported"})
+            return
+        if self.headers.get("Expect") is not None:
+            self._reply(417, {"error": "expectation_not_supported"})
+            return
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             self._reply(415, {"error": "application_json_required"})
             return
-        raw_length = self.headers.get("Content-Length")
+        lengths = self.headers.get_all("Content-Length", [])
+        raw_length = lengths[0] if len(lengths) == 1 else None
         if raw_length is None or not raw_length.isascii() or not raw_length.isdigit():
             self._reply(411, {"error": "content_length_required"})
             return
