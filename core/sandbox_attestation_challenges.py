@@ -245,8 +245,12 @@ class SandboxAttestationChallengeStore:
         process_start_time_ticks: int,
         host_boot_id: str,
         now_unix: int | None = None,
+        delivery_certificate_sha256: str | None = None,
+        delivery_id: str | None = None,
+        delivery_envelope_sha256: str | None = None,
+        delivery_receipt: dict | None = None,
     ) -> SandboxAttestationConsumption:
-        """Atomically fence lifecycle version and consume its challenge in one SQLite transaction.
+        """Atomically fence lifecycle version, consume challenge and accept a delivery receipt.
 
         Both stores must point at the exact same SQLite database file. A single
         BEGIN IMMEDIATE then serializes lifecycle transitions and challenge use.
@@ -270,6 +274,25 @@ class SandboxAttestationChallengeStore:
         now = int(time.time()) if now_unix is None else now_unix
         if type(now) is not int or now < 0:
             raise SandboxRuntimeError("challenge consumption time is invalid")
+        delivery_values = (
+            delivery_certificate_sha256, delivery_id,
+            delivery_envelope_sha256, delivery_receipt,
+        )
+        if any(value is not None for value in delivery_values):
+            if (type(delivery_certificate_sha256) is not str
+                    or not _DIGEST_RE.fullmatch(delivery_certificate_sha256)
+                    or type(delivery_id) is not str
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{15,127}", delivery_id)
+                    or type(delivery_envelope_sha256) is not str
+                    or not _DIGEST_RE.fullmatch(delivery_envelope_sha256)
+                    or type(delivery_receipt) is not dict
+                    or set(delivery_receipt) != {"lifecycle_attempt_id", "lifecycle_version", "payload_digest"}
+                    or delivery_receipt.get("lifecycle_attempt_id") != attempt_id
+                    or type(delivery_receipt.get("lifecycle_version")) is not int
+                    or delivery_receipt.get("lifecycle_version") != expected_lifecycle_version
+                    or type(delivery_receipt.get("payload_digest")) is not str
+                    or not _DIGEST_RE.fullmatch(delivery_receipt["payload_digest"])):
+                raise SandboxRuntimeError("delivery receipt transaction binding invalid")
         digest = self._nonce_digest(nonce)
         try:
             with closing(self._connect()) as db:
@@ -351,6 +374,21 @@ class SandboxAttestationChallengeStore:
                 """, (now, digest, now)).rowcount
                 if changed != 1:
                     raise SandboxRuntimeError("challenge could not be consumed exactly once")
+                if delivery_certificate_sha256 is not None:
+                    receipt_json = json.dumps(
+                        delivery_receipt, sort_keys=True, separators=(",", ":"), allow_nan=False,
+                    )
+                    receipt_changed = db.execute("""
+                        UPDATE sandbox_docker_delivery_receipts
+                        SET status='accepted', receipt_json=?, updated_at_unix=?
+                        WHERE certificate_sha256=? AND delivery_id=?
+                          AND envelope_sha256=? AND status='started'
+                    """, (
+                        receipt_json, now, delivery_certificate_sha256, delivery_id,
+                        delivery_envelope_sha256,
+                    )).rowcount
+                    if receipt_changed != 1:
+                        raise SandboxRuntimeError("delivery receipt reservation missing or conflicting")
                 db.commit()
         except SandboxRuntimeError:
             raise
