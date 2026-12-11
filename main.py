@@ -242,7 +242,9 @@ def print_help():
   /status                        Show capability status
   /readiness                     Detect runtime and local model readiness
   /integrations                  Inventory composed, disabled, and missing integrations
-  /agents [QUERY]                Discover planned specialist roles (not executable agents)
+  /agents [QUERY]                Discover specialist roles and registry status
+  /agents enable ID              Enable a registered specialist for future routing
+  /agents disable ID             Disable a registered specialist for future routing
   /health                        Run read-only core health checks
   /recovery actions               List approved recovery handlers
   /recovery run NAME | REASON     Request approval for a recovery handler
@@ -418,7 +420,27 @@ def main():
         if command == "/help":
             print_help()
         elif command == "/agents" or command.startswith("/agents "):
-            query = command[len("/agents"):].strip()
+            agent_args = shlex.split(command)
+            if len(agent_args) == 3 and agent_args[1] in {"enable", "disable"}:
+                if local_workers is None:
+                    print("Yuki > Specialist registry is unavailable.")
+                else:
+                    try:
+                        updated = local_workers.coordinator.set_agent_enabled(
+                            actor_id=local_workers.operator_actor_id,
+                            agent_id=agent_args[2],
+                            enabled=agent_args[1] == "enable",
+                        )
+                        state = "enabled" if updated.enabled else "disabled"
+                        print("Yuki > Specialist {} is {} in the registry.".format(updated.agent_id, state))
+                        print("This changes future routing only; it does not activate code or grant permissions.")
+                    except (KeyError, ValueError, PermissionError) as exc:
+                        print("Yuki > Specialist lifecycle change rejected: {}".format(type(exc).__name__))
+                continue
+            if len(agent_args) > 2:
+                print("Usage: /agents [QUERY] | /agents enable ID | /agents disable ID")
+                continue
+            query = agent_args[1] if len(agent_args) == 2 else ""
             registrations = ()
             handler_ids = ()
             if local_workers is not None:
