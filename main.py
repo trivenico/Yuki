@@ -2,6 +2,7 @@
 import atexit
 import getpass
 import hmac
+import json
 import os
 from datetime import datetime, timezone
 import uuid
@@ -60,6 +61,32 @@ def _ask_approval(request):
 
 def _confirm(action, reason, risk="medium"):
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
+
+
+def _configured_specialist_handler_roles():
+    """Load bounded host-owned aliases to built-in, side-effect-free handlers."""
+    raw = os.environ.get("YUKI_SPECIALIST_HANDLER_BINDINGS", "")
+    if not raw:
+        return {}
+    if len(raw) > 8_000:
+        print("Yuki > Specialist handler bindings ignored: configuration exceeds size limit.")
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        print("Yuki > Specialist handler bindings ignored: invalid JSON.")
+        return {}
+    allowed_roles = {"research", "coding", "testing", "reporting"}
+    if (not isinstance(parsed, dict) or len(parsed) > 32
+            or any(
+                not isinstance(agent_id, str) or not agent_id.strip()
+                or len(agent_id) > 80 or not isinstance(role, str)
+                or role not in allowed_roles
+                for agent_id, role in parsed.items()
+            )):
+        print("Yuki > Specialist handler bindings ignored: expected at most 32 agent-ID to built-in-role entries.")
+        return {}
+    return dict(parsed)
 
 
 def _authenticate_specialist_reviewer():
@@ -384,7 +411,10 @@ def main():
     # failure must not prevent the durable conversation loop from starting.
     local_workers = None
     try:
-        local_workers = build_local_worker_runtime(workspace, ai.provider, health_aware_routing=True)
+        local_workers = build_local_worker_runtime(
+            workspace, ai.provider, health_aware_routing=True,
+            trusted_specialist_handler_roles=_configured_specialist_handler_roles(),
+        )
     except Exception as exc:
         print(f"Yuki > Specialist worker runtime unavailable ({type(exc).__name__}); chat and other guarded commands remain available.")
     task_runtime = None
