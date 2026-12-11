@@ -34,12 +34,13 @@ from core.readiness import build_readiness_report
 from core.brain_status import build_brain_status
 from core.brain_dependencies import build_brain_dependency_audit
 from core.integration_status import build_integration_report
-from automation.capability_catalog import search_capabilities, catalog_summary
+from automation.capability_catalog import CAPABILITIES, search_capabilities, catalog_summary
 from automation.agent_catalog_status import build_agent_catalog_status
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
 from automation.local_worker_runtime import build_local_worker_runtime
+from automation.agent_coordinator import SpecialistAgent
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.local_task_runtime import build_local_task_execution_runtime
 
@@ -243,6 +244,7 @@ def print_help():
   /readiness                     Detect runtime and local model readiness
   /integrations                  Inventory composed, disabled, and missing integrations
   /agents [QUERY]                Discover specialist roles and registry status
+  /agents register ID CAPABILITY Register a metadata-only specialist role
   /agents enable ID              Enable a registered specialist for future routing
   /agents disable ID             Disable a registered specialist for future routing
   /health                        Run read-only core health checks
@@ -421,6 +423,29 @@ def main():
             print_help()
         elif command == "/agents" or command.startswith("/agents "):
             agent_args = shlex.split(command)
+            if len(agent_args) == 4 and agent_args[1] == "register":
+                if local_workers is None:
+                    print("Yuki > Specialist registry is unavailable.")
+                else:
+                    capability = next((item for item in CAPABILITIES if item.capability_id == agent_args[3]), None)
+                    if capability is None:
+                        print("Yuki > Unknown catalog capability ID.")
+                    else:
+                        try:
+                            local_workers.coordinator.register_agent(
+                                actor_id=local_workers.operator_actor_id,
+                                agent=SpecialistAgent(
+                                    agent_id=agent_args[2],
+                                    name=capability.name,
+                                    capabilities=frozenset({capability.capability_id}),
+                                    action="emit",
+                                ),
+                            )
+                            print("Yuki > Registered {} with capability {}.".format(agent_args[2], capability.capability_id))
+                            print("No handler or permissions were granted; registration alone cannot execute work.")
+                        except (ValueError, PermissionError) as exc:
+                            print("Yuki > Registration rejected: {}".format(type(exc).__name__))
+                continue
             if len(agent_args) == 3 and agent_args[1] in {"enable", "disable"}:
                 if local_workers is None:
                     print("Yuki > Specialist registry is unavailable.")
@@ -440,7 +465,7 @@ def main():
                         print("Yuki > Specialist lifecycle change rejected: {}".format(type(exc).__name__))
                 continue
             if len(agent_args) > 2:
-                print("Usage: /agents [QUERY] | /agents enable ID | /agents disable ID")
+                print("Usage: /agents [QUERY] | /agents register ID CAPABILITY | /agents enable ID | /agents disable ID")
                 continue
             query = agent_args[1] if len(agent_args) == 2 else ""
             registrations = ()
