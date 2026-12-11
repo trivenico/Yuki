@@ -78,8 +78,14 @@ def _preflight_trusted_paths(endpoint: TrustedDockerEndpoint) -> None:
         raise DockerRuntimeAdapterError("docker_socket_metadata_mismatch")
     if (not stat.S_ISDIR(config_info.st_mode)
             or config_info.st_uid != endpoint.config_owner_uid
-            or config_info.st_mode & 0o022):
+            or config_info.st_mode & 0o077):
         raise DockerRuntimeAdapterError("docker_config_directory_not_host_trusted")
+    try:
+        with os.scandir(endpoint.config_directory) as entries:
+            if next(entries, None) is not None:
+                raise DockerRuntimeAdapterError("docker_config_directory_not_empty")
+    except OSError:
+        raise DockerRuntimeAdapterError("docker_config_directory_unavailable") from None
 
 
 def observe_expected_docker_containers(
@@ -98,6 +104,11 @@ def observe_expected_docker_containers(
                    for item in expected_container_ids)
             or len(set(expected_container_ids)) != len(expected_container_ids)):
         raise DockerRuntimeAdapterError("docker_expected_container_ids_invalid")
+    if (type(expected_image_reference) is not str
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:+-]{0,200}@sha256:[a-f0-9]{64}", expected_image_reference)
+            or type(expected_image_id) is not str
+            or not re.fullmatch(r"sha256:[a-f0-9]{64}", expected_image_id)):
+        raise DockerRuntimeAdapterError("docker_expected_image_identity_invalid")
     if type(expected_labels) is not dict or not 1 <= len(expected_labels) <= 16:
         raise DockerRuntimeAdapterError("docker_expected_labels_invalid")
     for key, value in expected_labels.items():
