@@ -60,6 +60,34 @@ def validate_answer_evidence(
         cursor = match.end()
 
     unknown = sorted({item for item in citations if item not in available})
+    # When structured evidence is supplied, a completed answer must actually
+    # reference it. A token cannot be used as decorative citation laundering:
+    # its exact claim value must appear in the same sentence.
+    uncited_evidence = bool(available) and not citations
+    unsupported_citations = []
+    for source, key, value in citations:
+        if (source, key, value) not in available:
+            continue
+        citation_start = answer.find(
+            f"[evidence:{source}:{key}:{value}]"
+        )
+        if citation_start < 0:
+            unsupported_citations.append((source, key, value))
+            continue
+        sentence_start = max(
+            answer.rfind(".", 0, citation_start),
+            answer.rfind("?", 0, citation_start),
+            answer.rfind("!", 0, citation_start),
+            answer.rfind("\\n", 0, citation_start),
+        ) + 1
+        sentence_ends = [
+            position for token in (".", "?", "!", "\\n")
+            if (position := answer.find(token, citation_start)) >= 0
+        ]
+        sentence_end = min(sentence_ends) if sentence_ends else len(answer)
+        sentence = answer[sentence_start:sentence_end]
+        if value.casefold() not in sentence.casefold():
+            unsupported_citations.append((source, key, value))
     cited = set(citations)
     cited_conflicts = {key for source, key, value in cited if "conflicting" in available.get((source, key, value), set())}
     incomplete_conflicts = sorted(
@@ -70,7 +98,7 @@ def validate_answer_evidence(
             if candidate_key == key
         )
     )
-    valid = not malformed and not unknown and not incomplete_conflicts
+    valid = not malformed and not unknown and not incomplete_conflicts and not uncited_evidence and not unsupported_citations
     return {
         "valid": valid,
         "citation_count": len(citations),
@@ -79,6 +107,11 @@ def validate_answer_evidence(
             for source, key, value in unknown
         ],
         "malformed_citation": malformed,
+        "structured_evidence_uncited": uncited_evidence,
+        "citation_value_not_present_in_sentence": [
+            {"source": source, "claim_key": key, "claim_value": value}
+            for source, key, value in unsupported_citations
+        ],
         "incomplete_conflict_keys": incomplete_conflicts,
         "semantic_entailment_verified": False,
     }
