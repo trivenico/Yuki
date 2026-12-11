@@ -25,7 +25,8 @@ class FakeTaskStore:
         return record
 
     def events_for_owner(self, task_id, *, owner_id, session_id, after_sequence=0, limit=100, task_type=None):
-        return list(self.task.get("events", [])) if isinstance(self.task, dict) else []
+        events = list(self.task.get("events", [])) if isinstance(self.task, dict) else []
+        return [event for event in events if event.get("sequence", 0) > after_sequence][:limit]
 
     def get_completion_event_for_owner(self, task_id, *, owner_id, session_id, task_type=None):
         if not isinstance(self.task, dict) or self.task.get("status") != "succeeded":
@@ -443,6 +444,68 @@ class TaskResultContextProviderTests(unittest.TestCase):
         self.assertIn("untrusted_data", result.rendered_text)
         self.assertIn("incident-7", result.rendered_text)
         self.assertIn("artifact-9", result.rendered_text)
+
+    def test_recovery_journal_paginates_past_first_200_events(self):
+        from core.task_plan_results import build_step_result_record
+
+        record = build_step_result_record(
+            task_id="task-123", step_id="publish", plan_digest="a" * 64,
+            result={"external_id": "artifact-9"}, origin="operator_recovery",
+            actor_id="operator-1", resolution_reference="incident-7",
+        )
+        events = [
+            {"sequence": index, "task_id": "task-123", "event": "progress", "details": {}}
+            for index in range(1, 206)
+        ]
+        events.append({
+            "sequence": 206, "task_id": "task-123",
+            "event": "task_plan_step_recovery_completed",
+            "details": {
+                "step_id": "publish", "plan_digest": "a" * 64,
+                "result_sha256": record["result_sha256"],
+                "recovery_resolution": "confirmed_completed",
+                "actor_id": "operator-1", "resolution_reference": "incident-7",
+            },
+        })
+        provider = TaskResultContextProvider(FakeTaskStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {"task_plan_step_results": {"publish": record},
+                       "task_plan_step_result_records_omitted": []},
+            "events": events,
+        }))
+        result = provider.get_context_result(
+            "task-123", owner_id="owner-a", session_id="conversation-a",
+        )
+        self.assertIn("operator_recovery", result.rendered_text)
+
+    def test_recovery_journal_over_bounded_window_fails_closed(self):
+        from core.task_plan_results import build_step_result_record
+
+        record = build_step_result_record(
+            task_id="task-123", step_id="publish", plan_digest="a" * 64,
+            result={"external_id": "artifact-9"}, origin="operator_recovery",
+            actor_id="operator-1", resolution_reference="incident-7",
+        )
+        class LongJournalStore(FakeTaskStore):
+            def events_for_owner(self, task_id, *, owner_id, session_id, after_sequence=0, limit=100, task_type=None):
+                return [
+                    {"sequence": after_sequence + i + 1, "task_id": task_id,
+                     "event": "progress", "details": {}}
+                    for i in range(limit)
+                ]
+        provider = TaskResultContextProvider(LongJournalStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {"task_plan_step_results": {"publish": record},
+                       "task_plan_step_result_records_omitted": []},
+        }))
+        with self.assertRaisesRegex(TaskResultContextError, "exceeds the bounded verification window"):
+            provider.get_context_result(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+            )
 
     def test_task_result_context_rejects_recovery_result_without_matching_audit_event(self):
         from core.task_plan_results import build_step_result_record
