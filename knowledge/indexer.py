@@ -454,39 +454,44 @@ class KnowledgeIndexer:
         if type(max_chars) is not int or not 256 <= max_chars <= 8_000:
             raise ValueError("max_chars must be between 256 and 8000.")
         evidence = self.retrieve_evidence(query, workspace=workspace)
-        rendered: list[str] = []
+        records: list[dict[str, str | int]] = []
         claims: list[dict[str, str]] = []
-        used = 0
         for item in evidence:
-            source = item["source"]
             content = item["content"]
-            source_id = item["source_id"]
-            digest = item["content_sha256"]
-            page_match = __import__("re").match(r"Pages: (\d+)-(\d+)\n", content)
+            page_match = re.match(r"Pages: (\d+)-(\d+)\n", content)
             if page_match is None:
                 continue
             page_start, page_end = int(page_match.group(1)), int(page_match.group(2))
             excerpt = content[page_match.end():].strip()
-            block = (
-                f"Source: {source} | page(s): {page_start}-{page_end} "
-                f"| record: {source_id} | sha256: {digest}\n{excerpt}"
-            )
-            if used + len(block) + 1 > max_chars:
+            record = {
+                "source": item["source"],
+                "source_record_id": item["source_id"],
+                "page_start": page_start,
+                "page_end": page_end,
+                "content_sha256": item["content_sha256"],
+                "content": excerpt,
+            }
+            candidate = records + [record]
+            encoded = json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))
+            if len(encoded) > max_chars:
                 continue
-            rendered.append(block)
-            used += len(block) + 1
+            records.append(record)
             claims.append({
-                "claim_key": "chunk_" + digest[:24],
-                "claim_value": digest,
-                "text": f"{source} pages {page_start}-{page_end}; indexed excerpt hash {digest}.",
+                "claim_key": "chunk_" + item["content_sha256"][:24],
+                "claim_value": item["content_sha256"],
+                "text": (
+                    f"{item['source']} pages {page_start}-{page_end}; "
+                    f"indexed excerpt hash {item['content_sha256']}."
+                ),
+                "source_record_id": item["source_id"],
             })
             if len(claims) >= 12:
                 break
-        if not rendered:
+        if not records:
             return None
         return ContextProviderResult(
             source="workspace_knowledge",
-            rendered_text="\n\n".join(rendered),
+            rendered_text=json.dumps(records, ensure_ascii=False, separators=(",", ":")),
             claims=claims,
             metadata={"retrieved_chunks": len(claims), "trust": "unverified_workspace_reference"},
         )
