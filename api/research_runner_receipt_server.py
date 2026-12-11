@@ -12,7 +12,7 @@ import ssl
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event
 from urllib.parse import urlsplit
 
 from cryptography import x509
@@ -101,12 +101,21 @@ class _ResearchRunnerHTTPServer(ThreadingHTTPServer):
         self._ingress = ingress
         self._request_timeout = config.request_timeout_seconds
         self._request_slots = BoundedSemaphore(config.max_concurrent_requests)
+        self._serving_event = Event()
         super().__init__(address, handler, bind_and_activate=True)
         try:
             self.socket = tls_context.wrap_socket(self.socket, server_side=True)
         except Exception:
             self.server_close()
             raise
+
+    def service_actions(self):
+        # Called from inside BaseServer.serve_forever's poll loop, so a
+        # successful wait proves shutdown() can safely be called.
+        self._serving_event.set()
+
+    def wait_until_serving(self, timeout):
+        return self._serving_event.wait(timeout)
 
     def process_request(self, request, client_address):
         if not self._request_slots.acquire(blocking=False):
