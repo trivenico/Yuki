@@ -228,13 +228,13 @@ def test_rejection_preserves_associated_evaluation_run(tmp_path):
 def test_experiment_creation_requires_registered_candidate_identity_when_registry_configured(tmp_path):
     digest = _digest("candidate-v1")
     registry = CandidateRegistry(tmp_path / "candidates.sqlite3")
-    parent = registry.register(
+    parent = registry.register_artifact(
         owner_id="owner-a", candidate_id="parent-v1", artifact_type="prompt",
-        content_digest=_digest("parent-v1"),
+        artifact_bytes=b"parent-v1",
     )
-    registry.register(
+    candidate = registry.register_artifact(
         owner_id="owner-a", candidate_id="candidate-v1", artifact_type="prompt",
-        content_digest=digest, parent_candidate_id=parent.candidate_id,
+        artifact_bytes=b"candidate-v1", parent_candidate_id=parent.candidate_id,
         parent_content_digest=parent.content_digest,
     )
     journal = ResearchExperimentJournal(
