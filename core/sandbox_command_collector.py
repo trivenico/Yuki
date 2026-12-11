@@ -42,7 +42,7 @@ def _validate_environment(environment: Mapping[str, str]) -> dict[str, str]:
     for key, value in environment.items():
         if (type(key) is not str or not _ENV_NAME.fullmatch(key)
                 or key not in _ALLOWED_ENV or type(value) is not str
-                or len(value) > 4096 or any(char in value for char in ("\\x00", "\\n", "\\r"))):
+                or len(value) > 4096 or any(char in value for char in ("\x00", "\n", "\r"))):
             raise BoundedCommandError("sandbox_probe_environment_invalid")
         result[key] = value
     if "DOCKER_CONTEXT" in result:
@@ -62,7 +62,7 @@ def run_bounded_command(
     if os.name != "posix":
         raise BoundedCommandError("sandbox_probe_requires_posix_process_groups")
     if (not isinstance(argv, (tuple, list)) or not argv or len(argv) > 64
-            or any(type(arg) is not str or not arg or len(arg) > 4096 or "\\x00" in arg for arg in argv)):
+            or any(type(arg) is not str or not arg or len(arg) > 4096 or "\x00" in arg for arg in argv)):
         raise BoundedCommandError("sandbox_probe_argv_invalid")
     executable = argv[0]
     if (not os.path.isabs(executable) or os.path.normpath(executable) != executable
