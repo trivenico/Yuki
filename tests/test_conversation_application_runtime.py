@@ -126,6 +126,28 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             )
         self.assertEqual(opened, [])
 
+    def test_runtime_owns_and_closes_semantic_verifier_once(self):
+        class Verifier:
+            def __init__(self):
+                self.close_calls = 0
+            def __call__(self, answer, evidence):
+                return {}
+            def close(self):
+                self.close_calls += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            verifier = Verifier()
+            store = ConversationStore(Path(directory) / "verifier.sqlite3")
+            runtime = build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), store_factory=lambda config: store,
+                semantic_verifier=verifier,
+            )
+            self.assertIs(runtime.semantic_verifier, verifier)
+            runtime.close()
+            runtime.close()
+            self.assertEqual(verifier.close_calls, 1)
+
+
     def test_api_runtime_can_leave_owner_resolution_to_authenticated_surface(self):
         with tempfile.TemporaryDirectory() as directory:
             store = ConversationStore(Path(directory) / "api.sqlite3")
