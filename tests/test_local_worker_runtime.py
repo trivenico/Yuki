@@ -67,6 +67,35 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
                 built.supervisor.worker.handlers["research"]("Collect public sources")
 
+    def test_health_aware_dispatch_preserves_offline_durable_plans(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(), health_aware_routing=True,
+            )
+            plan = built.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="offline-health-aware-plan",
+                subtasks=[SubtaskSpec("research", "Collect public sources", ("research",))],
+            )
+            self.assertIsNone(plan.subtasks[0].task_id)
+            with self.assertRaisesRegex(ValueError, "no healthy specialist"):
+                built.coordinator.advance(
+                    actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+                )
+            self.assertEqual(
+                built.coordinator.get_plan(
+                    actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+                ).subtasks[0].status,
+                "pending",
+            )
+            self.assertTrue(built.probe_provider_health())
+            advanced = built.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            self.assertIsNotNone(advanced.subtasks[0].task_id)
+            self.assertEqual(advanced.subtasks[0].status, "queued")
+            self.assertEqual(built.controller.status()["status"], "stopped")
+
     def test_controller_stop_is_idempotent_when_not_running(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())
