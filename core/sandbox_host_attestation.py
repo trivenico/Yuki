@@ -197,3 +197,59 @@ def verify_host_attestation(
         controls=tuple(sorted(controls.items())),
         payload_digest=hashlib.sha256(canonical).hexdigest(),
     )
+
+@dataclass(frozen=True, slots=True)
+class ConsumedHostAttestation:
+    """Signature-verified host statement whose challenge was atomically consumed."""
+
+    attestation: VerifiedHostAttestation
+    consumption: object
+
+
+def verify_host_attestation_once(
+    *,
+    challenge_store: object,
+    payload: bytes,
+    signature: bytes,
+    trusted_public_key: bytes,
+    expected_nonce: str,
+    expected_manifest_digest: str,
+    expected_runtime_instance_id: str,
+    expected_process_pid: int,
+    expected_process_start_time_ticks: int,
+    expected_host_boot_id: str,
+    now_unix: int | None = None,
+    max_validity_seconds: int = 30,
+) -> ConsumedHostAttestation:
+    """Verify signature and expectations, then atomically consume the nonce.
+
+    A failed signature or claim check never consumes the challenge. A successful
+    verification is returned only if durable single-use consumption also succeeds.
+    """
+    from core.sandbox_attestation_challenges import SandboxAttestationChallengeStore
+
+    if not isinstance(challenge_store, SandboxAttestationChallengeStore):
+        raise SandboxRuntimeError("a trusted sandbox attestation challenge store is required")
+    verified = verify_host_attestation(
+        payload=payload,
+        signature=signature,
+        trusted_public_key=trusted_public_key,
+        expected_nonce=expected_nonce,
+        expected_manifest_digest=expected_manifest_digest,
+        expected_runtime_instance_id=expected_runtime_instance_id,
+        expected_process_pid=expected_process_pid,
+        expected_process_start_time_ticks=expected_process_start_time_ticks,
+        expected_host_boot_id=expected_host_boot_id,
+        now_unix=now_unix,
+        max_validity_seconds=max_validity_seconds,
+    )
+    consumed = challenge_store.consume_verified(
+        nonce=verified.nonce,
+        manifest_digest=verified.manifest_digest,
+        runtime_instance_id=verified.runtime_instance_id,
+        process_pid=verified.process_pid,
+        process_start_time_ticks=verified.process_start_time_ticks,
+        host_boot_id=verified.host_boot_id,
+        now_unix=now_unix,
+    )
+    return ConsumedHostAttestation(attestation=verified, consumption=consumed)
