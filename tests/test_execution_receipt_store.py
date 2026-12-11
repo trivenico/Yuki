@@ -75,6 +75,9 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         stored = self.record(payload, signature)
         self.assertEqual(stored.owner_id, "owner-1")
         self.assertEqual(stored.status, "succeeded")
+        self.assertEqual(stored.runner_version, "1.0")
+        self.assertEqual(stored.runtime_instance_id, "runtime-1")
+        self.assertEqual(stored.started_at_unix, self.now - 3)
         self.assertTrue(self.store.has_successful_receipt(
             owner_id="owner-1", experiment_id="experiment-1",
             candidate_digest="b" * 64, benchmark_digest="c" * 64,
@@ -166,7 +169,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
                 "PRAGMA table_info(verified_execution_receipts)"
             )}
         self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version", "runner_id"} <= challenge_columns)
-        self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version"} <= receipt_columns)
+        self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version", "runner_version", "runtime_instance_id", "started_at_unix"} <= receipt_columns)
         self.assertIsInstance(migrated, ExecutionReceiptStore)
 
     def test_receipt_rows_are_immutable(self):
