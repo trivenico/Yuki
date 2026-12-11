@@ -210,3 +210,34 @@ def test_deterministic_coverage_splits_compound_factual_clauses():
     report = _report(claim="The service has 3 replicas")
     with pytest.raises(SemanticVerificationError, match="coverage"):
         validate_semantic_verification(answer, [{}], report)
+
+
+
+def test_operator_recovered_step_claim_requires_explicit_recovery_wording():
+    answer = "The publish step completed."
+    evidence = [
+        {"kind": "source_excerpt", "source": "task_result", "source_record_id": "task-9"},
+        {"kind": "task_plan_step_result", "source": "task_plan_step_result",
+         "source_record_id": "task-9", "step_id": "publish",
+         "origin": "operator_recovery",
+         "provenance": {"origin": "operator_recovery", "trust": "untrusted_data"}},
+    ]
+    report = _report(claim=answer, refs=(0,))
+    result = validate_semantic_verification(answer, evidence, report)
+    assert result["valid"] is False
+    assert result["uncertain_claims"] == [answer]
+
+
+def test_operator_recovered_step_claim_is_accepted_with_explicit_provenance():
+    answer = "The publish step was operator-confirmed as recovered."
+    evidence = [
+        {"kind": "source_excerpt", "source": "task_result", "source_record_id": "task-9"},
+        {"kind": "task_plan_step_result", "source": "task_plan_step_result",
+         "source_record_id": "task-9", "step_id": "publish",
+         "origin": "operator_recovery",
+         "provenance": {"origin": "operator_recovery", "trust": "untrusted_data"}},
+    ]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0,)),
+    )
+    assert result["valid"] is True
