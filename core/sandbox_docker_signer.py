@@ -7,6 +7,7 @@ stores, exports, or provisions private key material.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import time
 from typing import Any
@@ -84,9 +85,13 @@ def sign_authenticated_docker_observation(
         raise ValueError("docker_observation_challenge_lifecycle_mismatch")
     if observation.peer.host_boot_id != identity.supervisor.host_boot_id:
         raise ValueError("docker_observation_peer_host_boot_mismatch")
-    if type(observation.response_sha256) is not tuple or not observation.response_sha256:
-        raise ValueError("docker_observation_response_digests_missing")
-
+    expected_paths = (("/version",) + tuple(
+        f"/v1.41/containers/{item.container_id}/json"
+        for item in sorted(observation.containers, key=lambda value: value.container_id)
+    ))
+    if (type(observation.response_sha256) is not tuple
+            or tuple(path for path, _ in observation.response_sha256) != expected_paths):
+        raise ValueError("docker_observation_response_paths_mismatch")
     peer = _peer_claim(observation.peer)
     aggregate = docker_observation_digest(
         peer=peer, api_version=observation.api_version,
@@ -117,7 +122,6 @@ def sign_authenticated_docker_observation(
         ensure_ascii=True, allow_nan=False,
     ).encode("ascii")
     signature = signing_key.sign(payload)
-    import hashlib
     return SignedDockerObservation(
         payload=payload, signature=signature,
         payload_digest=hashlib.sha256(payload).hexdigest(),
