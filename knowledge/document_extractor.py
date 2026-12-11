@@ -42,6 +42,7 @@ class ExtractedDocument:
     pages: tuple[DocumentPage, ...]
     text_chars: int
     page_count: int
+    pages_without_text: tuple[int, ...] = ()
 
 
 def _validate_limits(*, max_bytes: int, max_pages: int, max_chars: int) -> None:
@@ -98,6 +99,7 @@ def extract_document_bytes(
                 f"PDF has {page_count} pages; the configured limit is {max_pages}. Nothing was indexed."
             )
         pages: list[DocumentPage] = []
+        pages_without_text: list[int] = []
         total_chars = 0
         for number, page in enumerate(reader.pages, start=1):
             extracted = page.extract_text()
@@ -106,6 +108,8 @@ def extract_document_bytes(
                 raise DocumentExtractionError(
                     f"PDF page {number} exceeds the per-page text limit; nothing was indexed."
                 )
+            if not page_text:
+                pages_without_text.append(number)
             total_chars += len(page_text)
             if total_chars > max_chars:
                 raise DocumentExtractionError(
@@ -120,7 +124,7 @@ def extract_document_bytes(
         raise DocumentExtractionError(
             "PDF has no extractable text layer. Scanned PDFs require an OCR pipeline, which is not enabled."
         )
-    return ExtractedDocument(tuple(pages), total_chars, page_count)
+    return ExtractedDocument(tuple(pages), total_chars, page_count, tuple(pages_without_text))
 
 
 def chunk_document_pages(
