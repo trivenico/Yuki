@@ -354,6 +354,7 @@ def build_local_worker_runtime(
             capabilities=role_capabilities[role],
             permissions=frozenset(),
         )
+        provider_ids[agent_id] = provider_ids[role]
     manifest_store = AgentManifestStore(str(root / "yuki_agent_manifests.sqlite3"))
     activation_registry = AgentActivationRegistry(
         str(root / "yuki_agent_activation.sqlite3"),
