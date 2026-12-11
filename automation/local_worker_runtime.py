@@ -13,6 +13,8 @@ import threading
 from typing import Mapping
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_catalog import AgentManifestStore
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_health import AgentHealthStore
 from automation.health_aware_router import HealthAwareAgentRouter
 from automation.provider_health import ProviderHealthStore
@@ -111,6 +113,60 @@ class LocalWorkerRuntime:
     provider_by_agent: Mapping[str, str]
     health_aware_routing: bool
     provider_probe: object | None = None
+    manifest_store: AgentManifestStore | None = None
+    activation_registry: AgentActivationRegistry | None = None
+
+    def activate_specialist(
+        self, *, actor_id: str, agent_id: str, version: str, expected_digest: str,
+    ) -> dict:
+        """Activate an approved manifest only against a preconfigured trusted host handler."""
+        if actor_id != self.operator_actor_id:
+            raise PermissionError("specialist activation is not authorized.")
+        if self.manifest_store is None or self.activation_registry is None:
+            raise RuntimeError("specialist activation is not configured.")
+        record = self.manifest_store.get(agent_id=agent_id, version=version)
+        if record is None or record["state"] != "approved" or record["digest"] != expected_digest:
+            raise ValueError("manifest_not_approved_or_digest_mismatch")
+        manifest = record["manifest"]
+        activation = self.activation_registry.activate(
+            actor_id=actor_id, agent_id=agent_id, version=version,
+            expected_digest=expected_digest,
+        )
+        try:
+            self.coordinator.register_agent(
+                actor_id=actor_id,
+                agent=SpecialistAgent(
+                    agent_id=agent_id, name=manifest["name"],
+                    capabilities=frozenset(manifest["capabilities"]),
+                    action=manifest["action"],
+                    permissions=frozenset(manifest["permissions"]),
+                    enabled=True,
+                ),
+            )
+        except Exception:
+            self.activation_registry.deactivate(
+                actor_id=actor_id, agent_id=agent_id, expected_version=version,
+                expected_digest=expected_digest,
+            )
+            raise
+        return activation
+
+    def deactivate_specialist(self, *, actor_id: str, agent_id: str) -> dict:
+        """Disable coordinator routing and remove the active reviewed-version pin."""
+        if actor_id != self.operator_actor_id:
+            raise PermissionError("specialist deactivation is not authorized.")
+        if self.activation_registry is None:
+            raise RuntimeError("specialist activation is not configured.")
+        active = self.activation_registry.get_active(agent_id=agent_id)
+        if active is None:
+            raise KeyError("specialist_not_active")
+        self.coordinator.set_agent_enabled(
+            actor_id=actor_id, agent_id=agent_id, enabled=False,
+        )
+        return self.activation_registry.deactivate(
+            actor_id=actor_id, agent_id=agent_id,
+            expected_version=active["version"], expected_digest=active["digest"],
+        )
 
     def probe_provider_health(self) -> bool:
         """Explicitly probe every configured provider identity; never infer health from worker liveness."""
@@ -137,6 +193,7 @@ def build_local_worker_runtime(
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
     health_aware_routing: bool = False,
+    trusted_specialist_handlers: Mapping[str, TrustedHandlerBinding] | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -153,6 +210,10 @@ def build_local_worker_runtime(
         raise ValueError("allow_cloud must be a boolean.")
     if type(health_aware_routing) is not bool:
         raise ValueError("health_aware_routing must be a boolean.")
+    if trusted_specialist_handlers is None:
+        trusted_specialist_handlers = {}
+    if not isinstance(trusted_specialist_handlers, Mapping):
+        raise TypeError("trusted_specialist_handlers must be a mapping.")
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
@@ -249,11 +310,18 @@ def build_local_worker_runtime(
             )
             for agent_id, handler in handlers.items()
         }
+    manifest_store = AgentManifestStore(str(root / "yuki_agent_manifests.sqlite3"))
+    activation_registry = AgentActivationRegistry(
+        str(root / "yuki_agent_activation.sqlite3"),
+        manifest_store,
+        trusted_specialist_handlers,
+    )
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
+        activation_registry=activation_registry,
     )
     health = AgentHealthStore(str(root / "yuki_agent_health.sqlite3"))
     if health_aware_routing:
@@ -282,4 +350,6 @@ def build_local_worker_runtime(
         provider_by_agent=dict(provider_ids),
         health_aware_routing=health_aware_routing,
         provider_probe=provider_probe,
+        manifest_store=manifest_store,
+        activation_registry=activation_registry,
     )
