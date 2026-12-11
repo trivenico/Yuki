@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
+from pathlib import Path
 from collections.abc import Mapping
 
 from core.answer_evidence import validate_answer_evidence
@@ -58,7 +59,7 @@ def build_brain_dependency_audit(
         and isinstance(semantic_audit_store, SemanticVerificationAuditStore)
         and conversation_database_path is not None
         and audit_database_path is not None
-        and str(conversation_database_path) == str(audit_database_path)
+        and Path(conversation_database_path).resolve() == Path(audit_database_path).resolve()
     )
     memory_factory = getattr(conversation_runtime, "memory_provider", None)
     orchestrator = getattr(task_runtime, "task_orchestrator", None)
