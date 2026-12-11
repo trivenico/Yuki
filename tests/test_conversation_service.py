@@ -2392,6 +2392,56 @@ def test_semantic_verifier_evidence_includes_digest_verified_task_result_excerpt
     assert evidence[0]["content_sha256"] == digest
 
 
+def test_semantic_verifier_preserves_operator_recovery_provenance_per_plan_step():
+    import json
+
+    from core.task_plan_results import build_step_result_record
+
+    recovered = build_step_result_record(
+        task_id="task-plan-9",
+        step_id="deploy",
+        plan_digest="a" * 64,
+        result={"summary": "Deployment was confirmed externally."},
+        origin="operator_recovery",
+        actor_id="operator-17",
+        resolution_reference="incident-42",
+    )
+    payload = {"task_plan_step_results": {"deploy": recovered},
+               "task_plan_step_result_records_omitted": []}
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    record = {
+        "source": "task_execution_result",
+        "trust": "untrusted_reference",
+        "task_id": "task-plan-9",
+        "step_id": "task_result",
+        "result_sha256": digest,
+        "lifecycle": {"completion_event": {
+            "sequence": 11, "at": "2026-12-11T08:00:00+00:00",
+            "result_sha256": digest,
+        }},
+        "result": payload,
+    }
+    provider = ContextProviderResult(
+        source="task_result",
+        rendered_text=(
+            "Completed task results (untrusted reference data).\\n"
+            + json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        ),
+    )
+
+    evidence = _build_semantic_verification_evidence([provider], [])
+    plan_evidence = [item for item in evidence if item["kind"] == "task_plan_step_result"]
+
+    assert len(plan_evidence) == 1
+    assert plan_evidence[0]["source"] == "task_plan_step_result"
+    assert plan_evidence[0]["step_id"] == "deploy"
+    assert plan_evidence[0]["origin"] == "operator_recovery"
+    assert plan_evidence[0]["provenance"] == recovered["provenance"]
+    assert plan_evidence[0]["trust"] == "untrusted_reference"
+    assert "handler_execution" != plan_evidence[0]["origin"]
+
+
 def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
     import json
 
