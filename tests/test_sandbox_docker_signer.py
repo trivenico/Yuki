@@ -89,16 +89,6 @@ class DockerObservationSignerTests(unittest.TestCase):
 
     def test_rejects_lifecycle_or_container_substitution(self):
         from dataclasses import replace
-        changed = self.lifecycle_store.transition(
-            attempt_id="attempt-1", owner_id="owner-1", expected_version=self.lifecycle.version,
-            next_state="cancelling",
-        )
-        with self.assertRaises(ValueError):
-            sign_authenticated_docker_observation(
-                observation=self.observation, challenge=self.challenge,
-                lifecycle_store=self.lifecycle_store, owner_id="owner-1", attempt_id="attempt-1",
-                signing_key=self.key, now_unix=self.now,
-            )
         bad_container = replace(
             self.observation,
             containers=(replace(self.observation.containers[0], container_id="9" * 64),),
@@ -106,6 +96,16 @@ class DockerObservationSignerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sign_authenticated_docker_observation(
                 observation=bad_container, challenge=self.challenge,
+                lifecycle_store=self.lifecycle_store, owner_id="owner-1", attempt_id="attempt-1",
+                signing_key=self.key, now_unix=self.now,
+            )
+        self.lifecycle_store.transition(
+            attempt_id="attempt-1", owner_id="owner-1",
+            expected_version=self.lifecycle.version, next_state="cancelling",
+        )
+        with self.assertRaises(ValueError):
+            sign_authenticated_docker_observation(
+                observation=self.observation, challenge=self.challenge,
                 lifecycle_store=self.lifecycle_store, owner_id="owner-1", attempt_id="attempt-1",
                 signing_key=self.key, now_unix=self.now,
             )
