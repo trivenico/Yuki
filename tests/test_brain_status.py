@@ -53,6 +53,20 @@ class BrainStatusTests(unittest.TestCase):
         self.assertEqual(statuses["wakeword"], "disabled")
         self.assertEqual(statuses["network_security"], "disabled")
 
+    def test_missing_optional_memory_does_not_degrade_essential_brain(self):
+        report = build_brain_status({
+            "provider": object(),
+            "skill_agent": object(),
+            "task_agent": object(),
+            "conversation_runtime": object(),
+            "task_runtime": object(),
+            "memory": None,
+            "planner": object(),
+        })
+        statuses = {item["key"]: item["status"] for item in report["components"]}
+        self.assertEqual(report["status"], "composed")
+        self.assertEqual(statuses["memory"], "not_configured")
+
     def test_task_plan_handlers_are_reported_only_when_composed(self):
         class Runtime:
             task_orchestrator = object()
