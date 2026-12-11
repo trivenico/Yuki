@@ -47,21 +47,21 @@ class DockerObserverTests(unittest.TestCase):
     def test_parses_full_container_id_listing(self):
         second = "d" * 64
         self.assertEqual(
-            parse_container_id_listing(CONTAINER + "\\n" + second + "\\n"),
+            parse_container_id_listing(CONTAINER + "\n" + second + "\n"),
             tuple(sorted((CONTAINER, second))),
         )
 
     def test_rejects_short_duplicate_and_oversized_ids(self):
         with self.assertRaisesRegex(DockerObservationError, "container_id_invalid"):
-            parse_container_id_listing("abcdef123456\\n")
+            parse_container_id_listing("abcdef123456\n")
         with self.assertRaisesRegex(DockerObservationError, "container_id_invalid"):
-            parse_container_id_listing(CONTAINER + "\\n" + CONTAINER + "\\n")
+            parse_container_id_listing(CONTAINER + "\n" + CONTAINER + "\n")
         with self.assertRaisesRegex(DockerObservationError, "container_limit_exceeded"):
-            parse_container_id_listing("\\n".join([CONTAINER, "d" * 64]), max_containers=1)
+            parse_container_id_listing("\n".join([CONTAINER, "d" * 64]), max_containers=1)
 
     def test_rejects_empty_listing(self):
         with self.assertRaisesRegex(DockerObservationError, "listing_empty"):
-            parse_container_id_listing("\\n")
+            parse_container_id_listing("\n")
 
     def test_accepts_exact_container_labels_and_independent_image_pin(self):
         result = self.observe()
