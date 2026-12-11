@@ -164,7 +164,14 @@ def test_evaluated_requires_verified_run_store_and_reference(tmp_path):
 def test_evaluation_run_owner_and_candidate_benchmark_must_match(tmp_path):
     path = tmp_path / "experiments.sqlite3"
     store, wrong_owner_run = _evaluation_store(tmp_path, owner="owner-b", suffix="owner")
-    journal = ResearchExperimentJournal(path, evaluation_run_store=store)
+    candidate_registry = CandidateRegistry(tmp_path / "owner-candidates.sqlite3")
+    candidate_registry.register_artifact(
+        owner_id="owner-a", candidate_id="candidate-v1", artifact_type="prompt",
+        artifact_bytes=b"candidate-v1",
+    )
+    journal = ResearchExperimentJournal(
+        path, evaluation_run_store=store, candidate_registry=candidate_registry,
+    )
     created = _create(journal)
     journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
     journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
