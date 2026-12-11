@@ -20,6 +20,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
 _MAX_METADATA_BYTES = 16 * 1024
+_MAX_ARTIFACT_BYTES = 5 * 1024 * 1024
 _MAX_OWNER_CHARS = 200
 
 
@@ -91,6 +92,19 @@ class CandidateRegistry:
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_research_candidates_parent
                 ON research_candidates(owner_id, parent_candidate_id)
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS research_candidate_artifacts (
+                    owner_id TEXT NOT NULL,
+                    candidate_id TEXT NOT NULL,
+                    content_digest TEXT NOT NULL,
+                    artifact_bytes BLOB NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(owner_id, candidate_id),
+                    FOREIGN KEY(owner_id, candidate_id)
+                        REFERENCES research_candidates(owner_id, candidate_id)
+                        ON DELETE RESTRICT
+                )
             """)
 
     def _connect(self):
@@ -200,6 +214,79 @@ class CandidateRegistry:
                 "SELECT * FROM research_candidates WHERE owner_id=? AND candidate_id=?",
                 (owner, candidate),
             ).fetchone())
+
+    def register_artifact(self, *, owner_id: str, candidate_id: str,
+                          artifact_type: str, artifact_bytes: bytes,
+                          parent_candidate_id: str | None = None,
+                          parent_content_digest: str | None = None,
+                          metadata: Mapping[str, Any] | None = None) -> CandidateRecord:
+        """Hash and persist exact artifact bytes before returning their identity."""
+        if not isinstance(artifact_bytes, bytes):
+            raise TypeError("artifact_bytes must be bytes")
+        if not artifact_bytes or len(artifact_bytes) > _MAX_ARTIFACT_BYTES:
+            raise ValueError(f"artifact_bytes must contain 1 to {_MAX_ARTIFACT_BYTES} bytes")
+        digest = hashlib.sha256(artifact_bytes).hexdigest()
+        record = self.register(
+            owner_id=owner_id, candidate_id=candidate_id, artifact_type=artifact_type,
+            content_digest=digest, parent_candidate_id=parent_candidate_id,
+            parent_content_digest=parent_content_digest, metadata=metadata,
+        )
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT content_digest, artifact_bytes FROM research_candidate_artifacts "
+                "WHERE owner_id=? AND candidate_id=?",
+                (record.owner_id, record.candidate_id),
+            ).fetchone()
+            if existing is not None:
+                stored_bytes = bytes(existing["artifact_bytes"])
+                if (existing["content_digest"] != digest
+                    or not hmac.compare_digest(stored_bytes, artifact_bytes)
+                    or not hmac.compare_digest(hashlib.sha256(stored_bytes).hexdigest(), digest)):
+                    raise CandidateConflict("candidate already has different immutable artifact bytes")
+            else:
+                db.execute(
+                    "INSERT INTO research_candidate_artifacts "
+                    "(owner_id, candidate_id, content_digest, artifact_bytes, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (record.owner_id, record.candidate_id, digest, sqlite3.Binary(artifact_bytes),
+                     datetime.now(timezone.utc).isoformat()),
+                )
+        return record
+
+    def get_artifact(self, *, owner_id: str, candidate_id: str) -> bytes:
+        """Return artifact bytes only after verifying registry and byte digests."""
+        record = self.get(owner_id=owner_id, candidate_id=candidate_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT content_digest, artifact_bytes FROM research_candidate_artifacts "
+                "WHERE owner_id=? AND candidate_id=?",
+                (record.owner_id, record.candidate_id),
+            ).fetchone()
+        if row is None:
+            raise KeyError("candidate artifact bytes are not stored")
+        artifact = bytes(row["artifact_bytes"])
+        actual_digest = hashlib.sha256(artifact).hexdigest()
+        if (not hmac.compare_digest(row["content_digest"], record.content_digest)
+            or not hmac.compare_digest(actual_digest, record.content_digest)):
+            raise RuntimeError("stored candidate artifact failed digest verification")
+        return artifact
+
+    def has_artifact(self, *, owner_id: str, candidate_id: str) -> bool:
+        record = self.get(owner_id=owner_id, candidate_id=candidate_id)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT content_digest, artifact_bytes FROM research_candidate_artifacts "
+                "WHERE owner_id=? AND candidate_id=?",
+                (record.owner_id, record.candidate_id),
+            ).fetchone()
+        if row is None:
+            return False
+        artifact = bytes(row["artifact_bytes"])
+        if (row["content_digest"] != record.content_digest
+            or not hmac.compare_digest(hashlib.sha256(artifact).hexdigest(), record.content_digest)):
+            raise RuntimeError("stored candidate artifact failed digest verification")
+        return True
 
     def get(self, *, owner_id: str, candidate_id: str) -> CandidateRecord:
         owner = _required_text(owner_id, "owner_id", _MAX_OWNER_CHARS)
