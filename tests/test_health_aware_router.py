@@ -87,22 +87,42 @@ class HealthAwareAgentRouterTests(unittest.TestCase):
         with self.assertRaises(AgentPlanError):
             self.router.select(self.subtask)
 
-    def test_coordinator_planning_uses_installed_health_router(self):
+    def test_planning_is_available_offline_and_dispatch_uses_health_router(self):
         self._healthy("research2", "provider-b")
         self.coordinator.set_health_router(self.router)
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="health-routed-plan",
             subtasks=[self.subtask],
         )
-        self.assertEqual(plan.subtasks[0].agent_id, "research2")
+        # Planning remains deterministic and durable without requiring a live worker.
+        self.assertEqual(plan.subtasks[0].agent_id, "research")
+        advanced = self.coordinator.advance(
+            actor_id="alice", plan_id=plan.plan_id,
+        )
+        self.assertEqual(advanced.subtasks[0].agent_id, "research2")
+        self.assertIsNotNone(advanced.subtasks[0].task_id)
 
-    def test_coordinator_fails_closed_when_health_router_has_no_candidate(self):
+    def test_dispatch_fails_closed_when_provider_has_no_fresh_probe(self):
         self.coordinator.set_health_router(self.router)
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="health-routed-no-candidate",
+            subtasks=[self.subtask],
+        )
         with self.assertRaises(AgentPlanError):
-            self.coordinator.submit(
-                actor_id="alice", idempotency_key="health-routed-no-candidate",
-                subtasks=[self.subtask],
-            )
+            self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        current = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(current.subtasks[0].status, "pending")
+        self.assertIsNone(current.subtasks[0].task_id)
+
+    def test_health_routing_can_queue_without_worker_heartbeat(self):
+        self.provider_health.record_probe(provider_id="provider-a", available=True)
+        decision = self.router.select(self.subtask, require_worker_health=False)
+        self.assertEqual(decision.agent_id, "research")
+        self.assertEqual(decision.worker_count, 0)
+        self.assertIn(
+            "worker_liveness_not_required_for_durable_queueing",
+            decision.rationale,
+        )
 
     def test_advance_reselects_before_creating_any_runtime_task(self):
         self._healthy("research", "provider-a")
