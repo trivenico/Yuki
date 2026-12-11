@@ -1,7 +1,7 @@
 """Tests for the read-only Docker CLI adapter; authored, not executed."""
 import json
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 from core.sandbox_command_collector import BoundedCommandResult
 from core.sandbox_docker_runtime import (
@@ -77,6 +77,20 @@ class DockerRuntimeAdapterTests(unittest.TestCase):
                 expected_image_id=IMAGE_ID,
             )
         run.assert_called_once()
+
+    @patch("core.sandbox_docker_runtime._preflight_trusted_paths")
+    @patch("core.sandbox_docker_runtime.run_bounded_command")
+    def test_rejects_unpinned_image_before_runtime_call(self, run, _preflight):
+        with self.assertRaisesRegex(DockerRuntimeAdapterError, "expected_image_identity_invalid"):
+            observe_expected_docker_containers(
+                endpoint=ENDPOINT,
+                expected_container_ids=(CONTAINER,),
+                expected_labels=LABELS,
+                expected_image_reference="registry.example/yuki:latest",
+                expected_image_id=IMAGE_ID,
+            )
+        run.assert_not_called()
+        _preflight.assert_not_called()
 
     def test_rejects_invalid_endpoint_and_expected_identity_before_runtime_call(self):
         invalid = TrustedDockerEndpoint(
