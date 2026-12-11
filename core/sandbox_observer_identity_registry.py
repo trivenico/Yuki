@@ -41,7 +41,7 @@ class ObserverCertificateRecord:
     revoked_at: str | None
 
 
-class SQLiteObserverIdentityRegistry(ObserverIdentityRegistry):
+class SQLiteObserverIdentityRegistry:
     """Private durable allowlist with atomic upsert and immediate revocation."""
 
     def __init__(self, database_path: str | Path):
