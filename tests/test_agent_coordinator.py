@@ -602,6 +602,56 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
                     ],
                 )
 
+    def test_dispatch_intent_is_immutable_across_coordinator_retries(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="immutable-dispatch-intent",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",),
+                                  requires_approval=False)],
+        )
+        first = {
+            "name": "agent-research-collect",
+            "steps": [{
+                "name": "collect", "action": "emit",
+                "argument": "original handoff", "requires_approval": False,
+            }],
+        }
+        competing = {
+            "name": "agent-alternate-collect",
+            "steps": [{
+                "name": "collect", "action": "emit",
+                "argument": "recomputed handoff", "requires_approval": False,
+            }],
+        }
+        committed = self.coordinator._persist_dispatch_intent(
+            plan_id=plan.plan_id, subtask_id="collect", proposed_intent=first,
+        )
+        replayed = self.coordinator._persist_dispatch_intent(
+            plan_id=plan.plan_id, subtask_id="collect", proposed_intent=competing,
+        )
+        self.assertEqual(committed, first)
+        self.assertEqual(replayed, first)
+
+    def test_dispatch_intent_cannot_be_created_after_subtask_cancellation(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-before-dispatch-intent",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",),
+                                  requires_approval=False)],
+        )
+        self.assertTrue(self.coordinator._set_subtask(
+            plan.plan_id, "collect", status="cancelled",
+        ))
+        intent = self.coordinator._persist_dispatch_intent(
+            plan_id=plan.plan_id, subtask_id="collect",
+            proposed_intent={
+                "name": "agent-research-collect",
+                "steps": [{
+                    "name": "collect", "action": "emit",
+                    "argument": "must not enqueue", "requires_approval": False,
+                }],
+            },
+        )
+        self.assertIsNone(intent)
+
 if __name__ == "__main__":
     unittest.main()
 
