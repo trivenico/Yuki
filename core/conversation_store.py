@@ -204,7 +204,31 @@ class ConversationStore:
                 or (_legacy_verification() if row["role"] == "assistant" else None)
             ),
             "created_at": row["created_at"],
+            **ConversationStore._memory_status_from_row(row),
         }
+
+    @staticmethod
+    def _memory_status_from_row(row: sqlite3.Row) -> dict[str, str]:
+        # History metadata is derived only from the durable operation receipt.
+        # Never infer a mutation outcome from assistant prose.
+        if "memory_operation_status" not in row.keys() or row["memory_operation_status"] is None:
+            return {}
+        if row["memory_operation_status"] != "completed":
+            return {"memory_status": "outcome_unknown"}
+        try:
+            result = json.loads(row["memory_result_json"]) if row["memory_result_json"] is not None else None
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return {"memory_status": "outcome_unknown"}
+        if not isinstance(result, dict) or type(result.get("changed")) is not bool:
+            return {"memory_status": "outcome_unknown"}
+        operation = row["memory_operation"]
+        if operation == "remember":
+            status = "saved" if result["changed"] else "not_saved"
+        elif operation in {"forget", "correct"}:
+            status = operation if result["changed"] else "not_found"
+        else:
+            status = "outcome_unknown"
+        return {"memory_status": status}
 
     @contextmanager
     def _connect(self):
@@ -516,17 +540,47 @@ class ConversationStore:
                 raise ConversationNotFound("conversation not found.")
             if after_sequence is None:
                 rows = db.execute(
-                    """SELECT * FROM (
+                    """SELECT m.*,
+                              mo.operation AS memory_operation,
+                              mo.status AS memory_operation_status,
+                              mo.result_json AS memory_result_json
+                       FROM (
                            SELECT * FROM conversation_messages
                            WHERE conversation_id=? ORDER BY sequence DESC LIMIT ?
-                       ) ORDER BY sequence ASC""",
-                    (conversation_id, limit),
+                       ) AS m
+                       LEFT JOIN conversation_generation_runs AS gr
+                         ON m.role='assistant' AND gr.user_message_id=(
+                             SELECT u.message_id FROM conversation_messages AS u
+                             WHERE u.conversation_id=m.conversation_id AND u.role='user'
+                               AND u.sequence<m.sequence
+                             ORDER BY u.sequence DESC LIMIT 1
+                         )
+                       LEFT JOIN conversation_memory_operations AS mo
+                         ON mo.owner_id=? AND mo.conversation_id=m.conversation_id
+                            AND mo.request_id=gr.request_id
+                       ORDER BY m.sequence ASC""",
+                    (conversation_id, limit, owner),
                 ).fetchall()
             else:
                 rows = db.execute(
-                    """SELECT * FROM conversation_messages
-                       WHERE conversation_id=? AND sequence>? ORDER BY sequence ASC LIMIT ?""",
-                    (conversation_id, after_sequence, limit),
+                    """SELECT m.*,
+                              mo.operation AS memory_operation,
+                              mo.status AS memory_operation_status,
+                              mo.result_json AS memory_result_json
+                       FROM conversation_messages AS m
+                       LEFT JOIN conversation_generation_runs AS gr
+                         ON m.role='assistant' AND gr.user_message_id=(
+                             SELECT u.message_id FROM conversation_messages AS u
+                             WHERE u.conversation_id=m.conversation_id AND u.role='user'
+                               AND u.sequence<m.sequence
+                             ORDER BY u.sequence DESC LIMIT 1
+                         )
+                       LEFT JOIN conversation_memory_operations AS mo
+                         ON mo.owner_id=? AND mo.conversation_id=m.conversation_id
+                            AND mo.request_id=gr.request_id
+                       WHERE m.conversation_id=? AND m.sequence>?
+                       ORDER BY m.sequence ASC LIMIT ?""",
+                    (owner, conversation_id, after_sequence, limit),
                 ).fetchall()
         return [self._message(row) for row in rows]
 
