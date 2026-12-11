@@ -22,6 +22,8 @@ class TrustedEvaluationAdapter:
 
     generate_with_timeout must enforce the supplied deadline in the underlying
     transport/process. The evaluator cannot preempt a synchronous Python call.
+    candidate_digest is a host-declared identity for the resolved immutable
+    candidate; it is provenance metadata, not an execution attestation.
     """
     provider_id: str
     model_id: str
