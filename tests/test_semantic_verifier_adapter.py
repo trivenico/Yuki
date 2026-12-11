@@ -103,3 +103,46 @@ if __name__ == "__main__":
         self.assertEqual(verifier_provider.close_calls, 1)
         with self.assertRaisesRegex(RuntimeError, "closed"):
             verifier("A factual answer.", [{"source": "docs"}])
+
+
+    def test_shutdown_waits_for_inflight_verification(self):
+        import threading
+
+        entered = threading.Event()
+        release = threading.Event()
+        close_started = threading.Event()
+        close_finished = threading.Event()
+
+        class BlockingProvider(FakeProvider):
+            def generate_chat(self, *, messages, tools, tool_choice):
+                entered.set()
+                if not release.wait(2):
+                    raise TimeoutError("test provider was not released")
+                return {"text": "{}", "tool_calls": {"tool_calls": []}}
+
+            def close(self):
+                close_finished.set()
+
+        answer = FakeProvider("answer-model", "")
+        provider = BlockingProvider("verify-model", "{}")
+        verifier = IndependentSemanticVerifier(provider, answer_provider=answer)
+        verify_thread = threading.Thread(
+            target=lambda: verifier("A factual answer.", [{"source": "docs"}]),
+        )
+        verify_thread.start()
+        self.assertTrue(entered.wait(1))
+
+        def close_verifier():
+            close_started.set()
+            verifier.close()
+
+        close_thread = threading.Thread(target=close_verifier)
+        close_thread.start()
+        self.assertTrue(close_started.wait(1))
+        self.assertFalse(close_finished.is_set())
+        release.set()
+        verify_thread.join(2)
+        close_thread.join(2)
+        self.assertFalse(verify_thread.is_alive())
+        self.assertFalse(close_thread.is_alive())
+        self.assertTrue(close_finished.is_set())
