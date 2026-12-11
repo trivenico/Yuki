@@ -182,6 +182,10 @@ class _EvidenceHandler(BaseHTTPRequestHandler):
         if length < 1 or length > _MAX_BODY_BYTES:
             self._reply(413, {"error": "request_body_size_invalid"})
             return
+        delivery_ids = self.headers.get_all("X-Yuki-Delivery-ID", [])
+        if len(delivery_ids) != 1:
+            self._reply(400, {"error": "delivery_id_required"})
+            return
         cert_der = self.connection.getpeercert(binary_form=True)
         try:
             peer = _peer_identity(cert_der)
@@ -201,6 +205,7 @@ class _EvidenceHandler(BaseHTTPRequestHandler):
             envelope = b"".join(chunks)
             result = self.server._ingress.receive(
                 authenticated_peer=peer, envelope=envelope,
+                delivery_id=delivery_ids[0],
             )
         except TimeoutError:
             self._reply(408, {"error": "request_deadline_exceeded"})
@@ -216,9 +221,9 @@ class _EvidenceHandler(BaseHTTPRequestHandler):
             return
         self._reply(200, {
             "accepted": True,
-            "lifecycle_attempt_id": result.lifecycle_attempt_id,
-            "lifecycle_version": result.lifecycle_version,
-            "payload_digest": result.payload_digest,
+            "lifecycle_attempt_id": result["lifecycle_attempt_id"],
+            "lifecycle_version": result["lifecycle_version"],
+            "payload_digest": result["payload_digest"],
             "consumed": True,
         })
 
