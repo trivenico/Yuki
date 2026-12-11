@@ -63,7 +63,7 @@ class CgroupV2EvidenceTests(unittest.TestCase):
             (directory / "memory.swap.max").write_text(swap + "\\n", encoding="ascii")
             (directory / "pids.max").write_text(pids + "\\n", encoding="ascii")
             if relative != "yuki/task-1":
-                (directory / "cgroup.subtree_control").write_text("+cpu +memory +pids\\n", encoding="ascii")
+                (directory / "cgroup.subtree_control").write_text("cpu memory pids\\n", encoding="ascii")
 
     def test_hierarchy_uses_most_restrictive_ancestor_limits(self):
         self._make_hierarchy()
