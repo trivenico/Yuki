@@ -246,7 +246,7 @@ def print_help():
   /agents [QUERY]                Discover specialist roles and registry status
   /agents health                 Show persisted supervised-worker heartbeats
   /agents provider-health        Show provider probe and circuit-breaker state
-  /agents provider-probe         Explicitly probe the selected local provider
+  /agents provider-probe         Explicitly probe configured specialist providers
   /agents worker start|stop|status Manage the explicit local worker lifecycle
   /agents register ID CAPABILITY Register a metadata-only specialist role
   /agents enable ID              Enable a registered specialist for future routing
@@ -462,12 +462,12 @@ def main():
                 if local_workers is None:
                     print("Yuki > Provider health is unavailable because the worker runtime did not initialize.")
                 elif agent_args[1] == "provider-probe":
-                    if not _confirm("provider:probe", "Probe the selected local provider now? This may contact the configured provider.", "medium"):
+                    if not _confirm("provider:probe", "Probe configured specialist providers now? This may contact configured provider endpoints.", "medium"):
                         print("Yuki > Provider probe cancelled.")
                     else:
                         try:
                             available = local_workers.probe_provider_health()
-                            print("Yuki > Selected provider probe: {}.".format("available" if available else "unavailable"))
+                            print("Yuki > Configured specialist provider probes: {}.".format("available" if available else "unavailable"))
                         except RuntimeError as exc:
                             print("Yuki > Provider probe unavailable ({}).".format(type(exc).__name__))
                         except Exception as exc:
