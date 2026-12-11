@@ -18,6 +18,7 @@ from evaluation.research_runner_receipt_ingress import (
     AuthenticatedResearchRunnerPeer,
     AuthenticatedResearchReceiptIngress,
     AuthorizedResearchRunner,
+    SQLiteResearchRunnerIdentityRegistry,
 )
 from evaluation.run_store import EvaluationRunStore
 
@@ -120,3 +121,22 @@ def test_runner_ingress_binds_mtls_identity_challenge_and_signed_receipt(tmp_pat
         evaluation_run_id=run.run_id, receipt_id=stored.receipt_id,
     )
     assert completed.status == "evaluated"
+
+
+def test_operator_runner_registry_revocation_fails_closed(tmp_path):
+    fingerprint = _sha("runner-cert")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-1"
+    registry = SQLiteResearchRunnerIdentityRegistry(tmp_path / "runner-identities.sqlite3")
+    registry.register(
+        certificate_sha256=fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-1", key_id="key-1",
+        now_unix=100,
+    )
+    assert registry.authorize(
+        certificate_sha256=fingerprint, spiffe_id=spiffe,
+    ) == AuthorizedResearchRunner("owner-a", "runner-1", "key-1")
+    registry.revoke(certificate_sha256=fingerprint, now_unix=101)
+    with pytest.raises(PermissionError, match="not_active"):
+        registry.authorize(certificate_sha256=fingerprint, spiffe_id=spiffe)
+    with pytest.raises(KeyError):
+        registry.revoke(certificate_sha256=fingerprint, now_unix=102)
