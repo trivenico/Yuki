@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import threading
 from unittest.mock import patch
 from pathlib import Path
 
@@ -164,6 +165,79 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 built.activation_registry.get_active(agent_id="translator")["digest"],
                 approved["digest"],
             )
+
+    def test_revocation_during_handler_execution_prevents_stale_completion(self):
+        from automation.agent_activation import TrustedHandlerBinding
+
+        entered = threading.Event()
+        release = threading.Event()
+
+        def blocking_handler(_):
+            entered.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test handler release timed out")
+            return "result produced after revocation"
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(),
+                specialist_reviewer_id="reviewer",
+                specialist_reviewer_token="r" * 40,
+                trusted_specialist_handlers={
+                    "translator": TrustedHandlerBinding(
+                        blocking_handler, frozenset({"translate"}), frozenset(),
+                    )
+                },
+            )
+            submitted = built.manifest_store.submit(
+                owner_id="manifest-owner",
+                manifest={
+                    "agent_id": "translator", "name": "Translator",
+                    "version": "1.0.0", "capabilities": ["translate"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = built.manifest_store.review(
+                reviewer_id="reviewer", reviewer_token="r" * 40,
+                agent_id="translator", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            built.activate_specialist(
+                actor_id=LOCAL_OPERATOR_ACTOR, agent_id="translator",
+                version="1.0.0", expected_digest=approved["digest"],
+            )
+            plan = built.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="revoke-during-handler",
+                subtasks=[
+                    SubtaskSpec(
+                        "translate", "Translate supplied text",
+                        ("translate",), requires_approval=False,
+                    )
+                ],
+            )
+            plan = built.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            task_id = plan.subtasks[0].task_id
+            result_holder = []
+            worker_thread = threading.Thread(
+                target=lambda: result_holder.append(built.supervisor.worker.run_once()),
+            )
+            worker_thread.start()
+            self.assertTrue(entered.wait(timeout=3))
+            built.revoke_specialist(
+                actor_id=LOCAL_OPERATOR_ACTOR, reviewer_id="reviewer",
+                reviewer_token="r" * 40, agent_id="translator",
+                version="1.0.0", expected_digest=approved["digest"],
+            )
+            release.set()
+            worker_thread.join(timeout=5)
+            self.assertFalse(worker_thread.is_alive())
+            self.assertEqual(len(result_holder), 1)
+            self.assertEqual(result_holder[0].task_id, task_id)
+            self.assertEqual(result_holder[0].state, "failed")
+            self.assertIsNone(result_holder[0].result)
 
     def test_controller_stop_is_idempotent_when_not_running(self):
         with tempfile.TemporaryDirectory() as directory:
