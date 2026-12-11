@@ -466,6 +466,12 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 actor_id=LOCAL_OPERATOR_ACTOR, agent_id="translator",
                 version="1.0.0", expected_digest=approved["digest"],
             )
+            with self.assertRaises(PermissionError):
+                built.revoke_specialist(
+                    actor_id="untrusted", reviewer_id="reviewer",
+                    reviewer_token="r" * 40, agent_id="translator",
+                    version="1.0.0", expected_digest=approved["digest"],
+                )
             revoked = built.revoke_specialist(
                 actor_id=LOCAL_OPERATOR_ACTOR, reviewer_id="reviewer",
                 reviewer_token="r" * 40, agent_id="translator",
