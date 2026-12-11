@@ -244,6 +244,7 @@ def print_help():
   /readiness                     Detect runtime and local model readiness
   /integrations                  Inventory composed, disabled, and missing integrations
   /agents [QUERY]                Discover specialist roles and registry status
+  /agents health                 Show persisted supervised-worker heartbeats
   /agents register ID CAPABILITY Register a metadata-only specialist role
   /agents enable ID              Enable a registered specialist for future routing
   /agents disable ID             Disable a registered specialist for future routing
@@ -422,7 +423,27 @@ def main():
         if command == "/help":
             print_help()
         elif command == "/agents" or command.startswith("/agents "):
-            agent_args = shlex.split(command)
+            try:
+                agent_args = shlex.split(command)
+            except ValueError:
+                print("Yuki > Invalid quoting. Use /agents [QUERY] or /agents health.")
+                continue
+            if len(agent_args) == 2 and agent_args[1] == "health":
+                if local_workers is None:
+                    print("Yuki > Specialist health is unavailable because the worker runtime did not initialize.")
+                else:
+                    try:
+                        health_rows = local_workers.health.snapshot()
+                        if not health_rows:
+                            print("Yuki > No worker heartbeat has been recorded. Workers are not reported healthy until a supervised run_forever lifecycle starts.")
+                        for row in health_rows:
+                            print("- {}: {} (active_workers={}, last_seen={}, error={})".format(
+                                row["agent_id"], row["status"], row["active_workers"],
+                                row["last_seen_at"], row["last_error_code"] or "none",
+                            ))
+                    except Exception as exc:
+                        print("Yuki > Specialist health unavailable ({}).".format(type(exc).__name__))
+                continue
             if len(agent_args) == 4 and agent_args[1] == "register":
                 if local_workers is None:
                     print("Yuki > Specialist registry is unavailable.")
