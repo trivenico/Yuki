@@ -164,11 +164,9 @@ def verify_docker_observation_attestation_once(
             or not expected_peer_executable_path.startswith("/")
             or posixpath.normpath(expected_peer_executable_path) != expected_peer_executable_path):
         raise SandboxRuntimeError("docker observation peer executable path invalid")
-    if (type(expected_container_ids) is not tuple or not 1 <= len(expected_container_ids) <= 128
-            or any(type(item) is not str or not re.fullmatch(r"[a-f0-9]{64}", item)
-                   for item in expected_container_ids)
-            or len(set(expected_container_ids)) != len(expected_container_ids)):
-        raise SandboxRuntimeError("docker observation expected container set invalid")
+    if (type(expected_container_ids) is not tuple
+            or expected_container_ids != (expected_runtime_instance_id,)):
+        raise SandboxRuntimeError("docker observation expected container set must match lifecycle runtime")
     expected_paths = ("/version",) + tuple(
         f"/v1.41/containers/{item}/json" for item in sorted(expected_container_ids)
     )
