@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 
 import pytest
 
@@ -176,3 +177,26 @@ def test_artifact_size_and_type_are_bounded(tmp_path):
             owner_id="owner-a", candidate_id="artifact-v1", artifact_type="prompt",
             artifact_bytes=b"x" * (5 * 1024 * 1024 + 1),
         )
+
+
+
+def test_artifact_and_candidate_identity_roll_back_together_on_storage_failure(tmp_path):
+    path = tmp_path / "artifacts.sqlite3"
+    registry = CandidateRegistry(path)
+    with sqlite3.connect(path) as db:
+        db.execute("""
+            CREATE TRIGGER reject_candidate_artifact
+            BEFORE INSERT ON research_candidate_artifacts
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated artifact storage failure');
+            END
+        """)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        registry.register_artifact(
+            owner_id="owner-a", candidate_id="atomic-v1", artifact_type="prompt",
+            artifact_bytes=b"must not leave a dangling candidate",
+        )
+
+    with pytest.raises(KeyError):
+        registry.get(owner_id="owner-a", candidate_id="atomic-v1")
