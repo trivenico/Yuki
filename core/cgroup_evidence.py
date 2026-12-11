@@ -6,6 +6,7 @@ import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
+from fractions import Fraction
 
 from core.sandbox_runtime import SandboxRuntimeError
 
@@ -189,7 +190,7 @@ def inspect_cgroup_v2_hierarchy_limits(
         raise SandboxRuntimeError("cgroup v2 root must be a non-symlink directory")
 
     root_controllers = tuple(sorted(_read_control(root / "cgroup.controllers").split()))
-    if any(not _CONTROLLER_RE.fullmatch(item) for item in root_controllers):
+    if any(not _CONTROLLER_RE.fullmatch(item) for item in root_controllers) or len(set(root_controllers)) != len(root_controllers):
         raise SandboxRuntimeError("cgroup controller list is malformed")
     required = frozenset({"cpu", "memory", "pids"})
     if not required <= set(root_controllers):
@@ -211,7 +212,7 @@ def inspect_cgroup_v2_hierarchy_limits(
     for index, relative in enumerate(paths[:-1]):
         directory = root if relative == "/" else root.joinpath(*relative.strip("/").split("/"))
         enabled_raw = _read_control(directory / "cgroup.subtree_control").split()
-        enabled = tuple(sorted(item.lstrip("+") for item in enabled_raw))
+        if any(not item.startswith("+") or item.startswith("++") for item in enabled_raw):\n            raise SandboxRuntimeError("cgroup subtree controller state is malformed")\n        enabled = tuple(sorted(item[1:] for item in enabled_raw))
         if any(not _CONTROLLER_RE.fullmatch(item) for item in enabled) or len(set(enabled)) != len(enabled):
             raise SandboxRuntimeError("cgroup subtree controller state is malformed")
         if not required <= set(enabled):
@@ -237,7 +238,7 @@ def inspect_cgroup_v2_hierarchy_limits(
         ))
 
     finite_cpu = [(quota, period) for quota, period in cpu_limits if quota is not None]
-    effective_cpu = min(finite_cpu, key=lambda item: item[0] / item[1]) if finite_cpu else (None, cpu_limits[-1][1])
+    effective_cpu = min(finite_cpu, key=lambda item: Fraction(item[0], item[1])) if finite_cpu else (None, cpu_limits[-1][1])
 
     def minimum_finite(values: list[int | None]) -> int | None:
         finite = [value for value in values if value is not None]
