@@ -162,7 +162,7 @@ class AuthenticatedDockerEvidenceIngress:
     ) -> None:
         if not callable(getattr(identities, "authorize", None)):
             raise TypeError("observer_transport_identity_registry_required")
-        if not isinstance(verifier, TrustedDockerObservationVerifier):
+        if not callable(getattr(verifier, "verify", None)):
             raise TypeError("trusted_docker_observation_verifier_required")
         self._identities = identities
         self._verifier = verifier
