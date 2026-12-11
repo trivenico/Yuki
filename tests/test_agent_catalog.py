@@ -10,7 +10,7 @@ class AgentManifestStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.store = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"))
+        self.store = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"), reviewer_id="reviewer", reviewer_token="t" * 40)
         self.now = datetime(2026, 12, 7, tzinfo=timezone.utc)
         self.manifest = {
             "agent_id": "research",
@@ -40,7 +40,7 @@ class AgentManifestStoreTests(unittest.TestCase):
         submitted = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
         with self.assertRaises(AgentManifestConflict):
             self.store.review(
-                reviewer_id="reviewer", agent_id="research", version="1.2.0",
+                reviewer_id="reviewer", reviewer_token="t" * 40, agent_id="research", version="1.2.0",
                 expected_digest="0" * 64, approve=True, now=self.now,
             )
         approved = self.store.review(
@@ -67,7 +67,7 @@ class AgentManifestStoreTests(unittest.TestCase):
         other = dict(self.manifest)
         other["capabilities"] = list(reversed(other["capabilities"]))
         other["permissions"] = list(reversed(other["permissions"]))
-        second_store = AgentManifestStore(str(Path(self.tmp.name) / "second.sqlite3"))
+        second_store = AgentManifestStore(str(Path(self.tmp.name) / "second.sqlite3"), reviewer_id="reviewer", reviewer_token="t" * 40)
         a = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
         b = second_store.submit(owner_id="owner-a", manifest=other, now=self.now)
         self.assertEqual(a["digest"], b["digest"])
