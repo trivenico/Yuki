@@ -5,6 +5,9 @@ import hashlib
 
 import pytest
 
+from evaluation.model_eval import EvalCase, ModelEvaluator
+from evaluation.run_store import EvaluationRunStore
+
 from evaluation.research_experiments import (
     ResearchExperimentConflict,
     ResearchExperimentJournal,
@@ -13,6 +16,26 @@ from evaluation.research_experiments import (
 
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+
+def _evaluation_store(tmp_path, *, owner="owner-a", candidate="candidate-v1",
+                      benchmark="assistant-quality", version=1,
+                      benchmark_digest=None, suffix="one"):
+    store = EvaluationRunStore(tmp_path / f"evaluation-{suffix}.sqlite3")
+    digest = benchmark_digest or _digest("benchmark-v1")
+    report = ModelEvaluator().run(
+        candidate, lambda prompt: "verified evaluation response",
+        [EvalCase("case-1", "reasoning", "Evaluate the candidate.")],
+    )
+    run = store.record(
+        owner_id=owner, idempotency_key="evaluation-1",
+        benchmark_id=benchmark, benchmark_version=version,
+        benchmark_digest=digest, candidate_id=candidate,
+        provider_id="local", model_id="test-model",
+        environment={"platform": "test"}, report=report,
+    )
+    return store, run
 
 
 def _create(journal: ResearchExperimentJournal, *, owner: str = "owner-a", key: str = "request-1"):
@@ -67,20 +90,23 @@ def test_records_are_owner_scoped(tmp_path):
     assert journal.list(owner_id="owner-b") == ()
 
 
-def test_transition_appends_event_and_is_durable(tmp_path):
+def test_transition_appends_event_and_verifies_evaluation_run(tmp_path):
     path = tmp_path / "experiments.sqlite3"
-    journal = ResearchExperimentJournal(path)
+    evaluation_store, run = _evaluation_store(tmp_path)
+    journal = ResearchExperimentJournal(path, evaluation_run_store=evaluation_store)
     created = _create(journal)
     queued = journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
     running = journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
     evaluated = journal.transition(
         owner_id="owner-a", experiment_id=created.experiment_id,
-        to_status="evaluated", evaluation_run_id="eval-run-123",
+        to_status="evaluated", evaluation_run_id=run.run_id,
     )
-    reopened = ResearchExperimentJournal(path).get(owner_id="owner-a", experiment_id=created.experiment_id)
+    reopened = ResearchExperimentJournal(path, evaluation_run_store=evaluation_store).get(
+        owner_id="owner-a", experiment_id=created.experiment_id,
+    )
     assert (queued.status, running.status, evaluated.status) == ("queued", "running", "evaluated")
     assert reopened.event_count == 4
-    assert reopened.evaluation_run_id == "eval-run-123"
+    assert reopened.evaluation_run_id == run.run_id
 
 
 def test_invalid_transition_and_terminal_rewrite_rejected(tmp_path):
@@ -93,20 +119,51 @@ def test_invalid_transition_and_terminal_rewrite_rejected(tmp_path):
         journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
 
 
-def test_evaluated_requires_run_reference_but_does_not_claim_execution_proof(tmp_path):
-    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+def test_evaluated_requires_verified_run_store_and_reference(tmp_path):
+    path = tmp_path / "experiments.sqlite3"
+    journal = ResearchExperimentJournal(path)
     created = _create(journal)
     journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
     journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
     with pytest.raises(ValueError):
         journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="evaluated")
-    evaluated = journal.transition(
+    with pytest.raises(ResearchExperimentConflict):
+        journal.transition(
+            owner_id="owner-a", experiment_id=created.experiment_id,
+            to_status="evaluated", evaluation_run_id="caller-supplied-run",
+        )
+    # A verified run establishes report integrity and matching metadata, not
+    # that candidate code executed in a trusted isolated environment.
+    store, run = _evaluation_store(tmp_path)
+    verified_journal = ResearchExperimentJournal(path, evaluation_run_store=store)
+    evaluated = verified_journal.transition(
         owner_id="owner-a", experiment_id=created.experiment_id,
-        to_status="evaluated", evaluation_run_id="caller-supplied-run",
+        to_status="evaluated", evaluation_run_id=run.run_id,
     )
-    assert evaluated.evaluation_run_id == "caller-supplied-run"
-    # The run reference is an association only; the journal does not authenticate
-    # the evaluator, inspect the run store, or assert that candidate code executed.
+    assert evaluated.evaluation_run_id == run.run_id
+
+
+def test_evaluation_run_owner_and_candidate_benchmark_must_match(tmp_path):
+    path = tmp_path / "experiments.sqlite3"
+    store, wrong_owner_run = _evaluation_store(tmp_path, owner="owner-b", suffix="owner")
+    journal = ResearchExperimentJournal(path, evaluation_run_store=store)
+    created = _create(journal)
+    journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
+    journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
+    with pytest.raises(KeyError):
+        journal.transition(
+            owner_id="owner-a", experiment_id=created.experiment_id,
+            to_status="evaluated", evaluation_run_id=wrong_owner_run.run_id,
+        )
+    other_store, wrong_candidate_run = _evaluation_store(
+        tmp_path, candidate="different-candidate", suffix="candidate",
+    )
+    journal.evaluation_run_store = other_store
+    with pytest.raises(ResearchExperimentConflict):
+        journal.transition(
+            owner_id="owner-a", experiment_id=created.experiment_id,
+            to_status="evaluated", evaluation_run_id=wrong_candidate_run.run_id,
+        )
 
 
 def test_candidate_parent_requires_paired_digest_and_no_self_parent(tmp_path):
@@ -150,17 +207,18 @@ def test_input_limits_and_digest_validation(tmp_path):
 
 
 def test_rejection_preserves_associated_evaluation_run(tmp_path):
-    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    store, run = _evaluation_store(tmp_path)
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3", evaluation_run_store=store)
     created = _create(journal)
     journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
     journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
     evaluated = journal.transition(
         owner_id="owner-a", experiment_id=created.experiment_id,
-        to_status="evaluated", evaluation_run_id="eval-run-456",
+        to_status="evaluated", evaluation_run_id=run.run_id,
     )
     rejected = journal.transition(
         owner_id="owner-a", experiment_id=created.experiment_id,
         to_status="rejected", actor="reviewer", note="insufficient evidence",
     )
-    assert evaluated.evaluation_run_id == "eval-run-456"
-    assert rejected.evaluation_run_id == "eval-run-456"
+    assert evaluated.evaluation_run_id == run.run_id
+    assert rejected.evaluation_run_id == run.run_id
