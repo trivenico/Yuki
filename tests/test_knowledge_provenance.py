@@ -33,6 +33,35 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertTrue(evidence[0]["source"].endswith("docs/architecture.md"))
         self.assertTrue(evidence[0]["content"].startswith("Pages: 1-1\n"))
 
+    def test_conversation_context_result_preserves_source_page_and_hash_claim(self):
+        source = self.workspace / "manual.md"
+        source.write_text("The Yuki runtime keeps durable tasks owner scoped.", encoding="utf-8")
+        self.indexer.index_file("manual.md", workspace=self.workspace)
+
+        result = self.indexer.retrieve_context_result(
+            "durable tasks owner scoped", workspace=self.workspace, max_chars=2000,
+        )
+
+        self.assertEqual(result.source, "workspace_knowledge")
+        self.assertIn("manual.md", result.rendered_text)
+        self.assertIn("page(s): 1-1", result.rendered_text)
+        self.assertEqual(len(result.claims), 1)
+        self.assertEqual(result.claims[0]["claim_key"][:6], "chunk_")
+        self.assertEqual(result.claims[0]["claim_value"], result.claims[0]["claim_key"][6:] + result.claims[0]["claim_value"][24:])
+        self.assertIn("pages 1-1", result.claims[0]["text"])
+
+    def test_removed_or_modified_source_is_not_returned_as_conversation_context(self):
+        source = self.workspace / "manual.md"
+        source.write_text("Owner scoped document evidence.", encoding="utf-8")
+        self.indexer.index_file("manual.md", workspace=self.workspace)
+        source.write_text("Changed document content.", encoding="utf-8")
+
+        result = self.indexer.retrieve_context_result(
+            "owner scoped document evidence", workspace=self.workspace, max_chars=2000,
+        )
+
+        self.assertIsNone(result)
+
     def test_oversized_source_is_rejected_without_partial_indexing(self):
         source = self.workspace / "large.md"
         source.write_text("x" * (KnowledgeIndexer.MAX_INDEXED_TEXT_CHARS + 1), encoding="utf-8")
