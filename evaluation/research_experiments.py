@@ -243,7 +243,11 @@ class ResearchExperimentJournal:
             old = db.execute("SELECT * FROM research_experiments WHERE owner_id=? AND idempotency_key=?", (owner, key)).fetchone()
             if old is not None:
                 existing = self._from_row(old)
-                if not self.verify(existing):
+                existing_events = db.execute(
+                    "SELECT * FROM research_experiment_events WHERE experiment_id=? ORDER BY sequence",
+                    (existing.experiment_id,),
+                ).fetchall()
+                if not self.verify(existing, existing_events):
                     raise RuntimeError("stored experiment failed integrity verification")
                 requested = (owner, key, hypothesis, objective, benchmark, benchmark_version, benchmark_digest, baseline, candidate, candidate_digest, parent_candidate_id, parent_candidate_digest)
                 stored = (existing.owner_id, existing.idempotency_key, existing.hypothesis, existing.objective, existing.benchmark_id, existing.benchmark_version, existing.benchmark_digest, existing.baseline_candidate_id, existing.candidate_id, existing.candidate_digest, existing.parent_candidate_id, existing.parent_candidate_digest)
