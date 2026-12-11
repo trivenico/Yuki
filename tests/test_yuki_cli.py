@@ -41,11 +41,30 @@ class YukiCliTests(unittest.TestCase):
 
             def history(self, *, owner_id, conversation_id, limit=100):
                 self.history_calls += 1
-                return [{"role": "user", "content": "hello"}]
+                return [
+                    {"role": "user", "content": "hello"},
+                    {
+                        "role": "assistant", "content": "saved answer",
+                        "verification": {
+                            "citation_integrity": "passed",
+                            "independent_verifier": "unavailable",
+                            "semantic_entailment": "not_proven",
+                            "reason": "verifier_not_configured",
+                        },
+                    },
+                ]
 
             def reply(self, **kwargs):
                 self.reply_calls += 1
-                return {"answer": "saved answer", "version": 2, "status": "completed"}
+                return {
+                    "answer": "saved answer", "version": 2, "status": "completed",
+                    "verification": {
+                        "citation_integrity": "passed",
+                        "independent_verifier": "unavailable",
+                        "semantic_entailment": "not_proven",
+                        "reason": "verifier_not_configured",
+                    },
+                }
 
         class Runtime:
             def __init__(self):
@@ -71,6 +90,10 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(runtime.conversations.reply_calls, 1)
         self.assertEqual(runtime.conversations.history_calls, 1)
         self.assertIn("Yuki> saved answer", output)
+        self.assertTrue(any("citation_integrity=passed" in line for line in output))
+        self.assertTrue(any("independent_verifier=unavailable" in line for line in output))
+        self.assertTrue(any("semantic_entailment=not_proven" in line for line in output))
+        self.assertTrue(any("verifier_not_configured" in line for line in output))
 
     def test_chat_recovers_control_after_generation_keyboard_interrupt(self):
         class Conversations:
@@ -275,3 +298,20 @@ class YukiCliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_verification_summary_fails_closed_for_legacy_missing_metadata(self):
+        from yuki_cli import _verification_summary
+        summary = _verification_summary(None)
+        self.assertIn("provenance unavailable", summary)
+        self.assertIn("no verification claim is made", summary)
+
+    def test_verification_summary_does_not_upgrade_semantic_entailment(self):
+        from yuki_cli import _verification_summary
+        summary = _verification_summary({
+            "citation_integrity": "passed",
+            "independent_verifier": "accepted",
+            "semantic_entailment": "not_proven",
+            "reason": "independent_verifier_accepted",
+        })
+        self.assertIn("independent_verifier=accepted", summary)
+        self.assertIn("semantic_entailment=not_proven", summary)
