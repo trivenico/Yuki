@@ -223,16 +223,16 @@ class SQLiteDockerDeliveryReconciliation:
             previous = _ZERO
             for row in rows:
                 event = {
-                "certificate_sha256": row["certificate_sha256"],
-                "delivery_id_hash": row["delivery_id_hash"],
-                "envelope_sha256": row["envelope_sha256"],
-                "observed_status": row["observed_status"],
-                "decision": row["decision"],
-                "operator_hash": row["operator_hash"],
-                "reason_hash": row["reason_hash"],
-                "created_at": row["created_at"],
-                "previous_hash": row["previous_hash"],
-            }
+                    "certificate_sha256": row["certificate_sha256"],
+                    "delivery_id_hash": row["delivery_id_hash"],
+                    "envelope_sha256": row["envelope_sha256"],
+                    "observed_status": row["observed_status"],
+                    "decision": row["decision"],
+                    "operator_hash": row["operator_hash"],
+                    "reason_hash": row["reason_hash"],
+                    "created_at": row["created_at"],
+                    "previous_hash": row["previous_hash"],
+                }
                 if not hmac.compare_digest(row["previous_hash"], previous):
                     return False
                 expected = self._event_hash(event)
