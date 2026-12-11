@@ -243,6 +243,30 @@ class ConversationStoreTests(unittest.TestCase):
                 request_id="checkpoint-1", checkpoint={"payload": "x" * 5000},
             )
 
+    def test_generation_request_idempotency_binds_execution_context(self):
+        conversation_id = self.conversation["conversation_id"]
+        first = self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="Summarize this task", idempotency_key="request-identity",
+            expected_version=0, generation_request_id="request-identity",
+            request_fingerprint="a" * 64,
+        )
+        self.assertTrue(first["created"])
+        replay = self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="Summarize this task", idempotency_key="request-identity",
+            expected_version=0, generation_request_id="request-identity",
+            request_fingerprint="a" * 64,
+        )
+        self.assertFalse(replay["created"])
+        with self.assertRaisesRegex(ConversationConflict, "different execution context"):
+            self.store.append_message(
+                owner_id=self.owner, conversation_id=conversation_id,
+                role="user", content="Summarize this task", idempotency_key="request-identity",
+                expected_version=0, generation_request_id="request-identity",
+                request_fingerprint="b" * 64,
+            )
+
     def test_generation_checkpoint_and_finish_require_current_lease_when_fenced(self):
         from unittest.mock import patch
 
