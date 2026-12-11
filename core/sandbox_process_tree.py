@@ -100,7 +100,7 @@ def correlate_complete_linux_process_tree(
 
 
 def _parse_stat(pid: int, raw: bytes) -> LinuxProcessObservation:
-    if not raw or len(raw) > _MAX_STAT_BYTES or b"\\x00" in raw:
+    if not raw or len(raw) > _MAX_STAT_BYTES or b"\x00" in raw:
         raise ValueError("sandbox_process_tree_stat_invalid")
     try:
         text = raw.decode("ascii").strip()
@@ -142,10 +142,20 @@ def observe_linux_process_tree(
         entries = []
         with os.scandir(root) as iterator:
             for entry in iterator:
-                if _PID_NAME.fullmatch(entry.name):
-                    entries.append((int(entry.name), Path(entry.path)))
-                    if len(entries) > max_processes:
-                        break
+                if not _PID_NAME.fullmatch(entry.name):
+                    continue
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        complete = False
+                        unreadable += 1
+                        continue
+                except OSError:
+                    complete = False
+                    unreadable += 1
+                    continue
+                entries.append((int(entry.name), Path(entry.path)))
+                if len(entries) > max_processes:
+                    break
         entries.sort(key=lambda item: item[0])
     except OSError:
         raise RuntimeError("sandbox_process_tree_procfs_unavailable") from None
