@@ -482,7 +482,7 @@ class KnowledgeIndexer:
                 "claim_value": item["content_sha256"],
                 "text": (
                     f"{item['source']} pages {page_start}-{page_end}; "
-                    f"indexed excerpt hash {item['content_sha256']}."
+                    f"indexed chunk hash {item['content_sha256']}."
                 ),
                 "source_record_id": item["source_id"],
             })
