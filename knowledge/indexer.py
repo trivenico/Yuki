@@ -502,36 +502,36 @@ class KnowledgeIndexer:
         root, registry_path = self._paths(workspace)
         with file_lock(registry_path):
             registry = self._load_registry(registry_path)
-        active_ids: set[str] = set()
-        memory_by_id = {item.get("id"): item for item in self.memory.store.export_all()}
+
+        # Search first, then verify only source files represented by the bounded
+        # top-20 candidate set. Rehashing every active 50 MB source on every chat
+        # turn would create an avoidable O(total workspace bytes) hot path.
+        source_by_record_id: dict[str, str] = {}
         for source, record in registry["sources"].items():
-            if record.get("status") != "active" or not isinstance(record.get("record_ids"), list):
+            if record.get("status") != "active":
                 continue
-            try:
-                resolved, canonical = self._safe_source(root, source)
-                current_digest = hashlib.sha256(self._read_source(resolved)).hexdigest()
-            except (OSError, ValueError):
+            for memory_id in record.get("record_ids", []):
+                source_by_record_id[memory_id] = source
+
+        candidates = retrieve_indexed_evidence(self.memory, goal)
+        verified_sources: dict[str, bool] = {}
+        verified: list[dict[str, str]] = []
+        for item in candidates:
+            source_id = item.get("source_id")
+            source = source_by_record_id.get(source_id)
+            if source is None:
                 continue
-            record_ids = record["record_ids"]
-            complete = True
-            for memory_id in record_ids:
-                item = memory_by_id.get(memory_id)
-                if not isinstance(item, dict):
-                    complete = False
-                    break
-                text_value = item.get("text")
-                if (item.get("provenance") != "imported"
-                        or item.get("claim_key") != "knowledge_chunk_sha256"
-                        or not isinstance(text_value, str)
-                        or not text_value.startswith("Source: " + source + "\n")):
-                    complete = False
-                    break
-                chunk = text_value.split("\n", 1)[1]
-                expected = item.get("claim_value")
-                if (not isinstance(expected, str) or len(expected) != 64
-                        or hashlib.sha256(chunk.encode("utf-8")).hexdigest() != expected):
-                    complete = False
-                    break
-            if canonical == source and current_digest == record.get("source_sha256") and complete:
-                active_ids.update(record_ids)
-        return retrieve_indexed_evidence(self.memory, goal, allowed_source_ids=active_ids)
+            if source not in verified_sources:
+                try:
+                    resolved, canonical = self._safe_source(root, source)
+                    current_digest = hashlib.sha256(self._read_source(resolved)).hexdigest()
+                    record = registry["sources"].get(source, {})
+                    verified_sources[source] = (
+                        canonical == source
+                        and current_digest == record.get("source_sha256")
+                    )
+                except (OSError, ValueError):
+                    verified_sources[source] = False
+            if verified_sources[source]:
+                verified.append(item)
+        return verified
