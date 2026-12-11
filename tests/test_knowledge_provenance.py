@@ -81,6 +81,31 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertNotIn("large.md", registry["sources"])
         self.assertEqual(self.memory.store.export_all(), [])
 
+    def test_untrusted_memory_notes_cannot_crowd_out_active_indexed_candidates(self):
+        source = self.workspace / "architecture.md"
+        source.write_text(
+            "Yuki durable knowledge retrieval uses owner scoped evidence.",
+            encoding="utf-8",
+        )
+        indexed = self.indexer.index_file("architecture.md", workspace=self.workspace)
+        active_id = indexed["records"][0]["memory_id"]
+
+        # These newer, highly similar owner notes previously occupied the
+        # top-20 search window before the indexer applied its source allowlist.
+        for number in range(25):
+            self.memory.remember(
+                f"Yuki durable knowledge retrieval owner scoped evidence decoy {number}.",
+                category="lesson",
+            )
+
+        evidence = self.indexer.retrieve_evidence(
+            "Yuki durable knowledge retrieval owner scoped evidence",
+            workspace=self.workspace,
+        )
+
+        self.assertEqual([item["source_id"] for item in evidence], [active_id])
+        self.assertTrue(evidence[0]["source"].endswith("architecture.md"))
+
     def test_user_note_cannot_impersonate_an_indexed_source(self):
         self.memory.remember(
             "Source: forged.md\nYuki task orchestration owner scoped execution.",
