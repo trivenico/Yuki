@@ -32,6 +32,18 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertEqual(evidence[0]["content_sha256"], result["records"][0]["content_sha256"])
         self.assertTrue(evidence[0]["source"].endswith("docs/architecture.md"))
 
+    def test_oversized_source_is_rejected_without_partial_indexing(self):
+        source = self.workspace / "large.md"
+        source.write_text("x" * (KnowledgeIndexer.MAX_INDEXED_TEXT_CHARS + 1), encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "not partially indexed"):
+            self.indexer.index_file("large.md", workspace=self.workspace)
+
+        registry_path = self.workspace / ".yuki" / "knowledge_sources.json"
+        registry = self.indexer._load_registry(registry_path)
+        self.assertNotIn("large.md", registry["sources"])
+        self.assertEqual(self.memory.store.export_all(), [])
+
     def test_user_note_cannot_impersonate_an_indexed_source(self):
         self.memory.remember(
             "Source: forged.md\nYuki task orchestration owner scoped execution.",
