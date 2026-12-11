@@ -56,6 +56,14 @@ def _read_verification(raw: str | None) -> dict[str, str] | None:
         return _normalize_verification(json.loads(raw))
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise ValueError("stored verification provenance is malformed.") from exc
+def _legacy_verification() -> dict[str, str]:
+    return {
+        "schema": VERIFICATION_SCHEMA,
+        "citation_integrity": "not_run",
+        "independent_verifier": "not_run",
+        "semantic_entailment": "not_proven",
+        "reason": "legacy_metadata_missing",
+    }
 
 
 class ConversationError(RuntimeError):
@@ -173,7 +181,10 @@ class ConversationStore:
             "sequence": row["sequence"],
             "role": row["role"],
             "content": row["content"],
-            "verification": _read_verification(row["verification_json"]) if "verification_json" in row.keys() else None,
+            "verification": (
+                (_read_verification(row["verification_json"]) if "verification_json" in row.keys() else None)
+                or (_legacy_verification() if row["role"] == "assistant" else None)
+            ),
             "created_at": row["created_at"],
         }
 
@@ -253,6 +264,8 @@ class ConversationStore:
             raise ValueError("expected_version must be a non-negative integer.")
         if verification is not None and role != "assistant":
             raise ValueError("verification metadata is only valid for assistant messages.")
+        if role == "assistant" and verification is None:
+            verification = _legacy_verification()
         normalized_verification = _normalize_verification(verification)
         verification_json = json.dumps(normalized_verification, sort_keys=True, separators=(",", ":")) if normalized_verification is not None else None
         now, message_id = self._now(), str(uuid.uuid4())
