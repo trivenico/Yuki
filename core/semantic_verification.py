@@ -165,6 +165,32 @@ def validate_semantic_verification(
             "evidence_refs": list(dict.fromkeys(refs)),
         })
 
+    # A verifier cannot treat a partial task-plan projection as complete
+    # execution history. Claims citing that task's result envelope, step
+    # records, or projection-status record become uncertain. Unrelated
+    # workspace evidence remains eligible for normal verification.
+    incomplete_task_ids = {
+        item.get("source_record_id")
+        for item in evidence
+        if isinstance(item, Mapping)
+        and item.get("kind") == "task_plan_projection_status"
+        and item.get("complete") is not True
+        and isinstance(item.get("source_record_id"), str)
+    }
+    if incomplete_task_ids:
+        for claim_item in normalized:
+            depends_on_incomplete_plan = any(
+                isinstance(evidence[ref], Mapping)
+                and evidence[ref].get("source_record_id") in incomplete_task_ids
+                and evidence[ref].get("kind") in {
+                    "source_excerpt", "task_plan_step_result",
+                    "task_plan_projection_status",
+                }
+                for ref in claim_item["evidence_refs"]
+            )
+            if depends_on_incomplete_plan and claim_item["verdict"] == "supported":
+                claim_item["verdict"] = "uncertain"
+
     _validate_deterministic_claim_coverage(answer, normalized)
 
     unsupported = [item for item in normalized if item["verdict"] == "unsupported"]
