@@ -182,3 +182,21 @@ class SQLiteConversationToolRecoveryAuditLog:
         keys = ("event_id","request_id","decision","created_at","actor_hash",
                 "reason_hash","event_hash")
         return [dict(zip(keys, row)) for row in rows]
+
+    def latest_event_id(self, *, owner_id: str, conversation_id: str,
+                        execution_id: str, call_id: str) -> int:
+        """Return the latest decision sequence for one exact owner-scoped call."""
+        for name, value, limit in (
+            ("owner_id", owner_id, 200), ("conversation_id", conversation_id, 64),
+            ("call_id", call_id, 64),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                raise ValueError("invalid_" + name)
+        if not isinstance(execution_id, str) or not _HEX64.fullmatch(execution_id):
+            raise ValueError("invalid_execution_id")
+        with self._connect() as db:
+            row = db.execute("""SELECT event_id FROM conversation_tool_recovery_events
+                WHERE owner_id=? AND conversation_id=? AND execution_id=? AND call_id=?
+                ORDER BY event_id DESC LIMIT 1""",
+                (owner_id, conversation_id, execution_id, call_id)).fetchone()
+        return int(row[0]) if row else 0
