@@ -30,6 +30,7 @@ class ExecutionReceiptChallenge:
     nonce: str
     owner_id: str
     experiment_id: str
+    evaluation_run_id: str
     candidate_digest: str
     benchmark_digest: str
     runner_config_digest: str
@@ -48,6 +49,7 @@ class StoredExecutionReceipt:
     receipt_id: str
     owner_id: str
     experiment_id: str
+    evaluation_run_id: str
     nonce_digest: str
     payload_digest: str
     status: str
@@ -91,6 +93,7 @@ class ExecutionReceiptStore:
                     nonce_digest TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
                     experiment_id TEXT NOT NULL,
+                    evaluation_run_id TEXT NOT NULL,
                     candidate_digest TEXT NOT NULL,
                     benchmark_digest TEXT NOT NULL,
                     runner_config_digest TEXT NOT NULL,
@@ -109,6 +112,7 @@ class ExecutionReceiptStore:
                     receipt_id TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
                     experiment_id TEXT NOT NULL,
+                    evaluation_run_id TEXT NOT NULL,
                     nonce_digest TEXT NOT NULL UNIQUE,
                     payload_digest TEXT NOT NULL,
                     status TEXT NOT NULL CHECK(status IN ('succeeded','failed','cancelled','timed_out')),
@@ -143,7 +147,7 @@ class ExecutionReceiptStore:
             # comparison; new writes always populate every identity field.
             migrations = {
                 "execution_receipt_challenges": {
-                    "key_id": "TEXT", "candidate_id": "TEXT", "benchmark_id": "TEXT",
+                    "key_id": "TEXT", "candidate_id": "TEXT", "benchmark_id": "TEXT", "evaluation_run_id": "TEXT",
                     "benchmark_version": "INTEGER", "runner_id": "TEXT",
                 },
                 "verified_execution_receipts": {
@@ -184,13 +188,14 @@ class ExecutionReceiptStore:
         return hashlib.sha256(nonce.encode("ascii")).hexdigest()
 
     def issue(
-        self, *, owner_id: str, experiment_id: str, candidate_digest: str,
+        self, *, owner_id: str, experiment_id: str, evaluation_run_id: str, candidate_digest: str,
         benchmark_digest: str, runner_config_digest: str, manifest_digest: str,
         key_id: str, candidate_id: str, benchmark_id: str, benchmark_version: int,
         runner_id: str, ttl_seconds: int = 300, now_unix: int | None = None,
     ) -> ExecutionReceiptChallenge:
         owner = self._identifier(owner_id, "owner_id")
         experiment = self._identifier(experiment_id, "experiment_id")
+        evaluation_run = self._identifier(evaluation_run_id, "evaluation_run_id")
         candidate = self._digest(candidate_digest, "candidate_digest")
         benchmark = self._digest(benchmark_digest, "benchmark_digest")
         runner_config = self._digest(runner_config_digest, "runner_config_digest")
@@ -216,25 +221,25 @@ class ExecutionReceiptStore:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("""
                     INSERT INTO execution_receipt_challenges (
-                        nonce_digest, owner_id, experiment_id, candidate_digest,
+                        nonce_digest, owner_id, experiment_id, evaluation_run_id, candidate_digest,
                         benchmark_digest, runner_config_digest, manifest_digest,
                         key_id, candidate_id, benchmark_id, benchmark_version, runner_id,
                         issued_at_unix, expires_at_unix, status
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'issued')
-                """, (nonce_digest, owner, experiment, candidate, benchmark,
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'issued')
+                """, (nonce_digest, owner, experiment, evaluation_run, candidate, benchmark,
                       runner_config, manifest, key, candidate_name, benchmark_name,
                       benchmark_version, runner, now, expires))
                 db.commit()
         except sqlite3.Error as exc:
             raise SandboxRuntimeError("execution receipt challenge could not be persisted") from exc
-        return ExecutionReceiptChallenge(nonce, owner, experiment, candidate,
+        return ExecutionReceiptChallenge(nonce, owner, experiment, evaluation_run, candidate,
             benchmark, runner_config, manifest, key, candidate_name, benchmark_name,
             benchmark_version, runner, now, expires)
 
     def verify_and_record(
         self, *, payload: bytes, signature: bytes, expected_key_id: str,
         expected_nonce: str, expected_owner_id: str, expected_experiment_id: str,
-        expected_candidate_id: str, expected_candidate_digest: str,
+        expected_evaluation_run_id: str, expected_candidate_id: str, expected_candidate_digest: str,
         expected_benchmark_id: str, expected_benchmark_version: int,
         expected_benchmark_digest: str, expected_runner_id: str,
         expected_runner_config_digest: str, expected_manifest_digest: str,
@@ -248,6 +253,7 @@ class ExecutionReceiptStore:
             payload=payload, signature=signature, trusted_public_key=public_key,
             expected_key_id=expected_key_id, expected_nonce=expected_nonce,
             expected_owner_id=expected_owner_id, expected_experiment_id=expected_experiment_id,
+            expected_evaluation_run_id=expected_evaluation_run_id,
             expected_candidate_id=expected_candidate_id, expected_candidate_digest=expected_candidate_digest,
             expected_benchmark_id=expected_benchmark_id,
             expected_benchmark_version=expected_benchmark_version,
@@ -280,14 +286,14 @@ class ExecutionReceiptStore:
                         db.commit()
                         raise SandboxRuntimeError("execution receipt nonce has expired")
                     expected = (
-                        challenge["owner_id"], challenge["experiment_id"],
+                        challenge["owner_id"], challenge["experiment_id"], challenge["evaluation_run_id"],
                         challenge["candidate_digest"], challenge["benchmark_digest"],
                         challenge["runner_config_digest"], challenge["manifest_digest"],
                         challenge["key_id"], challenge["candidate_id"], challenge["benchmark_id"],
                         challenge["benchmark_version"], challenge["runner_id"],
                     )
                     actual = (
-                        receipt.owner_id, receipt.experiment_id, receipt.candidate_digest,
+                        receipt.owner_id, receipt.experiment_id, receipt.evaluation_run_id, receipt.candidate_digest,
                         receipt.benchmark_digest, receipt.runner_config_digest, receipt.manifest_digest,
                         receipt.key_id, receipt.candidate_id, receipt.benchmark_id,
                         receipt.benchmark_version, receipt.runner_id,
@@ -296,13 +302,13 @@ class ExecutionReceiptStore:
                         raise SandboxRuntimeError("execution receipt does not match its issued challenge")
                     db.execute("""
                         INSERT INTO verified_execution_receipts (
-                            receipt_id, owner_id, experiment_id, nonce_digest, payload_digest,
+                            receipt_id, owner_id, experiment_id, evaluation_run_id, nonce_digest, payload_digest,
                             status, candidate_digest, benchmark_digest, runner_id, runner_version,
                             runtime_instance_id, started_at_unix, key_id, candidate_id, benchmark_id,
                             benchmark_version, runner_config_digest, manifest_digest, output_digest,
                             metrics_digest, completed_at_unix
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                    """, (receipt_id, receipt.owner_id, receipt.experiment_id, nonce_digest,
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, (receipt_id, receipt.owner_id, receipt.experiment_id, receipt.evaluation_run_id, nonce_digest,
                           receipt.payload_digest, receipt.status, receipt.candidate_digest,
                           receipt.benchmark_digest, receipt.runner_id, receipt.runner_version,
                           receipt.runtime_instance_id, receipt.started_at_unix, receipt.key_id,
@@ -330,7 +336,8 @@ class ExecutionReceiptStore:
     def _from_row(row: sqlite3.Row) -> StoredExecutionReceipt:
         return StoredExecutionReceipt(
             receipt_id=row["receipt_id"], owner_id=row["owner_id"],
-            experiment_id=row["experiment_id"], nonce_digest=row["nonce_digest"],
+            experiment_id=row["experiment_id"], evaluation_run_id=row["evaluation_run_id"],
+            nonce_digest=row["nonce_digest"],
             payload_digest=row["payload_digest"], status=row["status"],
             candidate_digest=row["candidate_digest"], benchmark_digest=row["benchmark_digest"],
             runner_id=row["runner_id"], runner_version=row["runner_version"],
@@ -355,7 +362,7 @@ class ExecutionReceiptStore:
         return self._from_row(row)
 
     def get_successful_receipt(
-        self, *, owner_id: str, experiment_id: str, receipt_id: str,
+        self, *, owner_id: str, experiment_id: str, evaluation_run_id: str, receipt_id: str,
         candidate_id: str, candidate_digest: str, benchmark_id: str,
         benchmark_version: int, benchmark_digest: str, runner_id: str,
         key_id: str, runner_config_digest: str, manifest_digest: str,
@@ -367,6 +374,7 @@ class ExecutionReceiptStore:
         """
         owner = self._identifier(owner_id, "owner_id")
         experiment = self._identifier(experiment_id, "experiment_id")
+        evaluation_run = self._identifier(evaluation_run_id, "evaluation_run_id")
         receipt = self._identifier(receipt_id, "receipt_id")
         candidate = self._identifier(candidate_id, "candidate_id")
         benchmark = self._identifier(benchmark_id, "benchmark_id")
@@ -383,12 +391,12 @@ class ExecutionReceiptStore:
         with closing(self._connect()) as db:
             row = db.execute("""
                 SELECT * FROM verified_execution_receipts
-                WHERE owner_id=? AND experiment_id=? AND receipt_id=?
+                WHERE owner_id=? AND experiment_id=? AND evaluation_run_id=? AND receipt_id=?
                   AND status='succeeded' AND candidate_id=? AND candidate_digest=?
                   AND benchmark_id=? AND benchmark_version=? AND benchmark_digest=?
                   AND runner_id=? AND key_id=? AND runner_config_digest=?
                   AND manifest_digest=?
-            """, (owner, experiment, receipt, candidate, digests[0],
+            """, (owner, experiment, evaluation_run, receipt, candidate, digests[0],
                   benchmark, benchmark_version, digests[1], runner, key,
                   digests[2], digests[3])).fetchone()
         if row is None:
