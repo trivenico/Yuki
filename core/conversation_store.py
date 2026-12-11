@@ -54,8 +54,8 @@ def _read_verification(raw: str | None) -> dict[str, str] | None:
         return None
     try:
         return _normalize_verification(json.loads(raw))
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return None
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("stored verification provenance is malformed.") from exc
 
 
 class ConversationError(RuntimeError):
