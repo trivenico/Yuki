@@ -48,6 +48,32 @@ def test_invalid_pdf_header_is_rejected_before_parser():
         extract_document_bytes(b"not a pdf", suffix=".pdf")
 
 
+def test_pdf_extraction_reports_pages_without_text(monkeypatch):
+    import sys
+    import types
+
+    class Page:
+        def __init__(self, text):
+            self.text = text
+
+        def extract_text(self):
+            return self.text
+
+    class Reader:
+        is_encrypted = False
+
+        def __init__(self, _stream, strict=True):
+            self.pages = [Page("visible text"), Page("")]
+
+    fake = types.ModuleType("pypdf")
+    fake.PdfReader = Reader
+    monkeypatch.setitem(sys.modules, "pypdf", fake)
+    result = extract_document_bytes(b"%PDF-1.7\\n", suffix=".pdf")
+    assert result.page_count == 2
+    assert result.pages_without_text == (2,)
+    assert result.pages[0].text == "visible text"
+
+
 def test_page_aware_chunking_never_merges_page_provenance():
     chunks = chunk_document_pages(
         [DocumentPage(1, "a" * 600), DocumentPage(2, "b" * 300)],
