@@ -5,6 +5,7 @@ import hashlib
 
 import pytest
 
+from evaluation.candidate_registry import CandidateConflict, CandidateRegistry
 from evaluation.model_eval import EvalCase, ModelEvaluator
 from evaluation.run_store import EvaluationRunStore
 
@@ -222,3 +223,39 @@ def test_rejection_preserves_associated_evaluation_run(tmp_path):
     )
     assert evaluated.evaluation_run_id == run.run_id
     assert rejected.evaluation_run_id == run.run_id
+
+
+def test_experiment_creation_requires_registered_candidate_identity_when_registry_configured(tmp_path):
+    digest = _digest("candidate-v1")
+    registry = CandidateRegistry(tmp_path / "candidates.sqlite3")
+    parent = registry.register(
+        owner_id="owner-a", candidate_id="parent-v1", artifact_type="prompt",
+        content_digest=_digest("parent-v1"),
+    )
+    registry.register(
+        owner_id="owner-a", candidate_id="candidate-v1", artifact_type="prompt",
+        content_digest=digest, parent_candidate_id=parent.candidate_id,
+        parent_content_digest=parent.content_digest,
+    )
+    journal = ResearchExperimentJournal(
+        tmp_path / "experiments.sqlite3", candidate_registry=registry,
+    )
+    created = journal.create(
+        owner_id="owner-a", idempotency_key="registered-candidate",
+        hypothesis="h", objective="o", benchmark_id="assistant-quality",
+        benchmark_version=1, benchmark_digest=_digest("benchmark-v1"),
+        baseline_candidate_id="baseline-v1", candidate_id="candidate-v1",
+        candidate_digest=digest, parent_candidate_id="parent-v1",
+        parent_candidate_digest=parent.content_digest,
+    )
+    assert created.candidate_id == "candidate-v1"
+    with pytest.raises(CandidateConflict):
+        journal.create(
+            owner_id="owner-a", idempotency_key="wrong-digest",
+            hypothesis="h", objective="o", benchmark_id="assistant-quality",
+            benchmark_version=1, benchmark_digest=_digest("benchmark-v1"),
+            baseline_candidate_id="baseline-v1", candidate_id="candidate-v1",
+            candidate_digest=_digest("tampered"),
+            parent_candidate_id="parent-v1",
+            parent_candidate_digest=parent.content_digest,
+        )
