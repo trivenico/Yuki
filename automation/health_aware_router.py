@@ -76,12 +76,15 @@ class HealthAwareAgentRouter:
         with self.coordinator._agent_lock:
             agents = tuple(self.coordinator.agents.values())
 
-        worker_rows = {
-            row["agent_id"]: row
-            for row in self.agent_health.snapshot(
-                stale_after_seconds=self.stale_after_seconds
-            )
-        }
+        worker_rows = (
+            {
+                row["agent_id"]: row
+                for row in self.agent_health.snapshot(
+                    stale_after_seconds=self.stale_after_seconds
+                )
+            }
+            if require_worker_health else {}
+        )
         candidates = []
         for agent in agents:
             if not agent.enabled or not required <= agent.capabilities:
