@@ -81,6 +81,11 @@ def build_brain_dependency_audit(
         knowledge_indexer is not None and searchable_memory is not None
         and getattr(knowledge_indexer, "memory", None) is searchable_memory
     )
+    knowledge_chat_ok = (
+        conversation_service is not None
+        and getattr(conversation_service, "knowledge_indexer", None) is knowledge_indexer
+        and callable(getattr(conversation_service, "knowledge_context_for_owner", None))
+    )
     recovery_gate_ok = (
         recovery_engine is not None
         and callable(getattr(recovery_engine, "propose", None))
@@ -194,6 +199,8 @@ def build_brain_dependency_audit(
          "Executive planner delegates to the planner composed by the CLI root."),
         ("knowledge_memory", knowledge_ok,
          "Knowledge indexer writes to the same searchable-memory instance exposed by the CLI."),
+        ("workspace_knowledge_chat", knowledge_chat_ok,
+         "Ordinary Brain chat retrieves page-cited workspace documents through the exact composed indexer and owner-scoped provider."),
         ("recovery_approval_gate", recovery_gate_ok,
          "Recovery engine exposes proposal and execution entry points with a configured approval callback."),
         ("recovery_audit_sink", recovery_audit_ok,
