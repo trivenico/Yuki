@@ -65,6 +65,49 @@ class ConversationAPITests(unittest.TestCase):
             return status, data, response_headers
         return asyncio.run(run())
 
+    def test_history_endpoint_includes_durable_memory_operation_status(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        request_id = "api-memory-history"
+        lease_token = "api-memory-lease"
+        user = self.app.conversations.store.append_message(
+            owner_id=self.user.user_id, conversation_id=cid,
+            role="user", content="Remember this detail",
+            idempotency_key=request_id, expected_version=0,
+            generation_request_id=request_id,
+        )
+        store = self.app.conversations.store
+        store.acquire_generation_lease(
+            owner_id=self.user.user_id, conversation_id=cid,
+            lease_token=lease_token, ttl_seconds=30,
+        )
+        store.begin_memory_operation(
+            owner_id=self.user.user_id, conversation_id=cid,
+            request_id=request_id, operation="remember",
+            fingerprint="c" * 64, lease_token=lease_token,
+        )
+        store.finish_memory_operation(
+            owner_id=self.user.user_id, conversation_id=cid,
+            request_id=request_id, status="completed",
+            result={"changed": True}, lease_token=lease_token,
+        )
+        store.append_message(
+            owner_id=self.user.user_id, conversation_id=cid,
+            role="assistant", content="Saved that detail.",
+            idempotency_key="assistant:" + request_id,
+            expected_version=user["version"], lease_token=lease_token,
+        )
+        store.release_generation_lease(
+            owner_id=self.user.user_id, conversation_id=cid,
+            lease_token=lease_token,
+        )
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/messages", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertNotIn("memory_status", data["messages"][0])
+        self.assertEqual(data["messages"][1]["memory_status"], "saved")
+
     def test_approval_preview_and_resolution_are_authenticated_and_owner_scoped(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
