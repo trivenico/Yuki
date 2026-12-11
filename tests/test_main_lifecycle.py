@@ -42,3 +42,15 @@ def test_missing_runtime_is_ignored(capsys):
 
     assert calls == ["conversation"]
     assert capsys.readouterr().out == ""
+
+
+def test_repeated_shutdown_closes_each_runtime_only_once(capsys):
+    calls = []
+    task = _Closable("task", calls)
+    conversation = _Closable("conversation", calls)
+
+    _close_runtime_resources(task, conversation)
+    _close_runtime_resources(task, conversation)
+
+    assert calls == ["task", "conversation"]
+    assert capsys.readouterr().out == ""
