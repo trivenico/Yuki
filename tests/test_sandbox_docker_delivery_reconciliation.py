@@ -93,6 +93,13 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "forbidden"):
             denied.list_unresolved(operator_id="operator-1")
 
+    def test_audit_verification_requires_operator_authorization(self):
+        denied = SQLiteDockerDeliveryReconciliation(
+            database_path=self.path, authorization=_Authorization(False),
+        )
+        with self.assertRaisesRegex(PermissionError, "forbidden"):
+            denied.verify_audit_chain(operator_id="operator-1")
+
     def test_invalid_decision_and_short_reason_are_rejected(self):
         record = self.service.list_unresolved(operator_id="operator-1")[0]
         with self.assertRaisesRegex(ValueError, "decision_invalid"):
