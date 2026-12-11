@@ -152,6 +152,7 @@ class ExecutionReceiptStore:
                 },
                 "verified_execution_receipts": {
                     "key_id": "TEXT", "candidate_id": "TEXT", "benchmark_id": "TEXT",
+                    "evaluation_run_id": "TEXT",
                     "benchmark_version": "INTEGER", "runner_version": "TEXT",
                     "runtime_instance_id": "TEXT", "started_at_unix": "INTEGER",
                 },
