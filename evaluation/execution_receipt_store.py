@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-import json
 import re
 import secrets
 import sqlite3
@@ -20,7 +19,7 @@ from typing import Any
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.sandbox_runtime import SandboxRuntimeError
-from evaluation.execution_receipts import VerifiedExecutionReceipt
+from evaluation.execution_receipts import VerifiedExecutionReceipt, verify_execution_receipt
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -60,9 +59,18 @@ class StoredExecutionReceipt:
 class ExecutionReceiptStore:
     """Private SQLite ledger with atomic nonce consumption and immutable receipts."""
 
-    def __init__(self, database_path: str | Path):
+    def __init__(self, database_path: str | Path, *, trusted_runner_keys: dict[str, bytes]):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path must be a non-empty path")
+        if type(trusted_runner_keys) is not dict or not trusted_runner_keys:
+            raise ValueError("operator-pinned trusted_runner_keys are required")
+        pinned = {}
+        for key_id, public_key in trusted_runner_keys.items():
+            self._identifier(key_id, "trusted key_id")
+            if type(public_key) is not bytes or len(public_key) != 32:
+                raise ValueError("each pinned Ed25519 public key must be exactly 32 bytes")
+            pinned[key_id] = bytes(public_key)
+        self._trusted_runner_keys = pinned
         self.database_path = prepare_private_sqlite_path(database_path)
         with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -168,13 +176,37 @@ class ExecutionReceiptStore:
         return ExecutionReceiptChallenge(nonce, owner, experiment, candidate,
             benchmark, runner_config, manifest, now, expires)
 
-    def record_verified(
+    def verify_and_record(
+        self, *, payload: bytes, signature: bytes, expected_key_id: str,
+        expected_nonce: str, expected_owner_id: str, expected_experiment_id: str,
+        expected_candidate_id: str, expected_candidate_digest: str,
+        expected_benchmark_id: str, expected_benchmark_version: int,
+        expected_benchmark_digest: str, expected_runner_id: str,
+        expected_runner_config_digest: str, expected_manifest_digest: str,
+        now_unix: int | None = None,
+    ) -> StoredExecutionReceipt:
+        """Verify raw signed bytes with a constructor-pinned key, then consume nonce atomically."""
+        public_key = self._trusted_runner_keys.get(expected_key_id)
+        if public_key is None:
+            raise SandboxRuntimeError("execution receipt key identity is not operator-trusted")
+        receipt = verify_execution_receipt(
+            payload=payload, signature=signature, trusted_public_key=public_key,
+            expected_key_id=expected_key_id, expected_nonce=expected_nonce,
+            expected_owner_id=expected_owner_id, expected_experiment_id=expected_experiment_id,
+            expected_candidate_id=expected_candidate_id, expected_candidate_digest=expected_candidate_digest,
+            expected_benchmark_id=expected_benchmark_id,
+            expected_benchmark_version=expected_benchmark_version,
+            expected_benchmark_digest=expected_benchmark_digest,
+            expected_runner_id=expected_runner_id,
+            expected_runner_config_digest=expected_runner_config_digest,
+            expected_manifest_digest=expected_manifest_digest, now_unix=now_unix,
+        )
+        return self._record_verified(receipt=receipt, now_unix=now_unix)
+
+    def _record_verified(
         self, *, receipt: VerifiedExecutionReceipt, now_unix: int | None = None,
     ) -> StoredExecutionReceipt:
-        """Atomically consume the exact issued nonce and persist one immutable receipt.
-
-        Caller must first verify the raw signed payload with the host-pinned key.
-        """
+        """Internal atomic nonce consumption; accepts only the local verifier result."""
         if not isinstance(receipt, VerifiedExecutionReceipt) or receipt.signature_verified is not True:
             raise SandboxRuntimeError("only a signature-verified execution receipt can be recorded")
         if receipt.verification_status != "signature_verified":
