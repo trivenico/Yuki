@@ -134,6 +134,17 @@ def _reply_to_brain(conversation_runtime, prompt):
             tools=[],
         )
         print("Yuki > " + result.get("answer", ""))
+        verification = result.get("verification")
+        if isinstance(verification, dict):
+            print(
+                "Yuki > Verification provenance: "
+                f"citation_integrity={verification.get('citation_integrity', 'not_run')}; "
+                f"independent_verifier={verification.get('independent_verifier', 'not_run')}; "
+                f"semantic_entailment={verification.get('semantic_entailment', 'not_proven')}; "
+                f"reason={verification.get('reason', 'unknown')}"
+            )
+        else:
+            print("Yuki > Verification provenance unavailable; no verification claim is made.")
         print(f"Yuki > Conversation status: {result.get('status', 'unknown')}")
     except Exception as exc:
         print(f"Yuki > Brain conversation failed safely ({type(exc).__name__}).")
