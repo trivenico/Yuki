@@ -210,8 +210,6 @@ class LocalCliRuntimeTests(unittest.TestCase):
                 pass
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_runtime_wires_explicit_semantic_verifier(self):
@@ -229,3 +227,53 @@ if __name__ == "__main__":
                 self.assertIs(runtime.conversations.semantic_verifier, verifier)
             finally:
                 runtime.close()
+
+
+    def test_strict_semantic_verifier_policy_rejects_missing_verifier_before_identity_or_provider(self):
+        from unittest.mock import patch
+        initialized = []
+        with patch.dict(os.environ, {"YUKI_REQUIRE_SEMANTIC_VERIFIER": "true"}):
+            with self.assertRaisesRegex(RuntimeError, "no independent semantic verifier"):
+                build_local_conversation_runtime(
+                    {"max_agent_steps": 3},
+                    provider_factory=lambda config: initialized.append("provider"),
+                    owner_id_factory=lambda: initialized.append("owner"),
+                )
+        self.assertEqual(initialized, [])
+
+    def test_strict_semantic_verifier_policy_rejects_invalid_boolean(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"YUKI_REQUIRE_SEMANTIC_VERIFIER": "yes"}):
+            with self.assertRaisesRegex(RuntimeError, "exactly 'true' or 'false'"):
+                build_local_conversation_runtime(
+                    {"max_agent_steps": 3},
+                    provider_factory=lambda config: self.fail("provider must not initialize"),
+                    owner_id_factory=lambda: self.fail("identity must not initialize"),
+                )
+
+    def test_strict_semantic_verifier_policy_accepts_distinct_provider_identity(self):
+        from unittest.mock import patch
+        from providers.semantic_verifier import IndependentSemanticVerifier
+        with tempfile.TemporaryDirectory() as directory:
+            answer_provider = FakeProvider()
+            answer_provider.model = "answer-model"
+            verifier_provider = FakeProvider()
+            verifier_provider.model = "verifier-model"
+            verifier = IndependentSemanticVerifier(verifier_provider, answer_provider=answer_provider)
+            with patch.dict(os.environ, {"YUKI_REQUIRE_SEMANTIC_VERIFIER": "true"}):
+                runtime = build_local_conversation_runtime(
+                    {"max_agent_steps": 3, "workspace": directory},
+                    provider_factory=lambda config: answer_provider,
+                    store_factory=lambda config: ConversationStore(Path(directory) / "chat.sqlite3"),
+                    owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                    semantic_verifier=verifier,
+                )
+            try:
+                self.assertIs(runtime.conversations.semantic_verifier, verifier)
+                self.assertIsNot(runtime.conversations.semantic_verification_audit, None)
+            finally:
+                runtime.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
