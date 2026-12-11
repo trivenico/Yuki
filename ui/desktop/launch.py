@@ -1336,17 +1336,27 @@ MIGRATION COMPLETE — verified manifest written to destination."
             # The existing specialist controller remains the authority for task
             # approvals, backups, restore and migration during this cutover.
             from ui.desktop.shared_desktop_composition import build_shared_desktop_controller
-            self.controller = build_shared_desktop_controller(
-                config,
-                provider=self.provider,
-                identity=context.identity,
-                sessions=self.sessions,
-                specialist_controller=specialist_controller,
-                memory=context.application.memory,
-                semantic_verifier=semantic_verifier,
-            )
-            if semantic_verifier is not None:
-                self.chat_status.setText("Ready · independent semantic verification enabled")
+            try:
+                self.controller = build_shared_desktop_controller(
+                    config,
+                    provider=self.provider,
+                    identity=context.identity,
+                    sessions=self.sessions,
+                    specialist_controller=specialist_controller,
+                    memory=context.application.memory,
+                    semantic_verifier=semantic_verifier,
+                )
+            except Exception:
+                # Ownership transfers to the shared desktop runtime only when
+                # composition succeeds. If it fails before that hand-off, close
+                # the verifier here so its provider client is not orphaned.
+                close = getattr(semantic_verifier, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
+                raise
             self.identity_label.setText("Signed in · " + identity.actor_id[:12])
             self.memory_toggle.setChecked(False)
             self.memory_write_toggle.blockSignals(True)
@@ -1357,7 +1367,11 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.memory_category.clear()
             self._refresh_memories()
             self.transcript.clear()
-            self.chat_status.setText("Connected to your configured provider.")
+            self.chat_status.setText(
+                "Ready · independent semantic verification enabled"
+                if semantic_verifier is not None
+                else "Connected · grounding checks enabled; independent semantic verification unavailable"
+            )
             self.pages.setCurrentIndex(1)
             self._refresh_specialists()
             self._refresh_tasks()
