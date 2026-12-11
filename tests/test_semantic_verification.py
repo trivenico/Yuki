@@ -98,6 +98,19 @@ def test_rejects_claim_not_present_in_answer():
         )
 
 
+@pytest.mark.parametrize("paraphrase", [
+    "The service runs three replicas.",
+    "There are three service instances.",
+    "The service replica count equals three.",
+])
+def test_rejects_paraphrased_claim_instead_of_exact_answer_span(paraphrase):
+    with pytest.raises(SemanticVerificationError, match="anchored"):
+        validate_semantic_verification(
+            "The service has 3 replicas.", [{}],
+            _report(claim=paraphrase),
+        )
+
+
 def test_rejects_out_of_range_evidence_reference():
     with pytest.raises(SemanticVerificationError):
         validate_semantic_verification(
