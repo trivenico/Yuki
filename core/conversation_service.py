@@ -183,7 +183,7 @@ def _build_semantic_verification_evidence(
         # Task-result context is a header followed by canonical JSON records.
         # The outer digest authenticates the exact result object as rendered;
         # specialist output remains untrusted and is never promoted to a claim.
-        _, separator, payload = result.rendered_text.partition("\\n")
+        _, separator, payload = result.rendered_text.partition("\n")
         if not separator or not payload.strip():
             raise ValueError("task-result verification evidence is malformed")
         lines = [line for line in payload.splitlines() if line.strip()]
