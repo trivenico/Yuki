@@ -202,6 +202,13 @@ class SandboxLifecycleStoreTests(unittest.TestCase):
             current_host_boot_id="12345678-1234-1234-1234-123456789abc",
         ), ())
 
+    def test_every_connection_uses_full_synchronous_durability(self):
+        db = self.store._connect()
+        try:
+            self.assertEqual(db.execute("PRAGMA synchronous").fetchone()[0], 2)
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
