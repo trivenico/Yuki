@@ -176,7 +176,7 @@ def test_valid_signed_receipt_is_persisted_with_evaluated_lifecycle_event(tmp_pa
     now = int(time.time())
     challenge = receipt_store.issue(
         owner_id="owner-a", experiment_id=experiment.experiment_id,
-        candidate_digest=experiment.candidate_digest,
+        evaluation_run_id=run.run_id, candidate_digest=experiment.candidate_digest,
         benchmark_digest=experiment.benchmark_digest,
         runner_config_digest=runner_config_digest, manifest_digest=manifest_digest,
         key_id="runner-key-1", candidate_id=experiment.candidate_id,
@@ -185,9 +185,10 @@ def test_valid_signed_receipt_is_persisted_with_evaluated_lifecycle_event(tmp_pa
         ttl_seconds=300, now_unix=now - 2,
     )
     claims = {
-        "schema_version": 1, "key_id": "runner-key-1",
+        "schema_version": 2, "key_id": "runner-key-1",
         "nonce": challenge.nonce, "owner_id": "owner-a",
         "experiment_id": experiment.experiment_id,
+        "evaluation_run_id": run.run_id,
         "candidate_id": experiment.candidate_id,
         "candidate_digest": experiment.candidate_digest,
         "benchmark_id": experiment.benchmark_id,
@@ -209,7 +210,7 @@ def test_valid_signed_receipt_is_persisted_with_evaluated_lifecycle_event(tmp_pa
         payload=payload, signature=signature,
         expected_key_id="runner-key-1", expected_nonce=challenge.nonce,
         expected_owner_id="owner-a", expected_experiment_id=experiment.experiment_id,
-        expected_candidate_id=experiment.candidate_id,
+        expected_evaluation_run_id=run.run_id, expected_candidate_id=experiment.candidate_id,
         expected_candidate_digest=experiment.candidate_digest,
         expected_benchmark_id=experiment.benchmark_id,
         expected_benchmark_version=experiment.benchmark_version,
