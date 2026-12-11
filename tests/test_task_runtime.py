@@ -371,6 +371,23 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task.task_id)[-1].kind,
                          "task.completed")
 
+    def test_future_offset_lease_can_complete(self):
+        task = self.create("future-offset-lease")
+        claimed = self.claim(task)
+        future = (datetime.now(timezone.utc) + timedelta(minutes=5)).astimezone(
+            timezone(timedelta(hours=-5))
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                (future.isoformat(), task.task_id),
+            )
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-a", result={"ok": True},
+        )
+        self.assertEqual(completed.state, "succeeded")
+
     def test_expired_lease_cannot_complete(self):
         task = self.create()
         claimed = self.claim(task)
