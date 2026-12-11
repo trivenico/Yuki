@@ -59,6 +59,10 @@ class DockerObserverTests(unittest.TestCase):
         with self.assertRaisesRegex(DockerObservationError, "container_limit_exceeded"):
             parse_container_id_listing("\\n".join([CONTAINER, "d" * 64]), max_containers=1)
 
+    def test_rejects_empty_listing(self):
+        with self.assertRaisesRegex(DockerObservationError, "listing_empty"):
+            parse_container_id_listing("\\n")
+
     def test_accepts_exact_container_labels_and_independent_image_pin(self):
         result = self.observe()
         self.assertEqual(len(result), 1)
