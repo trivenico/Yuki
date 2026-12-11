@@ -118,6 +118,26 @@ The receipt reservation is committed before cryptographic verification. Final ac
 
 
 
+## Immutable delivery verification evidence
+
+The lifecycle-fenced challenge transaction now writes a separate
+`sandbox_docker_delivery_verifications` record in the same SQLite transaction
+that consumes the challenge and accepts the delivery receipt. The record binds
+the authenticated certificate fingerprint, delivery ID, exact envelope digest,
+challenge nonce digest, lifecycle owner and attempt, expected lifecycle version,
+signed payload digest, and challenge-consumption timestamp. A unique challenge
+digest prevents one challenge from being associated with multiple deliveries.
+Database triggers reject updates and deletes to these records.
+
+The authenticated reconciliation API exposes this evidence through a
+read-only, permission-checked lookup. A missing record is not proof that a
+challenge was never consumed by older software or an external database copy;
+it means this transaction-evidence schema has no matching committed record.
+The evidence is durable beyond challenge-row pruning, but remains in the same
+SQLite trust domain and is not independently tamper-proof against replacement
+of the entire database. It does not prove the host observation was truthful or
+authorize sandbox execution.
+
 ## Operator-reviewed unresolved delivery reconciliation
 
 `core/sandbox_docker_delivery_reconciliation.py` adds a separate operator service for inspecting and reviewing `started` and `unknown` delivery receipts. It requires an injected authorization policy and checks that policy on every inspection, decision, and history read. The policy must authenticate the operator and enforce the named action; there is no permissive default and this module does not invent an authentication mechanism.
