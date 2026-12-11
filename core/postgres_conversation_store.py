@@ -130,6 +130,20 @@ class PostgresConversationStore(ConversationStore):
             )""",
             """CREATE INDEX IF NOT EXISTS idx_generation_runs_owner_status
                 ON conversation_generation_runs(owner_id, status, updated_at)""",
+            """CREATE TABLE IF NOT EXISTS conversation_memory_operations (
+                owner_id TEXT NOT NULL,
+                conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+                request_id TEXT NOT NULL,
+                operation TEXT NOT NULL CHECK(operation IN ('remember', 'forget', 'correct')),
+                fingerprint TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('started', 'completed', 'unknown')),
+                result_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(owner_id, conversation_id, request_id)
+            )""",
+            """CREATE INDEX IF NOT EXISTS idx_memory_operations_status
+                ON conversation_memory_operations(owner_id, status, updated_at)""",
         ]
         with self._connect() as db:
             for statement in statements:
