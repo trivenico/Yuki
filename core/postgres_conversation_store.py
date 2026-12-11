@@ -77,7 +77,9 @@ class PostgresConversationStore(ConversationStore):
 
         Versioned migrations are deliberately not auto-applied here: deployed
         databases created by the former inline bootstrap have no migration
-        ledger and require an explicit, verified adoption operation.
+        ledger and require an explicit, verified adoption operation. The nullable
+        verification_json column is a narrow, idempotent additive compatibility
+        upgrade; it preserves all existing rows and idempotency keys.
         """
         statements = [
             """CREATE TABLE IF NOT EXISTS conversations (
