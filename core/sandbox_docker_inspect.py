@@ -128,8 +128,10 @@ def inspect_docker_container_configuration(
         raise SandboxRuntimeError("Docker container network mode is not disabled")
     readonly = host.get("ReadonlyRootfs")
     privileged = host.get("Privileged")
-    if readonly is not True or privileged is not False:
+    if readonly is not policy.read_only_root or privileged is not False:
         raise SandboxRuntimeError("Docker root filesystem or privileged mode violates policy")
+    if policy.run_as_non_root is not True:
+        raise SandboxRuntimeError("Docker inspect cannot satisfy a root workload policy")
     cap_drop = host.get("CapDrop")
     if type(cap_drop) is not list or "ALL" not in cap_drop:
         raise SandboxRuntimeError("Docker container does not drop all capabilities")
@@ -176,6 +178,15 @@ def inspect_docker_container_configuration(
     size_options = [item[5:] for item in tmpfs_options if item.startswith("size=")]
     if len(size_options) != 1 or not re.fullmatch(r"[1-9][0-9]{0,8}[kKmMgG]?", size_options[0]):
         raise SandboxRuntimeError("Docker temporary filesystem size is missing or invalid")
+    size_text = size_options[0]
+    suffix = size_text[-1].lower() if size_text[-1].isalpha() else ""
+    magnitude = int(size_text[:-1] if suffix else size_text)
+    size_bytes = magnitude * {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}[suffix]
+    if size_bytes > 256 * 1024 * 1024:
+        raise SandboxRuntimeError("Docker temporary filesystem exceeds the 256 MiB inspection ceiling")
+    tmpfs_mounts = [m for m in mounts if m.get("Destination") == "/tmp"]
+    if len(tmpfs_mounts) != 1 or tmpfs_mounts[0].get("Type") != "tmpfs" or tmpfs_mounts[0].get("RW") is not True:
+        raise SandboxRuntimeError("Docker /tmp mount does not match the configured writable tmpfs")
     binds = host.get("Binds")
     if binds not in (None, []):
         raise SandboxRuntimeError("unexpected legacy Docker bind mounts are present")
