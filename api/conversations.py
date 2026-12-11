@@ -279,7 +279,7 @@ class YukiConversationAPI:
                 if not 1 <= limit <= 100:
                     return await self._respond(send, 400, {"error": "invalid_pagination"})
                 records = await asyncio.to_thread(
-                    self.conversations.store.list_tool_recovery_status,
+                    self.conversations.tool_recovery_status,
                     owner_id=user.user_id, conversation_id=conversation_id, limit=limit,
                 )
                 return await self._respond(send, 200, {
