@@ -65,3 +65,18 @@ def test_audit_rejects_oversized_evidence(tmp_path):
             answer="answer", evidence=[{}] * 33,
             verifier_identity=(), report=None,
         )
+
+def test_recent_audit_history_is_owner_scoped(tmp_path):
+    store = SemanticVerificationAuditStore(tmp_path / "yuki.sqlite3")
+    for owner in ("owner-a", "owner-b"):
+        store.record(
+            owner_id=owner, conversation_id="conversation",
+            answer="answer", evidence=[], verifier_identity=(),
+            report={"valid": False, "claim_count": 1, "supported_count": 0,
+                    "unsupported_claims": ["claim"], "uncertain_claims": []},
+            reason_code="unsupported_or_uncertain_claim",
+        )
+
+    assert [item["outcome"] for item in store.recent(owner_id="owner-a")] == ["invalid"]
+    assert len(store.recent(owner_id="owner-a")) == 1
+    assert len(store.recent(owner_id="owner-b")) == 1
