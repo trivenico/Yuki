@@ -440,25 +440,14 @@ class SpecialistTaskWorker:
                     current = self.runtime.store.get(claimed.run_id)
                     if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                         raise RuntimeError("task lease changed after specialist audit checkpoint.")
-                if dynamic_binding:
-                    with self.activation_registry.execution_guard():
-                    ensure_activation_current()
-                    output = output[:_MAX_OUTPUT_CHARS]
-                    envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
-                    return self.runtime.complete(
-                        actor_id=self.service_actor_id, task_id=claimed.run_id,
-                        expected_version=current.version, worker_id=self.worker_id,
-                        result=envelope,
-                    )
-                else:
-                    ensure_activation_current()
-                    output = output[:_MAX_OUTPUT_CHARS]
-                    envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
-                    return self.runtime.complete(
-                        actor_id=self.service_actor_id, task_id=claimed.run_id,
-                        expected_version=current.version, worker_id=self.worker_id,
-                        result=envelope,
-                    )
+                ensure_activation_current()
+                output = output[:_MAX_OUTPUT_CHARS]
+                envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
+                return self.runtime.complete(
+                    actor_id=self.service_actor_id, task_id=claimed.run_id,
+                    expected_version=current.version, worker_id=self.worker_id,
+                    result=envelope,
+                )
         except Exception:
             heartbeat_stop.set()
             heartbeat.join(timeout=self.heartbeat_interval_seconds + 1)
