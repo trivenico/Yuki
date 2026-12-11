@@ -163,6 +163,8 @@ def build_brain_dependency_audit(
     )
 
     checks = [
+        ("semantic_claim_verification", False,
+         "Disabled: citation integrity does not prove semantic entailment; no independent verifier is currently composed."),
         ("answer_evidence_validation", answer_evidence_validator_ok,
          "Conversation responses use the deterministic structured-evidence citation integrity validator before persistence or streaming."),
         ("conversation_provider", provider is not None and conversation_provider is provider,
@@ -212,6 +214,7 @@ def build_brain_dependency_audit(
             "key": key,
             "status": (
                 working_memory_status if key == "task_working_memory"
+                else "disabled" if key == "semantic_claim_verification"
                 else "disabled" if key == "specialist_health_routing" and not specialist_health_routing_enabled
                 else "connected" if ok else "disconnected"
             ),
