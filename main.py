@@ -103,7 +103,7 @@ def _authenticate_specialist_reviewer():
     """Authenticate a separately configured local reviewer without echoing its token."""
     reviewer_id = os.environ.get("YUKI_SPECIALIST_REVIEWER_ID", "").strip()
     expected_token = os.environ.get("YUKI_SPECIALIST_REVIEWER_TOKEN", "")
-    if not reviewer_id or len(reviewer_id) > 200 or len(expected_token) < 32:
+    if not reviewer_id or len(reviewer_id) > 200 or not 32 <= len(expected_token) <= 4096:
         raise PermissionError("A distinct reviewer ID and 32-character reviewer token must be configured.")
     supplied = getpass.getpass("Specialist reviewer token: ")
     if not hmac.compare_digest(supplied.encode("utf-8"), expected_token.encode("utf-8")):
