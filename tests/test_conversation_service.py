@@ -280,7 +280,7 @@ def test_explicit_recall_does_not_treat_self_reference_as_supersession():
 
 def test_semantic_verifier_receives_exact_workspace_source_excerpt():
     content = "The contract renews annually on 1 January."
-    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"Pages: 4-4\\n{content}".encode("utf-8")).hexdigest()
     record = {
         "source": "contracts/service.pdf",
         "source_record_id": "memory-record-1",
