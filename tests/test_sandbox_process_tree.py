@@ -101,7 +101,7 @@ class LinuxSandboxProcessTreeTests(unittest.TestCase):
         directory = self.proc / "10"
         directory.mkdir()
         (directory / "stat").write_bytes(
-            stat_line(10, 1, 100).encode("ascii") + b"\\x00",
+            stat_line(10, 1, 100).encode("ascii") + b"\x00",
         )
         snapshot = observe_linux_process_tree(proc_root=self.proc)
         self.assertFalse(snapshot.complete)
