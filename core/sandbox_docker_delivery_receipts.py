@@ -1,8 +1,8 @@
 """Durable idempotency receipts for authenticated Docker evidence delivery.
 
 A receipt is keyed by authenticated certificate fingerprint and delivery ID.
-Ambiguous interrupted attempts remain unresolved; they are never replayed into
-verification automatically because challenge consumption may already have won.
+Only the lifecycle-fenced challenge transaction may mark it accepted. Ambiguous
+attempts remain unresolved and are never replayed automatically.
 """
 from __future__ import annotations
 
