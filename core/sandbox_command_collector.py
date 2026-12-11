@@ -144,11 +144,14 @@ def run_bounded_command(
         try:
             selector.close()
         finally:
+            # The trusted probe may fork helpers which close inherited pipes.
+            # Kill any residual members of its private process group even when
+            # the direct child exited successfully.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
                 try:
                     process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
