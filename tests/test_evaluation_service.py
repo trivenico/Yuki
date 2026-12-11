@@ -290,6 +290,36 @@ class EvaluationServiceTests(unittest.TestCase):
             saved.event_count,
         )
 
+    def test_experiment_rejects_adapter_with_different_candidate_digest(self):
+        journal = ResearchExperimentJournal(
+            Path(self.temp_dir.name) / "digest-mismatch-experiments.sqlite3",
+            evaluation_run_store=self.store,
+        )
+        experiment = journal.create(
+            owner_id="owner-a", idempotency_key="experiment-digest-mismatch",
+            hypothesis="The candidate artifact is pinned.",
+            objective="Reject adapters that resolve a different artifact.",
+            benchmark_id="smoke", benchmark_version=1,
+            benchmark_digest=self.benchmark.digest,
+            baseline_candidate_id="baseline",
+            candidate_id="candidate-a", candidate_digest="a" * 64,
+        )
+        journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="queued")
+        journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="running")
+        adapter = TrustedEvaluationAdapter(
+            "provider-a", "model-a",
+            lambda prompt, *, timeout_seconds: "A bounded retry is safe.",
+            candidate_digest="b" * 64,
+        )
+        service = self._service(adapter, experiment_journal=journal)
+        with self.assertRaisesRegex(ResearchExperimentConflict, "digest"):
+            service.run(
+                owner_id="owner-a", idempotency_key="experiment-digest-mismatch-run",
+                benchmark_id="smoke", benchmark_version=1,
+                benchmark_digest=self.benchmark.digest, candidate_id="candidate-a",
+                experiment_id=experiment.experiment_id,
+            )
+
     def test_experiment_journal_rejects_mismatched_or_non_running_experiment(self):
         journal = ResearchExperimentJournal(
             Path(self.temp_dir.name) / "experiments.sqlite3",
