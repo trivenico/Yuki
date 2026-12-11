@@ -513,7 +513,9 @@ class KnowledgeIndexer:
             for memory_id in record.get("record_ids", []):
                 source_by_record_id[memory_id] = source
 
-        candidates = retrieve_indexed_evidence(self.memory, goal)
+        candidates = retrieve_indexed_evidence(
+            self.memory, goal, allowed_source_ids=set(source_by_record_id),
+        )
         verified_sources: dict[str, bool] = {}
         verified: list[dict[str, str]] = []
         for item in candidates:
