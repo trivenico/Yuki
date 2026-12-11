@@ -390,3 +390,10 @@ Specialist plan status is a monotonic projection of durable task state. Concurre
 
 
 Specialist cancellation now reconciles the enqueue/projection race using the same owner-scoped idempotency key as dispatch. A dispatcher whose task-ID compare-and-set loses to a terminal cancellation compensates by cancelling the newly created task through TaskRuntime. A repeated cancellation can also discover and cancel a task committed before a process stopped but not yet projected into the plan. Lookup is exact-key and owner-scoped, requires the ordinary task-read capability, and does not expose task listing. This closes the local enqueue/cancellation crash window without claiming a cross-database transaction or distributed queue semantics.
+
+
+### Independent semantic-verification audit
+
+When `YUKI_VERIFIER_PROVIDER` and `YUKI_VERIFIER_MODEL` explicitly enable the independent verifier, Yuki writes an append-only metadata record to the same protected SQLite database used by the conversation store. Records contain an answer SHA-256 digest, bounded evidence-reference digests, verifier provider/model/endpoint identity, owner and conversation scope, outcome counts, reason code, schema version, and timestamp. Raw prompts, answers, evidence text, and credentials are not copied into this audit table. Records are pruned by the configured store retention (90 days by default; bounded to 1–3650 days). Owner-scoped history is available to the application through the audit store; no new public API or CLI command exposes it.
+
+The audit write is part of the answer-acceptance gate: if a configured verifier cannot produce a valid report or the audit write fails, the answer is not presented as verified. The ledger is a local SQLite audit record, not a cryptographically tamper-proof external archive. A distinct provider identity does not guarantee independent model failure modes. Claim coverage is still self-reported by the verifier and is not independently proven.
