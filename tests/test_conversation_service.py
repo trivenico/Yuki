@@ -2363,6 +2363,13 @@ def test_semantic_verifier_evidence_includes_digest_verified_task_result_excerpt
         "task_id": "task-specialist-7",
         "step_id": "research",
         "result_sha256": digest,
+        "lifecycle": {
+            "completion_event": {
+                "sequence": 9,
+                "at": "2026-12-08T11:30:00+00:00",
+                "result_sha256": digest,
+            },
+        },
         "result": payload,
     }
     provider = ContextProviderResult(
@@ -2394,6 +2401,13 @@ def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
         "task_id": "task-specialist-7",
         "step_id": "research",
         "result_sha256": "0" * 64,
+        "lifecycle": {
+            "completion_event": {
+                "sequence": 9,
+                "at": "2026-12-08T11:30:00+00:00",
+                "result_sha256": "0" * 64,
+            },
+        },
         "result": {"summary": "Tampered specialist output."},
     }
     provider = ContextProviderResult(
@@ -2404,7 +2418,7 @@ def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
         ),
     )
 
-    with unittest.TestCase().assertRaisesRegex(ValueError, "digest or size"):
+    with unittest.TestCase().assertRaisesRegex(ValueError, "digest"):
         _build_semantic_verification_evidence([provider], [])
 
 if __name__ == "__main__":
