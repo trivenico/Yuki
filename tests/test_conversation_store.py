@@ -243,6 +243,51 @@ class ConversationStoreTests(unittest.TestCase):
                 request_id="checkpoint-1", checkpoint={"payload": "x" * 5000},
             )
 
+    def test_generation_checkpoint_and_finish_require_current_lease_when_fenced(self):
+        from unittest.mock import patch
+
+        conversation_id = self.conversation["conversation_id"]
+        self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="Recover safely", idempotency_key="fenced-generation",
+            expected_version=0, generation_request_id="fenced-generation",
+        )
+        with patch("core.conversation_store.time.time", return_value=500.0):
+            self.store.acquire_generation_lease(
+                owner_id=self.owner, conversation_id=conversation_id,
+                lease_token="old-worker", ttl_seconds=5,
+            )
+            self.assertTrue(self.store.update_generation_checkpoint(
+                owner_id=self.owner, conversation_id=conversation_id,
+                request_id="fenced-generation", checkpoint={"phase": "model_running"},
+                lease_token="old-worker",
+            ))
+        with patch("core.conversation_store.time.time", return_value=506.0):
+            self.store.acquire_generation_lease(
+                owner_id=self.owner, conversation_id=conversation_id,
+                lease_token="replacement-worker", ttl_seconds=30,
+            )
+            with self.assertRaisesRegex(ConversationConflict, "checkpoint was not persisted"):
+                self.store.update_generation_checkpoint(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    request_id="fenced-generation", checkpoint={"phase": "stale_worker"},
+                    lease_token="old-worker",
+                )
+            with self.assertRaisesRegex(ConversationConflict, "not finalized"):
+                self.store.finish_generation(
+                    owner_id=self.owner, conversation_id=conversation_id,
+                    request_id="fenced-generation", status="failed",
+                    lease_token="old-worker",
+                )
+            self.assertTrue(self.store.finish_generation(
+                owner_id=self.owner, conversation_id=conversation_id,
+                request_id="fenced-generation", status="interrupted",
+                lease_token="replacement-worker",
+            ))
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id=self.owner, conversation_id=conversation_id,
+        ), [])
+
     def test_generation_records_are_owner_scoped(self):
         self.store.append_message(
             owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
