@@ -521,6 +521,65 @@ class ConversationService:
         self.lease_renew_interval_seconds = float(lease_renew_interval_seconds)
         self._lock = threading.RLock()
 
+    def tool_recovery_status(self, *, owner_id: str, conversation_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """Reconcile interrupted tool summaries against the live durable ledger, read-only."""
+        records = self.store.list_tool_recovery_status(
+            owner_id=owner_id, conversation_id=conversation_id, limit=limit,
+        )
+        if self.tool_execution_ledger is None:
+            return records
+        reconciled = []
+        for item in records:
+            identity = json.dumps(
+                ["yuki-conversation-tool-execution:v1", owner_id, conversation_id, item["request_id"]],
+                ensure_ascii=False, separators=(",", ":"),
+            )
+            execution_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+            try:
+                ledger_records = self.tool_execution_ledger.list_for_execution(execution_id)
+            except Exception:
+                ledger_records = None
+            if ledger_records is None:
+                reconciled.append({**item, "state": "outcome_unknown", "counts": {},
+                                   "reconciliation_source": "ledger_unavailable"})
+                continue
+            states = [entry.get("state") for entry in ledger_records]
+            completed = [entry for entry in ledger_records if entry.get("state") == "completed"]
+            recoverable = 0
+            for entry in completed:
+                try:
+                    result = self.tool_execution_ledger.get_result(execution_id, entry.get("call_id"))
+                except Exception:
+                    result = None
+                if (isinstance(result, dict) and result.get("execution_id") == execution_id
+                        and result.get("call_id") == entry.get("call_id")
+                        and result.get("tool_name") == entry.get("tool_name")
+                        and result.get("payload_hash") == entry.get("payload_hash")):
+                    recoverable += 1
+            if any(state in {"started", "unknown"} for state in states):
+                state = "operator_review_required"
+            elif completed and recoverable != len(completed):
+                state = "completed_result_unavailable_operator_review"
+            elif ledger_records and len(completed) == len(ledger_records):
+                state = "all_tool_calls_completed_with_results"
+            elif ledger_records and all(value in {"prepared", "claimed"} for value in states):
+                state = "no_tool_call_started"
+            elif ledger_records:
+                state = "partially_completed_or_unresolved"
+            else:
+                state = "no_tool_calls_recorded"
+            counts = {
+                "call_count": len(ledger_records),
+                "completed_count": states.count("completed"),
+                "recoverable_result_count": recoverable,
+                "prepared_count": states.count("prepared"),
+                "claimed_count": states.count("claimed"),
+                "started_count": states.count("started"),
+                "unknown_count": states.count("unknown"),
+            }
+            reconciled.append({**item, "state": state, "counts": counts,
+                               "reconciliation_source": "live_ledger"})
+        return reconciled
     def add_working_note(self, *, owner_id: str, conversation_id: str, content: str, task_id: str | None = None, claims: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
         """Add an explicit, ephemeral note after proving conversation ownership."""
         if self._closed:
