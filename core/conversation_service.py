@@ -824,6 +824,7 @@ class ConversationService:
                         verification=_verification_provenance(reason="generation_failed"),
                         idempotency_key="assistant:" + generation["request_id"],
                         expected_version=conversation_now["version"],
+                        lease_token=lease_token,
                     )
                     self.store.finish_generation(
                         owner_id=owner_id, conversation_id=conversation_id,
