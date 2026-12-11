@@ -70,6 +70,7 @@ def inspect_docker_container_configuration(
     *,
     expected_container_id: str,
     expected_image: str,
+    expected_workspace_source: str,
     policy: SandboxPolicy,
     expected_uid: int,
     expected_gid: int,
@@ -91,6 +92,8 @@ def inspect_docker_container_configuration(
         raise SandboxRuntimeError("expected container ID must be a full immutable ID")
     if type(expected_image) is not str or not _IMAGE_DIGEST_RE.fullmatch(expected_image):
         raise SandboxRuntimeError("expected image must be digest-pinned")
+    if type(expected_workspace_source) is not str or not expected_workspace_source.startswith("/") or expected_workspace_source.endswith("/") or "/../" in expected_workspace_source or expected_workspace_source.endswith("/.."):
+        raise SandboxRuntimeError("expected workspace source must be an absolute canonical path")
     if type(expected_uid) is not int or expected_uid <= 0 or type(expected_gid) is not int or expected_gid <= 0:
         raise SandboxRuntimeError("expected workload UID/GID must be non-root integers")
     if not isinstance(policy, SandboxPolicy):
@@ -155,8 +158,8 @@ def inspect_docker_container_configuration(
     expected_read_only = "write_workspace" not in policy.capabilities
     if workspace_mount.get("Type") != "bind" or workspace_mount.get("RW") is not (not expected_read_only):
         raise SandboxRuntimeError("Docker workspace mount mode differs from requested policy")
-    if type(workspace_mount.get("Source")) is not str or not workspace_mount["Source"].startswith("/"):
-        raise SandboxRuntimeError("Docker workspace mount source is invalid")
+    if workspace_mount.get("Source") != expected_workspace_source:
+        raise SandboxRuntimeError("Docker workspace mount source differs from supervisor expectation")
 
     tmpfs = host.get("Tmpfs")
     if type(tmpfs) is not dict or "/tmp" not in tmpfs or type(tmpfs["/tmp"]) is not str:
