@@ -48,6 +48,11 @@ def validate_semantic_verification(
     omitted = verifier_result.get("omitted_claims", [])
     if not isinstance(omitted, (list, tuple)) or omitted:
         raise SemanticVerificationError("verifier reported omitted factual claims")
+    if verifier_result.get("coverage_complete") is not True:
+        raise SemanticVerificationError("verifier did not attest complete factual-claim coverage")
+    omitted = verifier_result.get("omitted_claims", [])
+    if not isinstance(omitted, (list, tuple)) or omitted:
+        raise SemanticVerificationError("verifier reported omitted factual claims")
     verdicts = verifier_result.get("claims")
     if not isinstance(verdicts, (list, tuple)) or not 1 <= len(verdicts) <= MAX_VERDICTS:
         raise SemanticVerificationError("verifier must report a bounded non-empty claim list")
