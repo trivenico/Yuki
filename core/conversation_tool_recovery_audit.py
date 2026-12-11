@@ -200,3 +200,21 @@ class SQLiteConversationToolRecoveryAuditLog:
                 ORDER BY event_id DESC LIMIT 1""",
                 (owner_id, conversation_id, execution_id, call_id)).fetchone()
         return int(row[0]) if row else 0
+
+    def latest_event(self, *, owner_id: str, conversation_id: str,
+                     execution_id: str, call_id: str) -> dict | None:
+        """Return the latest per-call decision without exposing operator text."""
+        event_id = self.latest_event_id(
+            owner_id=owner_id, conversation_id=conversation_id,
+            execution_id=execution_id, call_id=call_id,
+        )
+        if not event_id:
+            return None
+        with self._connect() as db:
+            row = db.execute("""SELECT event_id,decision,created_at,event_hash
+                FROM conversation_tool_recovery_events WHERE event_id=?""",
+                (event_id,)).fetchone()
+        if row is None:
+            raise ConversationToolRecoveryAuditError("recovery_audit_event_disappeared")
+        return {"event_id": row[0], "decision": row[1],
+                "created_at": row[2], "event_hash": row[3]}
