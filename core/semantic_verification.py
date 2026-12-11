@@ -83,10 +83,11 @@ def _validate_deterministic_claim_coverage(answer: str, claims: Sequence[Mapping
     missing = []
     for unit in extract_factual_coverage_units(answer):
         normalized = unit.casefold()
-        if not any(
-            claim in normalized or normalized in claim
-            for claim in claim_texts
-        ):
+        # A broad claim spanning multiple factual units must not count as
+        # coverage for each unit. Require a reported claim to be contained
+        # within this individual unit; this preserves exact answer anchoring
+        # while preventing one compound quote from masking unreviewed clauses.
+        if not any(claim in normalized for claim in claim_texts):
             missing.append(unit)
     if missing:
         raise SemanticVerificationError(
