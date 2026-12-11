@@ -27,6 +27,8 @@ class LinuxProcessObservation:
 class LinuxProcessTreeSnapshot:
     host_boot_id: str
     processes: tuple[LinuxProcessObservation, ...]
+    # complete means every entry in the bounded procfs enumeration was read
+    # and parsed. It does NOT mean the scan was atomic or temporally coherent.
     complete: bool
     unreadable_processes: int
     scanned_processes: int
@@ -52,8 +54,53 @@ class LinuxProcessTreeSnapshot:
         return tuple(found[key] for key in sorted(found))
 
 
+@dataclass(frozen=True, slots=True)
+class LinuxProcessTreeCorrelation:
+    """Read-only correlation to one expected root identity.
+
+    Descendants are observations from a non-atomic procfs scan, not pinned
+    process handles and not authorization to signal or claim termination.
+    """
+
+    root: LinuxProcessObservation
+    descendants: tuple[LinuxProcessObservation, ...]
+    host_boot_id: str
+
+
+def correlate_complete_linux_process_tree(
+    snapshot: LinuxProcessTreeSnapshot, *, root_pid: int,
+    expected_start_time_ticks: int, expected_host_boot_id: str,
+) -> LinuxProcessTreeCorrelation:
+    """Fail closed unless a complete scan contains the exact expected root.
+
+    "Complete" describes scan coverage only. Linux procfs cannot provide an
+    atomic process-tree snapshot here; callers must obtain fresh, race-resistant
+    identities at the point of any later action.
+    """
+    if not isinstance(snapshot, LinuxProcessTreeSnapshot):
+        raise TypeError("sandbox_process_tree_snapshot_invalid")
+    if type(root_pid) is not int or root_pid <= 0:
+        raise ValueError("sandbox_process_tree_pid_invalid")
+    if type(expected_start_time_ticks) is not int or expected_start_time_ticks < 0:
+        raise ValueError("sandbox_process_tree_start_time_invalid")
+    if type(expected_host_boot_id) is not str or not expected_host_boot_id:
+        raise ValueError("sandbox_process_tree_boot_id_invalid")
+    if snapshot.host_boot_id != expected_host_boot_id:
+        raise RuntimeError("sandbox_process_tree_host_boot_mismatch")
+    if not snapshot.complete:
+        raise RuntimeError("sandbox_process_tree_snapshot_incomplete")
+    roots = [item for item in snapshot.processes if item.pid == root_pid]
+    if len(roots) != 1 or roots[0].start_time_ticks != expected_start_time_ticks:
+        raise RuntimeError("sandbox_process_tree_root_identity_mismatch")
+    return LinuxProcessTreeCorrelation(
+        root=roots[0],
+        descendants=snapshot.descendants_of(root_pid),
+        host_boot_id=snapshot.host_boot_id,
+    )
+
+
 def _parse_stat(pid: int, raw: bytes) -> LinuxProcessObservation:
-    if not raw or len(raw) > _MAX_STAT_BYTES or b"\x00" in raw:
+    if not raw or len(raw) > _MAX_STAT_BYTES or b"\\x00" in raw:
         raise ValueError("sandbox_process_tree_stat_invalid")
     try:
         text = raw.decode("ascii").strip()
@@ -79,7 +126,7 @@ def observe_linux_process_tree(
     *, proc_root: str | Path = "/proc", max_processes: int = 4096,
     max_total_stat_bytes: int = 4 * 1024 * 1024,
 ) -> LinuxProcessTreeSnapshot:
-    """Collect a bounded process snapshot, marking races and omissions incomplete."""
+    """Collect a bounded process scan, marking races and omissions incomplete."""
     if type(max_processes) is not int or not 1 <= max_processes <= 16384:
         raise ValueError("sandbox_process_tree_process_limit_invalid")
     if type(max_total_stat_bytes) is not int or not 4096 <= max_total_stat_bytes <= 16 * 1024 * 1024:
