@@ -89,3 +89,11 @@ enumeration atomic. A process may exit, be reparented, or be replaced while or
 after the scan. The correlation is read-only diagnostic data, not a pidfd,
 authorization decision, signal target, or cleanup proof. No process signaling
 or execution path is enabled by this helper.
+
+The process-table scan treats numeric entries that are not real directories
+(with symlink following disabled) as unreadable rather than traversing them.
+Its NUL-byte guard rejects malformed stat payloads. The snapshot's
+`complete` flag means all eligible entries observed during the directory
+enumeration were read and parsed within configured bounds; it cannot detect
+processes created after enumeration or make the scan atomic. It must not be
+interpreted as proof that no unobserved descendant exists.
