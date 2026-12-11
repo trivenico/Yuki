@@ -1,5 +1,8 @@
 """mTLS-bound Docker evidence ingress tests; authored, not run."""
 import unittest
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from core.sandbox_attestation_challenges import SandboxAttestationChallenge
@@ -11,6 +14,7 @@ from core.sandbox_docker_evidence_transport import (
     AuthorizedObserverAttempt,
     encode_docker_evidence,
 )
+from core.sandbox_docker_delivery_receipts import SQLiteDockerEvidenceDeliveryReceipts, DeliveryReceiptConflict
 
 
 class _IdentityRegistry:
@@ -50,16 +54,27 @@ class AuthenticatedDockerEvidenceIngressTests(unittest.TestCase):
             signing_key_id="observer-key",
         )
         self.registry = _IdentityRegistry(self.scope)
-        self.verifier = Mock()
-        self.verifier.verify.return_value = object()
-        self.ingress = AuthenticatedDockerEvidenceIngress(
-            identities=self.registry, verifier=self.verifier,
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.receipts = SQLiteDockerEvidenceDeliveryReceipts(
+            Path(self.temp.name) / "delivery-receipts.db",
         )
+        self.verifier = Mock()
+        self.verifier.verify.return_value = SimpleNamespace(
+            lifecycle_attempt_id="attempt-1", lifecycle_version=3,
+            payload_digest=self.evidence.signed_observation.payload_digest,
+        )
+        self.ingress = AuthenticatedDockerEvidenceIngress(
+            identities=self.registry, verifier=self.verifier, receipts=self.receipts,
+        )
+        self.delivery_id = "delivery-identifier-0001"
 
     def test_round_trip_uses_registry_owner_not_request_envelope(self):
         envelope = encode_docker_evidence(self.evidence)
-        result = self.ingress.receive(authenticated_peer=self.peer, envelope=envelope)
-        self.assertIs(result, self.verifier.verify.return_value)
+        result = self.ingress.receive(
+            authenticated_peer=self.peer, envelope=envelope, delivery_id=self.delivery_id,
+        )
+        self.assertEqual(result["lifecycle_attempt_id"], "attempt-1")
         self.assertEqual(self.registry.calls, [
             ("a" * 64, "spiffe://yuki.example/yuki/observer/host-1"),
         ])
@@ -70,7 +85,7 @@ class AuthenticatedDockerEvidenceIngressTests(unittest.TestCase):
 
     def test_untrusted_transport_identity_object_is_rejected(self):
         with self.assertRaisesRegex(PermissionError, "mutual_tls_identity_required"):
-            self.ingress.receive(authenticated_peer=object(), envelope=encode_docker_evidence(self.evidence))
+            self.ingress.receive(authenticated_peer=object(), envelope=encode_docker_evidence(self.evidence), delivery_id=self.delivery_id)
         self.registry.authorize = Mock()
         self.registry.authorize.assert_not_called()
 
@@ -80,10 +95,10 @@ class AuthenticatedDockerEvidenceIngressTests(unittest.TestCase):
             signing_key_id="observer-key",
         )
         with self.assertRaisesRegex(PermissionError, "scope_mismatch"):
-            self.ingress.receive(authenticated_peer=self.peer, envelope=encode_docker_evidence(self.evidence))
+            self.ingress.receive(authenticated_peer=self.peer, envelope=encode_docker_evidence(self.evidence), delivery_id=self.delivery_id)
         self.verifier.verify.assert_not_called()
 
     def test_oversized_or_noncanonical_envelopes_fail_before_authorization(self):
         with self.assertRaisesRegex(ValueError, "envelope_size_invalid"):
-            self.ingress.receive(authenticated_peer=self.peer, envelope=b"x" * (96 * 1024 + 1))
+            self.ingress.receive(authenticated_peer=self.peer, envelope=b"x" * (96 * 1024 + 1), delivery_id=self.delivery_id)
         self.assertEqual(self.registry.calls, [])
