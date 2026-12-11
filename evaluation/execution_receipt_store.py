@@ -49,7 +49,7 @@ class StoredExecutionReceipt:
     receipt_id: str
     owner_id: str
     experiment_id: str
-    evaluation_run_id: str
+    evaluation_run_id: str | None
     nonce_digest: str
     payload_digest: str
     status: str
