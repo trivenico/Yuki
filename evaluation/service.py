@@ -6,6 +6,7 @@ candidate; they cannot submit an EvalReport or a provider callable.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import threading
 import time
 from typing import Any, Callable, Mapping
@@ -131,6 +132,23 @@ class EvaluationService:
                 raise ResearchExperimentConflict("experiment evaluation requires a digest-bound candidate adapter")
             if self.experiment_journal is not None and adapter.candidate_digest != experiment.candidate_digest:
                 raise ResearchExperimentConflict("candidate adapter digest does not match the registered experiment artifact")
+            if self.experiment_journal is not None:
+                candidate_registry = self.experiment_journal.candidate_registry
+                if candidate_registry is None:
+                    raise ResearchExperimentConflict("immutable candidate artifact registry is not configured")
+                try:
+                    candidate_bytes = candidate_registry.get_artifact(
+                        owner_id=owner_id, candidate_id=candidate_id,
+                    )
+                except (KeyError, RuntimeError, ValueError) as exc:
+                    raise ResearchExperimentConflict(
+                        "experiment candidate artifact is missing or failed digest verification"
+                    ) from exc
+                candidate_bytes_digest = hashlib.sha256(candidate_bytes).hexdigest()
+                if candidate_bytes_digest != experiment.candidate_digest:
+                    raise ResearchExperimentConflict(
+                        "stored candidate artifact bytes do not match the experiment digest"
+                    )
             previous = self.store.get_by_idempotency(
                 owner_id=owner_id, idempotency_key=idempotency_key,
             )
