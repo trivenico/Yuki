@@ -51,14 +51,14 @@ class AgentManifestStoreTests(unittest.TestCase):
         self.assertEqual(approved["reviewed_by"], "reviewer")
         with self.assertRaises(AgentManifestConflict):
             self.store.review(
-                reviewer_id="reviewer", agent_id="research", version="1.2.0",
+                reviewer_id="reviewer", reviewer_token="t" * 40, agent_id="research", version="1.2.0",
                 expected_digest=submitted["digest"], approve=False, now=self.now,
             )
 
     def test_rejection_is_terminal_revoked_state(self):
         submitted = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
         revoked = self.store.review(
-            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            reviewer_id="reviewer", reviewer_token="t" * 40, agent_id="research", version="1.2.0",
             expected_digest=submitted["digest"], approve=False, now=self.now,
         )
         self.assertEqual(revoked["state"], "revoked")
@@ -102,11 +102,11 @@ class AgentManifestStoreTests(unittest.TestCase):
         reopened = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"), reviewer_id="reviewer", reviewer_token="t" * 40)
         self.assertEqual(reopened.get(agent_id="research", version="1.2.0")["state"], "pending")
         approved = reopened.review(
-            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            reviewer_id="reviewer", reviewer_token="t" * 40, agent_id="research", version="1.2.0",
             expected_digest=submitted["digest"], approve=True, now=self.now,
         )
         revoked = reopened.revoke(
-            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            reviewer_id="reviewer", reviewer_token="t" * 40, agent_id="research", version="1.2.0",
             expected_digest=submitted["digest"], now=self.now,
         )
         self.assertEqual(approved["state"], "approved")
