@@ -31,12 +31,20 @@ def inspect_payload(**overrides):
             "PidMode": "",
             "IpcMode": "private",
         },
-        "Mounts": [{
-            "Type": "bind",
-            "Source": "/srv/yuki/workspace",
-            "Destination": "/workspace",
-            "RW": False,
-        }],
+        "Mounts": [
+            {
+                "Type": "bind",
+                "Source": "/srv/yuki/workspace",
+                "Destination": "/workspace",
+                "RW": False,
+            },
+            {
+                "Type": "tmpfs",
+                "Source": "",
+                "Destination": "/tmp",
+                "RW": True,
+            },
+        ],
     }
     for path, value in overrides.items():
         target = record
