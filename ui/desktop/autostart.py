@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import os
 import plistlib
-import shlex
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -87,7 +86,6 @@ def enable(*, system: str | None = None, home: str | os.PathLike[str] | None = N
             "Label": MAC_LABEL,
             "ProgramArguments": command,
             "RunAtLoad": True,
-            "ProcessType": "Background",
         }
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
