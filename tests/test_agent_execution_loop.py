@@ -46,6 +46,34 @@ class AgentExecutionLoopTests(unittest.TestCase):
                              "value": {"type": "string"}}, "required": ["value"]}},
         }]
 
+    def test_every_model_turn_receives_mandatory_answer_grounding_policy(self):
+        observed = []
+
+        def model(**kwargs):
+            observed.append(kwargs["messages"][0]["content"])
+            return {"text": "I cannot verify that from the supplied evidence.",
+                    "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(model, self.protocol)
+        result = loop.run("What is the current status?", tools=[])
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(observed), 1)
+        self.assertIn("ANSWER-GROUNDING POLICY (mandatory):", observed[0])
+        self.assertIn("Never fabricate citations", observed[0])
+        self.assertIn("Preserve conflicting evidence", observed[0])
+
+    def test_grounding_policy_is_not_duplicated_when_already_present(self):
+        observed = []
+
+        def model(**kwargs):
+            observed.append(kwargs["messages"][0]["content"])
+            return {"text": "Unknown.", "tool_calls": {"tool_calls": []}}
+
+        policy = "ANSWER-GROUNDING POLICY (mandatory): supplied once."
+        loop = AgentExecutionLoop(model, self.protocol)
+        loop.run("Answer carefully", tools=[], system_text=policy)
+        self.assertEqual(observed[0].count("ANSWER-GROUNDING POLICY (mandatory):"), 1)
+
     def test_per_run_duration_budget_caps_provider_timeout(self):
         observed = []
 
