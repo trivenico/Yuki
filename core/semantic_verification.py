@@ -165,6 +165,44 @@ def validate_semantic_verification(
             "evidence_refs": list(dict.fromkeys(refs)),
         })
 
+    # Operator-confirmed recovery is not proof that a specialist handler
+    # executed a step. Enforce explicit recovery wording whenever a factual
+    # claim refers to a recovered step, even if the verifier cites the broader
+    # task-result excerpt instead of the dedicated step evidence record.
+    recovered_steps_by_task: dict[str, set[str]] = {}
+    for evidence_item in evidence:
+        if (
+            isinstance(evidence_item, Mapping)
+            and evidence_item.get("kind") == "task_plan_step_result"
+            and evidence_item.get("origin") == "operator_recovery"
+            and isinstance(evidence_item.get("source_record_id"), str)
+            and isinstance(evidence_item.get("step_id"), str)
+        ):
+            recovered_steps_by_task.setdefault(
+                evidence_item["source_record_id"], set()
+            ).add(evidence_item["step_id"].casefold())
+    if recovered_steps_by_task:
+        for claim_item in normalized:
+            claim_folded = claim_item["claim"].casefold()
+            refers_to_recovered_step = False
+            for task_id, step_ids in recovered_steps_by_task.items():
+                task_is_cited = any(
+                    isinstance(evidence[ref], Mapping)
+                    and evidence[ref].get("source_record_id") == task_id
+                    for ref in claim_item["evidence_refs"]
+                )
+                if task_is_cited and any(
+                    re.search(r"(?<![\\w-])" + re.escape(step_id) + r"(?![\\w-])", claim_folded)
+                    for step_id in step_ids
+                ):
+                    refers_to_recovered_step = True
+                    break
+            if refers_to_recovered_step and not any(
+                phrase in claim_folded
+                for phrase in ("operator-confirmed", "operator confirmed", "recovered")
+            ):
+                claim_item["verdict"] = "uncertain"
+
     # A verifier cannot treat a partial task-plan projection as complete
     # execution history. Claims citing that task's result envelope, step
     # records, or projection-status record become uncertain. Unrelated
