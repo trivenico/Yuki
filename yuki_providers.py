@@ -141,7 +141,7 @@ class ProviderManager:
             return False
         finally:
             close = getattr(adapter, "close", None)
-            if callable(close):
+            if callable(close) and adapter is not self._selected_adapter:
                 try:
                     close()
                 except Exception:
