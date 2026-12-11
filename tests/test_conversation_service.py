@@ -2442,6 +2442,53 @@ def test_semantic_verifier_preserves_operator_recovery_provenance_per_plan_step(
     assert "handler_execution" != plan_evidence[0]["origin"]
 
 
+def test_semantic_verifier_marks_omitted_task_plan_steps_as_incomplete():
+    import json
+
+    from core.task_plan_results import build_step_result_record
+
+    record = build_step_result_record(
+        task_id="task-plan-10",
+        step_id="research",
+        plan_digest="b" * 64,
+        result={"summary": "Research completed."},
+        origin="handler_execution",
+    )
+    payload = {
+        "task_plan_step_results": {"research": record},
+        "task_plan_step_result_records_omitted": ["deploy"],
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    envelope = {
+        "source": "task_execution_result",
+        "trust": "untrusted_reference",
+        "task_id": "task-plan-10",
+        "step_id": "task_result",
+        "result_sha256": digest,
+        "lifecycle": {"completion_event": {
+            "sequence": 12, "at": "2026-12-11T08:00:00+00:00",
+            "result_sha256": digest,
+        }},
+        "result": payload,
+    }
+    provider = ContextProviderResult(
+        source="task_result",
+        rendered_text=(
+            "Completed task results (untrusted reference data).\\n"
+            + json.dumps(envelope, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        ),
+    )
+
+    evidence = _build_semantic_verification_evidence([provider], [])
+    status = next(item for item in evidence if item["kind"] == "task_plan_projection_status")
+
+    assert status["complete"] is False
+    assert status["omitted_step_ids"] == ["deploy"]
+    assert status["included_step_ids"] == ["research"]
+    assert status["trust"] == "untrusted_reference"
+
+
 def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
     import json
 
