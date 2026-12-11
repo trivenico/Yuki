@@ -318,6 +318,57 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn("ANSWER-GROUNDING POLICY (mandatory):", system_message["content"])
         self.assertIn("Truth is more important than fluency", system_message["content"])
 
+    def test_invalid_evidence_citation_is_rejected_before_any_stream_callback(self):
+        streamed = []
+
+        def model(*, messages, tools, tool_choice):
+            return {
+                "text": "The service is healthy. [evidence:task_result:service.status]",
+                "tool_calls": {"tool_calls": []},
+            }
+
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+        service = ConversationService(self.store, loop)
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Is the service healthy?",
+            request_id="invalid-evidence-citation",
+            expected_version=0,
+            tools=[],
+            on_text_delta=streamed.append,
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("evidence references were invalid", result["answer"])
+        self.assertEqual(streamed, [])
+
+    def test_validated_answer_is_streamed_only_after_persistence(self):
+        observed = []
+
+        def callback(delta):
+            messages = self.store.list_messages(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                limit=10,
+            )
+            self.assertEqual(messages[-1]["role"], "assistant")
+            self.assertEqual(messages[-1]["content"], "Yuki's answer")
+            observed.append(delta)
+
+        result = self.service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Hello",
+            request_id="persist-before-stream",
+            expected_version=0,
+            tools=[],
+            on_text_delta=callback,
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual("".join(observed), "Yuki's answer")
+
     def test_owner_scoped_model_loop_factory_is_used_for_authenticated_owner(self):
         selected = []
         owner_messages = []
