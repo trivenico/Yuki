@@ -310,7 +310,13 @@ def main():
     # Register conversation cleanup before optional worker composition can fail.
     atexit.register(_close_runtime_resources, None, conversation_runtime)
     task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
-    local_workers = build_local_worker_runtime(workspace, ai.provider)
+    # Specialist workers are an optional capability: a storage/provider setup
+    # failure must not prevent the durable conversation loop from starting.
+    local_workers = None
+    try:
+        local_workers = build_local_worker_runtime(workspace, ai.provider)
+    except Exception as exc:
+        print(f"Yuki > Specialist worker runtime unavailable ({type(exc).__name__}); chat and other guarded commands remain available.")
     task_runtime = None
     try:
         task_runtime = build_local_task_execution_runtime(config, ai.provider)
@@ -850,6 +856,9 @@ def main():
         elif command == "/metasploit status":
             print(exploit_runner.status()["message"])
         elif command == "/dashboard":
+            if local_workers is None:
+                print("Yuki > Dashboard unavailable because the specialist worker runtime did not initialize.")
+                continue
             try:
                 from ui.dashboard import run_dashboard
                 def authorize_dashboard(actor_id, action):
