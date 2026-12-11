@@ -1703,23 +1703,40 @@ class TaskStore:
                 raise ValueError("task step result already exists or is malformed")
             results[step_id] = validated_result
             encoded, digest = self._validate_checkpoint(updated)
+            # A long handler may consume the lease after the initial preflight.
+            # Recheck at the commit boundary and fence the checkpoint UPDATE
+            # against the authoritative task row in the same transaction.
+            release_checked_at = _stamp()
+            if _lease_expired(task["lease_expires_at"], release_checked_at):
+                raise ValueError("worker lease expired before task-plan checkpoint commit")
             next_version = version + 1
             db.execute("""
                 UPDATE agent_task_checkpoints
                 SET version=?,checkpoint_json=?,digest=?,updated_at=?
                 WHERE task_id=? AND version=?
-            """, (next_version, encoded, digest, now, task_id, version))
+                  AND EXISTS (
+                      SELECT 1 FROM agent_tasks
+                      WHERE agent_tasks.id=agent_task_checkpoints.task_id
+                        AND agent_tasks.status='running'
+                        AND agent_tasks.worker_id=?
+                        AND agent_tasks.lease_expires_at IS NOT NULL
+                        AND julianday(agent_tasks.lease_expires_at)>julianday(?)
+                  )
+            """, (next_version, encoded, digest, release_checked_at, task_id, version,
+                  worker_id.strip(), release_checked_at))
             if db.execute("SELECT changes()").fetchone()[0] != 1:
-                raise ValueError("checkpoint version conflict")
+                raise ValueError("task lease or checkpoint changed before commit")
             remaining = len(canonical_plan["steps"]) - len(
                 updated["working_state"]["task_plan_completed_step_ids"]
             )
             self._event(db, task_id, "task_plan_step_completed", {
                 "step_id": step_id, "version": next_version, "remaining_steps": remaining,
+                "task_lease_released_at": release_checked_at,
             })
             return {
                 "task_id": task_id, "version": next_version,
-                "checkpoint": json.loads(encoded), "digest": digest, "updated_at": now,
+                "checkpoint": json.loads(encoded), "digest": digest,
+                "updated_at": release_checked_at,
             }
 
     def claim_task_plan_recovery(
