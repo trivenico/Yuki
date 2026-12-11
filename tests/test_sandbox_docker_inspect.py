@@ -131,10 +131,16 @@ class DockerInspectEvidenceTests(unittest.TestCase):
 
     def test_explicit_workspace_write_policy_is_checked(self):
         policy = SandboxPolicy(capabilities=frozenset({"write_workspace"}))
-        evidence = self.inspect(policy=policy, payload=inspect_payload(Mounts=[{
-            "Type": "bind", "Source": "/srv/yuki/workspace",
-            "Destination": "/workspace", "RW": True,
-        }]))
+        evidence = self.inspect(policy=policy, payload=inspect_payload(Mounts=[
+            {
+                "Type": "bind", "Source": "/srv/yuki/workspace",
+                "Destination": "/workspace", "RW": True,
+            },
+            {
+                "Type": "tmpfs", "Source": "",
+                "Destination": "/tmp", "RW": True,
+            },
+        ]))
         self.assertFalse(evidence.workspace_read_only)
 
     def test_rejects_duplicate_json_keys_and_oversized_payload(self):
