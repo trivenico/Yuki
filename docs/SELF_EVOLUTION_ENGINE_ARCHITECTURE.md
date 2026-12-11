@@ -300,7 +300,10 @@ contract or trusted isolated experiment runner.
    trusted isolated runner, evidence-linked candidate evaluation, and
    owner-authorized promotion.
 
-The next implementation must begin with a small durable experiment journal that
-references existing benchmark and evaluation-run records, while clearly
-marking caller-supplied runtime metadata as unverified. Do not claim a candidate
-was executed merely because a report contains its identifier or a digest.
+### Research experiment journal (initial Phase A slice)
+
+`evaluation/research_experiments.py` now provides a durable owner-scoped experiment record with bounded hypothesis/objective fields, benchmark version and digest references, candidate and optional parent-candidate digests, idempotent creation, explicit lifecycle transitions, and an append-only hash-chained transition event table. `tests/test_research_experiments.py` contains regression coverage authored for these contracts; tests have not been executed.
+
+The journal records an `evaluation_run_id` association when an experiment is marked evaluated, but it does not yet resolve that ID against `EvaluationRunStore`, authenticate the evaluator, or verify execution receipts. Candidate and parent IDs/digests are references, not a candidate registry. The journal has no runner, sandbox, task coordinator integration, promotion path, or external tamper-proof archive. Its SHA-256 digests detect record inconsistency but are not signatures and cannot protect against full database replacement by an attacker able to replace the database.
+
+This is an initial durable contract only. Caller-supplied metadata remains unverified; do not claim candidate code ran because an experiment reached `running`/`evaluated`, or because a report/run ID or digest is present.
