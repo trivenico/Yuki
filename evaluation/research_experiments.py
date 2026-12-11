@@ -241,7 +241,9 @@ class ResearchExperimentJournal:
                 existing = self._from_row(old)
                 if not self.verify(existing):
                     raise RuntimeError("stored experiment failed integrity verification")
-                if existing.record_digest != record_digest:
+                requested = (owner, key, hypothesis, objective, benchmark, benchmark_version, benchmark_digest, baseline, candidate, candidate_digest, parent_candidate_id, parent_candidate_digest)
+                stored = (existing.owner_id, existing.idempotency_key, existing.hypothesis, existing.objective, existing.benchmark_id, existing.benchmark_version, existing.benchmark_digest, existing.baseline_candidate_id, existing.candidate_id, existing.candidate_digest, existing.parent_candidate_id, existing.parent_candidate_digest)
+                if stored != requested:
                     raise ResearchExperimentConflict("idempotency key was used for different experiment content")
                 return existing
             db.execute("""
