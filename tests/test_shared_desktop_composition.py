@@ -159,11 +159,12 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         sessions = object()
         memory = object()
         store_factory = lambda _config: None
+        semantic_verifier = object()
 
         build_shared_desktop_controller(
             config, provider=provider, identity=identity, sessions=sessions,
             specialist_controller=specialists, memory=memory,
-            store_factory=store_factory,
+            store_factory=store_factory, semantic_verifier=semantic_verifier,
         )
 
         kwargs = build.call_args.kwargs
@@ -172,6 +173,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         self.assertIs(kwargs["sessions"], sessions)
         self.assertIs(kwargs["memory"], memory)
         self.assertIs(kwargs["store_factory"], store_factory)
+        self.assertIs(kwargs["semantic_verifier"], semantic_verifier)
         self.assertIs(build.call_args.args[0], config)
 
 
