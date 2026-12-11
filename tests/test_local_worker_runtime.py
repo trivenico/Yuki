@@ -31,6 +31,9 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 {"research", "coding", "testing", "reporting"},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
+            self.assertTrue((Path(directory) / "yuki_agent_health.sqlite3").exists())
+            self.assertIs(built.supervisor.agent_health_store, built.health)
+            self.assertEqual(built.health.snapshot(), ())
 
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
