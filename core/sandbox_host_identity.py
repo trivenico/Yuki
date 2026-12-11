@@ -47,7 +47,7 @@ def read_linux_process_start_time_ticks(
             raw = stream.read(_MAX_PROC_STAT_BYTES + 1)
     except OSError:
         raise RuntimeError("sandbox_process_identity_unavailable") from None
-    if len(raw) > _MAX_PROC_STAT_BYTES or not raw or b"\\x00" in raw:
+    if len(raw) > _MAX_PROC_STAT_BYTES or not raw or b"\x00" in raw:
         raise RuntimeError("sandbox_process_stat_invalid")
     try:
         text = raw.decode("ascii").strip()
