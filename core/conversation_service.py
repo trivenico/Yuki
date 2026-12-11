@@ -1815,7 +1815,7 @@ class ConversationService:
             after_sequence=user_message["sequence"], limit=1,
         )
         if following and following[0]["role"] == "assistant":
-            return {
+            response = {
                 "conversation_id": conversation_id,
                 "status": "replayed",
                 "answer": following[0]["content"],
@@ -1827,6 +1827,26 @@ class ConversationService:
                 "tool_calls": 0,
                 "replayed": True,
             }
+            # A recovered memory operation is represented by its durable receipt,
+            # not inferred from assistant prose. Preserve its structured outcome
+            # on idempotent replay so API/desktop callers see the same state as
+            # conversation history without re-running the mutation.
+            receipt = self.store.get_memory_operation(
+                owner_id=owner_id, conversation_id=conversation_id,
+                request_id=user_message.get("generation_request_id") or user_message.get("idempotency_key"),
+            )
+            if receipt is not None:
+                if receipt["status"] == "completed":
+                    result = receipt.get("result")
+                    if isinstance(result, dict) and type(result.get("changed")) is bool:
+                        response["memory_status"] = (
+                            receipt["operation"] if result["changed"] else "not_found"
+                        )
+                    else:
+                        response["memory_status"] = "outcome_unknown"
+                else:
+                    response["memory_status"] = "outcome_unknown"
+            return response
         raise ConversationConflict(
             "this request was already recorded but has no completed assistant response."
         )
