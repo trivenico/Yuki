@@ -1,5 +1,6 @@
 """Tests for authenticated durable desktop conversation composition."""
 from dataclasses import dataclass
+import os
 import tempfile
 import threading
 import unittest
@@ -322,6 +323,24 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         finally:
             session.close()
         self.assertFalse(memory.context_enabled)
+
+
+    def test_strict_verifier_policy_blocks_desktop_storage_without_independent_verifier(self):
+        from unittest.mock import patch
+        opened = []
+        with patch.dict(os.environ, {"YUKI_REQUIRE_SEMANTIC_VERIFIER": "true"}):
+            with self.assertRaisesRegex(RuntimeError, "no independent semantic verifier"):
+                build_authenticated_desktop_conversation(
+                    {"workspace": self.tempdir.name},
+                    provider=self.provider,
+                    identity=self.identity,
+                    sessions=self.sessions,
+                    store_factory=lambda config: opened.append(True),
+                )
+        self.assertEqual(opened, [])
+        self.assertEqual(self.provider.calls, [])
+        self.assertEqual(self.provider.close_count, 0)
+
 
 
 if __name__ == "__main__":
