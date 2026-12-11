@@ -316,6 +316,7 @@ def build_conversation_runtime(
     task_plan_recovery_verify_outcome: Callable[..., Any] | None = None,
     executive_planner: ExecutivePlanner | None = None,
     task_plan_submission_authorize: Callable[[Any, str, str], bool] | None = None,
+    semantic_verifier: Callable[..., Any] | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -607,6 +608,7 @@ def build_conversation_runtime(
         owner_loop_lifecycle=owner_loop_lifecycle,
         approval_recovery_scanner=approval_recovery_scanner,
         tool_execution_ledger=tool_execution_ledger,
+        semantic_verifier=semantic_verifier,
     )
     try:
         app = YukiConversationAPI(
