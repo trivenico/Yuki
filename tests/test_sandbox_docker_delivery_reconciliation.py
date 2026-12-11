@@ -77,7 +77,7 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "snapshot_stale"):
             self.service.record_decision(
                 operator_id="operator-1", delivery=record,
-                decision="retire_delivery_id",
+                decision="recommend_retirement",
                 reason="Operator confirms this identifier must remain blocked.",
             )
 
