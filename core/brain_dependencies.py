@@ -133,6 +133,13 @@ def build_brain_dependency_audit(
     specialist_activation = getattr(specialist_worker, "activation_registry", None)
     specialist_manifest_store = getattr(specialist_runtime, "manifest_store", None)
     specialist_activation_bindings = getattr(specialist_activation, "handler_bindings", {})
+    specialist_reviewer_policy_ok = (
+        not specialist_activation_bindings
+        or (
+            getattr(specialist_manifest_store, "_reviewer_id", None) is not None
+            and getattr(specialist_manifest_store, "_reviewer_token_digest", None) is not None
+        )
+    )
     specialist_activation_ok = (
         (specialist_activation is None and specialist_manifest_store is None)
         or (
@@ -266,6 +273,8 @@ def build_brain_dependency_audit(
          "Specialist coordinator, supervisor, worker, and task runtime share the same runtime; operator and worker principals are distinct."),
         ("specialist_activation_registry", specialist_activation_ok,
          "Local worker and Brain composition share the versioned manifest store and the host-owned activation registry."),
+        ("specialist_reviewer_authorization", specialist_reviewer_policy_ok,
+         "Dynamic specialist manifest review and revocation are authenticated inside the manifest store; configured host bindings require a reviewer policy."),
         ("specialist_handler_registry", specialist_registry_ok,
          "Coordinator entries resolve only to built-in handlers or currently active reviewed manifests with trusted host bindings; disabled dynamic entries have no active pin."),
         ("specialist_owner_session_boundary", specialist_isolation_ok,
