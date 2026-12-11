@@ -124,46 +124,48 @@ class LocalWorkerRuntime:
             raise PermissionError("specialist activation is not authorized.")
         if self.manifest_store is None or self.activation_registry is None:
             raise RuntimeError("specialist activation is not configured.")
-        record = self.manifest_store.get(agent_id=agent_id, version=version)
-        if record is None or record["state"] != "approved" or record["digest"] != expected_digest:
-            raise ValueError("manifest_not_approved_or_digest_mismatch")
-        manifest = record["manifest"]
-        activation = self.activation_registry.activate(
-            actor_id=actor_id, agent_id=agent_id, version=version,
-            expected_digest=expected_digest,
-        )
-        try:
-            existing = self.coordinator.agents.get(agent_id)
-            if existing is None:
-                self.coordinator.register_agent(
-                    actor_id=actor_id,
-                    agent=SpecialistAgent(
-                        agent_id=agent_id, name=manifest["name"],
-                        capabilities=frozenset(manifest["capabilities"]),
-                        action=manifest["action"],
-                        permissions=frozenset(manifest["permissions"]),
-                        enabled=True,
-                    ),
-                )
-            else:
-                matches_manifest = (
-                    existing.name == manifest["name"]
-                    and existing.capabilities == frozenset(manifest["capabilities"])
-                    and existing.action == manifest["action"]
-                    and existing.permissions == frozenset(manifest["permissions"])
-                )
-                if not matches_manifest:
-                    raise ValueError("manifest_registry_metadata_changed; use a new agent ID")
-                self.coordinator.set_agent_enabled(
-                    actor_id=actor_id, agent_id=agent_id, enabled=True,
-                )
-        except Exception:
-            self.activation_registry.deactivate(
-                actor_id=actor_id, agent_id=agent_id, expected_version=version,
+        with self.activation_registry.execution_guard():
+            record = self.manifest_store.get(agent_id=agent_id, version=version)
+            if record is None or record["state"] != "approved" or record["digest"] != expected_digest:
+                raise ValueError("manifest_not_approved_or_digest_mismatch")
+            manifest = record["manifest"]
+            activation = self.activation_registry.activate(
+                actor_id=actor_id, agent_id=agent_id, version=version,
                 expected_digest=expected_digest,
             )
-            raise
-        return activation
+            try:
+                existing = self.coordinator.agents.get(agent_id)
+                if existing is None:
+                    self.coordinator.register_agent(
+                        actor_id=actor_id,
+                        agent=SpecialistAgent(
+                            agent_id=agent_id, name=manifest["name"],
+                            capabilities=frozenset(manifest["capabilities"]),
+                            action=manifest["action"],
+                            permissions=frozenset(manifest["permissions"]),
+                            enabled=True,
+                        ),
+                    )
+                else:
+                    matches_manifest = (
+                        existing.name == manifest["name"]
+                        and existing.capabilities == frozenset(manifest["capabilities"])
+                        and existing.action == manifest["action"]
+                        and existing.permissions == frozenset(manifest["permissions"])
+                    )
+                    if not matches_manifest:
+                        raise ValueError("manifest_registry_metadata_changed; use a new agent ID")
+                    self.coordinator.set_agent_enabled(
+                        actor_id=actor_id, agent_id=agent_id, enabled=True,
+                    )
+            except Exception:
+                self.activation_registry.deactivate(
+                    actor_id=actor_id, agent_id=agent_id, expected_version=version,
+                    expected_digest=expected_digest,
+                )
+                raise
+            return activation
+    
 
     def deactivate_specialist(self, *, actor_id: str, agent_id: str) -> dict:
         """Disable coordinator routing and remove the active reviewed-version pin."""
@@ -171,16 +173,18 @@ class LocalWorkerRuntime:
             raise PermissionError("specialist deactivation is not authorized.")
         if self.activation_registry is None:
             raise RuntimeError("specialist activation is not configured.")
-        active = self.activation_registry.get_active(agent_id=agent_id)
-        if active is None:
-            raise KeyError("specialist_not_active")
-        self.coordinator.set_agent_enabled(
-            actor_id=actor_id, agent_id=agent_id, enabled=False,
-        )
-        return self.activation_registry.deactivate(
-            actor_id=actor_id, agent_id=agent_id,
-            expected_version=active["version"], expected_digest=active["digest"],
-        )
+        with self.activation_registry.execution_guard():
+            active = self.activation_registry.get_active(agent_id=agent_id)
+            if active is None:
+                raise KeyError("specialist_not_active")
+            self.coordinator.set_agent_enabled(
+                actor_id=actor_id, agent_id=agent_id, enabled=False,
+            )
+            return self.activation_registry.deactivate(
+                actor_id=actor_id, agent_id=agent_id,
+                expected_version=active["version"], expected_digest=active["digest"],
+            )
+    
 
     def revoke_specialist(
         self, *, actor_id: str, reviewer_id: str, reviewer_token: str,
@@ -191,24 +195,26 @@ class LocalWorkerRuntime:
             raise PermissionError("specialist revocation is not authorized.")
         if self.manifest_store is None or self.activation_registry is None:
             raise RuntimeError("specialist activation is not configured.")
-        revoked = self.manifest_store.revoke(
-            reviewer_id=reviewer_id, reviewer_token=reviewer_token,
-            agent_id=agent_id, version=version, expected_digest=expected_digest,
-        )
-        active = self.activation_registry.get_active(agent_id=agent_id)
-        deactivated = False
-        if active is not None and active["version"] == version and active["digest"] == expected_digest:
-            # Remove the executable pin first: the catalog is already revoked,
-            # so dispatch must fail closed even if coordinator metadata cleanup fails.
-            self.activation_registry.deactivate(
-                actor_id=actor_id, agent_id=agent_id,
-                expected_version=version, expected_digest=expected_digest,
+        with self.activation_registry.execution_guard():
+            revoked = self.manifest_store.revoke(
+                reviewer_id=reviewer_id, reviewer_token=reviewer_token,
+                agent_id=agent_id, version=version, expected_digest=expected_digest,
             )
-            deactivated = True
-            self.coordinator.set_agent_enabled(
-                actor_id=actor_id, agent_id=agent_id, enabled=False,
-            )
-        return {**revoked, "routing_deactivated": deactivated}
+            active = self.activation_registry.get_active(agent_id=agent_id)
+            deactivated = False
+            if active is not None and active["version"] == version and active["digest"] == expected_digest:
+                # Remove the executable pin first: the catalog is already revoked,
+                # so dispatch must fail closed even if coordinator metadata cleanup fails.
+                self.activation_registry.deactivate(
+                    actor_id=actor_id, agent_id=agent_id,
+                    expected_version=version, expected_digest=expected_digest,
+                )
+                deactivated = True
+                self.coordinator.set_agent_enabled(
+                    actor_id=actor_id, agent_id=agent_id, enabled=False,
+                )
+            return {**revoked, "routing_deactivated": deactivated}
+
     def probe_provider_health(self) -> bool:
         """Explicitly probe every configured provider identity; never infer health from worker liveness."""
         if not callable(self.provider_probe):
