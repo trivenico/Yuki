@@ -176,8 +176,12 @@ def validate_semantic_verification(
         "unsupported_claims": [item["claim"] for item in unsupported],
         "uncertain_claims": [item["claim"] for item in uncertain],
         "claims": normalized,
-        "semantic_entailment_verified": not unsupported and not uncertain,
-        "verification_scope": "verifier_report_integrity_only",
+        # A model-produced verdict is not independent proof of entailment.
+        # This flag remains false until Yuki has a trusted, independently
+        # checkable proof mechanism rather than a second model's assertion.
+        "semantic_entailment_verified": False,
+        "verifier_report_accepted": not unsupported and not uncertain,
+        "verification_scope": "independent_model_report_integrity_only",
     }
 
 
