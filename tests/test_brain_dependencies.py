@@ -271,6 +271,32 @@ class BrainDependencyAuditTests(unittest.TestCase):
             self.assertEqual(statuses["specialist_activation_registry"], "connected")
             self.assertEqual(statuses["specialist_handler_registry"], "connected")
 
+    def test_dynamic_host_role_alias_passes_brain_health_routing_audit(self):
+        import tempfile
+        from pathlib import Path
+        from automation.local_worker_runtime import build_local_worker_runtime
+
+        class Provider:
+            def probe(self):
+                return True
+            def is_available(self):
+                return True
+            def generate(self, prompt):
+                return "bounded output"
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                Path(directory), Provider(), health_aware_routing=True,
+                trusted_specialist_handler_roles={"translator": "research"},
+            )
+            self.assertIn("translator", built.provider_by_agent)
+            report = build_brain_dependency_audit(
+                object(), None, None, specialist_runtime=built,
+            )
+            statuses = {item["key"]: item["status"] for item in report["checks"]}
+            self.assertEqual(statuses["specialist_health_routing"], "connected")
+            self.assertEqual(statuses["specialist_handler_registry"], "connected")
+
     def test_specialist_cancellation_recovery_contract_is_required(self):
         from types import SimpleNamespace
 
