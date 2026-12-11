@@ -161,13 +161,18 @@ class _EvidenceHandler(BaseHTTPRequestHandler):
         if self.headers.get("Expect") is not None:
             self._reply(417, {"error": "expectation_not_supported"})
             return
-        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+        content_types = self.headers.get_all("Content-Type", [])
+        if (len(content_types) != 1
+                or content_types[0].split(";", 1)[0].strip().lower() != "application/json"):
             self._reply(415, {"error": "application_json_required"})
             return
         lengths = self.headers.get_all("Content-Length", [])
         raw_length = lengths[0] if len(lengths) == 1 else None
         if raw_length is None or not raw_length.isascii() or not raw_length.isdigit():
             self._reply(411, {"error": "content_length_required"})
+            return
+        if len(raw_length) > 8:
+            self._reply(413, {"error": "request_body_size_invalid"})
             return
         length = int(raw_length)
         if length < 1 or length > _MAX_BODY_BYTES:
