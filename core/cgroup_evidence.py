@@ -212,7 +212,7 @@ def inspect_cgroup_v2_hierarchy_limits(
     for index, relative in enumerate(paths[:-1]):
         directory = root if relative == "/" else root.joinpath(*relative.strip("/").split("/"))
         enabled_raw = _read_control(directory / "cgroup.subtree_control").split()
-        if any(not item.startswith("+") or item.startswith("++") for item in enabled_raw):\n            raise SandboxRuntimeError("cgroup subtree controller state is malformed")\n        enabled = tuple(sorted(item[1:] for item in enabled_raw))
+        if any(not re.fullmatch(r"\\+?[a-z0-9_]+", item) for item in enabled_raw):\n            raise SandboxRuntimeError("cgroup subtree controller state is malformed")\n        enabled = tuple(sorted(item.lstrip("+") for item in enabled_raw))
         if any(not _CONTROLLER_RE.fullmatch(item) for item in enabled) or len(set(enabled)) != len(enabled):
             raise SandboxRuntimeError("cgroup subtree controller state is malformed")
         if not required <= set(enabled):
