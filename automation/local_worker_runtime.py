@@ -208,6 +208,7 @@ def build_local_worker_runtime(
     max_workers: int = 2,
     health_aware_routing: bool = False,
     trusted_specialist_handlers: Mapping[str, TrustedHandlerBinding] | None = None,
+    trusted_specialist_handler_roles: Mapping[str, str] | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -228,6 +229,12 @@ def build_local_worker_runtime(
         trusted_specialist_handlers = {}
     if not isinstance(trusted_specialist_handlers, Mapping):
         raise TypeError("trusted_specialist_handlers must be a mapping.")
+    if trusted_specialist_handler_roles is None:
+        trusted_specialist_handler_roles = {}
+    if not isinstance(trusted_specialist_handler_roles, Mapping):
+        raise TypeError("trusted_specialist_handler_roles must be a mapping.")
+    if len(trusted_specialist_handler_roles) > 32:
+        raise ValueError("trusted_specialist_handler_roles exceeds 32 bindings.")
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
@@ -324,11 +331,31 @@ def build_local_worker_runtime(
             )
             for agent_id, handler in handlers.items()
         }
+    # Optional host configuration can alias a custom manifest ID to one of
+    # four bounded, provider-backed handlers. The manifest can narrow this
+    # authority but cannot select code, add permissions, or widen capabilities.
+    role_capabilities = {
+        "research": frozenset({"research", "research-analyst"}),
+        "coding": frozenset({"coding", "backend-engineer"}),
+        "testing": frozenset({"testing", "test-engineer"}),
+        "reporting": frozenset({"reporting", "document-analyst"}),
+    }
+    resolved_bindings = dict(trusted_specialist_handlers)
+    for agent_id, role in trusted_specialist_handler_roles.items():
+        if not isinstance(agent_id, str) or agent_id in handlers or agent_id in resolved_bindings:
+            raise ValueError("dynamic_specialist_agent_id_invalid_or_reserved")
+        if role not in role_capabilities or role not in handlers:
+            raise ValueError("dynamic_specialist_handler_role_not_allowed")
+        resolved_bindings[agent_id] = TrustedHandlerBinding(
+            handler=handlers[role],
+            capabilities=role_capabilities[role],
+            permissions=frozenset(),
+        )
     manifest_store = AgentManifestStore(str(root / "yuki_agent_manifests.sqlite3"))
     activation_registry = AgentActivationRegistry(
         str(root / "yuki_agent_activation.sqlite3"),
         manifest_store,
-        trusted_specialist_handlers,
+        resolved_bindings,
     )
     worker = SpecialistTaskWorker(
         runtime,
