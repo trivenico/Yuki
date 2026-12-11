@@ -116,6 +116,33 @@ class ProviderManager:
             self._selected_adapter = self._build_adapter(self._selected)
         return self._selected_adapter
 
+    def probe_provider(self, name: str) -> bool:
+        """Probe one configured provider without changing the active selection.
+
+        A fresh adapter is constructed for the named provider, checked once,
+        and closed when it owns resources. Probe errors fail closed and never
+        mutate the process-wide selected provider.
+        """
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("provider name is required.")
+        key = name.strip().lower()
+        info = self._providers.get(key)
+        if info is None or not info.implemented:
+            return False
+        adapter = None
+        try:
+            adapter = self._build_adapter(key)
+            return adapter.is_available() is True
+        except Exception:
+            return False
+        finally:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
     def create_selected_agent_model(self):
         """Return the selected provider through the bounded agent chat contract.
 
