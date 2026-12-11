@@ -134,6 +134,15 @@ class EvaluationRunStoreTests(unittest.TestCase):
         changed = dataclasses.replace(run, model_id="tampered")
         self.assertFalse(self.store.verify(changed))
 
+    def test_candidate_digest_is_persisted_and_bound_to_run_integrity(self):
+        run = self.store.record(**self.arguments, candidate_digest="a" * 64)
+        loaded = self.store.get(owner_id="owner-a", run_id=run.run_id)
+        self.assertEqual(loaded.candidate_digest, "a" * 64)
+        self.assertTrue(self.store.verify(loaded))
+        self.assertFalse(self.store.verify(dataclasses.replace(loaded, candidate_digest="b" * 64)))
+        with self.assertRaises(EvaluationRunConflict):
+            self.store.record(**self.arguments, candidate_digest="b" * 64)
+
     def test_detects_database_tampering_on_read(self):
         run = self.store.record(**self.arguments)
         # sqlite3's connection context manager commits/rolls back but does not
