@@ -462,14 +462,14 @@ class KnowledgeIndexer:
             content = item["content"]
             source_id = item["source_id"]
             digest = item["content_sha256"]
-            page_match = __import__("re").match(r"Pages: (\\d+)-(\\d+)\\n", content)
+            page_match = __import__("re").match(r"Pages: (\d+)-(\d+)\n", content)
             if page_match is None:
                 continue
             page_start, page_end = int(page_match.group(1)), int(page_match.group(2))
             excerpt = content[page_match.end():].strip()
             block = (
                 f"Source: {source} | page(s): {page_start}-{page_end} "
-                f"| record: {source_id} | sha256: {digest}\\n{excerpt}"
+                f"| record: {source_id} | sha256: {digest}\n{excerpt}"
             )
             if used + len(block) + 1 > max_chars:
                 continue
@@ -487,7 +487,7 @@ class KnowledgeIndexer:
             return None
         return ContextProviderResult(
             source="workspace_knowledge",
-            rendered_text="\\n\\n".join(rendered),
+            rendered_text="\n\n".join(rendered),
             claims=claims,
             metadata={"retrieved_chunks": len(claims), "trust": "unverified_workspace_reference"},
         )
