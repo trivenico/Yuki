@@ -93,9 +93,15 @@ def build_brain_status(
         "detail": "Feature flags enable selected integrations; operations remain approval-gated." if network_features_enabled else "Disabled by configuration.",
     })
 
+    # Memory is explicitly opt-in; its absence must not degrade the essential
+    # conversation/task runtime. The planner and durable execution surfaces are
+    # required for the current Brain composition contract.
     required_unavailable = any(
         row["status"] == "unavailable"
-        for row in rows if row["key"] in {"provider", "skill_agent", "task_agent", "conversation_runtime", "task_runtime", "memory", "planner"}
+        for row in rows if row["key"] in {
+            "provider", "skill_agent", "task_agent",
+            "conversation_runtime", "task_runtime", "planner",
+        }
     )
     return {
         "status": "degraded" if required_unavailable else "composed",
