@@ -272,6 +272,8 @@ class ConversationService:
             raise TypeError("role_engine must be a RoleEngine instance.")
         self.agent_loop = agent_loop
         self.answer_evidence_validator = validate_answer_evidence
+        # Optional application-composed provider for owner-scoped workspace documents.
+        self.knowledge_context_for_owner = None
         self.agent_loop_for_owner = agent_loop_for_owner
         self.memory_for_owner = memory_for_owner
         self.task_result_context_for_owner = task_result_context_for_owner
@@ -887,6 +889,35 @@ class ConversationService:
             if working_result is not None:
                 provider_results.append(working_result)
 
+            # Workspace knowledge is retrieved only through an application-
+            # composed owner-scoped provider. Reserve part of continuity's
+            # existing budget rather than expanding the total prompt budget.
+            knowledge_chars = min(2_000, context_budget.continuity_chars)
+            knowledge_text = None
+            if self.knowledge_context_for_owner is not None and knowledge_chars >= 256:
+                try:
+                    knowledge_result = self.knowledge_context_for_owner(
+                        owner_id, user_text, max_chars=knowledge_chars,
+                    )
+                    if knowledge_result is not None:
+                        if (
+                            not isinstance(knowledge_result, ContextProviderResult)
+                            or knowledge_result.source != "workspace_knowledge"
+                            or not isinstance(knowledge_result.rendered_text, str)
+                            or len(knowledge_result.rendered_text) > knowledge_chars
+                        ):
+                            raise ValueError("workspace knowledge provider returned invalid or oversized context")
+                        knowledge_text = validate_context_source_block(
+                            "workspace_knowledge", knowledge_result.rendered_text,
+                            max_chars=knowledge_chars,
+                        )
+                        provider_results.append(knowledge_result)
+                except Exception as exc:
+                    raise MemoryContextError(
+                        "Workspace knowledge could not be safely resolved; no model request was sent."
+                    ) from exc
+            context_blocks.append(("workspace_knowledge", knowledge_text))
+
             # Task results are never discovered or injected implicitly. A caller
             # must select one explicitly; the provider enforces exact owner/session
             # access through TaskStore before any user turn is persisted.
@@ -987,8 +1018,9 @@ class ConversationService:
             if context_budget.continuity_chars >= 256:
                 try:
                     continuity_text = build_continuity_context(
-                        older_messages, max_chars=context_budget.continuity_chars,
-                    )
+                        older_messages,
+                        max_chars=max(0, context_budget.continuity_chars - knowledge_chars),
+                    ) if context_budget.continuity_chars - knowledge_chars >= 256 else None
                     continuity_text = validate_context_source_block(
                         "conversation_continuity", continuity_text,
                         max_chars=context_budget.continuity_chars,
@@ -1041,7 +1073,8 @@ class ConversationService:
                         "owner_memory": context_budget.owner_memory_chars,
                         "working_memory": context_budget.working_memory_chars,
                         "selected_task_result": context_budget.task_result_chars,
-                        "conversation_continuity": context_budget.continuity_chars,
+                        "conversation_continuity": max(0, context_budget.continuity_chars - knowledge_chars),
+                        "workspace_knowledge": knowledge_chars,
                         "structured_evidence": 1_200,
                     },
                 )
