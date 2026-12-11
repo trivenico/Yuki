@@ -43,8 +43,12 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         )
 
         self.assertEqual(result.source, "workspace_knowledge")
-        self.assertIn("manual.md", result.rendered_text)
-        self.assertIn("page(s): 1-1", result.rendered_text)
+        import json
+        records = json.loads(result.rendered_text)
+        self.assertEqual(records[0]["source"], "workspace-index:manual.md")
+        self.assertEqual(records[0]["page_start"], 1)
+        self.assertEqual(records[0]["page_end"], 1)
+        self.assertEqual(records[0]["source_record_id"], result.claims[0]["source_record_id"])
         self.assertEqual(len(result.claims), 1)
         self.assertEqual(result.claims[0]["claim_key"][:6], "chunk_")
         self.assertEqual(len(result.claims[0]["claim_value"]), 64)
