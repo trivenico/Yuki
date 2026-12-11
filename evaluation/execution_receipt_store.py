@@ -237,6 +237,45 @@ class ExecutionReceiptStore:
             benchmark, runner_config, manifest, key, candidate_name, benchmark_name,
             benchmark_version, runner, now, expires)
 
+    def get_challenge(self, *, nonce: str) -> ExecutionReceiptChallenge:
+        """Resolve a persisted challenge from its high-entropy nonce.
+
+        This is control-plane-only data. The nonce is never accepted as proof
+        of runner identity; callers must independently authenticate the peer.
+        """
+        if type(nonce) is not str or not re.fullmatch(r"[a-f0-9]{64}", nonce):
+            raise SandboxRuntimeError("execution receipt nonce is invalid")
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM execution_receipt_challenges WHERE nonce_digest=?",
+                (self._nonce_digest(nonce),),
+            ).fetchone()
+        if row is None:
+            raise KeyError("execution receipt challenge not found")
+        return ExecutionReceiptChallenge(
+            nonce=nonce, owner_id=row["owner_id"], experiment_id=row["experiment_id"],
+            evaluation_run_id=row["evaluation_run_id"], candidate_digest=row["candidate_digest"],
+            benchmark_digest=row["benchmark_digest"], runner_config_digest=row["runner_config_digest"],
+            manifest_digest=row["manifest_digest"], key_id=row["key_id"],
+            candidate_id=row["candidate_id"], benchmark_id=row["benchmark_id"],
+            benchmark_version=row["benchmark_version"], runner_id=row["runner_id"],
+            issued_at_unix=row["issued_at_unix"], expires_at_unix=row["expires_at_unix"],
+        )
+
+    def get_for_nonce(self, *, owner_id: str, nonce: str) -> StoredExecutionReceipt:
+        """Return the immutable receipt already consumed by this challenge, if any."""
+        owner = self._identifier(owner_id, "owner_id")
+        if type(nonce) is not str or not re.fullmatch(r"[a-f0-9]{64}", nonce):
+            raise SandboxRuntimeError("execution receipt nonce is invalid")
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM verified_execution_receipts WHERE owner_id=? AND nonce_digest=?",
+                (owner, self._nonce_digest(nonce)),
+            ).fetchone()
+        if row is None:
+            raise KeyError("verified execution receipt not found for challenge")
+        return self._from_row(row)
+
     def verify_and_record(
         self, *, payload: bytes, signature: bytes, expected_key_id: str,
         expected_nonce: str, expected_owner_id: str, expected_experiment_id: str,
