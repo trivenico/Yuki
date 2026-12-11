@@ -65,6 +65,9 @@ def validate_answer_evidence(
     # its exact claim value must appear in the same sentence.
     uncited_evidence = bool(available) and not citations
     unsupported_citations = []
+    # Citation identifiers may contain periods; mask valid tokens while finding
+    # sentence boundaries, otherwise dots in claim keys look like punctuation.
+    sentence_scan = _CITATION.sub(lambda match: " " * len(match.group(0)), answer)
     for source, key, value in citations:
         if (source, key, value) not in available:
             continue
@@ -75,14 +78,14 @@ def validate_answer_evidence(
             unsupported_citations.append((source, key, value))
             continue
         sentence_start = max(
-            answer.rfind(".", 0, citation_start),
-            answer.rfind("?", 0, citation_start),
-            answer.rfind("!", 0, citation_start),
-            answer.rfind("\n", 0, citation_start),
+            sentence_scan.rfind(".", 0, citation_start),
+            sentence_scan.rfind("?", 0, citation_start),
+            sentence_scan.rfind("!", 0, citation_start),
+            sentence_scan.rfind("\n", 0, citation_start),
         ) + 1
         sentence_ends = [
             position for token in (".", "?", "!", "\n")
-            if (position := answer.find(token, citation_start)) >= 0
+            if (position := sentence_scan.find(token, citation_start)) >= 0
         ]
         sentence_end = min(sentence_ends) if sentence_ends else len(answer)
         sentence = answer[sentence_start:sentence_end]
