@@ -96,6 +96,7 @@ def _rendered_record_has_identity(
         "owner_memory": "id",
         "task_result": "task_id",
         "working_memory": "source_record_id",
+        "workspace_knowledge": "source_record_id",
     }.get(result.source)
     if identity_field is None:
         return False
