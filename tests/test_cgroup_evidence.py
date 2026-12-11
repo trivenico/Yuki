@@ -58,12 +58,12 @@ class CgroupV2EvidenceTests(unittest.TestCase):
         ):
             directory = self.root if relative == "." else self.root / relative
             directory.mkdir(parents=True, exist_ok=True)
-            (directory / "cpu.max").write_text(cpu + "\\n", encoding="ascii")
-            (directory / "memory.max").write_text(memory + "\\n", encoding="ascii")
-            (directory / "memory.swap.max").write_text(swap + "\\n", encoding="ascii")
-            (directory / "pids.max").write_text(pids + "\\n", encoding="ascii")
+            (directory / "cpu.max").write_text(cpu + "\n", encoding="ascii")
+            (directory / "memory.max").write_text(memory + "\n", encoding="ascii")
+            (directory / "memory.swap.max").write_text(swap + "\n", encoding="ascii")
+            (directory / "pids.max").write_text(pids + "\n", encoding="ascii")
             if relative != "yuki/task-1":
-                (directory / "cgroup.subtree_control").write_text("cpu memory pids\\n", encoding="ascii")
+                (directory / "cgroup.subtree_control").write_text("cpu memory pids\n", encoding="ascii")
 
     def test_hierarchy_uses_most_restrictive_ancestor_limits(self):
         self._make_hierarchy()
@@ -79,7 +79,7 @@ class CgroupV2EvidenceTests(unittest.TestCase):
 
     def test_hierarchy_rejects_controller_disabled_on_parent(self):
         self._make_hierarchy()
-        (self.root / "yuki" / "cgroup.subtree_control").write_text("+cpu +pids\\n", encoding="ascii")
+        (self.root / "yuki" / "cgroup.subtree_control").write_text("+cpu +pids\n", encoding="ascii")
         with self.assertRaises(SandboxRuntimeError):
             inspect_cgroup_v2_hierarchy_limits("/yuki/task-1", cgroup_root=str(self.root))
 
