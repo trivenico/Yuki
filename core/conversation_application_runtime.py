@@ -22,12 +22,14 @@ class ConversationApplicationRuntime:
     store: Any
     owner_id: str | None = None
     memory_provider: Any = None
+    semantic_verifier: Any = None
     owner_loop_lifecycle: Any = None
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None
     recovery_candidates: tuple[ApprovalRecoveryCandidate, ...] = ()
     _closed: bool = False
     _conversations_closed: bool = False
     _memory_closed: bool = False
+    _semantic_verifier_closed: bool = False
     _owner_loop_closed: bool = False
     _store_closed: bool = False
 
@@ -55,6 +57,7 @@ class ConversationApplicationRuntime:
         resources = (
             ("conversations", self.conversations, "_conversations_closed"),
             ("memory_provider", self.memory_provider, "_memory_closed"),
+            ("semantic_verifier", self.semantic_verifier, "_semantic_verifier_closed"),
             ("owner_loop_lifecycle", self.owner_loop_lifecycle, "_owner_loop_closed"),
             ("store", self.store, "_store_closed"),
         )
@@ -127,11 +130,15 @@ def build_conversation_application_runtime(
         )
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
-            memory_provider=memory_for_owner, owner_loop_lifecycle=owner_loop_lifecycle,
+            memory_provider=memory_for_owner, semantic_verifier=semantic_verifier,
             approval_recovery_scanner=approval_recovery_scanner,
         )
     except Exception:
-        close = getattr(store, "close", None)
-        if callable(close):
-            close()
+        for resource in (semantic_verifier, store):
+            close = getattr(resource, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
         raise
