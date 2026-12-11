@@ -18,6 +18,20 @@ from providers.factory import create_provider
 from core.provider_setup import run_provider_setup
 
 
+def _verification_summary(value) -> str:
+    if not isinstance(value, dict):
+        return "Verification provenance unavailable; no verification claim is made."
+    citation = value.get("citation_integrity", "not_run")
+    verifier = value.get("independent_verifier", "not_run")
+    entailment = value.get("semantic_entailment", "not_proven")
+    reason = value.get("reason", "unknown")
+    return (
+        "Verification provenance: citation_integrity=" + str(citation)
+        + "; independent_verifier=" + str(verifier)
+        + "; semantic_entailment=" + str(entailment)
+        + "; reason=" + str(reason)
+    )
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="yuki", description="Yuki AI assistant")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -105,6 +119,8 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
             for item in history:
                 speaker = "You" if item["role"] == "user" else "Yuki"
                 output_fn(f"{speaker}> {item['content']}")
+                if item["role"] == "assistant":
+                    output_fn("Yuki: " + _verification_summary(item.get("verification")))
             continue
         if lowered.startswith("/use "):
             requested = command[5:].strip()
@@ -135,6 +151,7 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
             )
             current["version"] = result["version"]
             output_fn("Yuki> " + result["answer"])
+            output_fn("Yuki: " + _verification_summary(result.get("verification")))
             if result["status"] not in {"completed", "replayed"}:
                 output_fn(f"Yuki: Turn status: {result['status']}.")
         except KeyboardInterrupt:
