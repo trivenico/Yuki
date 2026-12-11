@@ -17,7 +17,7 @@ from contextlib import closing
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.sandbox_runtime import SandboxRuntimeError
-from core.sandbox_lifecycle_store import SandboxLifecycleStore, SandboxLifecycleNotFound, _ZERO_DIGEST, _sha
+from core.sandbox_lifecycle_store import SandboxLifecycleStore, _ZERO_DIGEST, _sha
 
 _DIGEST_RE = re.compile(r"^[a-f0-9]{64}$")
 _NONCE_RE = re.compile(r"^[a-f0-9]{64,128}$")
