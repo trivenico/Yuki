@@ -70,7 +70,7 @@ def _build_cli_conversation_runtime(config, *, provider_factory=create_provider)
         )
         return runtime
     except Exception:
-        for resource in (verifier, verifier_provider, answer_provider):
+        for resource in (verifier if verifier is not None else verifier_provider, answer_provider):
             close = getattr(resource, "close", None)
             if callable(close):
                 try:
