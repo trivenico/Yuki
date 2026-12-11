@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import re
 import sqlite3
@@ -30,8 +31,19 @@ class AgentManifestConflict(ValueError):
 class AgentManifestStore:
     """Persist immutable manifest versions with explicit review transitions."""
 
-    def __init__(self, database_path: str):
+    def __init__(self, database_path: str, *, reviewer_id: str | None = None,
+                 reviewer_token: str | None = None):
         self.database_path = prepare_private_sqlite_path(database_path)
+        if reviewer_id is None and reviewer_token is None:
+            self._reviewer_id = None
+            self._reviewer_token_digest = None
+        elif (not isinstance(reviewer_id, str) or not reviewer_id.strip()
+              or len(reviewer_id) > 200 or not isinstance(reviewer_token, str)
+              or len(reviewer_token) < 32):
+            raise ValueError("reviewer_authentication_configuration_invalid")
+        else:
+            self._reviewer_id = reviewer_id.strip()
+            self._reviewer_token_digest = hashlib.sha256(reviewer_token.encode("utf-8")).digest()
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_manifest_versions (
@@ -134,6 +146,18 @@ class AgentManifestStore:
             raise ValueError("manifest_too_large")
         return normalized
 
+    def _authorize_reviewer(self, reviewer_id: str, reviewer_token: str | None) -> str:
+        reviewer_id = self._identity(reviewer_id, "reviewer_id")
+        if self._reviewer_id is None or self._reviewer_token_digest is None:
+            raise PermissionError("manifest_reviewer_authentication_not_configured")
+        if not isinstance(reviewer_token, str) or len(reviewer_token) > 4096:
+            raise PermissionError("manifest_reviewer_authentication_failed")
+        supplied_digest = hashlib.sha256(reviewer_token.encode("utf-8")).digest()
+        if (reviewer_id != self._reviewer_id
+                or not hmac.compare_digest(supplied_digest, self._reviewer_token_digest)):
+            raise PermissionError("manifest_reviewer_authentication_failed")
+        return reviewer_id
+
     def submit(self, *, owner_id: str, manifest: dict, now: datetime | None = None) -> dict:
         owner_id = self._identity(owner_id, "owner_id")
         normalized = self._validate_manifest(manifest)
@@ -156,10 +180,10 @@ class AgentManifestStore:
                 raise AgentManifestConflict("manifest_version_already_exists") from exc
         return self._public(normalized, owner_id, digest, "pending", timestamp, None, None)
 
-    def review(self, *, reviewer_id: str, agent_id: str, version: str,
-               expected_digest: str, approve: bool,
+    def review(self, *, reviewer_id: str, reviewer_token: str | None = None,
+               agent_id: str, version: str, expected_digest: str, approve: bool,
                now: datetime | None = None) -> dict:
-        reviewer_id = self._identity(reviewer_id, "reviewer_id")
+        reviewer_id = self._authorize_reviewer(reviewer_id, reviewer_token)
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
         if not isinstance(version, str) or not _VERSION.fullmatch(version):
@@ -198,10 +222,11 @@ class AgentManifestStore:
             """, (agent_id, version)).fetchone()
         return self._row_public(updated)
 
-    def revoke(self, *, reviewer_id: str, agent_id: str, version: str,
-               expected_digest: str, now: datetime | None = None) -> dict:
+    def revoke(self, *, reviewer_id: str, reviewer_token: str | None = None,
+               agent_id: str, version: str, expected_digest: str,
+               now: datetime | None = None) -> dict:
         """Revoke an approved version using digest-guarded compare-and-set."""
-        reviewer_id = self._identity(reviewer_id, "reviewer_id")
+        reviewer_id = self._authorize_reviewer(reviewer_id, reviewer_token)
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
         if not isinstance(version, str) or not _VERSION.fullmatch(version):
