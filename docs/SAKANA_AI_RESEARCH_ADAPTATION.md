@@ -151,4 +151,4 @@ Require fresh approval bound to the exact candidate digest and evaluation report
 
 ## Recommendation
 
-Continue Phase A by adding durable candidate-lineage records and binding immutable artifact digests to trusted execution evidence. The evaluation integration is a useful milestone, not yet a trusted isolated research runner or proof that candidate code executed.
+Continue Phase A by introducing a trusted artifact store and binding immutable artifact digests to trusted execution evidence. Candidate lineage and evaluation-run association are now implemented foundations, not yet a trusted isolated research runner or proof that candidate code executed.
