@@ -9,6 +9,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from core.temporal_evidence import validate_temporal_evidence
+
 _CITATION = re.compile(r"\[evidence:([a-z][a-z0-9_]{0,63}):([a-z][a-z0-9_.-]{0,127}):([^\]\r\n]{1,4000})\]")
 _CITATION_PREFIX = "[evidence:"
 
@@ -29,6 +31,7 @@ def validate_answer_evidence(
         raise ValueError("evidence must be a bounded list or tuple")
 
     available: dict[tuple[str, str, str], set[str]] = {}
+    temporal_provenance = []
     for item in evidence:
         if not isinstance(item, Mapping):
             raise ValueError("evidence entries must be mappings")
@@ -43,6 +46,18 @@ def validate_answer_evidence(
         ):
             raise ValueError("evidence entry has an invalid source, key, or status")
         available.setdefault((source, key, value), set()).add(status)
+        temporal = item.get("temporal_evidence")
+        if temporal is not None:
+            temporal = validate_temporal_evidence(temporal)
+            if temporal["source"] != source:
+                raise ValueError("temporal evidence source does not match its claim source")
+            temporal_provenance.append({
+                "source": source,
+                "claim_key": key,
+                "age_basis": temporal["age_basis"],
+                "freshness": temporal["freshness"],
+                "as_of": temporal["as_of"],
+            })
 
     citations: list[tuple[str, str, str]] = []
     malformed = False
@@ -116,6 +131,7 @@ def validate_answer_evidence(
             for source, key, value in unsupported_citations
         ],
         "incomplete_conflict_keys": incomplete_conflicts,
+        "temporal_provenance": temporal_provenance,
         "semantic_entailment_verified": False,
     }
 
