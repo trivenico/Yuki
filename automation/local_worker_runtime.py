@@ -11,6 +11,7 @@ from pathlib import Path
 from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
@@ -34,6 +35,7 @@ class LocalWorkerRuntime:
     coordinator: SpecialistAgentCoordinator
     operator_actor_id: str
     approval_session_id: str
+    health: AgentHealthStore
 
 
 def build_local_worker_runtime(
@@ -115,12 +117,14 @@ def build_local_worker_runtime(
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
     )
+    health = AgentHealthStore(str(root / "yuki_agent_health.sqlite3"))
     supervisor = WorkerSupervisor(
         runtime,
         worker,
         max_tasks_per_cycle=max_tasks_per_cycle,
         recovery_limit=10,
         max_workers=max_workers,
+        agent_health_store=health,
     )
     return LocalWorkerRuntime(
         runtime=runtime,
@@ -128,4 +132,5 @@ def build_local_worker_runtime(
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
         approval_session_id=token_urlsafe(32),
+        health=health,
     )
