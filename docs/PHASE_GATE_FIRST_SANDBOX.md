@@ -149,7 +149,8 @@ Docker executable, Unix socket, and private empty CLI-config paths; expected
 socket UID/GID and config-owner UID; a root-owned, non-group/world-writable
 Docker executable; a socket with exact owner/group and no world permissions;
 and an empty config directory owned by the effective runtime UID with no
-group/world access. The adapter supplies Docker's global `--config` and
+group/world access. Every endpoint parent directory must be a real directory
+(not a symlink), root-owned, and not group/world-writable. The adapter supplies Docker's global `--config` and
 explicit `--host unix://...` options, passes no Docker endpoint/context
 environment variables, filters by exact host-owned labels, requires the
 listing to equal the complete expected container-ID set, then inspects only
