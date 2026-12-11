@@ -63,7 +63,11 @@ class HealthAwareAgentRouter:
         self.provider_by_agent = mapping
         self.stale_after_seconds = stale_after_seconds
 
-    def select(self, subtask: SubtaskSpec) -> RoutingDecision:
+    def select(
+        self, subtask: SubtaskSpec, *, require_worker_health: bool = True,
+    ) -> RoutingDecision:
+        if type(require_worker_health) is not bool:
+            raise ValueError("require_worker_health_must_be_boolean")
         items = self.coordinator._validate_subtasks((subtask,), self.coordinator.max_subtasks)
         required = set(items[0].required_capabilities)
         permissions = set(items[0].required_permissions)
@@ -88,7 +92,9 @@ class HealthAwareAgentRouter:
             if provider_id is None or not self.provider_health.provider_available(provider_id):
                 continue
             worker = worker_rows.get(agent.agent_id)
-            if not worker or worker["status"] != "healthy" or worker["active_workers"] < 1:
+            if require_worker_health and (
+                not worker or worker["status"] != "healthy" or worker["active_workers"] < 1
+            ):
                 continue
             metrics = self.provider_health.agent_metrics(agent.agent_id)
             success_rate = metrics["success_rate"]
@@ -101,7 +107,7 @@ class HealthAwareAgentRouter:
                 latency if latency is not None else float("inf"),
                 agent.agent_id,
                 provider_id,
-                worker["active_workers"],
+                worker["active_workers"] if worker else 0,
                 metrics,
             ))
 
@@ -121,7 +127,7 @@ class HealthAwareAgentRouter:
             rationale=(
                 "capability_and_permission_match",
                 "agent_enabled",
-                "worker_heartbeat_fresh",
+                *(("worker_heartbeat_fresh",) if require_worker_health else ("worker_liveness_not_required_for_durable_queueing",)),
                 "provider_probe_fresh_and_breaker_closed",
                 "deterministic_reliability_latency_tiebreak",
             ),
