@@ -15,7 +15,7 @@ from typing import Sequence
 
 APP_NAME = "Yuki"
 MAC_LABEL = "com.yuki.desktop"
-WINDOWS_RUN_KEY = r"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+WINDOWS_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
 class AutoStartError(RuntimeError):
@@ -54,7 +54,7 @@ def _linux_exec(arguments: Sequence[str]) -> str:
     for argument in arguments:
         if any(ord(char) < 32 or ord(char) == 127 for char in argument):
             raise AutoStartError("Startup arguments contain control characters.")
-        escaped = argument.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+        escaped = argument.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
         rendered.append('"' + escaped + '"')
     return " ".join(rendered)
 
