@@ -18,6 +18,7 @@ from typing import Any, Sequence
 
 from core.agent_execution_loop import AgentExecutionLoop, validate_model_request_budget
 from core.answer_grounding import apply_grounding_policy
+from core.answer_evidence import validate_answer_evidence
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
@@ -783,6 +784,7 @@ class ConversationService:
             )
             context_blocks = []
             provider_results = []
+            reconciled_claims = []
             memory = None
             memory_context_revision = None
             if self.memory_for_owner is not None:
@@ -1298,7 +1300,7 @@ class ConversationService:
                 if system_text is not None:
                     kwargs["system_text"] = system_text
                 result = agent_loop.run(
-                    user_text, on_text_delta=on_text_delta,
+                    user_text,
                     cancellation_requested=cancellation_requested,
                     allow_tool_calls=not intent.requires_approval,
                     approval_actor=owner_id,
@@ -1326,6 +1328,18 @@ class ConversationService:
                         "I couldn't complete that request within the current execution limits. "
                         "Please try a smaller or more specific request."
                     )
+                # Validate source-reference integrity before persisting or streaming.
+                # This cannot prove semantic entailment; it only rejects fabricated
+                # source/key references and selective citations of conflicting evidence.
+                if status == "completed":
+                    evidence_check = validate_answer_evidence(answer, reconciled_claims)
+                    if not evidence_check["valid"]:
+                        status = "failed"
+                        answer = (
+                            "I couldn't safely present that answer because one or more "
+                            "evidence references were invalid or a conflict was not fully represented. "
+                            "Please retry after the evidence sources are checked."
+                        )
             except _GenerationLeaseLost:
                 raise
             except Exception:
@@ -1343,6 +1357,15 @@ class ConversationService:
                 request_id=request_id,
                 status=status if status in {"completed", "failed", "cancelled"} else "failed",
             )
+            # Stream only the final, persisted answer. No provider token is sent
+            # to the caller before citation integrity checks have completed.
+            if on_text_delta is not None and status == "completed":
+                try:
+                    for offset in range(0, len(answer), 4096):
+                        on_text_delta(answer[offset:offset + 4096])
+                except Exception:
+                    # Delivery callback failure must not undo the committed turn.
+                    pass
             return {
                 "conversation_id": conversation_id,
                 "status": status,
