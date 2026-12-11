@@ -61,9 +61,28 @@ def _validate_endpoint(endpoint: TrustedDockerEndpoint) -> None:
         raise DockerRuntimeAdapterError("docker_endpoint_output_limit_invalid")
 
 
+def _assert_trusted_parent_chain(path: str) -> None:
+    """Reject symlinked or untrusted parent directories before path use."""
+    parent = os.path.dirname(path)
+    while parent and parent != "/":
+        try:
+            info = os.lstat(parent)
+        except OSError:
+            raise DockerRuntimeAdapterError("docker_endpoint_parent_unavailable") from None
+        if (stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != 0 or info.st_mode & 0o022):
+            raise DockerRuntimeAdapterError("docker_endpoint_parent_not_host_trusted")
+        next_parent = os.path.dirname(parent)
+        if next_parent == parent:
+            break
+        parent = next_parent
+
+
 def _preflight_trusted_paths(endpoint: TrustedDockerEndpoint) -> None:
     if not hasattr(os, "geteuid") or os.geteuid() != endpoint.config_owner_uid:
         raise DockerRuntimeAdapterError("docker_config_runtime_owner_mismatch")
+    for path in (endpoint.executable, endpoint.socket_path, endpoint.config_directory):
+        _assert_trusted_parent_chain(path)
     try:
         executable = os.stat(endpoint.executable, follow_symlinks=False)
         socket_info = os.stat(endpoint.socket_path, follow_symlinks=False)
