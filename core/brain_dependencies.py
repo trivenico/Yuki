@@ -5,6 +5,7 @@ from typing import Any
 from collections.abc import Mapping
 
 from core.answer_evidence import validate_answer_evidence
+from providers.semantic_verifier import IndependentSemanticVerifier
 
 
 def _provider(runtime: Any, *, conversation: bool = False) -> Any:
@@ -36,9 +37,14 @@ def build_brain_dependency_audit(
         and getattr(conversation_service, "answer_evidence_validator", None)
             is validate_answer_evidence
     )
+    semantic_verifier = getattr(conversation_service, "semantic_verifier", None)
     semantic_verifier_ok = (
-        conversation_service is not None
-        and callable(getattr(conversation_service, "semantic_verifier", None))
+        isinstance(semantic_verifier, IndependentSemanticVerifier)
+        and getattr(semantic_verifier, "provider", None) is not conversation_provider
+        and getattr(semantic_verifier, "identity", None)
+            == IndependentSemanticVerifier.provider_identity(
+                getattr(semantic_verifier, "provider", None)
+            )
     )
     memory_factory = getattr(conversation_runtime, "memory_provider", None)
     orchestrator = getattr(task_runtime, "task_orchestrator", None)
