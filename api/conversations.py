@@ -262,6 +262,31 @@ class YukiConversationAPI:
                         cancellation.set()
                 return await self._respond(send, 200, {"cancel_requested": cancellation is not None})
 
+            memory_operations_match = re.fullmatch(
+                r"/v1/conversations/([^/]+)/memory-operations", path
+            )
+            if memory_operations_match and method == "GET":
+                conversation_id = memory_operations_match.group(1)
+                if not _CONVERSATION_ID.fullmatch(conversation_id):
+                    return await self._respond(send, 404, {"error": "not_found"})
+                query = self._query(scope)
+                if set(query) - {"limit"}:
+                    return await self._respond(send, 400, {"error": "invalid_pagination"})
+                try:
+                    limit = int(query.get("limit", "50"))
+                except (TypeError, ValueError):
+                    return await self._respond(send, 400, {"error": "invalid_pagination"})
+                if not 1 <= limit <= 100:
+                    return await self._respond(send, 400, {"error": "invalid_pagination"})
+                records = await asyncio.to_thread(
+                    self.conversations.store.list_unresolved_memory_operations,
+                    owner_id=user.user_id, conversation_id=conversation_id, limit=limit,
+                )
+                return await self._respond(send, 200, {
+                    "operations": records, "limit": limit,
+                    "review_only": True,
+                })
+
             match = re.fullmatch(r"/v1/conversations/([^/]+)/messages", path)
             if match and not _CONVERSATION_ID.fullmatch(match.group(1)):
                 return await self._respond(send, 404, {"error": "not_found"})
