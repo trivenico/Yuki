@@ -97,6 +97,26 @@ class LinuxSandboxProcessTreeTests(unittest.TestCase):
                 expected_host_boot_id=BOOT_ID,
             )
 
+    def test_rejects_nul_containing_stat_record(self):
+        directory = self.proc / "10"
+        directory.mkdir()
+        (directory / "stat").write_bytes(
+            stat_line(10, 1, 100).encode("ascii") + b"\\x00",
+        )
+        snapshot = observe_linux_process_tree(proc_root=self.proc)
+        self.assertFalse(snapshot.complete)
+        self.assertEqual(snapshot.unreadable_processes, 1)
+
+    def test_does_not_follow_numeric_procfs_symlink(self):
+        outside = self.proc / "outside"
+        outside.mkdir()
+        (outside / "stat").write_text(stat_line(10, 1, 100), encoding="ascii")
+        (self.proc / "10").symlink_to(outside, target_is_directory=True)
+        snapshot = observe_linux_process_tree(proc_root=self.proc)
+        self.assertFalse(snapshot.complete)
+        self.assertEqual(snapshot.processes, ())
+        self.assertEqual(snapshot.unreadable_processes, 1)
+
     def test_rejects_pid_reuse_and_prior_boot(self):
         snapshot = LinuxProcessTreeSnapshot(
             host_boot_id=BOOT_ID,
