@@ -276,63 +276,6 @@ class ExecutionReceiptStore:
             raise KeyError("verified execution receipt not found for challenge")
         return self._from_row(row)
 
-    def verify_existing_retry(
-        self, *, payload: bytes, signature: bytes, expected_key_id: str,
-        expected_nonce: str, expected_owner_id: str, expected_experiment_id: str,
-        expected_evaluation_run_id: str, expected_candidate_id: str, expected_candidate_digest: str,
-        expected_benchmark_id: str, expected_benchmark_version: int,
-        expected_benchmark_digest: str, expected_runner_id: str,
-        expected_runner_config_digest: str, expected_manifest_digest: str,
-    ) -> StoredExecutionReceipt:
-        """Return an accepted receipt only for its exact, still-valid signed retry.
-
-        The stored payload digest is checked before verification. Verification
-        uses the original accepted completion timestamp as its freshness
-        reference, so a lost HTTP response can be retried after the normal
-        submission freshness window without relaxing first-acceptance rules.
-        """
-        if type(payload) is not bytes or not payload:
-            raise SandboxRuntimeError("execution receipt retry payload is invalid")
-        existing = self.get_for_nonce(owner_id=expected_owner_id, nonce=expected_nonce)
-        if not secrets.compare_digest(existing.payload_digest, hashlib.sha256(payload).hexdigest()):
-            raise SandboxRuntimeError("execution receipt retry payload differs from accepted receipt")
-        public_key = self._trusted_runner_keys.get(expected_key_id)
-        if public_key is None:
-            raise SandboxRuntimeError("execution receipt key identity is not operator-trusted")
-        verified = verify_execution_receipt(
-            payload=payload, signature=signature, trusted_public_key=public_key,
-            expected_key_id=expected_key_id, expected_nonce=expected_nonce,
-            expected_owner_id=expected_owner_id, expected_experiment_id=expected_experiment_id,
-            expected_evaluation_run_id=expected_evaluation_run_id,
-            expected_candidate_id=expected_candidate_id, expected_candidate_digest=expected_candidate_digest,
-            expected_benchmark_id=expected_benchmark_id,
-            expected_benchmark_version=expected_benchmark_version,
-            expected_benchmark_digest=expected_benchmark_digest,
-            expected_runner_id=expected_runner_id,
-            expected_runner_config_digest=expected_runner_config_digest,
-            expected_manifest_digest=expected_manifest_digest,
-            now_unix=existing.completed_at_unix,
-        )
-        stored_bindings = (
-            existing.owner_id, existing.experiment_id, existing.evaluation_run_id,
-            existing.key_id, existing.candidate_id, existing.candidate_digest,
-            existing.benchmark_id, existing.benchmark_version, existing.benchmark_digest,
-            existing.runner_id, existing.runner_config_digest, existing.manifest_digest,
-            existing.status, existing.started_at_unix, existing.completed_at_unix,
-        )
-        verified_bindings = (
-            verified.owner_id, verified.experiment_id, verified.evaluation_run_id,
-            verified.key_id, verified.candidate_id, verified.candidate_digest,
-            verified.benchmark_id, verified.benchmark_version, verified.benchmark_digest,
-            verified.runner_id, verified.runner_config_digest, verified.manifest_digest,
-            verified.status, verified.started_at_unix, verified.completed_at_unix,
-        )
-        if (verified.signature_verified is not True
-                or verified.payload_digest != existing.payload_digest
-                or stored_bindings != verified_bindings):
-            raise SandboxRuntimeError("execution receipt retry does not match immutable accepted receipt")
-        return existing
-
     def verify_and_record(
         self, *, payload: bytes, signature: bytes, expected_key_id: str,
         expected_nonce: str, expected_owner_id: str, expected_experiment_id: str,
