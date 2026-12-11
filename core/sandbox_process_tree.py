@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import re
 
 from core.sandbox_host_identity import read_linux_host_boot_id
@@ -92,7 +93,7 @@ def observe_linux_process_tree(
     complete = True
     try:
         entries = []
-        with __import__("os").scandir(root) as iterator:
+        with os.scandir(root) as iterator:
             for entry in iterator:
                 if _PID_NAME.fullmatch(entry.name):
                     entries.append((int(entry.name), Path(entry.path)))
