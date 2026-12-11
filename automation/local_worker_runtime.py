@@ -13,6 +13,7 @@ import threading
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
+from automation.health_aware_router import HealthAwareAgentRouter
 from automation.provider_health import ProviderHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
@@ -132,6 +133,7 @@ def build_local_worker_runtime(
     allow_cloud: bool = False,
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
+    health_aware_routing: bool = False,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -146,6 +148,8 @@ def build_local_worker_runtime(
         raise ValueError("provider_preferences and allow_cloud require provider_manager.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
+    if type(health_aware_routing) is not bool:
+        raise ValueError("health_aware_routing must be a boolean.")
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
@@ -249,6 +253,10 @@ def build_local_worker_runtime(
         handlers=handlers,
     )
     health = AgentHealthStore(str(root / "yuki_agent_health.sqlite3"))
+    if health_aware_routing:
+        coordinator.set_health_router(HealthAwareAgentRouter(
+            coordinator, health, provider_health, provider_by_agent=provider_ids,
+        ))
     supervisor = WorkerSupervisor(
         runtime,
         worker,
