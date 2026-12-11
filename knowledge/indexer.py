@@ -69,6 +69,12 @@ class KnowledgeIndexer:
                     or not isinstance(record.get("version"), int) or record["version"] < 1
                     or not isinstance(record.get("indexed_at"), str) or len(record["indexed_at"]) > 64):
                 raise RuntimeError("Knowledge source registry contains an invalid source record.")
+        for record in data["sources"].values():
+            empty_pages = record.get("pages_without_text", [])
+            if (not isinstance(empty_pages, list) or len(empty_pages) > 500
+                    or any(type(page) is not int or not 1 <= page <= 500 for page in empty_pages)
+                    or len(set(empty_pages)) != len(empty_pages)):
+                raise RuntimeError("Knowledge source registry contains invalid page extraction metadata.")
         allowed_events = {"superseded", "removed", "stale_detected", "orphaned_records", "registry_recovered"}
         for event in data["history"]:
             if (not isinstance(event, dict) or not isinstance(event.get("event"), str)
@@ -273,7 +279,8 @@ class KnowledgeIndexer:
                 raise ValueError("Knowledge source registry reached its 200-file limit.")
             if previous and previous.get("status") == "active" and previous.get("source_sha256") == source_digest:
                 return {"source": relative_source, "status": "unchanged",
-                        "chunks_indexed": 0, "active_record_ids": previous.get("record_ids", [])}
+                        "chunks_indexed": 0, "active_record_ids": previous.get("record_ids", []),
+                        "pages_without_text": previous.get("pages_without_text", [])}
             if previous and previous.get("status") == "active":
                 registry["history"].append({
                     "source": relative_source, "event": "superseded",
@@ -299,11 +306,14 @@ class KnowledgeIndexer:
                 "status": "active", "source_sha256": source_digest,
                 "record_ids": [item["memory_id"] for item in records],
                 "indexed_at": self._now(), "version": (previous or {}).get("version", 0) + 1,
+                "pages_without_text": list(extracted.pages_without_text),
             }
             registry["history"] = registry["history"][-self.MAX_HISTORY:]
             self._save_registry(registry_path, registry)
-        return {"source": relative_source, "status": "indexed",
-                "chunks_indexed": len(records), "records": records}
+        return {"source": relative_source,
+                "status": "indexed_with_unreadable_pages" if extracted.pages_without_text else "indexed",
+                "chunks_indexed": len(records), "records": records,
+                "pages_without_text": list(extracted.pages_without_text)}
 
     def remove_source(self, path: str | Path, *, workspace: str | Path) -> dict:
         root, registry_path = self._paths(workspace)
