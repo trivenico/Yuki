@@ -146,7 +146,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
             expected_digest=approved["digest"], now=self.now,
         )
         self.catalog.revoke(
-            reviewer_id="admin", agent_id="research", version="1.0.0",
+            reviewer_id="admin", reviewer_token="t" * 40, agent_id="research", version="1.0.0",
             expected_digest=approved["digest"], now=self.now,
         )
         self.assertIsNone(self.registry.resolve(agent_id="research"))
