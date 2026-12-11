@@ -14,7 +14,7 @@ import re
 import sqlite3
 from typing import Callable, Mapping
 
-from automation.agent_catalog import AgentManifestStore
+from automation.agent_catalog import AgentManifestStore, execution_serialized
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -68,6 +68,9 @@ class AgentActivationRegistry:
         # check + durable completion. This is a single-process fence; SQLite
         # leases remain the cross-process task ownership mechanism.
         self._execution_lock = RLock()
+        # Catalog revocation and registry pin mutations share this exact lock,
+        # including callers that invoke the catalog API directly.
+        catalog._execution_lock = self._execution_lock
         self.catalog = catalog
         self.handler_bindings = bindings
         with self._db() as db:
@@ -157,6 +160,7 @@ class AgentActivationRegistry:
         )
         return record, effective_binding
 
+    @execution_serialized
     def activate(
         self, *, actor_id: str, agent_id: str, version: str,
         expected_digest: str, now: datetime | None = None,
@@ -187,6 +191,7 @@ class AgentActivationRegistry:
             "state": "active", "previous_version": previous_version, "activated_at": timestamp,
         }
 
+    @execution_serialized
     def rollback(
         self, *, actor_id: str, agent_id: str, target_version: str,
         expected_digest: str, expected_active_version: str,
@@ -221,6 +226,7 @@ class AgentActivationRegistry:
             "state": "active", "previous_version": expected_active_version, "activated_at": timestamp,
         }
 
+    @execution_serialized
     def deactivate(
         self, *, actor_id: str, agent_id: str, expected_version: str,
         expected_digest: str, now: datetime | None = None,
