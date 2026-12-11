@@ -236,10 +236,10 @@ def build_local_worker_runtime(
         if callable(probe_provider):
             provider_probe = probe_provider
     else:
-        probe = getattr(provider, "is_available", None)
-        if not callable(probe):
-            raise TypeError("provider must implement is_available() for health-gated execution.")
-        provider_probe = lambda _provider_id: probe()
+        probe = getattr(provider, "probe", None)
+        provider_probe = (
+            (lambda _provider_id: probe()) if callable(probe) else None
+        )
         provider_ids = {agent_id: "selected" for agent_id in ("research", "coding", "testing", "reporting")}
         handlers = build_provider_specialist_handlers(provider)
         handlers = {
