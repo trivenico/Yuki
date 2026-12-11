@@ -68,6 +68,7 @@ def _build_cli_conversation_runtime(config, *, provider_factory=create_provider)
             provider_factory=lambda _config: answer_provider,
             semantic_verifier=verifier,
         )
+        runtime._cli_answer_provider = answer_provider
         return runtime
     except Exception:
         for resource in (verifier if verifier is not None else verifier_provider, answer_provider):
@@ -256,6 +257,14 @@ def run_cli(
                     runtime.close()
                 except Exception:
                     output_fn("Yuki: Chat storage could not close cleanly.")
+                finally:
+                    provider = getattr(runtime, "_cli_answer_provider", None)
+                    close_provider = getattr(provider, "close", None)
+                    if callable(close_provider):
+                        try:
+                            close_provider()
+                        except Exception:
+                            output_fn("Yuki: Provider resources could not close cleanly.")
 
     if args.command == "ask":
         output_fn(
