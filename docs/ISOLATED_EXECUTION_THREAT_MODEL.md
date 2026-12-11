@@ -193,7 +193,7 @@ This is a replay-prevention primitive, not a complete verifier service. The SQLi
 
 `inspect_cgroup_v2_hierarchy_limits` supplements the leaf-only diagnostic reader by walking the canonical cgroup path from the cgroup-v2 root to the workload leaf. It records each ancestor's CPU quota/period, memory, swap, and PID limits; checks that the CPU, memory, and PID controllers are available at the root and enabled for every descendant subtree; and reports the most restrictive finite limits. CPU quota is compared as a quota/period ratio rather than comparing raw quota values. Missing controls, disabled controllers, malformed values, symlinked directories, and inaccessible ancestors fail closed.
 
-The result remains diagnostic-only. It does not independently establish the workload's cgroup membership, prevent migration, inspect writable delegation, prove kernel enforcement, or include I/O limits and pressure behavior. The existing `CgroupV2Limits` leaf-only type is unchanged; callers must explicitly request the hierarchy result when effective ancestor limits are relevant. Neither result authorizes execution.
+The result remains diagnostic-only. It does not independently establish the workload's cgroup membership, prevent migration, inspect writable delegation, prove kernel enforcement, or include I/O limits and pressure behavior. The existing `CgroupV2Limits` leaf-only type remains available for compatibility. The combined `collect_linux_sandbox_evidence` report now uses the hierarchy-aware result so its resource-limit view includes ancestors. Neither result authorizes execution.
 
 ### Acceptance test protocol
 
