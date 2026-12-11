@@ -120,6 +120,27 @@ def test_transition_appends_event_and_verifies_evaluation_run(tmp_path):
     assert reopened.evaluation_run_id == run.run_id
 
 
+def test_evaluated_rejects_missing_candidate_artifact_bytes(tmp_path):
+    store, run = _evaluation_store(tmp_path)
+    candidate_registry = CandidateRegistry(tmp_path / "digest-only-candidates.sqlite3")
+    candidate_registry.register(
+        owner_id="owner-a", candidate_id="candidate-v1", artifact_type="prompt",
+        content_digest=_digest("candidate-v1"),
+    )
+    journal = ResearchExperimentJournal(
+        tmp_path / "experiments.sqlite3",
+        evaluation_run_store=store, candidate_registry=candidate_registry,
+    )
+    experiment = _create(journal)
+    journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="queued")
+    journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="running")
+    with pytest.raises(ResearchExperimentConflict, match="artifact"):
+        journal.transition(
+            owner_id="owner-a", experiment_id=experiment.experiment_id,
+            to_status="evaluated", evaluation_run_id=run.run_id,
+        )
+
+
 def test_invalid_transition_and_terminal_rewrite_rejected(tmp_path):
     journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
     created = _create(journal)
