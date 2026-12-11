@@ -971,7 +971,14 @@ class ConversationStore:
                     break
                 counts[key] = value
             state = recovery.get("state")
-            if not isinstance(state, str) or len(state) > 80:
+            if state not in {
+                "operator_review_required",
+                "completed_result_unavailable_operator_review",
+                "all_tool_calls_completed_with_results",
+                "no_tool_call_started",
+                "partially_completed_or_unresolved",
+                "no_tool_calls_recorded",
+            }:
                 valid = False
             results.append({
                 "request_id": row["request_id"],
