@@ -23,6 +23,7 @@ class IndependentSemanticVerifier:
             raise ValueError("semantic verifier must use a distinct provider/model identity.")
         self.provider = provider
         self.identity = self.provider_identity(provider)
+        self._closed = False
 
     @staticmethod
     def provider_identity(provider: Any) -> tuple[str, str, str]:
@@ -34,7 +35,18 @@ class IndependentSemanticVerifier:
             raise ValueError("provider identity metadata is invalid.")
         return provider_type, model.strip().casefold(), base_url.strip().rstrip("/").casefold()
 
+    def close(self) -> None:
+        """Close the separately owned verifier provider exactly once."""
+        if self._closed:
+            return
+        close = getattr(self.provider, "close", None)
+        if callable(close):
+            close()
+        self._closed = True
+
     def __call__(self, answer: str, evidence: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+        if self._closed:
+            raise RuntimeError("semantic verifier is closed.")
         if not isinstance(answer, str) or not answer.strip() or len(answer) > 24_000:
             raise ValueError("answer is empty or exceeds the verifier limit.")
         if not isinstance(evidence, (list, tuple)) or not 1 <= len(evidence) <= 32:
