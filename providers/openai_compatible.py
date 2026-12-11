@@ -6,6 +6,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from urllib.parse import urlsplit
 
 _DEFAULT_ALLOWED_HOSTS = frozenset({
@@ -70,6 +71,27 @@ class OpenAICompatibleProvider:
 
     def is_available(self):
         return bool(self._environ.get(self.api_key_env, "").strip())
+
+    def probe(self) -> bool:
+        """Perform a bounded, read-only authenticated model-catalog probe."""
+        api_key = self._environ.get(self.api_key_env, "").strip()
+        if not api_key:
+            return False
+        request = urllib.request.Request(
+            self.base_url + "/models/" + quote(self.model, safe=""),
+            headers={"Accept": "application/json", "Authorization": "Bearer " + api_key},
+            method="GET",
+        )
+        try:
+            opener = urllib.request.build_opener(_RejectRedirects())
+            with opener.open(request, timeout=min(self.timeout, 8)) as response:
+                raw = response.read(256_001)
+            if len(raw) > 256_000:
+                return False
+            body = json.loads(raw.decode("utf-8"))
+            return isinstance(body, dict) and body.get("id") == self.model
+        except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return False
 
     def generate(self, prompt: str) -> str:
         if not isinstance(prompt, str) or not prompt.strip():
