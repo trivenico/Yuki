@@ -1716,14 +1716,12 @@ class TaskStore:
                 WHERE task_id=? AND version=?
                   AND EXISTS (
                       SELECT 1 FROM agent_tasks
-                      WHERE agent_tasks.id=agent_task_checkpoints.task_id
-                        AND agent_tasks.status='running'
-                        AND agent_tasks.worker_id=?
-                        AND agent_tasks.lease_expires_at IS NOT NULL
-                        AND julianday(agent_tasks.lease_expires_at)>julianday(?)
+                      WHERE id=? AND status='running' AND worker_id=?
+                        AND lease_expires_at IS NOT NULL
+                        AND julianday(lease_expires_at)>julianday(?)
                   )
             """, (next_version, encoded, digest, release_checked_at, task_id, version,
-                  worker_id.strip(), release_checked_at))
+                  task_id, worker_id.strip(), release_checked_at))
             if db.execute("SELECT changes()").fetchone()[0] != 1:
                 raise ValueError("task lease or checkpoint changed before commit")
             remaining = len(canonical_plan["steps"]) - len(
