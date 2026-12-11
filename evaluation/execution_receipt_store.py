@@ -25,6 +25,10 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
 
 
+class ExecutionReceiptStoreUnavailable(RuntimeError):
+    """The durable receipt ledger could not complete a storage operation."""
+
+
 @dataclass(frozen=True, slots=True)
 class ExecutionReceiptChallenge:
     nonce: str
@@ -428,7 +432,7 @@ class ExecutionReceiptStore:
             except sqlite3.IntegrityError as exc:
                 raise SandboxRuntimeError("execution receipt replay or immutable-ledger constraint failure") from exc
             except sqlite3.Error as exc:
-                raise SandboxRuntimeError("execution receipt ledger transaction failed") from exc
+                raise ExecutionReceiptStoreUnavailable("execution receipt ledger unavailable") from exc
     
 
         return record_verified_locally()
