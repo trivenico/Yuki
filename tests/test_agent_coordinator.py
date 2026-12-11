@@ -446,6 +446,43 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(second_by_id["a-research"].task_id, first_by_id["a-research"].task_id)
         self.assertIsNotNone(second_by_id["b-write"].task_id)
 
+    def test_advance_recovers_task_created_before_plan_linkage(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-crash-window",
+            subtasks=[
+                SubtaskSpec("collect", "Collect public sources", ("research",)),
+            ],
+        )
+        original = self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            name="agent-research-collect",
+            steps=[{
+                "name": "collect", "action": "emit",
+                "argument": "Collect public sources",
+                "requires_approval": True,
+            }],
+        )
+
+        # Simulate a registry change after task creation but before the plan
+        # projection is linked. Recovery must attach the original task rather
+        # than reroute and attempt a conflicting enqueue with a new payload.
+        self.coordinator.set_agent_enabled(
+            actor_id="alice", agent_id="research", enabled=False,
+        )
+        recovered = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        subtask = recovered.subtasks[0]
+        self.assertEqual(subtask.task_id, original.task_id)
+        self.assertEqual(subtask.agent_id, "research")
+        self.assertEqual(subtask.status, "queued")
+        self.assertEqual(
+            self.runtime.get_by_idempotency_key(
+                actor_id="alice",
+                idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            ).task_id,
+            original.task_id,
+        )
+
     def test_advance_rejects_invalid_dispatch_budget_before_authorization(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="dispatch-budget-invalid",
