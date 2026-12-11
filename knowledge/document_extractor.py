@@ -139,9 +139,18 @@ def chunk_document_pages(
     if type(max_chunks) is not int or not 1 <= max_chunks <= MAX_DOCUMENT_CHUNKS:
         raise ValueError("max_chunks must be between 1 and 600.")
     chunks: list[DocumentChunk] = []
-    for page in pages:
-        if not isinstance(page, DocumentPage) or type(page.page_number) is not int or page.page_number < 1:
-            raise ValueError("pages must contain valid DocumentPage values.")
+    previous_page = 0
+    for page_count, page in enumerate(pages, start=1):
+        if page_count > MAX_PDF_PAGES:
+            raise DocumentExtractionError("Document exceeds the 500-page extraction limit; nothing was indexed.")
+        if (not isinstance(page, DocumentPage)
+                or type(page.page_number) is not int
+                or not 1 <= page.page_number <= MAX_PDF_PAGES
+                or page.page_number <= previous_page
+                or not isinstance(page.text, str)
+                or len(page.text) > MAX_PAGE_TEXT_CHARS):
+            raise ValueError("pages must contain valid, ordered DocumentPage values.")
+        previous_page = page.page_number
         text = page.text.strip()
         for offset in range(0, len(text), chunk_chars):
             if len(chunks) >= max_chunks:
