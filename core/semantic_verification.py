@@ -7,6 +7,7 @@ one verdict per factual claim. Missing, malformed, or incomplete verdicts fail c
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import re
 from typing import Any, Callable
 
 MAX_ANSWER_CHARS = 24_000
@@ -15,6 +16,71 @@ MAX_VERDICTS = 64
 MAX_CLAIM_CHARS = 2_000
 MAX_EVIDENCE_REFS_PER_CLAIM = 8
 _ALLOWED_VERDICTS = {"supported", "unsupported", "uncertain"}
+# Conservative deterministic coverage signals. This is a structural backstop,
+# not a complete natural-language claim parser.
+_FACTUAL_PREDICATE = re.compile(
+    r"\\b(?:is|are|was|were|be|been|being|has|have|had|contains?|includes?|"
+    r"supports?|requires?|uses?|runs?|serves?|provides?|offers?|costs?|"
+    r"equals?|increased?|decreased?|grew|fell|reached|occurred|launched|"
+    r"released|created|added|removed|located|based|founded|built|"
+    r"will|would|can|could|should|must|may|might)\\b",
+    re.IGNORECASE,
+)
+_FACTUAL_VALUE = re.compile(
+    r"(?:\\d|%|[$€£]|https?://|\\b(?:19|20)\\d{2}\\b|\\b(?:Jan(?:uary)?|"
+    r"Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|"
+    r"Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b)",
+    re.IGNORECASE,
+)
+
+
+def extract_factual_coverage_units(answer: str) -> list[str]:
+    """Extract conservative sentence/list/table units requiring a verifier verdict.
+
+    Units are split at sentence boundaries, semicolons, list boundaries and
+    table-cell separators. Units with a factual predicate or explicit numeric,
+    date, currency, percentage, or URL signal are retained. This deliberately
+    errs toward extra review; it is not a full semantic parser.
+    """
+    if not isinstance(answer, str) or len(answer) > MAX_ANSWER_CHARS:
+        raise SemanticVerificationError("answer exceeds deterministic coverage limits")
+    units = []
+    for line in answer.splitlines():
+        line = re.sub(r"^\\s*(?:[-*+]\\s+|\\d+[.)]\\s+|>\\s*)", "", line).strip()
+        if not line or re.fullmatch(r"[-|: ]+", line):
+            continue
+        # Markdown table rows contain independent factual cells. Keep the row
+        # and cells so a single quoted cell cannot mask an omitted sibling.
+        pieces = [line]
+        if "|" in line:
+            pieces = [part.strip() for part in line.strip("|").split("|") if part.strip()]
+        for piece in pieces:
+            for sentence in re.split(r"(?<=[.!?])\\s+|;\\s*", piece):
+                candidate = sentence.strip(" \\t-*")
+                if len(candidate) < 12:
+                    continue
+                if _FACTUAL_PREDICATE.search(candidate) or _FACTUAL_VALUE.search(candidate):
+                    units.append(candidate)
+    # Stable de-duplication without losing order.
+    seen = set()
+    return [unit for unit in units if not (unit.casefold() in seen or seen.add(unit.casefold()))]
+
+
+def _validate_deterministic_claim_coverage(answer: str, claims: Sequence[Mapping[str, Any]]) -> None:
+    """Require every detected factual unit to overlap an explicitly quoted claim."""
+    claim_texts = [item["claim"].casefold() for item in claims]
+    missing = []
+    for unit in extract_factual_coverage_units(answer):
+        normalized = unit.casefold()
+        if not any(
+            claim in normalized or normalized in claim
+            for claim in claim_texts
+        ):
+            missing.append(unit)
+    if missing:
+        raise SemanticVerificationError(
+            "deterministic factual-unit coverage found unreviewed answer content"
+        )
 
 
 class SemanticVerificationError(ValueError):
@@ -88,6 +154,8 @@ def validate_semantic_verification(
             "evidence_refs": list(dict.fromkeys(refs)),
         })
 
+    _validate_deterministic_claim_coverage(answer, normalized)
+
     unsupported = [item for item in normalized if item["verdict"] == "unsupported"]
     uncertain = [item for item in normalized if item["verdict"] == "uncertain"]
     return {
@@ -129,4 +197,5 @@ __all__ = [
     "SemanticVerificationError",
     "run_semantic_verifier",
     "validate_semantic_verification",
+    "extract_factual_coverage_units",
 ]
