@@ -26,6 +26,7 @@ class TrustedEvaluationAdapter:
     provider_id: str
     model_id: str
     generate_with_timeout: Callable[..., str]
+    candidate_digest: str | None = None
 
     def __post_init__(self) -> None:
         for value, field, limit in (
@@ -36,6 +37,12 @@ class TrustedEvaluationAdapter:
                 raise ValueError(f"{field} must be non-empty bounded text")
         if not callable(self.generate_with_timeout):
             raise TypeError("generate_with_timeout must be callable")
+        if self.candidate_digest is not None and (
+            not isinstance(self.candidate_digest, str)
+            or len(self.candidate_digest) != 64
+            or any(char not in "0123456789abcdef" for char in self.candidate_digest)
+        ):
+            raise ValueError("candidate_digest must be a lowercase SHA-256 digest")
 
 
 class EvaluationService:
@@ -118,6 +125,10 @@ class EvaluationService:
             adapter = self.adapter_for_candidate(owner_id, candidate_id)
             if not isinstance(adapter, TrustedEvaluationAdapter):
                 raise TypeError("candidate resolver must return a TrustedEvaluationAdapter")
+            if self.experiment_journal is not None and adapter.candidate_digest is None:
+                raise ResearchExperimentConflict("experiment evaluation requires a digest-bound candidate adapter")
+            if self.experiment_journal is not None and adapter.candidate_digest != experiment.candidate_digest:
+                raise ResearchExperimentConflict("candidate adapter digest does not match the registered experiment artifact")
             previous = self.store.get_by_idempotency(
                 owner_id=owner_id, idempotency_key=idempotency_key,
             )
@@ -127,6 +138,7 @@ class EvaluationService:
                     and previous.benchmark_version == benchmark.version
                     and previous.benchmark_digest == benchmark.digest
                     and previous.candidate_id == candidate_id
+                    and previous.candidate_digest == adapter.candidate_digest
                     and previous.provider_id == adapter.provider_id
                     and previous.model_id == adapter.model_id
                     and previous.environment == self.environment
@@ -159,6 +171,7 @@ class EvaluationService:
                 provider_id=adapter.provider_id,
                 model_id=adapter.model_id,
                 environment=self.environment,
+                candidate_digest=adapter.candidate_digest,
             )
             lease_token = self.store.acquire_claim(
                 owner_id=owner_id,
@@ -211,6 +224,7 @@ class EvaluationService:
                     environment=self.environment,
                     report=report,
                     lease_token=lease_token,
+                    candidate_digest=adapter.candidate_digest,
                 )
                 if self.experiment_journal is not None:
                     self.experiment_journal.transition(
