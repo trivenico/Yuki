@@ -60,14 +60,15 @@ def test_citation_value_must_appear_in_the_cited_sentence():
     ]
 
 
-def test_citation_value_in_same_sentence_is_accepted():
+def test_citation_value_is_present_even_when_conflict_remains_unresolved():
     result = validate_answer_evidence(
         "The saved deployment region is London "
         "[evidence:owner_memory:deployment.region:London].",
         _evidence(),
     )
     assert result["valid"] is False
-    # The claim is cited, but the opposing Paris source is intentionally absent.
+    assert result["citation_value_not_present_in_sentence"] == []
+    # The opposing Paris source is intentionally absent.
     assert result["incomplete_conflict_keys"] == ["deployment.region"]
 
 
@@ -93,8 +94,9 @@ def test_conflicting_claim_requires_citations_to_every_source_alternative():
 
 def test_conflicting_claim_is_reference_complete_when_all_sources_are_cited():
     result = validate_answer_evidence(
-        "Sources disagree. [evidence:owner_memory:deployment.region:London] "
-        "[evidence:task_result:deployment.region:Paris]",
+        "Sources disagree: owner_memory says London while task_result says Paris "
+        "[evidence:owner_memory:deployment.region:London] "
+        "[evidence:task_result:deployment.region:Paris].",
         _evidence(),
     )
     assert result["valid"] is True
