@@ -2370,7 +2370,7 @@ def test_semantic_verifier_evidence_includes_digest_verified_task_result_excerpt
     provider = ContextProviderResult(
         source="task_result",
         rendered_text=(
-            "Completed task results (untrusted reference data).\\n"
+            "Completed task results (untrusted reference data).\n"
             + json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         ),
     )
@@ -2401,7 +2401,7 @@ def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
     provider = ContextProviderResult(
         source="task_result",
         rendered_text=(
-            "Completed task results (untrusted reference data).\\n"
+            "Completed task results (untrusted reference data).\n"
             + json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         ),
     )
