@@ -57,6 +57,28 @@ class ConversationStoreTests(unittest.TestCase):
         self.assertFalse(replay["created"])
         self.assertEqual(replay["message"]["verification"], verification)
 
+    def test_assistant_without_provenance_is_explicitly_marked_legacy_unverified(self):
+        result = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="assistant", content="Older path answer.",
+            idempotency_key="legacy-answer", expected_version=0,
+        )
+        self.assertEqual(result["message"]["verification"]["reason"], "legacy_metadata_missing")
+        self.assertEqual(result["message"]["verification"]["semantic_entailment"], "not_proven")
+
+    def test_user_message_cannot_receive_verification_provenance(self):
+        with self.assertRaises(ValueError):
+            self.store.append_message(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                role="user", content="Question", idempotency_key="user-with-verification",
+                expected_version=0, verification={
+                    "schema": "yuki.verification-provenance.v1",
+                    "citation_integrity": "not_run",
+                    "independent_verifier": "not_run",
+                    "semantic_entailment": "not_proven",
+                    "reason": "direct_application_response",
+                },
+            )
     def test_message_verification_rejects_claim_of_semantic_proof(self):
         invalid = {
             "schema": "yuki.verification-provenance.v1",
