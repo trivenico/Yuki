@@ -249,6 +249,36 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             listed = built.coordinator.list_agents(actor_id=LOCAL_OPERATOR_ACTOR)
             self.assertIn("translator", {item["agent_id"] for item in listed})
 
+    def test_host_role_binding_exposes_only_bounded_builtin_capabilities(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(),
+                trusted_specialist_handler_roles={"translator": "research"},
+            )
+            binding = built.activation_registry.handler_bindings["translator"]
+            self.assertEqual(
+                binding.capabilities, frozenset({"research", "research-analyst"}),
+            )
+            self.assertEqual(binding.permissions, frozenset())
+            self.assertIs(
+                binding.handler, built.supervisor.worker.handlers["research"],
+            )
+            self.assertNotIn("translator", built.supervisor.worker.handlers)
+
+    def test_host_role_binding_rejects_unknown_roles_and_reserved_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "role_not_allowed"):
+                build_local_worker_runtime(
+                    directory, FakeProvider(),
+                    trusted_specialist_handler_roles={"translator": "shell"},
+                )
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "reserved"):
+                build_local_worker_runtime(
+                    directory, FakeProvider(),
+                    trusted_specialist_handler_roles={"research": "research"},
+                )
+
     def test_local_runtime_activates_only_reviewed_host_bound_specialists(self):
         from automation.agent_activation import TrustedHandlerBinding
 
