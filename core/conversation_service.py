@@ -274,6 +274,7 @@ class ConversationService:
         self.answer_evidence_validator = validate_answer_evidence
         # Optional application-composed provider for owner-scoped workspace documents.
         self.knowledge_context_for_owner = None
+        self.knowledge_indexer = None
         self.agent_loop_for_owner = agent_loop_for_owner
         self.memory_for_owner = memory_for_owner
         self.task_result_context_for_owner = task_result_context_for_owner
