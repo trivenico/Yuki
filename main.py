@@ -334,7 +334,7 @@ def main():
     # failure must not prevent the durable conversation loop from starting.
     local_workers = None
     try:
-        local_workers = build_local_worker_runtime(workspace, ai.provider)
+        local_workers = build_local_worker_runtime(workspace, ai.provider, health_aware_routing=True)
     except Exception as exc:
         print(f"Yuki > Specialist worker runtime unavailable ({type(exc).__name__}); chat and other guarded commands remain available.")
     task_runtime = None
