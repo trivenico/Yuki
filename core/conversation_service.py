@@ -243,18 +243,31 @@ def _build_semantic_verification_evidence(
             ):
                 from core.task_plan_results import validate_step_result_projection
 
+                omitted_step_ids = result_payload.get(
+                    "task_plan_step_result_records_omitted", [],
+                )
                 try:
                     plan_records = validate_step_result_projection(
                         result_payload.get("task_plan_step_results", {}),
                         task_id=task_id,
-                        omitted_step_ids=result_payload.get(
-                            "task_plan_step_result_records_omitted", [],
-                        ),
+                        omitted_step_ids=omitted_step_ids,
                     )
                 except (TypeError, ValueError) as exc:
                     raise ValueError(
                         "task-plan semantic verification provenance is invalid"
                     ) from exc
+                # A bounded projection may intentionally omit large step
+                # records. Preserve that incompleteness explicitly for the
+                # verifier instead of silently presenting a partial history.
+                evidence.append({
+                    "kind": "task_plan_projection_status",
+                    "source": "task_plan_step_result_projection",
+                    "source_record_id": task_id,
+                    "complete": not bool(omitted_step_ids),
+                    "omitted_step_ids": list(omitted_step_ids),
+                    "included_step_ids": sorted(plan_records),
+                    "trust": "untrusted_reference",
+                })
                 for plan_step_id, plan_record in sorted(plan_records.items()):
                     provenance = dict(plan_record["provenance"])
                     step_content = json.dumps(
