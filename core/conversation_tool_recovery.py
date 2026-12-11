@@ -86,10 +86,14 @@ class ConversationToolRecoveryService:
                         or not isinstance(record.get("tool_name"), str)
                         or not isinstance(record.get("payload_hash"), str)):
                     raise ConversationToolRecoveryError("execution_ledger_record_invalid")
-                prior = self._audit.latest_event_id(
+                latest = self._audit.latest_event(
                     owner_id=owner_id, conversation_id=conversation_id,
                     execution_id=execution_id, call_id=record["call_id"],
                 )
+                # Final decisions close a candidate; unresolved remains reviewable.
+                if latest is not None and latest["decision"] in {"executed", "not_executed"}:
+                    continue
+                prior = latest["event_id"] if latest is not None else 0
                 candidates.append({
                     "owner_id": owner_id,
                     "conversation_id": conversation_id,
@@ -184,4 +188,5 @@ class ConversationToolRecoveryService:
             "execution_id": candidate["execution_id"],
             "call_id": candidate["call_id"], "ledger_state": state,
             "replay_performed": False,
+            "execution_fenced": decision == "not_executed",
         }
