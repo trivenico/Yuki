@@ -483,6 +483,44 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             original.task_id,
         )
 
+    def test_stale_coordinator_observation_cannot_regress_running_task(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="monotonic-projection",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        task = self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            name="agent-research-collect",
+            steps=[{
+                "name": "collect", "action": "emit",
+                "argument": "Collect evidence",
+                "requires_approval": False,
+            }],
+        )
+        self.assertTrue(self.coordinator._set_subtask(
+            plan.plan_id, "collect", task_id=task.task_id, status="running",
+        ))
+        # A delayed coordinator snapshot sees the task as queued. It may
+        # confirm the same task identity, but must not move the projection
+        # backwards from running to queued.
+        self.assertTrue(self.coordinator._set_subtask(
+            plan.plan_id, "collect", task_id=task.task_id, status="queued",
+        ))
+        current = self.coordinator.get_plan(actor_id="alice", plan_id=plan.plan_id)
+        self.assertEqual(current.subtasks[0].task_id, task.task_id)
+        self.assertEqual(current.subtasks[0].status, "running")
+
+    def test_subtask_projection_rejects_unknown_status(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="unknown-projection-status",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        with self.assertRaises(ValueError):
+            self.coordinator._set_subtask(
+                plan.plan_id, "collect", status="mystery",
+            )
+
     def test_advance_rejects_invalid_dispatch_budget_before_authorization(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="dispatch-budget-invalid",
