@@ -2,7 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.sandbox_process_tree import observe_linux_process_tree
+from core.sandbox_process_tree import (
+    LinuxProcessObservation,
+    LinuxProcessTreeSnapshot,
+    correlate_complete_linux_process_tree,
+    observe_linux_process_tree,
+)
 
 
 BOOT_ID = "12345678-1234-1234-1234-123456789abc"
@@ -19,7 +24,7 @@ class LinuxSandboxProcessTreeTests(unittest.TestCase):
         self.proc = Path(self.temp.name)
         boot = self.proc / "sys/kernel/random"
         boot.mkdir(parents=True)
-        (boot / "boot_id").write_text(BOOT_ID + "\n", encoding="ascii")
+        (boot / "boot_id").write_text(BOOT_ID + "\\n", encoding="ascii")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -59,6 +64,57 @@ class LinuxSandboxProcessTreeTests(unittest.TestCase):
     def test_rejects_invalid_bounds(self):
         with self.assertRaisesRegex(ValueError, "process_limit_invalid"):
             observe_linux_process_tree(proc_root=self.proc, max_processes=True)
+
+    def test_correlates_only_exact_root_identity_on_complete_snapshot(self):
+        snapshot = LinuxProcessTreeSnapshot(
+            host_boot_id=BOOT_ID,
+            processes=(
+                LinuxProcessObservation(10, 1, 100),
+                LinuxProcessObservation(11, 10, 110),
+            ),
+            complete=True,
+            unreadable_processes=0,
+            scanned_processes=2,
+        )
+        result = correlate_complete_linux_process_tree(
+            snapshot, root_pid=10, expected_start_time_ticks=100,
+            expected_host_boot_id=BOOT_ID,
+        )
+        self.assertEqual(result.root, LinuxProcessObservation(10, 1, 100))
+        self.assertEqual(result.descendants, (LinuxProcessObservation(11, 10, 110),))
+
+    def test_rejects_incomplete_snapshot_even_if_root_was_seen(self):
+        snapshot = LinuxProcessTreeSnapshot(
+            host_boot_id=BOOT_ID,
+            processes=(LinuxProcessObservation(10, 1, 100),),
+            complete=False,
+            unreadable_processes=1,
+            scanned_processes=1,
+        )
+        with self.assertRaisesRegex(RuntimeError, "snapshot_incomplete"):
+            correlate_complete_linux_process_tree(
+                snapshot, root_pid=10, expected_start_time_ticks=100,
+                expected_host_boot_id=BOOT_ID,
+            )
+
+    def test_rejects_pid_reuse_and_prior_boot(self):
+        snapshot = LinuxProcessTreeSnapshot(
+            host_boot_id=BOOT_ID,
+            processes=(LinuxProcessObservation(10, 1, 101),),
+            complete=True,
+            unreadable_processes=0,
+            scanned_processes=1,
+        )
+        with self.assertRaisesRegex(RuntimeError, "root_identity_mismatch"):
+            correlate_complete_linux_process_tree(
+                snapshot, root_pid=10, expected_start_time_ticks=100,
+                expected_host_boot_id=BOOT_ID,
+            )
+        with self.assertRaisesRegex(RuntimeError, "boot_mismatch"):
+            correlate_complete_linux_process_tree(
+                snapshot, root_pid=10, expected_start_time_ticks=101,
+                expected_host_boot_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            )
 
 
 if __name__ == "__main__":
