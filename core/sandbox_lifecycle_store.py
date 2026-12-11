@@ -300,6 +300,12 @@ class SandboxLifecycleStore:
     @staticmethod
     def _stored(row: sqlite3.Row) -> StoredSandboxLifecycle:
         record = _record_from(row["record_json"])
+        if (
+            record.identity.attempt_id != row["attempt_id"]
+            or record.identity.owner_id != row["owner_id"]
+            or _canonical(_identity_dict(record.identity)) != row["identity_json"]
+        ):
+            raise ValueError("sandbox_lifecycle_identity_binding_mismatch")
         if _sha(row["record_json"]) != row["record_digest"]:
             raise ValueError("sandbox_lifecycle_record_digest_mismatch")
         return StoredSandboxLifecycle(
