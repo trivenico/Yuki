@@ -349,6 +349,10 @@ class OllamaProvider:
             final_response["usage"] = normalized_usage
         yield {"type": "response", "response": final_response}
 
+    def probe(self) -> bool:
+        """Verify the local Ollama endpoint and configured model without generating text."""
+        return self.is_available()
+
     def generate(self, prompt: str) -> str:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be non-empty text.")
