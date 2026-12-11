@@ -277,6 +277,17 @@ class EvaluationServiceTests(unittest.TestCase):
         saved = journal.get(owner_id="owner-a", experiment_id=experiment.experiment_id)
         self.assertEqual(saved.status, "evaluated")
         self.assertEqual(saved.evaluation_run_id, result.run_id)
+        replay = service.run(
+            owner_id="owner-a", idempotency_key="experiment-eval-1",
+            benchmark_id="smoke", benchmark_version=1,
+            benchmark_digest=self.benchmark.digest, candidate_id="candidate-a",
+            experiment_id=experiment.experiment_id,
+        )
+        self.assertEqual(replay.run_id, result.run_id)
+        self.assertEqual(
+            journal.get(owner_id="owner-a", experiment_id=experiment.experiment_id).event_count,
+            saved.event_count,
+        )
 
     def test_experiment_journal_rejects_mismatched_or_non_running_experiment(self):
         journal = ResearchExperimentJournal(
