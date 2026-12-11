@@ -124,7 +124,9 @@ class SQLiteDockerDeliveryReconciliation:
         self._authorize(operator_id, "sandbox.delivery_receipts.reconcile")
         if not isinstance(delivery, UnresolvedDelivery):
             raise TypeError("delivery_reconciliation_snapshot_required")
-        if (not _SHA.fullmatch(delivery.certificate_sha256)
+        if (type(delivery.certificate_sha256) is not str
+                or not _SHA.fullmatch(delivery.certificate_sha256)
+                or type(delivery.envelope_sha256) is not str
                 or not _SHA.fullmatch(delivery.envelope_sha256)
                 or type(delivery.delivery_id) is not str
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{15,127}", delivery.delivery_id)
@@ -132,7 +134,7 @@ class SQLiteDockerDeliveryReconciliation:
                 or type(delivery.created_at_unix) is not int
                 or type(delivery.updated_at_unix) is not int):
             raise ValueError("delivery_reconciliation_snapshot_invalid")
-        if decision not in self._DECISIONS:
+        if type(decision) is not str or decision not in self._DECISIONS:
             raise ValueError("delivery_reconciliation_decision_invalid")
         if (type(reason) is not str or len(reason.strip()) < 12
                 or len(reason) > 2000 or "\x00" in reason):
@@ -192,7 +194,7 @@ class SQLiteDockerDeliveryReconciliation:
     def list_decisions(self, *, operator_id: str, certificate_sha256: str,
                        delivery_id: str) -> tuple[dict, ...]:
         self._authorize(operator_id, "sandbox.delivery_receipts.inspect")
-        if not _SHA.fullmatch(certificate_sha256):
+        if type(certificate_sha256) is not str or not _SHA.fullmatch(certificate_sha256):
             raise ValueError("delivery_certificate_fingerprint_invalid")
         if (type(delivery_id) is not str
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{15,127}", delivery_id)):
