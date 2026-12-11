@@ -232,6 +232,55 @@ class TaskResultContextProvider:
                 raise TaskResultContextError(
                     "Selected task contains invalid task-plan result provenance; no model request should be sent."
                 ) from exc
+        # A successful status field alone is not sufficient provenance.
+        # Require the owner-scoped latest journal event to bind this exact result.
+        event_getter = getattr(self._task_store, "get_completion_event_for_owner", None)
+        if not callable(event_getter):
+            raise TaskResultContextError(
+                "Task store cannot prove completion-event provenance; no model request should be sent."
+            )
+        try:
+            completion_event = event_getter(
+                task_id, owner_id=owner_id, session_id=session_id,
+            )
+        except Exception as exc:
+            raise TaskResultContextError(
+                "Task completion journal could not be safely resolved; no model request should be sent."
+            ) from exc
+        canonical_result = json.dumps(
+            result_payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+        expected_result_digest = hashlib.sha256(canonical_result.encode("utf-8")).hexdigest()
+        if (
+            not isinstance(completion_event, Mapping)
+            or completion_event.get("task_id") != task_id
+            or completion_event.get("event") != "succeeded"
+            or type(completion_event.get("sequence")) is not int
+            or completion_event.get("sequence") < 1
+            or not isinstance(completion_event.get("details"), Mapping)
+            or completion_event["details"].get("result_sha256") != expected_result_digest
+        ):
+            raise TaskResultContextError(
+                "Selected task result does not match its owner-scoped completion journal; no model request should be sent."
+            )
+        event_at = completion_event.get("at")
+        if not isinstance(event_at, str) or not event_at.strip() or len(event_at) > 64:
+            raise TaskResultContextError("Task completion journal timestamp is invalid.")
+        try:
+            parsed_event_at = datetime.fromisoformat(event_at.replace("Z", "+00:00"))
+            if parsed_event_at.tzinfo is None or parsed_event_at.utcoffset() is None:
+                raise ValueError("timezone required")
+            parsed_event_at = parsed_event_at.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise TaskResultContextError("Task completion journal timestamp is invalid.") from exc
+        if parsed_event_at < parsed_lifecycle["created_at"]:
+            raise TaskResultContextError("Task completion journal predates task creation.")
+        lifecycle["completion_event"] = {
+            "sequence": completion_event["sequence"],
+            "at": event_at,
+            "result_sha256": expected_result_digest,
+        }
         step_results = {"task_result": result_payload}
         raw_claims = []
         provider_claims = []
