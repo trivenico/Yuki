@@ -272,6 +272,7 @@ class ConversationService:
         if role_engine is not None and not isinstance(role_engine, RoleEngine):
             raise TypeError("role_engine must be a RoleEngine instance.")
         self.agent_loop = agent_loop
+        self.answer_evidence_validator = validate_answer_evidence
         self.agent_loop_for_owner = agent_loop_for_owner
         self.memory_for_owner = memory_for_owner
         self.task_result_context_for_owner = task_result_context_for_owner
