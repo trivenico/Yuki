@@ -41,6 +41,7 @@ def build_local_conversation_runtime(
     owner_id_factory: Callable[[], str] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
     token_usage_tracker: TokenUsageTracker | None = None,
+    semantic_verifier: Callable[..., Any] | None = None,
 ) -> LocalConversationRuntime:
     """Build the installed CLI's persistent chat service with fail-closed tools."""
     if not isinstance(config, dict):
@@ -49,6 +50,8 @@ def build_local_conversation_runtime(
         raise TypeError("memory_for_owner must be callable.")
     if token_usage_tracker is not None and not isinstance(token_usage_tracker, TokenUsageTracker):
         raise TypeError("token_usage_tracker must be a TokenUsageTracker.")
+    if semantic_verifier is not None and not callable(semantic_verifier):
+        raise TypeError("semantic_verifier must be callable.")
     # Validate all caller-controlled runtime settings before constructing a
     # provider or touching persistent identity/storage resources.
     max_turns = config.get("max_agent_steps", 8)
@@ -83,4 +86,5 @@ def build_local_conversation_runtime(
         config, agent_loop=agent_loop, owner_id=owner_id,
         **({"store_factory": store_factory} if store_factory is not None else {}),
         memory_for_owner=memory_for_owner,
+        semantic_verifier=semantic_verifier,
     )
