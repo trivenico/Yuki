@@ -535,5 +535,54 @@ class TaskRuntimeTests(unittest.TestCase):
                          ["task.created"])
 
 
+    def test_retry_lineage_is_bounded_to_three_generations(self):
+        task = self.create("retry-lineage-root")
+        current = task
+        for generation in range(1, 4):
+            claimed = self.store.claim_next(worker_id=f"retry-worker-{generation}")
+            self.assertIsNotNone(claimed)
+            failed = self.runtime.fail(
+                actor_id="alice", task_id=claimed.run_id,
+                expected_version=claimed.version,
+                worker_id=f"retry-worker-{generation}",
+                error_code="provider_error",
+            )
+            current = self.runtime.retry_failed(
+                actor_id="alice", task_id=failed.task_id,
+                expected_version=failed.version,
+            )
+            self.assertEqual(current.state, "queued")
+        claimed = self.store.claim_next(worker_id="retry-worker-final")
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=claimed.run_id,
+            expected_version=claimed.version, worker_id="retry-worker-final",
+            error_code="provider_error",
+        )
+        with self.assertRaisesRegex(WorkflowTransitionError, "retry_limit_exceeded"):
+            self.runtime.retry_failed(
+                actor_id="alice", task_id=failed.task_id,
+                expected_version=failed.version,
+            )
+
+    def test_specialist_task_retry_requires_fresh_coordinator_dispatch(self):
+        specialist = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="specialist-no-direct-retry",
+            name="agent-translator-translation", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="specialist-worker")
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=specialist.task_id,
+            expected_version=claimed.version, worker_id="specialist-worker",
+            error_code="specialist_handler_failed",
+        )
+        with self.assertRaisesRegex(
+            WorkflowTransitionError, "redispatched through the coordinator"
+        ):
+            self.runtime.retry_failed(
+                actor_id="alice", task_id=failed.task_id,
+                expected_version=failed.version,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
