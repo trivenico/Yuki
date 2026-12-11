@@ -82,6 +82,9 @@ class TrustedDockerObservationVerifier:
 
     def verify(
         self, *, evidence: DockerHostObservationEvidence, owner_id: str, attempt_id: str,
+        delivery_certificate_sha256: str | None = None,
+        delivery_id: str | None = None,
+        delivery_envelope_sha256: str | None = None,
     ) -> VerifiedDockerObservationAttestation:
         if not isinstance(evidence, DockerHostObservationEvidence):
             raise ValueError("docker_verifier_evidence_type_invalid")
@@ -122,4 +125,7 @@ class TrustedDockerObservationVerifier:
             expected_peer_socket_device=peer.socket_device,
             expected_peer_socket_inode=peer.socket_inode,
             expected_container_ids=(lifecycle.record.container_id,),
+            delivery_certificate_sha256=delivery_certificate_sha256,
+            delivery_id=delivery_id,
+            delivery_envelope_sha256=delivery_envelope_sha256,
         )
