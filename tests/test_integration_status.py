@@ -26,6 +26,8 @@ class IntegrationStatusTests(unittest.TestCase):
         )
         self.assertEqual(report["status"], "composed")
         self.assertIn("no network", report["semantics"].lower())
+        self.assertEqual(report["agent_catalog"]["total"], 100)
+        self.assertFalse(report["agent_catalog"]["execution_enabled"])
 
     def test_invalid_inputs_are_rejected(self):
         with self.assertRaises(TypeError):
