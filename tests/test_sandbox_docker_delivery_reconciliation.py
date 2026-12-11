@@ -116,6 +116,21 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
                 delivery_id=self.delivery_id,
             )
 
+    def test_verification_evidence_records_reject_mutation(self):
+        SandboxAttestationChallengeStore(self.path)
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "delivery_verification_immutable"):
+                db.execute("""
+                    UPDATE sandbox_docker_delivery_verifications
+                    SET consumed_at_unix=1
+                    WHERE certificate_sha256=? AND delivery_id=?
+                """, (self.cert, self.delivery_id))
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "delivery_verification_immutable"):
+                db.execute("""
+                    DELETE FROM sandbox_docker_delivery_verifications
+                    WHERE certificate_sha256=? AND delivery_id=?
+                """, (self.cert, self.delivery_id))
+
     def test_invalid_decision_and_short_reason_are_rejected(self):
         record = self.service.list_unresolved(operator_id="operator-1")[0]
         with self.assertRaisesRegex(ValueError, "decision_invalid"):
