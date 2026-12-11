@@ -229,6 +229,8 @@ class ResearchExperimentJournal:
                 raise ValueError("candidate cannot be its own parent")
         if self.candidate_registry is not None:
             registered = self.candidate_registry.get(owner_id=owner, candidate_id=candidate)
+            if not self.candidate_registry.has_artifact(owner_id=owner, candidate_id=candidate):
+                raise CandidateConflict("experiment candidate must have immutable artifact bytes stored")
             if registered.content_digest != candidate_digest:
                 raise CandidateConflict("experiment candidate digest does not match registered candidate")
             if (
