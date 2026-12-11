@@ -97,6 +97,52 @@ def test_temporal_provenance_cannot_be_used_to_assert_freshness():
         )
 
 
+def test_source_record_provenance_is_preserved_for_verification():
+    evidence = [{
+        "source": "owner_memory",
+        "claim_key": "deployment.region",
+        "claim_value": "London",
+        "conflict_status": "consistent_with_supplied_evidence",
+        "source_record_id": "memory-17",
+        "source_sequence": 4,
+    }]
+    result = validate_answer_evidence(
+        "The saved deployment region is London "
+        "[evidence:owner_memory:deployment.region:London]",
+        evidence,
+    )
+    assert result["valid"] is True
+    assert result["source_record_provenance"] == [{
+        "source": "owner_memory",
+        "claim_key": "deployment.region",
+        "source_record_id": "memory-17",
+        "source_sequence": 4,
+    }]
+
+
+@pytest.mark.parametrize("provenance", [
+    {"source_record_id": None},
+    {"source_sequence": 4},
+    {"source_record_id": " memory-17 "},
+    {"source_record_id": "memory-17", "source_sequence": True},
+    {"source_record_id": "memory-17", "source_sequence": 0},
+])
+def test_invalid_source_record_provenance_fails_closed(provenance):
+    evidence = [{
+        "source": "owner_memory",
+        "claim_key": "deployment.region",
+        "claim_value": "London",
+        "conflict_status": "consistent_with_supplied_evidence",
+        **provenance,
+    }]
+    with pytest.raises(ValueError):
+        validate_answer_evidence(
+            "The saved deployment region is London "
+            "[evidence:owner_memory:deployment.region:London]",
+            evidence,
+        )
+
+
 def test_answer_cannot_ignore_available_structured_evidence():
     result = validate_answer_evidence(
         "The deployment is complete.",
