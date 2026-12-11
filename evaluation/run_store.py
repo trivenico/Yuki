@@ -195,13 +195,17 @@ class EvaluationRunStore:
             raise ValueError("benchmark_version must be a positive integer")
         if not isinstance(benchmark_digest, str) or not _DIGEST_RE.fullmatch(benchmark_digest):
             raise ValueError("benchmark_digest must be a SHA-256 hex digest")
+        if candidate_digest is not None and (not isinstance(candidate_digest, str) or not _DIGEST_RE.fullmatch(candidate_digest)):
+            raise ValueError("candidate_digest must be a SHA-256 hex digest")
         env = EvaluationRunStore._environment(environment)
-        return EvaluationRunStore._record_digest({
+        fields = {
             "benchmark_id": benchmark, "benchmark_version": benchmark_version,
             "benchmark_digest": benchmark_digest, "candidate_id": candidate,
             "provider_id": provider, "model_id": model, "environment": env,
-            "candidate_digest": candidate_digest,
-        })
+        }
+        if candidate_digest is not None:
+            fields["candidate_digest"] = candidate_digest
+        return EvaluationRunStore._record_digest(fields)
 
     def acquire_claim(
         self, *, owner_id: str, idempotency_key: str, request_digest: str,
@@ -296,8 +300,9 @@ class EvaluationRunStore:
             "benchmark_id": benchmark, "benchmark_version": benchmark_version,
             "benchmark_digest": benchmark_digest, "candidate_id": candidate,
             "provider_id": provider, "model_id": model, "environment": env,
-            "candidate_digest": candidate_digest,
         }
+        if candidate_digest is not None:
+            request_fields["candidate_digest"] = candidate_digest
         request_digest = self._record_digest(request_fields)
         now = datetime.now(timezone.utc).isoformat()
         run_id = secrets.token_urlsafe(18)
@@ -414,7 +419,6 @@ class EvaluationRunStore:
             "benchmark_version": run.benchmark_version,
             "benchmark_digest": run.benchmark_digest,
             "candidate_id": run.candidate_id,
-            "candidate_digest": run.candidate_digest,
             "provider_id": run.provider_id,
             "model_id": run.model_id,
             "environment": run.environment,
@@ -427,6 +431,8 @@ class EvaluationRunStore:
             "report_digest": run.report_digest,
             "created_at": run.created_at,
         }
+        if run.candidate_digest is not None:
+            fields["candidate_digest"] = run.candidate_digest
         return hmac.compare_digest(
             EvaluationRunStore._record_digest(fields), run.record_digest
         )
