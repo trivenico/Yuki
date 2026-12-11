@@ -175,5 +175,28 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(opened, [])
 
 
+    def test_strict_verifier_policy_is_enforced_before_opening_shared_store(self):
+        from unittest.mock import patch
+        opened = []
+        with patch.dict("os.environ", {"YUKI_REQUIRE_SEMANTIC_VERIFIER": "true"}):
+            with self.assertRaisesRegex(RuntimeError, "no independent semantic verifier"):
+                build_conversation_application_runtime(
+                    {}, agent_loop=_agent_loop(),
+                    store_factory=lambda config: opened.append(True),
+                )
+        self.assertEqual(opened, [])
+
+    def test_invalid_strict_verifier_policy_is_rejected_before_opening_shared_store(self):
+        from unittest.mock import patch
+        opened = []
+        with patch.dict("os.environ", {"YUKI_REQUIRE_SEMANTIC_VERIFIER": "enabled"}):
+            with self.assertRaisesRegex(RuntimeError, "exactly 'true' or 'false'"):
+                build_conversation_application_runtime(
+                    {}, agent_loop=_agent_loop(),
+                    store_factory=lambda config: opened.append(True),
+                )
+        self.assertEqual(opened, [])
+
+
 if __name__ == "__main__":
     unittest.main()
