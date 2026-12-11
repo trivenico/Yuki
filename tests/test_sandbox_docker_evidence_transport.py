@@ -63,14 +63,28 @@ class AuthenticatedDockerEvidenceIngressTests(unittest.TestCase):
         self.verifier._challenge_store = SimpleNamespace(
             database_path=str(Path(self.temp.name) / "delivery-receipts.db"),
         )
-        self.verifier.verify.return_value = SimpleNamespace(
-            lifecycle_attempt_id="attempt-1", lifecycle_version=3,
-            payload_digest=self.evidence.signed_observation.payload_digest,
-        )
+        self.verifier.verify.side_effect = self._verify_and_commit_receipt
         self.ingress = AuthenticatedDockerEvidenceIngress(
             identities=self.registry, verifier=self.verifier, receipts=self.receipts,
         )
         self.delivery_id = "delivery-identifier-0001"
+
+    def _verify_and_commit_receipt(self, **kwargs):
+        receipt = SimpleNamespace(
+            lifecycle_attempt_id="attempt-1", lifecycle_version=3,
+            payload_digest=self.evidence.signed_observation.payload_digest,
+        )
+        self.receipts.finish(
+            certificate_sha256=kwargs["delivery_certificate_sha256"],
+            delivery_id=kwargs["delivery_id"],
+            envelope_sha256=kwargs["delivery_envelope_sha256"],
+            receipt={
+                "lifecycle_attempt_id": receipt.lifecycle_attempt_id,
+                "lifecycle_version": receipt.lifecycle_version,
+                "payload_digest": receipt.payload_digest,
+            },
+        )
+        return receipt
 
     def test_round_trip_uses_registry_owner_not_request_envelope(self):
         envelope = encode_docker_evidence(self.evidence)
