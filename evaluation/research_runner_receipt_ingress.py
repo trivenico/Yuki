@@ -19,7 +19,6 @@ from typing import Protocol
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 from evaluation.execution_receipt_store import ExecutionReceiptStore, StoredExecutionReceipt
-from core.sandbox_runtime import SandboxRuntimeError
 
 _MAX_ENVELOPE_BYTES = 96 * 1024
 _MAX_SIGNED_PAYLOAD_BYTES = 64 * 1024
