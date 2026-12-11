@@ -20,6 +20,46 @@ class BrainDependencyAuditTests(unittest.TestCase):
         statuses = {item["key"]: item["status"] for item in report["checks"]}
         self.assertEqual(statuses["answer_evidence_validation"], "disconnected")
 
+    def test_semantic_audit_ledger_must_share_conversation_database(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from core.semantic_verification_audit import SemanticVerificationAuditStore
+        from providers.semantic_verifier import IndependentSemanticVerifier
+
+        class Provider:
+            def __init__(self, model):
+                self.model = model
+                self.base_url = "https://provider.invalid"
+
+            def generate_chat(self, **kwargs):
+                return {"text": "{}"}
+
+        answer_provider = Provider("answer-model")
+        verifier = IndependentSemanticVerifier(
+            Provider("verifier-model"), answer_provider=answer_provider,
+        )
+        with TemporaryDirectory() as directory:
+            conversation_path = Path(directory) / "conversation.sqlite3"
+            matching_audit = SemanticVerificationAuditStore(conversation_path)
+            service = SimpleNamespace(
+                store=SimpleNamespace(database_path=conversation_path),
+                semantic_verifier=verifier,
+                semantic_verification_audit=matching_audit,
+            )
+            runtime = SimpleNamespace(conversations=service)
+            report = build_brain_dependency_audit(answer_provider, runtime, None)
+            statuses = {item["key"]: item["status"] for item in report["checks"]}
+            self.assertEqual(statuses["semantic_claim_verification"], "connected")
+            self.assertEqual(statuses["semantic_verification_audit"], "connected")
+
+            service.semantic_verification_audit = SemanticVerificationAuditStore(
+                Path(directory) / "orphan-audit.sqlite3",
+            )
+            report = build_brain_dependency_audit(answer_provider, runtime, None)
+            statuses = {item["key"]: item["status"] for item in report["checks"]}
+            self.assertEqual(statuses["semantic_verification_audit"], "disconnected")
+
     def test_workspace_knowledge_chat_requires_exact_indexer_and_owner_provider(self):
         from types import SimpleNamespace
 
