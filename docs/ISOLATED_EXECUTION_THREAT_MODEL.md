@@ -165,6 +165,14 @@ This is a diagnostic parser, not a trusted verifier. The procfs root is injectab
 
 The inspector does not establish that the process is actually attached to the inspected cgroup, that controllers are enabled for the subtree, that child processes cannot migrate, or that the kernel enforces the requested resource limits. It does not inspect I/O limits, pressure, delegation, or writable control-file exposure. Missing or inaccessible required controls cause collection to fail rather than being treated as safe. The caller must bind the membership to an independently verified host process identity before any future verifier can use these observations.
 
+### Nonce-bound diagnostic evidence envelope
+
+`core.sandbox_evidence_envelope` defines a bounded, versioned envelope that binds the existing Linux process snapshot and cgroup-v2 observations to a caller-provided nonce, execution-manifest digest, runtime-instance identifier, process PID/start-time pair, optional diagnostic boot identifier, and observation timestamp. The envelope includes a SHA-256 integrity digest over canonicalized evidence and a consistency checker.
+
+This is deliberately **diagnostic-only**. The nonce, manifest digest, runtime identifier, and optional boot identifier are supplied by the caller and are not authenticated by this module. The digest detects accidental or post-creation mutation; it is not a signature or proof of origin. The integrity checker only recomputes envelope consistency. It does not establish that procfs/cgroup roots are genuine host interfaces, that observations are complete, that a runtime instance maps to the process, or that any control is enforced. The envelope always carries `attested=False` and `verification_status="diagnostic_only"`; it must never be used as an authorization input.
+
+The next security step is a separately deployed host verifier that authenticates its own identity, obtains runtime/process identity from the launch supervisor, independently collects host observations, binds them to a one-time nonce and canonical manifest, and signs a bounded evidence result. That verifier and its trust/bootstrap model do not yet exist.
+
 ### Acceptance test protocol
 
 The canary suite must run only on a dedicated disposable test host with no owner secrets and no production credentials. Each test records its exact policy/image/runtime digests and expected denial. At minimum, test host sentinel access, source write attempts, symlink traversal, host socket/device access, host/loopback/link-local/metadata egress, namespace entry, capability escalation, seccomp-denied syscalls, LSM denials, cgroup CPU/memory/PID limits, disk/output quotas, cancellation, daemon restart, and complete cleanup. A test that cannot run is inconclusive, not a pass.
