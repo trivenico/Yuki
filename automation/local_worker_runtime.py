@@ -209,6 +209,8 @@ def build_local_worker_runtime(
     health_aware_routing: bool = False,
     trusted_specialist_handlers: Mapping[str, TrustedHandlerBinding] | None = None,
     trusted_specialist_handler_roles: Mapping[str, str] | None = None,
+    specialist_reviewer_id: str | None = None,
+    specialist_reviewer_token: str | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -355,7 +357,11 @@ def build_local_worker_runtime(
             permissions=frozenset(),
         )
         provider_ids[agent_id] = provider_ids[role]
-    manifest_store = AgentManifestStore(str(root / "yuki_agent_manifests.sqlite3"))
+    manifest_store = AgentManifestStore(
+        str(root / "yuki_agent_manifests.sqlite3"),
+        reviewer_id=specialist_reviewer_id,
+        reviewer_token=specialist_reviewer_token,
+    )
     activation_registry = AgentActivationRegistry(
         str(root / "yuki_agent_activation.sqlite3"),
         manifest_store,
