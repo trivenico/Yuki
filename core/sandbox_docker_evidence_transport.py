@@ -18,6 +18,9 @@ from core.sandbox_docker_attestation import VerifiedDockerObservationAttestation
 from core.sandbox_docker_host_observer import DockerHostObservationEvidence
 from core.sandbox_docker_signer import SignedDockerObservation
 from core.sandbox_docker_verifier_service import TrustedDockerObservationVerifier
+from core.sandbox_docker_delivery_receipts import (
+    DeliveryReceiptConflict, SQLiteDockerEvidenceDeliveryReceipts,
+)
 
 _MAX_ENVELOPE_BYTES = 96 * 1024
 _MAX_PAYLOAD_BYTES = 64 * 1024
@@ -159,32 +162,83 @@ class AuthenticatedDockerEvidenceIngress:
     def __init__(
         self, *, identities: ObserverIdentityRegistry,
         verifier: TrustedDockerObservationVerifier,
+        receipts: SQLiteDockerEvidenceDeliveryReceipts,
     ) -> None:
         if not callable(getattr(identities, "authorize", None)):
             raise TypeError("observer_transport_identity_registry_required")
         if not callable(getattr(verifier, "verify", None)):
             raise TypeError("trusted_docker_observation_verifier_required")
+        if not isinstance(receipts, SQLiteDockerEvidenceDeliveryReceipts):
+            raise TypeError("durable_docker_delivery_receipts_required")
         self._identities = identities
         self._verifier = verifier
+        self._receipts = receipts
 
     def receive(
         self, *, authenticated_peer: AuthenticatedObserverPeer, envelope: bytes,
-    ) -> VerifiedDockerObservationAttestation:
+        delivery_id: str,
+    ) -> dict:
         if not isinstance(authenticated_peer, AuthenticatedObserverPeer):
             raise PermissionError("observer_transport_mutual_tls_identity_required")
-        evidence = _decode_envelope(envelope)
+        envelope_digest = hashlib.sha256(envelope).hexdigest()
+        try:
+            prior = self._receipts.begin(
+                certificate_sha256=authenticated_peer.certificate_sha256,
+                delivery_id=delivery_id, envelope_sha256=envelope_digest,
+            )
+        except DeliveryReceiptConflict:
+            raise PermissionError("observer_transport_delivery_conflict") from None
+        if prior.status == "accepted" and prior.receipt_json is not None:
+            try:
+                return json.loads(prior.receipt_json)
+            except (TypeError, ValueError):
+                raise RuntimeError("observer_transport_receipt_corrupt") from None
+        try:
+            evidence = _decode_envelope(envelope)
+        except Exception:
+            self._receipts.mark_unknown(
+                certificate_sha256=authenticated_peer.certificate_sha256,
+                delivery_id=delivery_id, envelope_sha256=envelope_digest,
+            )
+            raise
         try:
             scope = self._identities.authorize(
                 certificate_sha256=authenticated_peer.certificate_sha256,
                 spiffe_id=authenticated_peer.spiffe_id,
             )
         except Exception:
+            self._receipts.mark_unknown(
+                certificate_sha256=authenticated_peer.certificate_sha256,
+                delivery_id=delivery_id, envelope_sha256=envelope_digest,
+            )
             raise PermissionError("observer_transport_peer_not_authorized") from None
         if (not isinstance(scope, AuthorizedObserverAttempt)
                 or scope.attempt_id != evidence.lifecycle_attempt_id
                 or scope.signing_key_id != evidence.signing_key_id):
+            self._receipts.mark_unknown(
+                certificate_sha256=authenticated_peer.certificate_sha256,
+                delivery_id=delivery_id, envelope_sha256=envelope_digest,
+            )
             raise PermissionError("observer_transport_scope_mismatch")
         # Owner ID comes only from the trusted identity registry, never envelope.
-        return self._verifier.verify(
-            evidence=evidence, owner_id=scope.owner_id, attempt_id=scope.attempt_id,
-        )
+        try:
+            verified = self._verifier.verify(
+                evidence=evidence, owner_id=scope.owner_id, attempt_id=scope.attempt_id,
+            )
+            receipt = {
+                "lifecycle_attempt_id": verified.lifecycle_attempt_id,
+                "lifecycle_version": verified.lifecycle_version,
+                "payload_digest": verified.payload_digest,
+            }
+            self._receipts.finish(
+                certificate_sha256=authenticated_peer.certificate_sha256,
+                delivery_id=delivery_id, envelope_sha256=envelope_digest,
+                receipt=receipt,
+            )
+            return receipt
+        except Exception:
+            self._receipts.mark_unknown(
+                certificate_sha256=authenticated_peer.certificate_sha256,
+                delivery_id=delivery_id, envelope_sha256=envelope_digest,
+            )
+            raise
