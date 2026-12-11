@@ -46,6 +46,11 @@ def build_brain_dependency_audit(
                 getattr(semantic_verifier, "provider", None)
             )
     )
+    from core.semantic_verification_audit import SemanticVerificationAuditStore
+    semantic_audit_store = getattr(conversation_service, "semantic_verification_audit", None)
+    semantic_audit_ok = (
+        semantic_verifier is None and semantic_audit_store is None
+    ) or isinstance(semantic_audit_store, SemanticVerificationAuditStore)
     memory_factory = getattr(conversation_runtime, "memory_provider", None)
     orchestrator = getattr(task_runtime, "task_orchestrator", None)
 
@@ -180,6 +185,8 @@ def build_brain_dependency_audit(
     checks = [
         ("semantic_claim_verification", semantic_verifier_ok,
          "An explicitly injected verifier is called after citation-integrity checks and before answer persistence; its report is schema- and evidence-reference-validated."),
+        ("semantic_verification_audit", semantic_audit_ok,
+         "Configured semantic-verification attempts write privacy-minimized, owner-scoped outcome metadata to the durable SQLite audit ledger; audit write failures fail the answer closed."),
         ("answer_evidence_validation", answer_evidence_validator_ok,
          "Conversation responses use the deterministic structured-evidence citation integrity validator before persistence or streaming."),
         ("conversation_provider", provider is not None and conversation_provider is provider,
