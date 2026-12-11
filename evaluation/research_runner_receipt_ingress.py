@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Protocol
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from core.sandbox_runtime import SandboxRuntimeError
 
 from evaluation.execution_receipt_store import ExecutionReceiptStore, StoredExecutionReceipt
 
@@ -195,8 +196,7 @@ class AuthenticatedResearchReceiptIngress:
             authorized.owner_id, authorized.runner_id, authorized.key_id,
         ):
             raise PermissionError("research_runner_challenge_scope_mismatch")
-        return self._receipts.verify_and_record(
-            payload=payload, signature=signature,
+        bindings = dict(
             expected_key_id=challenge.key_id, expected_nonce=challenge.nonce,
             expected_owner_id=challenge.owner_id, expected_experiment_id=challenge.experiment_id,
             expected_evaluation_run_id=challenge.evaluation_run_id,
@@ -209,4 +209,19 @@ class AuthenticatedResearchReceiptIngress:
             expected_runner_config_digest=challenge.runner_config_digest,
             expected_manifest_digest=challenge.manifest_digest,
         )
+        try:
+            return self._receipts.verify_and_record(
+                payload=payload, signature=signature, **bindings,
+            )
+        except SandboxRuntimeError as first_error:
+            # A concurrent or previously accepted identical submission may
+            # have consumed the nonce while the caller lost its HTTP response.
+            # Only the store's exact-digest + Ed25519 retry verifier may turn
+            # that condition into an idempotent success.
+            try:
+                return self._receipts.verify_existing_retry(
+                    payload=payload, signature=signature, **bindings,
+                )
+            except KeyError:
+                raise first_error
 
