@@ -33,6 +33,42 @@ def test_accepts_supported_claim_with_exact_answer_and_evidence_reference():
     assert result["supported_count"] == 1
 
 
+def test_incomplete_task_plan_projection_cannot_support_dependent_claim():
+    answer = "The deployment step completed successfully."
+    evidence = [
+        {"kind": "source_excerpt", "source": "task_result",
+         "source_record_id": "task-9"},
+        {"kind": "task_plan_step_result", "source_record_id": "task-9",
+         "step_id": "research", "origin": "handler_execution"},
+        {"kind": "task_plan_projection_status", "source_record_id": "task-9",
+         "complete": False, "omitted_step_ids": ["deploy"]},
+    ]
+    report = _report(
+        claim=answer,
+        verdict="supported",
+        refs=(0, 1),
+    )
+    result = validate_semantic_verification(answer, evidence, report)
+    assert result["valid"] is False
+    assert result["uncertain_claims"] == [answer]
+    assert result["claims"][0]["verdict"] == "uncertain"
+
+
+def test_incomplete_task_plan_does_not_taint_unrelated_workspace_claim():
+    answer = "The service has 3 replicas."
+    evidence = [
+        {"kind": "task_plan_projection_status", "source_record_id": "task-9",
+         "complete": False, "omitted_step_ids": ["deploy"]},
+        {"kind": "source_excerpt", "source": "workspace_knowledge",
+         "source_record_id": "workspace-1", "claim_key": "replicas", "claim_value": "3"},
+    ]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(1,)),
+    )
+    assert result["valid"] is True
+    assert result["supported_count"] == 1
+
+
 def test_model_verdict_never_claims_entailment_proof():
     result = validate_semantic_verification(
         "The service has 3 replicas.",
