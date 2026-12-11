@@ -46,6 +46,43 @@ def test_audit_persists_digests_and_bounded_metadata_without_raw_content(tmp_pat
     assert row[5:] == ("valid", 1)
 
 
+def test_audit_preserves_incomplete_task_plan_projection_metadata_privately(tmp_path):
+    store = SemanticVerificationAuditStore(tmp_path / "yuki.sqlite3")
+    evidence = [{
+        "source": "task_result",
+        "source_record_id": "task-private-9",
+        "kind": "task_plan_projection_status",
+        "complete": False,
+        "omitted_step_ids": ["deploy", "publish"],
+    }]
+    store.record(
+        owner_id="owner-a", conversation_id="conversation-a",
+        answer="The task completed.", evidence=evidence,
+        verifier_identity=("verifier",), report=None,
+        reason_code="verifier_execution_or_report_error",
+    )
+    record = store.recent(owner_id="owner-a")[0]
+    projection = record["evidence_refs"][0]
+    assert projection["kind"] == "task_plan_projection_status"
+    assert projection["projection_complete"] is False
+    assert projection["omitted_step_count"] == 2
+    assert projection["omitted_step_ids_digest"]
+    assert "deploy" not in str(record)
+    assert "task-private-9" not in str(record)
+
+
+def test_audit_rejects_malformed_task_plan_projection_metadata(tmp_path):
+    store = SemanticVerificationAuditStore(tmp_path / "yuki.sqlite3")
+    with pytest.raises(ValueError):
+        store.record(
+            owner_id="owner-a", conversation_id="conversation-a",
+            answer="answer",
+            evidence=[{"kind": "task_plan_projection_status",
+                       "complete": False, "omitted_step_ids": ["", None]}],
+            verifier_identity=(), report=None,
+        )
+
+
 @pytest.mark.parametrize("bad_owner", ["", "x" * 201, None])
 def test_audit_rejects_invalid_owner_scope(tmp_path, bad_owner):
     store = SemanticVerificationAuditStore(tmp_path / "yuki.sqlite3")
