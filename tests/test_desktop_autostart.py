@@ -84,7 +84,10 @@ class AutoStartTests(unittest.TestCase):
         self.assertFalse(is_enabled(system="darwin", home=self.home))
 
     def test_linux_exec_escapes_literal_percent_field_codes(self):
-        self.assertEqual(_linux_exec(["/home/user/100% ready/Yuki"]), '"\/home\/user\/100%% ready\/Yuki"')
+        self.assertEqual(
+            _linux_exec(["/home/user/100% ready/Yuki"]),
+            '"/home/user/100%% ready/Yuki"',
+        )
 
     def test_windows_run_key_uses_single_registry_separators(self):
         self.assertEqual(WINDOWS_RUN_KEY, "Software\\Microsoft\\Windows\\CurrentVersion\\Run")
