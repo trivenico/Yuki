@@ -68,7 +68,12 @@ class DockerObservationAttestationTests(unittest.TestCase):
         return {
             "challenge_store": self.store, "payload": payload, "signature": signature,
             "trusted_public_key": self.public, "expected_nonce": self.challenge.nonce,
-            **self.expected, "expected_lifecycle_attempt_id": "attempt-1",
+            "expected_manifest_digest": self.expected["manifest_digest"],
+            "expected_runtime_instance_id": self.expected["runtime_instance_id"],
+            "expected_process_pid": self.expected["process_pid"],
+            "expected_process_start_time_ticks": self.expected["process_start_time_ticks"],
+            "expected_host_boot_id": self.expected["host_boot_id"],
+            "expected_lifecycle_attempt_id": "attempt-1",
             "expected_lifecycle_version": 4, "expected_peer_pid": 55,
             "expected_peer_start_time_ticks": 100, "expected_peer_uid": 0,
             "expected_peer_gid": 0, "expected_peer_executable_path": "/usr/bin/dockerd",
