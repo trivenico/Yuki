@@ -65,6 +65,62 @@ class ConversationAPITests(unittest.TestCase):
             return status, data, response_headers
         return asyncio.run(run())
 
+    def test_unresolved_memory_receipts_are_owner_scoped_and_review_only(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        request_id = "review-memory-receipt"
+        lease_token = "review-memory-lease"
+        store = self.app.conversations.store
+        store.append_message(
+            owner_id=self.user.user_id, conversation_id=cid,
+            role="user", content="Remember this safely",
+            idempotency_key=request_id, expected_version=0,
+            generation_request_id=request_id,
+        )
+        store.acquire_generation_lease(
+            owner_id=self.user.user_id, conversation_id=cid,
+            lease_token=lease_token, ttl_seconds=30,
+        )
+        store.begin_memory_operation(
+            owner_id=self.user.user_id, conversation_id=cid,
+            request_id=request_id, operation="remember",
+            fingerprint="d" * 64, lease_token=lease_token,
+        )
+        store.release_generation_lease(
+            owner_id=self.user.user_id, conversation_id=cid,
+            lease_token=lease_token,
+        )
+
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/memory-operations",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["review_only"])
+        self.assertEqual(data["operations"], [{
+            "request_id": request_id, "operation": "remember", "status": "started",
+            "created_at": data["operations"][0]["created_at"],
+            "updated_at": data["operations"][0]["updated_at"],
+        }])
+
+        other = store.create_conversation(owner_id="another-owner")
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{other['conversation_id']}/memory-operations",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(data, {"error": "not_found"})
+
+    def test_unresolved_memory_receipt_review_validates_limit(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/memory-operations",
+            token=self.issued.token, query=b"limit=101",
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_pagination"})
+
     def test_history_endpoint_includes_durable_memory_operation_status(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
