@@ -147,6 +147,20 @@ class ConversationStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_generation_runs_owner_status
                     ON conversation_generation_runs(owner_id, status, updated_at);
+                CREATE TABLE IF NOT EXISTS conversation_memory_operations (
+                    owner_id TEXT NOT NULL,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+                    request_id TEXT NOT NULL,
+                    operation TEXT NOT NULL CHECK(operation IN ('remember', 'forget', 'correct')),
+                    fingerprint TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('started', 'completed', 'unknown')),
+                    result_json TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(owner_id, conversation_id, request_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_memory_operations_status
+                    ON conversation_memory_operations(owner_id, status, updated_at);
             """)
             message_columns = {row["name"] for row in db.execute("PRAGMA table_info(conversation_messages)")}
             if "verification_json" not in message_columns:
@@ -232,6 +246,133 @@ class ConversationStore:
         if row is None:
             raise ConversationNotFound("conversation not found.")
         return self._conversation(row)
+
+    def begin_memory_operation(
+        self, *, owner_id: str, conversation_id: str, request_id: str,
+        operation: str, fingerprint: str, lease_token: str,
+    ) -> dict[str, Any]:
+        """Durably reserve a memory mutation before touching its external store.
+
+        A surviving 'started' receipt is deliberately never auto-replayed: the
+        memory backend may have committed immediately before a process crash.
+        """
+        owner = self._owner(owner_id)
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160:
+            raise ValueError("request_id must be non-empty text of at most 160 characters.")
+        if operation not in {"remember", "forget", "correct"}:
+            raise ValueError("unsupported memory operation.")
+        if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint):
+            raise ValueError("fingerprint must be a lowercase SHA-256 digest.")
+        if not isinstance(lease_token, str) or not lease_token.strip() or len(lease_token) > 200:
+            raise ValueError("lease_token must be non-empty text of at most 200 characters.")
+        now = self._now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                conversation = db.execute(
+                    "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_id=? AND archived=0",
+                    (conversation_id, owner),
+                ).fetchone()
+                if conversation is None:
+                    raise ConversationNotFound("conversation not found.")
+                lease = db.execute(
+                    """SELECT 1 FROM conversation_generation_leases
+                       WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?""",
+                    (conversation_id, owner, lease_token.strip(), time.time()),
+                ).fetchone()
+                if lease is None:
+                    raise ConversationConflict("generation lease is no longer owned; memory operation was not started.")
+                existing = db.execute(
+                    """SELECT * FROM conversation_memory_operations
+                       WHERE owner_id=? AND conversation_id=? AND request_id=?""",
+                    (owner, conversation_id, request_id.strip()),
+                ).fetchone()
+                if existing is not None:
+                    if existing["operation"] != operation or existing["fingerprint"] != fingerprint:
+                        raise ConversationConflict("memory operation request ID was reused with different content.")
+                    db.commit()
+                    return {
+                        "created": False, "status": existing["status"],
+                        "result": json.loads(existing["result_json"]) if existing["result_json"] else None,
+                    }
+                db.execute(
+                    """INSERT INTO conversation_memory_operations
+                       (owner_id, conversation_id, request_id, operation, fingerprint,
+                        status, result_json, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, 'started', NULL, ?, ?)""",
+                    (owner, conversation_id, request_id.strip(), operation, fingerprint, now, now),
+                )
+                db.commit()
+                return {"created": True, "status": "started", "result": None}
+            except Exception:
+                db.rollback()
+                raise
+
+    def finish_memory_operation(
+        self, *, owner_id: str, conversation_id: str, request_id: str,
+        status: str, result: dict[str, Any] | None, lease_token: str,
+    ) -> dict[str, Any]:
+        """Finalize a memory receipt only while the generation lease is current."""
+        owner = self._owner(owner_id)
+        if status not in {"completed", "unknown"}:
+            raise ValueError("memory operation status must be completed or unknown.")
+        if result is not None and (not isinstance(result, dict) or len(json.dumps(result)) > 4096):
+            raise ValueError("memory operation result must be a small JSON object.")
+        if not isinstance(lease_token, str) or not lease_token.strip() or len(lease_token) > 200:
+            raise ValueError("lease_token must be non-empty text of at most 200 characters.")
+        now = self._now()
+        result_json = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False) if result is not None else None
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                lease = db.execute(
+                    """SELECT 1 FROM conversation_generation_leases
+                       WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?""",
+                    (conversation_id, owner, lease_token.strip(), time.time()),
+                ).fetchone()
+                if lease is None:
+                    raise ConversationConflict("generation lease is no longer owned; memory receipt was not finalized.")
+                cursor = db.execute(
+                    """UPDATE conversation_memory_operations
+                       SET status=?, result_json=?, updated_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='started'""",
+                    (status, result_json, now, owner, conversation_id, request_id),
+                )
+                if cursor.rowcount != 1:
+                    existing = db.execute(
+                        """SELECT status, result_json FROM conversation_memory_operations
+                           WHERE owner_id=? AND conversation_id=? AND request_id=?""",
+                        (owner, conversation_id, request_id),
+                    ).fetchone()
+                    if existing is None or existing["status"] != status:
+                        raise ConversationConflict("memory operation receipt is missing or already finalized differently.")
+                row = db.execute(
+                    """SELECT status, result_json FROM conversation_memory_operations
+                       WHERE owner_id=? AND conversation_id=? AND request_id=?""",
+                    (owner, conversation_id, request_id),
+                ).fetchone()
+                db.commit()
+                return {"status": row["status"], "result": json.loads(row["result_json"]) if row["result_json"] else None}
+            except Exception:
+                db.rollback()
+                raise
+
+    def get_memory_operation(self, *, owner_id: str, conversation_id: str, request_id: str) -> dict[str, Any] | None:
+        owner = self._owner(owner_id)
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT operation, fingerprint, status, result_json, created_at, updated_at
+                   FROM conversation_memory_operations
+                   WHERE owner_id=? AND conversation_id=? AND request_id=?""",
+                (owner, conversation_id, request_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "operation": row["operation"], "fingerprint": row["fingerprint"],
+            "status": row["status"], "result": json.loads(row["result_json"]) if row["result_json"] else None,
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+        }
 
     def list_conversations(self, *, owner_id: str, limit: int = 50, include_archived: bool = False):
         owner = self._owner(owner_id)
