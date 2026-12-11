@@ -160,7 +160,7 @@ def test_evaluated_requires_verified_run_store_and_reference(tmp_path):
     with pytest.raises(ResearchExperimentConflict):
         journal.transition(
             owner_id="owner-a", experiment_id=created.experiment_id,
-            to_status="evaluated", evaluation_run_id="caller-supplied-run",
+            to_status="evaluated", evaluation_run_id="caller-supplied-run", execution_receipt_id="unavailable-receipt",
         )
     # A verified run establishes report integrity and matching metadata, not
     # that candidate code executed in a trusted isolated environment.
@@ -198,7 +198,7 @@ def test_evaluation_run_owner_and_candidate_benchmark_must_match(tmp_path):
     with pytest.raises(KeyError):
         journal.transition(
             owner_id="owner-a", experiment_id=created.experiment_id,
-            to_status="evaluated", evaluation_run_id=wrong_owner_run.run_id,
+            to_status="evaluated", evaluation_run_id=wrong_owner_run.run_id, execution_receipt_id="unavailable-receipt",
         )
     other_store, wrong_candidate_run = _evaluation_store(
         tmp_path, candidate="different-candidate", suffix="candidate",
@@ -207,7 +207,7 @@ def test_evaluation_run_owner_and_candidate_benchmark_must_match(tmp_path):
     with pytest.raises(ResearchExperimentConflict):
         journal.transition(
             owner_id="owner-a", experiment_id=created.experiment_id,
-            to_status="evaluated", evaluation_run_id=wrong_candidate_run.run_id,
+            to_status="evaluated", evaluation_run_id=wrong_candidate_run.run_id, execution_receipt_id="unavailable-receipt",
         )
 
     digest_store, wrong_digest_run = _evaluation_store(
@@ -218,7 +218,7 @@ def test_evaluation_run_owner_and_candidate_benchmark_must_match(tmp_path):
     with pytest.raises(ResearchExperimentConflict, match="candidate"):
         journal.transition(
             owner_id="owner-a", experiment_id=created.experiment_id,
-            to_status="evaluated", evaluation_run_id=wrong_digest_run.run_id,
+            to_status="evaluated", evaluation_run_id=wrong_digest_run.run_id, execution_receipt_id="unavailable-receipt",
         )
 
 
