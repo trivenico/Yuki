@@ -383,6 +383,7 @@ def main():
     # A semantic verifier is optional and disabled unless an operator
     # explicitly configures a separate provider and model identity.
     semantic_verifier = None
+    verifier_provider = None
     verifier_provider_name = os.environ.get("YUKI_VERIFIER_PROVIDER", "").strip().lower()
     verifier_model = os.environ.get("YUKI_VERIFIER_MODEL", "").strip()
     if verifier_provider_name or verifier_model:
@@ -407,6 +408,13 @@ def main():
             )
             print("Yuki > Independent semantic verifier configured.")
         except Exception as exc:
+            close = getattr(verifier_provider, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+            verifier_provider = None
             print(f"Yuki > Independent semantic verifier unavailable ({type(exc).__name__}); verification remains disabled.")
     if require_semantic_verifier and semantic_verifier is None:
         raise RuntimeError(
@@ -422,6 +430,12 @@ def main():
             semantic_verifier=semantic_verifier,
         )
     except Exception as exc:
+        close = getattr(semantic_verifier, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
         print(f"Yuki > Durable Brain chat unavailable ({type(exc).__name__}); guarded legacy commands remain available.")
     if require_semantic_verifier and conversation_runtime is None:
         raise RuntimeError(
