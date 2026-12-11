@@ -13,6 +13,8 @@ from core.sandbox_docker_attestation import (
     verify_docker_observation_attestation_once,
 )
 from core.sandbox_runtime import SandboxRuntimeError
+from core.sandbox_lifecycle import SandboxLifecycleIdentity, SandboxLifecycleRecord, SandboxSupervisorIdentity
+from core.sandbox_lifecycle_store import SandboxLifecycleStore
 
 
 class DockerObservationAttestationTests(unittest.TestCase):
@@ -23,12 +25,19 @@ class DockerObservationAttestationTests(unittest.TestCase):
             encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
         self.temp = tempfile.TemporaryDirectory()
         self.store = SandboxAttestationChallengeStore(Path(self.temp.name) / "challenges.db")
+        self.lifecycle_store = SandboxLifecycleStore(Path(self.temp.name) / "lifecycle.db")
         self.expected = {
             "manifest_digest": "a" * 64, "runtime_instance_id": "runtime-1",
             "process_pid": 1234, "process_start_time_ticks": 987,
             "host_boot_id": "01234567-89ab-cdef-0123-456789abcdef",
         }
         self.challenge = self.store.issue(**self.expected, ttl_seconds=30, now_unix=self.now - 1)
+        supervisor = SandboxSupervisorIdentity("host-supervisor", "1.0", self.expected["host_boot_id"], "key-1")
+        identity = SandboxLifecycleIdentity("attempt-1", "owner-1", "spec-1", self.expected["manifest_digest"], "f"*64, "a"*64, supervisor)
+        self.lifecycle_store.create(SandboxLifecycleRecord(identity=identity))
+        preparing = self.lifecycle_store.transition(attempt_id="attempt-1", owner_id="owner-1", expected_version=0, next_state="preparing")
+        started = self.lifecycle_store.transition(attempt_id="attempt-1", owner_id="owner-1", expected_version=preparing.version, next_state="started", container_id="d"*64, process_pid=1234, process_start_time_ticks=987)
+        self.lifecycle_store.transition(attempt_id="attempt-1", owner_id="owner-1", expected_version=started.version, next_state="running")
         self.peer = {
             "pid": 55, "uid": 0, "gid": 0, "start_time_ticks": 100,
             "host_boot_id": self.expected["host_boot_id"],
@@ -68,20 +77,13 @@ class DockerObservationAttestationTests(unittest.TestCase):
         return {
             "challenge_store": self.store, "payload": payload, "signature": signature,
             "trusted_public_key": self.public, "expected_nonce": self.challenge.nonce,
-            "expected_manifest_digest": self.expected["manifest_digest"],
-            "expected_runtime_instance_id": self.expected["runtime_instance_id"],
-            "expected_process_pid": self.expected["process_pid"],
-            "expected_process_start_time_ticks": self.expected["process_start_time_ticks"],
-            "expected_host_boot_id": self.expected["host_boot_id"],
-            "expected_lifecycle_attempt_id": "attempt-1",
-            "expected_lifecycle_version": 4, "expected_peer_pid": 55,
+            "lifecycle_store": self.lifecycle_store, "owner_id": "owner-1", "attempt_id": "attempt-1", "expected_peer_pid": 55,
             "expected_peer_start_time_ticks": 100, "expected_peer_uid": 0,
             "expected_peer_gid": 0, "expected_peer_executable_path": "/usr/bin/dockerd",
             "expected_peer_executable_sha256": "b" * 64,
             "expected_peer_host_boot_id": self.expected["host_boot_id"],
             "expected_peer_socket_device": 1, "expected_peer_socket_inode": 2,
-            "expected_response_sha256": self.responses,
-            "expected_observation_digest": self.observation_digest,
+            "expected_container_ids": ("d" * 64,),
             "now_unix": self.now,
         }
 
@@ -102,7 +104,7 @@ class DockerObservationAttestationTests(unittest.TestCase):
         verify_docker_observation_attestation_once(**self.args(payload, signature))
 
     def test_rejects_peer_or_lifecycle_substitution(self):
-        for mutation in ("peer", "lifecycle_version"):
+        for mutation in ("peer",):
             claims = json.loads(json.dumps(self.claims))
             if mutation == "peer":
                 claims["peer"]["uid"] = 1000
@@ -112,6 +114,16 @@ class DockerObservationAttestationTests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 with self.assertRaises(SandboxRuntimeError):
                     verify_docker_observation_attestation_once(**self.args(payload, signature))
+
+    def test_rejects_lifecycle_version_change_before_challenge_consumption(self):
+        payload, signature = self.signed()
+        current = self.lifecycle_store.get_verified(attempt_id="attempt-1", owner_id="owner-1")
+        self.lifecycle_store.transition(
+            attempt_id="attempt-1", owner_id="owner-1",
+            expected_version=current.version, next_state="cancelling",
+        )
+        with self.assertRaises(SandboxRuntimeError):
+            verify_docker_observation_attestation_once(**self.args(payload, signature))
 
     def test_rejects_unknown_fields_and_replay(self):
         claims = dict(self.claims, untrusted_extra=True)
