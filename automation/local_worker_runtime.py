@@ -133,16 +133,30 @@ class LocalWorkerRuntime:
             expected_digest=expected_digest,
         )
         try:
-            self.coordinator.register_agent(
-                actor_id=actor_id,
-                agent=SpecialistAgent(
-                    agent_id=agent_id, name=manifest["name"],
-                    capabilities=frozenset(manifest["capabilities"]),
-                    action=manifest["action"],
-                    permissions=frozenset(manifest["permissions"]),
-                    enabled=True,
-                ),
-            )
+            existing = self.coordinator.agents.get(agent_id)
+            if existing is None:
+                self.coordinator.register_agent(
+                    actor_id=actor_id,
+                    agent=SpecialistAgent(
+                        agent_id=agent_id, name=manifest["name"],
+                        capabilities=frozenset(manifest["capabilities"]),
+                        action=manifest["action"],
+                        permissions=frozenset(manifest["permissions"]),
+                        enabled=True,
+                    ),
+                )
+            else:
+                matches_manifest = (
+                    existing.name == manifest["name"]
+                    and existing.capabilities == frozenset(manifest["capabilities"])
+                    and existing.action == manifest["action"]
+                    and existing.permissions == frozenset(manifest["permissions"])
+                )
+                if not matches_manifest:
+                    raise ValueError("manifest_registry_metadata_changed; use a new agent ID")
+                self.coordinator.set_agent_enabled(
+                    actor_id=actor_id, agent_id=agent_id, enabled=True,
+                )
         except Exception:
             self.activation_registry.deactivate(
                 actor_id=actor_id, agent_id=agent_id, expected_version=version,
