@@ -7,6 +7,7 @@ verification contract remains responsible for evidence-reference validation.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -24,6 +25,7 @@ class IndependentSemanticVerifier:
         self.provider = provider
         self.identity = self.provider_identity(provider)
         self._closed = False
+        self._lifecycle_lock = threading.RLock()
 
     @staticmethod
     def provider_identity(provider: Any) -> tuple[str, str, str]:
@@ -37,16 +39,21 @@ class IndependentSemanticVerifier:
 
     def close(self) -> None:
         """Close the separately owned verifier provider exactly once."""
-        if self._closed:
-            return
-        close = getattr(self.provider, "close", None)
-        if callable(close):
-            close()
-        self._closed = True
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            close = getattr(self.provider, "close", None)
+            if callable(close):
+                close()
+            self._closed = True
 
     def __call__(self, answer: str, evidence: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
-        if self._closed:
-            raise RuntimeError("semantic verifier is closed.")
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError("semantic verifier is closed.")
+            return self._verify_locked(answer, evidence)
+
+    def _verify_locked(self, answer: str, evidence: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
         if not isinstance(answer, str) or not answer.strip() or len(answer) > 24_000:
             raise ValueError("answer is empty or exceeds the verifier limit.")
         if not isinstance(evidence, (list, tuple)) or not 1 <= len(evidence) <= 32:
