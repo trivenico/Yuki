@@ -263,125 +263,44 @@ replay prevention, sandbox isolation, evaluation reproducibility, atomic promoti
 and crash recovery. Documentation and proposal generation alone do not satisfy this bar.
 
 
-## Implemented milestone: proposal-only candidate registry
 
-The first registry slice is implemented in `evaluation/evolution_candidates.py`
-with coverage in `tests/test_evolution_candidates.py`. It provides:
+## Repository implementation audit (2026-12-11)
 
-- SQLite persistence through the existing private-file preparation helper,
-  owner-scoped reads, bounded candidate count and payload size.
-- Canonical JSON payloads with SHA-256 content digests, immutable candidate
-  rows, and append-only review-event writes through the registry API.
-- Review writes bound to the exact candidate digest and expected revision,
-  with a transactional state check to reject stale or repeated decisions.
-- A deliberately narrow review vocabulary: `needs_evidence`, `rejected`,
-  and `accepted_for_evaluation`.
+The earlier milestone notes below were removed after a fresh audit of the current
+`feat/task-specialist-audit-correlation` branch. The referenced paths
+`evaluation/evolution_candidates.py`, `tests/test_evolution_candidates.py`,
+`evaluation/execution_receipts.py`, `evaluation/execution_receipt_store.py`,
+and their described tests are not present in the current branch tree and return
+404 when fetched by exact path. They must therefore **not** be treated as
+implemented capabilities on this branch. This is a documentation correction,
+not evidence that those modules never existed in another branch or commit.
 
-This is a proposal/review journal only. `accepted_for_evaluation` is not
-approval to activate a candidate, change configuration, train a model, execute
-code, or invoke tools. The registry has no evaluator, promotion adapter,
-runtime configuration writer, network client, or execution path. Candidate
-text and evidence references are data, never instructions to execute.
+The following foundations are present and were verified in the current branch:
 
-Security boundary limitations are explicit: `owner_id` and `reviewer_id`
-are caller-supplied labels, not authenticated identities or authorization
-proof. SHA-256 detects accidental payload corruption when read, but a
-privileged actor able to rewrite the SQLite database can also rewrite its
-digest; this is not an externally witnessed or non-repudiable audit log.
-Filesystem privacy is defense in depth and does not protect against another
-process running as the same OS account. The separate authenticated owner
-approval and independently verifiable promotion record remain future work.
+- `evaluation/benchmark_registry.py`: versioned benchmark definitions.
+- `evaluation/service.py`: trusted-adapter benchmark execution.
+- `evaluation/run_store.py`: owner-scoped, idempotent evaluation reports with
+  immutable digest verification and expiring execution claims.
+- `evaluation/comparison.py`: evaluation comparison.
+- `companion/evolution.py`: opt-in proposal-oriented observation analysis.
 
+The current evaluation run store's candidate identifier is a label. It does not
+by itself provide an immutable candidate registry, parent-child lineage,
+artifact-to-execution proof, authenticated reviewer identity, or promotion
+authorization. The current branch also has no verified durable experiment
+contract or trusted isolated experiment runner.
 
-## Implemented milestone: evaluation evidence binding
+### Corrected delivery status
 
-The proposal registry now exposes `attach_evaluation` and
-`list_evaluations`. Linking is permitted only after the candidate has reached
-`accepted_for_evaluation`, and requires the exact candidate content digest.
-The supplied completed run is loaded through `EvaluationRunStore` and its
-record integrity is verified before linking. Owner and candidate IDs must
-match.
+1. **Present:** benchmark registry, evaluator, run store, and comparison tools.
+2. **Not verified on this branch:** candidate registry and immutable lineage.
+3. **Not verified on this branch:** candidate execution manifest/receipt contracts
+   and durable receipt journal.
+4. **Not implemented as an integrated lifecycle:** experiment orchestration,
+   trusted isolated runner, evidence-linked candidate evaluation, and
+   owner-authorized promotion.
 
-The immutable link stores the candidate digest, evaluation run ID and record
-digest, report digest, benchmark ID/version/digest, and link timestamp.
-Repeated links are rejected. Reads re-load and re-verify the referenced run
-and compare all stored run/report/benchmark digests, failing closed if the
-underlying evaluation record changes.
-
-This is evidence association, not an evaluator or promotion gate. The registry
-does not decide whether scores meet thresholds, compare baseline runs, infer
-that a benchmark is representative, approve activation, or change live
-configuration. The run store's existing `candidate_id` is an identifier; it
-does not prove that the evaluated runtime artifact was byte-for-byte derived
-from the candidate payload. That stronger artifact-to-execution binding
-requires a future typed candidate adapter and sandbox execution manifest.
-Caller-supplied owner IDs remain labels, not authentication.
-
-
-## Candidate digest binding in evaluation run records
-
-The evaluation run journal now carries an optional `candidate_digest` field.
-When supplied, it participates in the request digest and immutable run-record
-digest, so idempotency and record verification distinguish different candidate
-artifacts even when their human-readable candidate ID is unchanged. Existing
-records are migrated with an empty digest and retain legacy verification
-semantics; they cannot be attached as digest-bound candidate evidence.
-
-The candidate registry's evidence-link operation requires the run's recorded
-candidate digest to equal the reviewed candidate payload digest. This closes
-the previous gap where only the candidate ID was associated with a report.
-
-This is still a caller assertion, not proof of execution provenance. A future
-sandbox runner must independently hash the exact staged artifact, record the
-sandbox image/runtime and input manifest, and produce a signed or otherwise
-independently verifiable execution receipt. Until then, digest binding proves
-what the run record claims it evaluated, not what a process actually loaded.
-
-
-## Implemented milestone: candidate execution evidence contracts
-
-Added `evaluation/execution_receipts.py` with bounded immutable data contracts
-for a candidate execution manifest and completion receipt. Manifest creation
-hashes the exact artifact and input-manifest byte strings supplied by the
-caller, then binds those digests to the reviewed candidate, benchmark identity,
-attempt ID, sandbox image label, runtime identity, runner version, and a
-timezone-aware timestamp. The receipt binds the manifest digest, artifact
-digest, output digest/byte count, exit status, timeout flag, and start/end
-times. Raw output is not retained. Both contracts use canonical JSON and
-SHA-256 integrity verification; inputs and record sizes are bounded.
-
-Focused tests cover exact-byte digest calculation, manifest/receipt tampering,
-attempt/manifest mismatch, malformed types, timestamp ordering, and size/type
-bounds. Tests are authored but have not been run locally.
-
-**Trust limitation:** this is an evidence schema and hashing helper, not a
-sandbox runner, durable receipt store, signature, or remote attestation system.
-The caller supplies artifact bytes and runtime labels; the helper cannot prove
-that a sandbox mounted or executed those bytes, nor authenticate the caller.
-A privileged actor able to replace both a record and its digest can forge this
-integrity-only evidence. The next integration must have the trusted staging
-and runner boundary read back staged bytes, enforce read-only mounts and
-isolation, persist the receipt append-only, and verify a signature from a
-separately protected runner identity. No candidate execution or promotion is
-enabled by this module.
-
-
-## Implemented milestone: durable execution receipt journal
-
-Added `evaluation/execution_receipt_store.py`, an owner-scoped SQLite journal
-for manifest/receipt pairs. It verifies both records before persistence,
-requires the owner label to match the manifest, rejects duplicate attempt IDs,
-applies a bounded per-owner record quota, and verifies canonical serialized
-records plus indexed digests on every read. SQLite triggers reject ordinary
-UPDATE and DELETE operations; raw execution output is never stored.
-
-Regression tests cover owner isolation, duplicate attempts, manifest-owner
-mismatch, round-trip verification, ordinary mutation rejection, and detection
-of a privileged database rewrite after the mutation trigger is removed.
-
-**Trust limitation:** triggers and hashes provide application-level
-immutability and tamper detection, not an independently witnessed audit log.
-A process with sufficient database privileges can remove triggers and rewrite
-the database. The journal is not yet connected to a trusted runner or the
-evaluation run store, and owner IDs remain labels. No candidate execution,
-evaluation promotion, or production activation is enabled.
+The next implementation must begin with a small durable experiment journal that
+references existing benchmark and evaluation-run records, while clearly
+marking caller-supplied runtime metadata as unverified. Do not claim a candidate
+was executed merely because a report contains its identifier or a digest.
