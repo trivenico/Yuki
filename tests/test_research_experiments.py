@@ -33,6 +33,7 @@ def _evaluation_store(tmp_path, *, owner="owner-a", candidate="candidate-v1",
         owner_id=owner, idempotency_key="evaluation-1",
         benchmark_id=benchmark, benchmark_version=version,
         benchmark_digest=digest, candidate_id=candidate,
+        candidate_digest=_digest(candidate),
         provider_id="local", model_id="test-model",
         environment={"platform": "test"}, report=report,
     )
