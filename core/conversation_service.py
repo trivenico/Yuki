@@ -21,6 +21,18 @@ from core.answer_grounding import apply_grounding_policy
 from core.answer_evidence import validate_answer_evidence
 from core.semantic_verification import run_semantic_verifier
 from core.semantic_verification_audit import SemanticVerificationAuditStore
+
+VERIFICATION_PROVENANCE_SCHEMA = "yuki.verification-provenance.v1"
+
+def _verification_provenance(*, citation_integrity='not_run', independent_verifier='not_run', reason='no_claims_requiring_check'):
+    """Describe checks actually performed; semantic entailment is never asserted as proven."""
+    return {
+        "schema": VERIFICATION_PROVENANCE_SCHEMA,
+        "citation_integrity": citation_integrity,
+        "independent_verifier": independent_verifier,
+        "semantic_entailment": "not_proven",
+        "reason": reason,
+    }
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
@@ -1326,6 +1338,7 @@ class ConversationService:
                 assistant_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
                     role="assistant", content=answer,
+                    verification=_verification_provenance(reason="direct_application_response"),
                     idempotency_key=f"assistant:{request_id}",
                     expected_version=user_result["version"], lease_token=lease_token,
                 )
@@ -1380,6 +1393,7 @@ class ConversationService:
                 assistant_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
                     role="assistant", content=answer,
+                    verification=_verification_provenance(reason="direct_application_response"),
                     idempotency_key=f"assistant:{request_id}",
                     expected_version=user_result["version"], lease_token=lease_token,
                 )
@@ -1436,6 +1450,7 @@ class ConversationService:
                 assistant_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
                     role="assistant", content=answer,
+                    verification=_verification_provenance(reason="direct_application_response"),
                     idempotency_key=f"assistant:{request_id}",
                     expected_version=user_result["version"], lease_token=lease_token,
                 )
