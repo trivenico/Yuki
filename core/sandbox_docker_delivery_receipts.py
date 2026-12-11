@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import dataclass
-import hashlib
-import json
 import re
 import sqlite3
 import time
@@ -101,39 +99,6 @@ class SQLiteDockerEvidenceDeliveryReceipts:
         if record.status == "accepted":
             return record
         raise DeliveryReceiptConflict("delivery_outcome_unresolved")
-
-    def finish(self, *, certificate_sha256: str, delivery_id: str, envelope_sha256: str, receipt: dict) -> DeliveryReceipt:
-        self._validate(certificate_sha256, delivery_id, envelope_sha256)
-        if type(receipt) is not dict or set(receipt) != {
-            "lifecycle_attempt_id", "lifecycle_version", "payload_digest",
-        }:
-            raise ValueError("delivery_receipt_schema_invalid")
-        if (type(receipt["lifecycle_attempt_id"]) is not str
-                or type(receipt["lifecycle_version"]) is not int or receipt["lifecycle_version"] < 0
-                or type(receipt["payload_digest"]) is not str or not _SHA256.fullmatch(receipt["payload_digest"])):
-            raise ValueError("delivery_receipt_fields_invalid")
-        encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        now = int(time.time())
-        with closing(self._connect()) as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("""
-                SELECT * FROM sandbox_docker_delivery_receipts
-                WHERE certificate_sha256=? AND delivery_id=?
-            """, (certificate_sha256, delivery_id)).fetchone()
-            if row is None or row["envelope_sha256"] != envelope_sha256 or row["status"] != "started":
-                db.rollback()
-                raise DeliveryReceiptConflict("delivery_receipt_transition_conflict")
-            db.execute("""
-                UPDATE sandbox_docker_delivery_receipts
-                SET status='accepted',receipt_json=?,updated_at_unix=?
-                WHERE certificate_sha256=? AND delivery_id=? AND status='started'
-            """, (encoded, now, certificate_sha256, delivery_id))
-            row = db.execute("""
-                SELECT * FROM sandbox_docker_delivery_receipts
-                WHERE certificate_sha256=? AND delivery_id=?
-            """, (certificate_sha256, delivery_id)).fetchone()
-            db.commit()
-        return self._record(row)
 
     def mark_unknown(self, *, certificate_sha256: str, delivery_id: str, envelope_sha256: str) -> None:
         self._validate(certificate_sha256, delivery_id, envelope_sha256)
