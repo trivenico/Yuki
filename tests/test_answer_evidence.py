@@ -36,6 +36,67 @@ def test_valid_citation_must_match_an_exact_source_key_and_value():
     assert result["semantic_entailment_verified"] is False
 
 
+def test_temporal_provenance_is_validated_without_claiming_freshness():
+    evidence = [{
+        "source": "owner_memory",
+        "claim_key": "deployment.region",
+        "claim_value": "London",
+        "conflict_status": "consistent_with_supplied_evidence",
+        "temporal_evidence": {
+            "contract": "yuki.temporal-evidence.v1",
+            "source": "owner_memory",
+            "source_event_at": None,
+            "record_created_at": None,
+            "record_updated_at": None,
+            "as_of": None,
+            "age_basis": "unknown",
+            "age_seconds": None,
+            "freshness": "not_inferred",
+            "interpretation": "timestamps_and_elapsed_age_describe_provenance_or_retention_not_truth",
+        },
+    }]
+    result = validate_answer_evidence(
+        "The saved deployment region is London "
+        "[evidence:owner_memory:deployment.region:London]",
+        evidence,
+    )
+    assert result["valid"] is True
+    assert result["temporal_provenance"] == [{
+        "source": "owner_memory",
+        "claim_key": "deployment.region",
+        "age_basis": "unknown",
+        "freshness": "not_inferred",
+        "as_of": None,
+    }]
+
+
+def test_temporal_provenance_cannot_be_used_to_assert_freshness():
+    evidence = [{
+        "source": "owner_memory",
+        "claim_key": "deployment.region",
+        "claim_value": "London",
+        "conflict_status": "consistent_with_supplied_evidence",
+        "temporal_evidence": {
+            "contract": "yuki.temporal-evidence.v1",
+            "source": "owner_memory",
+            "source_event_at": None,
+            "record_created_at": None,
+            "record_updated_at": None,
+            "as_of": None,
+            "age_basis": "unknown",
+            "age_seconds": None,
+            "freshness": "current",
+            "interpretation": "timestamps_and_elapsed_age_describe_provenance_or_retention_not_truth",
+        },
+    }]
+    with pytest.raises(ValueError):
+        validate_answer_evidence(
+            "The saved deployment region is London "
+            "[evidence:owner_memory:deployment.region:London]",
+            evidence,
+        )
+
+
 def test_answer_cannot_ignore_available_structured_evidence():
     result = validate_answer_evidence(
         "The deployment is complete.",
