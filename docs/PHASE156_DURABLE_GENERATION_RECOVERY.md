@@ -47,3 +47,9 @@ Do not add automatic expiry or physical deletion until the product defines user-
 ## Limits
 
 Owner-facing tool-operation summaries report the recovery classification captured during interrupted-generation reconciliation. They are not a live query of external providers and do not prove that a third-party side effect occurred. `automatic_replay` is always false. An `operator_review_required` state remains uncertain until separately reconciled through an evidence-backed workflow.
+
+### Live ledger reconciliation
+
+When the conversation runtime is composed with the durable tool execution ledger, the owner-facing review endpoint derives the execution identity from the authenticated owner, conversation, and request ID, then reads the current ledger records and verifies completed-result checksums. It reports aggregate state and counts only; call IDs, tool names, arguments, and result bodies remain private. If the ledger is unavailable or records expected by the checkpoint are missing, the response is `outcome_unknown` rather than an inferred success or non-execution.
+
+This reconciliation is read-only. It does not fence calls, modify ledger state, replay a tool, or declare an external effect successful merely because a checkpoint claims it. The durable ledger remains a local SQLite coordination boundary and is not a cross-host transaction with external providers.
