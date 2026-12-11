@@ -102,6 +102,66 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(advanced.subtasks[0].status, "queued")
             self.assertEqual(built.controller.status()["status"], "stopped")
 
+    def test_dynamic_specialist_alias_manifest_activation_dispatch_and_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                Path(directory), FakeProvider(),
+                trusted_specialist_handler_roles={"translator": "research"},
+            )
+            self.assertTrue(built.probe_provider_health())
+            submitted = built.manifest_store.submit(
+                owner_id="manifest-submitter",
+                manifest={
+                    "agent_id": "translator", "name": "Translator",
+                    "version": "1.0.0", "capabilities": ["research"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = built.manifest_store.review(
+                reviewer_id="independent-reviewer", agent_id="translator",
+                version="1.0.0", expected_digest=submitted["digest"],
+                approve=True,
+            )
+            built.activate_specialist(
+                actor_id=LOCAL_OPERATOR_ACTOR, agent_id="translator",
+                version="1.0.0", expected_digest=approved["digest"],
+            )
+            plan = built.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="dynamic-translator-end-to-end",
+                subtasks=[
+                    SubtaskSpec(
+                        "translate", "Translate supplied text into French",
+                        ("research",), requires_approval=False,
+                    )
+                ],
+            )
+            plan = built.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            task_id = plan.subtasks[0].task_id
+            self.assertIsNotNone(task_id)
+            result = built.supervisor.worker.run_once()
+            self.assertEqual(result.task_id, task_id)
+            self.assertEqual(result.state, "succeeded")
+            self.assertEqual(result.result["specialist"], "translator")
+            self.assertEqual(result.result["output"], "bounded specialist output")
+            self.assertEqual(
+                result.result["provenance"]["evidence_basis"],
+                "supplied_material_only",
+            )
+            self.assertFalse(result.result["provenance"]["verified_externally"])
+            self.assertEqual(result.result["execution"], "text-only")
+            self.assertIsNotNone(
+                built.manifest_store.get(
+                    agent_id="translator", version="1.0.0",
+                )
+            )
+            self.assertEqual(
+                built.activation_registry.get_active(agent_id="translator")["digest"],
+                approved["digest"],
+            )
+
     def test_controller_stop_is_idempotent_when_not_running(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())
