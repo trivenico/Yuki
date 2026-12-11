@@ -378,3 +378,37 @@ class BrainDependencyAuditTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+    def test_required_semantic_verifier_is_reported_disconnected_when_absent(self):
+        from types import SimpleNamespace
+        from core.answer_evidence import validate_answer_evidence
+
+        service = SimpleNamespace(
+            answer_evidence_validator=validate_answer_evidence,
+            semantic_verifier=None,
+            semantic_verification_audit=None,
+        )
+        runtime = SimpleNamespace(conversations=service)
+        report = build_brain_dependency_audit(
+            object(), runtime, None, require_semantic_verifier=True,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["semantic_claim_verification"], "disconnected")
+        self.assertEqual(statuses["semantic_verification_audit"], "disconnected")
+        self.assertEqual(report["status"], "degraded")
+
+    def test_optional_semantic_verifier_remains_explicitly_disabled(self):
+        from types import SimpleNamespace
+        from core.answer_evidence import validate_answer_evidence
+
+        service = SimpleNamespace(
+            answer_evidence_validator=validate_answer_evidence,
+            semantic_verifier=None,
+            semantic_verification_audit=None,
+        )
+        runtime = SimpleNamespace(conversations=service)
+        report = build_brain_dependency_audit(object(), runtime, None)
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["semantic_claim_verification"], "disabled")
+        self.assertEqual(statuses["semantic_verification_audit"], "connected")
