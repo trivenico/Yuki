@@ -360,6 +360,24 @@ def main():
     sniffer = PacketSniffer(detector, enabled=config["security_lab_enabled"])
     exploit_runner = ExploitRunner()
     speaker_verifier = SpeakerVerifier(enabled=False)
+    # One shared composition snapshot feeds both /brain and /readiness so
+    # optional capabilities cannot be reported differently by separate paths.
+    brain_components = {
+        "provider": ai.provider,
+        "skill_agent": agent,
+        "task_agent": task_agent,
+        "conversation_runtime": conversation_runtime,
+        "task_runtime": task_runtime,
+        "specialist_runtime": local_workers,
+        "memory": getattr(conversation_runtime, "memory_provider", None),
+        "searchable_memory": searchable_memory,
+        "planner": executive_planner,
+        "knowledge_indexer": indexer,
+        "recovery_engine": recovery,
+        "stt": stt,
+        "tts": tts,
+        "wakeword": wakeword,
+    }
 
     def dashboard_command(command):
         if command == "/status":
@@ -393,6 +411,18 @@ def main():
                 print(f"Yuki runtime: Python {report['python']} ({report['implementation']}); {report['operating_system']} / {report['architecture']}")
                 for name, capability in report["capabilities"].items():
                     print(f"- {name}: {capability['status']} — {capability['detail']}")
+                brain = build_brain_status(
+                    brain_components,
+                    voice_enabled=config["voice_enabled"],
+                    wakeword_configured=bool(config["wakeword_model_path"]),
+                    network_features_enabled=bool(
+                        config["security_lab_enabled"] or config["sandbox_enabled"] or config["firewall_enabled"]
+                    ),
+                )
+                print(f"Yuki Brain: {brain['status']} (runtime probes: {brain['runtime_probe']})")
+                for component in brain["components"]:
+                    print(f"- Brain / {component['name']}: {component['status']} — {component['detail']}")
+                print(f"- Brain / tool execution: {brain['tool_execution']} — {brain['tool_execution_detail']}")
             except Exception as exc:
                 # Diagnostics must never prevent the guarded core from continuing.
                 print(f"Yuki > Readiness diagnostics unavailable ({type(exc).__name__}).")
@@ -435,7 +465,7 @@ def main():
             print(f"Workspace: {workspace}")
             print(f"Provider: {config['provider']} (configured adapter; availability depends on runtime/model credentials)")
             print(f"Voice: {config['voice_enabled']}; language behavior: {config['language_behavior']}; voice style preference: {config['voice_style']}")
-            print(f"Spoken reply policy: {config['spoken_reply_policy']} (end-to-end reply loop not connected)")
+            print(f"Spoken reply policy: {config['spoken_reply_policy']} (text replies use the durable Brain loop; automatic TTS playback is not yet wired)")
             print(f"Security lab: {config['security_lab_enabled']}; sandbox: {config['sandbox_enabled']}")
             print(f"Firewall: {config['firewall_enabled']} (dry-run={config['firewall_dry_run']}); Gmail: {config['gmail_enabled']}")
             print(f"Skills: {', '.join(agent.registry.names())}")
@@ -479,22 +509,7 @@ def main():
             print(f"Yuki > {result.message} [status={result.status}, steps={result.steps}]")
         elif command in {"/brain", "/brain status"}:
             report = build_brain_status(
-                {
-                    "provider": ai.provider,
-                    "skill_agent": agent,
-                    "task_agent": task_agent,
-                    "conversation_runtime": conversation_runtime,
-                    "task_runtime": task_runtime,
-                    "specialist_runtime": local_workers,
-                    "memory": getattr(conversation_runtime, "memory_provider", None),
-                    "searchable_memory": searchable_memory,
-                    "planner": executive_planner,
-                    "knowledge_indexer": indexer,
-                    "recovery_engine": recovery,
-                    "stt": stt,
-                    "tts": tts,
-                    "wakeword": wakeword,
-                },
+                brain_components,
                 voice_enabled=config["voice_enabled"],
                 wakeword_configured=bool(config["wakeword_model_path"]),
                 network_features_enabled=bool(
