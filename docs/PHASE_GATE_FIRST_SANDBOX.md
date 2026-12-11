@@ -42,3 +42,14 @@ Do not invent empty migrations to satisfy an unsupported fixed-count test.
 ## Release status
 
 Gate-first sandbox execution remains blocked and must not be advertised as production-ready. PostgreSQL versioned migrations remain unimplemented. Neither is a release-readiness claim.
+
+## Existing host lifecycle components: reuse boundary and remaining gap
+
+The repository already has two host-side lifecycle patterns, but neither is a general sandbox execution supervisor:
+
+- `automation.worker_process_manager.WorkerProcessManager` manages explicitly injected specialist worker processes. It provides readiness, cooperative stop, bounded join, and retains a still-live process handle after a stop timeout. It does not create or verify containers, and a cooperative stop is not forced termination.
+- `automation.recovery_sandbox_supervisor.ContainerRuntimeRecoverySupervisor` discovers recovery containers by exact worker/lease/run labels, checks their configured image, stops matching running containers, re-queries runtime state, and requires an injected host process checker before signing a termination receipt. Its HMAC receipt is only as trustworthy as the host key custody and process-checker implementation. This recovery-specific adapter must not be reused as an execution launcher or treated as proof of isolation.
+
+The recovery supervisor's inspect response handling now rejects duplicate JSON object keys and limits accepted UTF-8 inspect output to 256 KiB before parsing. This is a parser/processing bound, not a hard bound on subprocess memory consumption: the current `subprocess.run(capture_output=True)` interface captures output before the size check. A future production adapter must use bounded streaming capture or a Docker API transport with explicit response-size limits to enforce a memory bound at collection time.
+
+The generic sandbox path remains contracts and diagnostics only: `SandboxExecutionProfile` and `SandboxExecutionResult` define request/result shapes, `build_docker_argv` constructs arguments, and Docker/Linux evidence parsers report diagnostic observations. There is no generic host-owned launch/monitor/kill/cleanup adapter, no supervisor-derived immutable container/process identity contract, and no durable cleanup receipt for sandbox workloads. Do not wire the recovery-specific supervisor into this path. Keep untrusted workload execution disabled until a dedicated adapter has independently reviewed launch identity, cancellation escalation, daemon/supervisor crash recovery, process-tree termination, cleanup verification, and bounded output collection.
