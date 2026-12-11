@@ -1040,8 +1040,9 @@ def main():
             parts = command.split(maxsplit=2)
             name, argument = parts[1], parts[2] if len(parts) > 2 else ""
             response = agent.run_skill(name, argument)
-            print(f"Yuki > {response.message}")
+            print(f"Yuki > Skill execution result (not independently semantically verified): {response.message}")
             if response.ok and response.data is not None:
+                print("Skill output (tool-provided data; verify before relying on factual claims):")
                 print(response.data)
         elif command.startswith("/plan-basic "):
             goal = command[len("/plan-basic "):].strip()
