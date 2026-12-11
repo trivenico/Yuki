@@ -179,3 +179,16 @@ The receipt path now has a dedicated `evaluation/research_runner_receipt_ingress
 - The persisted challenge lookup does not authenticate a peer by itself. Authentication comes from the TLS adapter plus the independently provisioned identity registry.
 
 This is an application ingress service, not a deployed HTTPS listener. It is not wired into `main.py`, does not provision certificates or signing keys, and does not start or trust a runner. A production adapter still needs certificate-chain validation, client-auth EKU and exact SPIFFE SAN checks, CRL/OCSP policy, bounded HTTP handling, network policy, lifecycle shutdown, and operator-managed key rotation. No candidate execution is enabled by this change. Regression tests are authored but have not been executed.
+
+
+### Dedicated research-runner HTTPS/mTLS adapter (implemented, host-started only)
+
+`api/research_runner_receipt_server.py` now provides a separate HTTPS listener adapter for `AuthenticatedResearchReceiptIngress`:
+
+- Requires an explicit non-wildcard bind host, bounded port, existing server certificate/private-key, client CA, and client CRL files.
+- Requires TLS client certificates, TLS 1.2 or newer, client-auth EKU, exactly one URI SAN matching the research-runner SPIFFE namespace, and OpenSSL leaf-certificate CRL checking.
+- Enforces a dedicated receipt endpoint, JSON content type, a single bounded Content-Length, rejects transfer/content encodings and Expect, applies a request-body deadline, and limits concurrent request workers.
+- Does not trust HTTP identity headers, does not expose GET/PUT/DELETE operations, and returns only receipt identifiers and digest metadata on success.
+- Server construction binds the configured socket but does not call `serve_forever`; the embedding host must explicitly supervise startup, shutdown, health, and failure handling.
+
+The adapter is not wired into `main.py` or ASGI lifespan, and no listener is started by imports or normal Yuki startup. CRL distribution/rotation, CA issuance, private-key custody, network policy, certificate expiry monitoring, and operational supervision remain deployment requirements. This implementation uses CRL checking; it does not implement OCSP. It also does not prove runner host isolation or that signed observations are truthful. Candidate execution remains disabled. Tests are authored but have not been run.
