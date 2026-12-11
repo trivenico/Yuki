@@ -17,6 +17,7 @@ import hmac
 from typing import Any, Sequence
 
 from core.agent_execution_loop import AgentExecutionLoop, validate_model_request_budget
+from core.answer_grounding import apply_grounding_policy
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
@@ -369,9 +370,10 @@ class ConversationService:
             if not isinstance(extra, str) or len(extra) > 8_000:
                 raise ValueError("system_text must be text of at most 8000 characters.")
             guidance += "\n\nAdditional trusted application guidance:\n" + extra
-        if len(guidance) > 10_000:
-            raise ValueError("combined system guidance exceeds the supported limit.")
-        return guidance
+        try:
+            return apply_grounding_policy(guidance)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("combined system guidance exceeds the supported limit.") from exc
 
     def create(self, *, owner_id: str, title: str = "New conversation") -> dict[str, Any]:
         return self.store.create_conversation(owner_id=owner_id, title=title)
