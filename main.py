@@ -657,7 +657,8 @@ def main():
         elif command == "/knowledge recover":
             if not _confirm("knowledge:recover", "Restore the last valid registry backup and quarantine every source pending re-index.", "high"):
                 print("Yuki > Registry recovery cancelled.")
-                continue            try:
+                continue
+            try:
                 print(indexer.recover_registry(workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
                 print(f"Yuki > Registry recovery failed: {exc}")
