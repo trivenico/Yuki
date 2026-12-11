@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.cgroup_evidence import inspect_cgroup_v2_limits
+from core.cgroup_evidence import inspect_cgroup_v2_limits, inspect_cgroup_v2_hierarchy_limits
 from core.sandbox_runtime import SandboxRuntimeError
 
 
@@ -48,6 +48,46 @@ class CgroupV2EvidenceTests(unittest.TestCase):
         self.assertIsNone(result.memory_max_bytes)
         self.assertIsNone(result.memory_swap_max_bytes)
         self.assertIsNone(result.pids_max)
+
+
+    def _make_hierarchy(self):
+        for relative, cpu, memory, swap, pids in (
+            (".", "200000 100000", "1073741824", "536870912", "256"),
+            ("yuki", "50000 100000", "536870912", "268435456", "128"),
+            ("yuki/task-1", "100000 100000", "805306368", "0", "64"),
+        ):
+            directory = self.root if relative == "." else self.root / relative
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "cpu.max").write_text(cpu + "\\n", encoding="ascii")
+            (directory / "memory.max").write_text(memory + "\\n", encoding="ascii")
+            (directory / "memory.swap.max").write_text(swap + "\\n", encoding="ascii")
+            (directory / "pids.max").write_text(pids + "\\n", encoding="ascii")
+            if relative != "yuki/task-1":
+                (directory / "cgroup.subtree_control").write_text("+cpu +memory +pids\\n", encoding="ascii")
+
+    def test_hierarchy_uses_most_restrictive_ancestor_limits(self):
+        self._make_hierarchy()
+        result = inspect_cgroup_v2_hierarchy_limits("/yuki/task-1", cgroup_root=str(self.root))
+        self.assertEqual(result.ancestor_paths, ("/", "/yuki", "/yuki/task-1"))
+        self.assertEqual(result.effective_cpu_quota, 50000)
+        self.assertEqual(result.effective_cpu_period, 100000)
+        self.assertEqual(result.effective_memory_max_bytes, 536870912)
+        self.assertEqual(result.effective_memory_swap_max_bytes, 0)
+        self.assertEqual(result.effective_pids_max, 64)
+        self.assertFalse(result.attested)
+        self.assertTrue(result.unknown_controls)
+
+    def test_hierarchy_rejects_controller_disabled_on_parent(self):
+        self._make_hierarchy()
+        (self.root / "yuki" / "cgroup.subtree_control").write_text("+cpu +pids\\n", encoding="ascii")
+        with self.assertRaises(SandboxRuntimeError):
+            inspect_cgroup_v2_hierarchy_limits("/yuki/task-1", cgroup_root=str(self.root))
+
+    def test_hierarchy_rejects_missing_ancestor_limit(self):
+        self._make_hierarchy()
+        (self.root / "memory.max").unlink()
+        with self.assertRaises(SandboxRuntimeError):
+            inspect_cgroup_v2_hierarchy_limits("/yuki/task-1", cgroup_root=str(self.root))
 
     def test_rejects_relative_or_noncanonical_membership(self):
         for membership in ("relative", "/yuki/../host", "/yuki//task-1"):
