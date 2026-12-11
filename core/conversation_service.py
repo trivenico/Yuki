@@ -215,6 +215,7 @@ class _GenerationLeaseHeartbeat:
     def __init__(self, store, *, owner_id, conversation_id, lease_token,
                  ttl_seconds: int, interval_seconds: float):
         self.store = store
+        self.answer_evidence_validator = validate_answer_evidence
         self.owner_id = owner_id
         self.conversation_id = conversation_id
         self.lease_token = lease_token
@@ -1332,7 +1333,7 @@ class ConversationService:
                 # This cannot prove semantic entailment; it only rejects fabricated
                 # source/key references and selective citations of conflicting evidence.
                 if status == "completed":
-                    evidence_check = validate_answer_evidence(answer, reconciled_claims)
+                    evidence_check = self.answer_evidence_validator(answer, reconciled_claims)
                     if not evidence_check["valid"]:
                         status = "failed"
                         answer = (
