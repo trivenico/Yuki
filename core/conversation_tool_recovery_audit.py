@@ -175,10 +175,20 @@ class SQLiteConversationToolRecoveryAuditLog:
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("limit must be between 1 and 500")
         with self._connect() as db:
-            rows = db.execute("""SELECT event_id,request_id,decision,created_at,actor_hash,
-                reason_hash,event_hash FROM conversation_tool_recovery_events
-                WHERE owner_id=? AND conversation_id=? ORDER BY event_id DESC LIMIT ?""",
-                (owner_id, conversation_id, limit)).fetchall()
+            db.execute("BEGIN")
+            try:
+                # Verify and read under one SQLite snapshot so a concurrent
+                # mutation cannot slip between integrity verification and listing.
+                if not self._verify_chain_db(db):
+                    raise ConversationToolRecoveryAuditError("audit_integrity_check_failed")
+                rows = db.execute("""SELECT event_id,request_id,decision,created_at,actor_hash,
+                    reason_hash,event_hash FROM conversation_tool_recovery_events
+                    WHERE owner_id=? AND conversation_id=? ORDER BY event_id DESC LIMIT ?""",
+                    (owner_id, conversation_id, limit)).fetchall()
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
         keys = ("event_id","request_id","decision","created_at","actor_hash",
                 "reason_hash","event_hash")
         return [dict(zip(keys, row)) for row in rows]
