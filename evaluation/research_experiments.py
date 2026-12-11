@@ -171,11 +171,13 @@ class ResearchExperimentJournal:
                     previous_digest TEXT NOT NULL,
                     event_digest TEXT NOT NULL,
                     execution_receipt_id TEXT,
+                    evaluation_run_id TEXT,
                     PRIMARY KEY(experiment_id, sequence)
                 )
             """)
             for table, column in (("research_experiments", "execution_receipt_id"),
-                                  ("research_experiment_events", "execution_receipt_id")):
+                                  ("research_experiment_events", "execution_receipt_id"),
+                                  ("research_experiment_events", "evaluation_run_id")):
                 columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
                 if column not in columns:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
@@ -410,16 +412,18 @@ class ResearchExperimentJournal:
             event = {"sequence": seq, "from_status": current, "to_status": to_status,
                      "actor": actor, "note": note, "occurred_at": now,
                      "previous_digest": row["event_head_digest"]}
+            if evaluation_run_id is not None:
+                event["evaluation_run_id"] = evaluation_run_id
             if execution_receipt_id is not None:
                 event["execution_receipt_id"] = execution_receipt_id
             event_digest = self._event_digest(event)
             db.execute("""
                 INSERT INTO research_experiment_events (
                     experiment_id, sequence, from_status, to_status, actor, note,
-                    occurred_at, previous_digest, event_digest, execution_receipt_id
-                ) VALUES (?,?,?,?,?,?,?,?,?,?)
+                    occurred_at, previous_digest, event_digest, execution_receipt_id, evaluation_run_id
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
             """, (identifier, seq, current, to_status, actor, note, now,
-                  row["event_head_digest"], event_digest, execution_receipt_id))
+                  row["event_head_digest"], event_digest, execution_receipt_id, evaluation_run_id))
             db.execute("""
                 UPDATE research_experiments SET status=?, updated_at=?, evaluation_run_id=COALESCE(?, evaluation_run_id),
                     execution_receipt_id=COALESCE(?, execution_receipt_id), event_count=?, event_head_digest=?
@@ -487,6 +491,10 @@ class ResearchExperimentJournal:
                     return False
                 recorded_receipt_id = row["execution_receipt_id"]
                 event["execution_receipt_id"] = recorded_receipt_id
+            if row["evaluation_run_id"] is not None:
+                if row["to_status"] != "evaluated":
+                    return False
+                event["evaluation_run_id"] = row["evaluation_run_id"]
             if row["sequence"] != expected or row["previous_digest"] != previous:
                 return False
             if row["to_status"] not in _STATUSES:
@@ -504,6 +512,11 @@ class ResearchExperimentJournal:
             current == experiment.status
             and previous == experiment.event_head_digest
             and recorded_receipt_id == experiment.execution_receipt_id
+            and (experiment.evaluation_run_id is None or any(
+                row["to_status"] == "evaluated"
+                and row["evaluation_run_id"] == experiment.evaluation_run_id
+                for row in events
+            ))
         )
 
 
