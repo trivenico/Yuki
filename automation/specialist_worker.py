@@ -327,9 +327,14 @@ class SpecialistTaskWorker:
         if claimed is None:
             return None
 
-        agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
-        handler = self.handlers.get(agent_id)
+        registered_ids = set(self.handlers)
         if self.activation_registry is not None:
+            registered_ids.update(self.activation_registry.handler_bindings)
+        agent_id = self._agent_id(claimed.workflow_name, registered_ids)
+        handler = self.handlers.get(agent_id)
+        # Only host-declared dynamic bindings require a reviewed activation pin.
+        # Existing built-in handlers keep their established execution path.
+        if self.activation_registry is not None and agent_id in self.activation_registry.handler_bindings:
             active_binding = self.activation_registry.resolve(agent_id=agent_id)
             handler = active_binding.handler if active_binding is not None else None
         if handler is None:
