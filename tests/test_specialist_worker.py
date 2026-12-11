@@ -286,6 +286,12 @@ class SpecialistWorkerTests(unittest.TestCase):
             "manifest_version": "1.0.0",
             "manifest_digest": approved["digest"],
         })
+        self.assertEqual(active.result["execution_identity"], {
+            "agent_id": "code-review",
+            "handler_authority": "reviewed_manifest",
+            "manifest_version": "1.0.0",
+            "manifest_digest": approved["digest"],
+        })
 
     def test_activation_registry_discovers_dynamic_handler_without_worker_override(self):
         catalog = AgentManifestStore(str(Path(self.tmp.name) / "dynamic-catalog.sqlite"))
