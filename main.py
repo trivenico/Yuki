@@ -292,7 +292,7 @@ def print_help():
   /task-durable GOAL             Queue and approve a durable model-only task
   /plan GOAL                     Inspect a bounded Executive Planner proposal (no dispatch)
   /chat MESSAGE                  Send a message to persistent Brain chat
-  /ask PROMPT                    Send a stateless provider request
+  /ask PROMPT                    Send a message through verified Brain chat
   /status                        Show capability status
   /readiness                     Detect runtime and local model readiness
   /integrations                  Inventory composed, disabled, and missing integrations
@@ -314,7 +314,7 @@ def print_help():
   /recovery actions               List approved recovery handlers
   /recovery run NAME | REASON     Request approval for a recovery handler
   /skills                        List registered skills
-  /ask PROMPT                    Ask the configured AI provider (no tools executed)
+  /ask PROMPT                    Send a message through verified Brain chat
   /task GOAL                      Bounded model-guided task; approve each skill call
   /ask-cloud TASK | PROMPT       Explicitly send an allow-listed task prompt to cloud
   /skill NAME [ARG]              Request one registered skill
