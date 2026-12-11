@@ -224,6 +224,53 @@ class BrainDependencyAuditTests(unittest.TestCase):
         self.assertEqual(statuses["specialist_handler_registry"], "disconnected")
         self.assertEqual(statuses["specialist_owner_session_boundary"], "disconnected")
 
+    def test_composed_specialist_activation_registry_is_audited(self):
+        import tempfile
+        from pathlib import Path
+        from automation.agent_activation import TrustedHandlerBinding
+        from automation.local_worker_runtime import build_local_worker_runtime
+
+        class Provider:
+            def probe(self):
+                return True
+            def is_available(self):
+                return True
+            def generate(self, prompt):
+                return "bounded output"
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                Path(directory), Provider(),
+                trusted_specialist_handlers={
+                    "translator": TrustedHandlerBinding(
+                        lambda _: "trusted translation",
+                        frozenset({"translate"}), frozenset(),
+                    )
+                },
+            )
+            submitted = built.manifest_store.submit(
+                owner_id="manifest-owner",
+                manifest={
+                    "agent_id": "translator", "name": "Translation Specialist",
+                    "version": "1.0.0", "capabilities": ["translate"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = built.manifest_store.review(
+                reviewer_id="reviewer", agent_id="translator", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            built.activate_specialist(
+                actor_id=built.operator_actor_id, agent_id="translator",
+                version="1.0.0", expected_digest=approved["digest"],
+            )
+            report = build_brain_dependency_audit(
+                object(), None, None, specialist_runtime=built,
+            )
+            statuses = {item["key"]: item["status"] for item in report["checks"]}
+            self.assertEqual(statuses["specialist_activation_registry"], "connected")
+            self.assertEqual(statuses["specialist_handler_registry"], "connected")
+
     def test_specialist_cancellation_recovery_contract_is_required(self):
         from types import SimpleNamespace
 
