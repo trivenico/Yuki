@@ -310,6 +310,8 @@ class ResearchExperimentJournal:
         if to_status == "evaluated":
             if self.evaluation_run_store is None:
                 raise ResearchExperimentConflict("verified evaluation-run store is not configured")
+            if self.candidate_registry is None:
+                raise ResearchExperimentConflict("immutable candidate artifact registry is not configured")
             run = self.evaluation_run_store.get(owner_id=owner, run_id=evaluation_run_id)
             with self._connect() as db:
                 experiment = db.execute(
@@ -327,6 +329,19 @@ class ResearchExperimentJournal:
             ):
                 raise ResearchExperimentConflict(
                     "evaluation run does not match experiment owner, candidate, and benchmark"
+                )
+            try:
+                artifact = self.candidate_registry.get_artifact(
+                    owner_id=owner, candidate_id=experiment["candidate_id"],
+                )
+            except (KeyError, RuntimeError, ValueError) as exc:
+                raise ResearchExperimentConflict(
+                    "experiment candidate artifact is missing or failed digest verification"
+                ) from exc
+            artifact_digest = hashlib.sha256(artifact).hexdigest()
+            if not hmac.compare_digest(artifact_digest, experiment["candidate_digest"]):
+                raise ResearchExperimentConflict(
+                    "stored candidate artifact bytes do not match the experiment digest"
                 )
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
