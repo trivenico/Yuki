@@ -19,8 +19,8 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 from core.sandbox_runtime import SandboxRuntimeError
 
 _DIGEST_RE = re.compile(r"^[a-f0-9]{64}$")
-_NONCE_RE = __import__("re").compile(r"^[a-f0-9]{64,128}$")
-_RUNTIME_ID_RE = __import__("re").compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_NONCE_RE = re.compile(r"^[a-f0-9]{64,128}$")
+_RUNTIME_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +128,7 @@ class SandboxAttestationChallengeStore:
         digest = self._nonce_digest(nonce)
         expires = now + ttl_seconds
         try:
-            with self._connect() as db:
+            with closing(self._connect()) as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("""
                     INSERT INTO sandbox_attestation_challenges (
@@ -179,7 +179,7 @@ class SandboxAttestationChallengeStore:
             raise SandboxRuntimeError("challenge consumption time is invalid")
         digest = self._nonce_digest(nonce)
         try:
-            with self._connect() as db:
+            with closing(self._connect()) as db:
                 db.execute("BEGIN IMMEDIATE")
                 row = db.execute("""
                     SELECT * FROM sandbox_attestation_challenges
@@ -236,7 +236,7 @@ class SandboxAttestationChallengeStore:
             raise SandboxRuntimeError("challenge retention parameters are invalid")
         cutoff = now - retain_seconds
         try:
-            with self._connect() as db:
+            with closing(self._connect()) as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("""
                     UPDATE sandbox_attestation_challenges
