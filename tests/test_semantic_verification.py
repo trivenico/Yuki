@@ -99,3 +99,25 @@ def test_rejects_reported_omitted_claims():
             [{"source": "workspace_knowledge"}],
             report,
         )
+
+ 
+def test_rejects_report_that_omits_the_omitted_claims_field():
+    report = _report()
+    del report["omitted_claims"]
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification(
+            "The service has 3 replicas.",
+            [{"source": "workspace_knowledge"}],
+            report,
+        )
+
+
+def test_rejects_malformed_omitted_claim_entries():
+    report = _report()
+    report["omitted_claims"] = [None]
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification(
+            "The service has 3 replicas.",
+            [{"source": "workspace_knowledge"}],
+            report,
+        )
