@@ -104,3 +104,11 @@ def test_cli_direct_cloud_answer_route_is_disabled():
         and node.func.attr == "generate_for"
         for node in ast.walk(cloud_branch)
     )
+
+
+def test_cli_skill_output_is_not_presented_as_semantically_verified_answer():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    assert "Skill execution result (not independently semantically verified)" in source
+    assert "Skill output (tool-provided data; verify before relying on factual claims)" in source
