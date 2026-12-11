@@ -7,6 +7,7 @@ catalog version remains approved and within the host-declared authority ceiling.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from threading import RLock
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
@@ -63,6 +64,10 @@ class AgentActivationRegistry:
                 raise ValueError("trusted_handler_authority_invalid")
             bindings[agent_id] = binding
         self.database_path = prepare_private_sqlite_path(database_path)
+        # Serialize activation mutations against the worker's final authorization
+        # check + durable completion. This is a single-process fence; SQLite
+        # leases remain the cross-process task ownership mechanism.
+        self._execution_lock = RLock()
         self.catalog = catalog
         self.handler_bindings = bindings
         with self._db() as db:
@@ -91,6 +96,12 @@ class AgentActivationRegistry:
                 CREATE INDEX IF NOT EXISTS idx_agent_activation_audit_lookup
                 ON agent_activation_audit(agent_id, audit_id)
             """)
+
+    @contextmanager
+    def execution_guard(self):
+        """Serialize lifecycle mutations with specialist result commitment."""
+        with self._execution_lock:
+            yield
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
