@@ -305,6 +305,19 @@ class ConversationServiceTests(unittest.TestCase):
             tools=[],
         )
 
+    def test_conversation_preflight_includes_grounding_policy(self):
+        guidance = self.service._system_guidance(None)
+        self.assertIn("ANSWER-GROUNDING POLICY (mandatory):", guidance)
+        self.assertIn("A remembered statement proves only", guidance)
+        self.assertIn("Never fabricate citations", guidance)
+
+    def test_grounding_policy_reaches_final_conversation_model_request(self):
+        self.send(text="What is a fact you cannot verify?", request="grounding-policy")
+        system_message = self.observed[0][0]
+        self.assertEqual(system_message["role"], "system")
+        self.assertIn("ANSWER-GROUNDING POLICY (mandatory):", system_message["content"])
+        self.assertIn("Truth is more important than fluency", system_message["content"])
+
     def test_owner_scoped_model_loop_factory_is_used_for_authenticated_owner(self):
         selected = []
         owner_messages = []
