@@ -127,6 +127,26 @@ def build_brain_dependency_audit(
         and isinstance(getattr(specialist_runtime, "approval_session_id", None), str)
         and bool(getattr(specialist_runtime, "approval_session_id", "").strip())
     )
+    specialist_health_router = getattr(specialist_coordinator, "_health_router", None)
+    specialist_agent_health = getattr(specialist_runtime, "health", None)
+    specialist_provider_health = getattr(specialist_runtime, "provider_health", None)
+    specialist_provider_mapping = getattr(specialist_runtime, "provider_by_agent", {})
+    specialist_health_routing_enabled = (
+        getattr(specialist_runtime, "health_aware_routing", False) is True
+    )
+    specialist_health_routing_ok = (
+        not specialist_health_routing_enabled
+        or (
+            specialist_runtime_ok
+            and specialist_health_router is not None
+            and getattr(specialist_health_router, "coordinator", None) is specialist_coordinator
+            and getattr(specialist_health_router, "agent_health", None) is specialist_agent_health
+            and getattr(specialist_health_router, "provider_health", None) is specialist_provider_health
+            and getattr(specialist_health_router, "provider_by_agent", None) == specialist_provider_mapping
+            and isinstance(specialist_provider_mapping, Mapping)
+            and set(specialist_provider_mapping) == set(specialist_handlers)
+        )
+    )
     specialist_cancellation_recovery_ok = (
         specialist_runtime_ok
         and callable(getattr(specialist_task_runtime, "get_by_idempotency_key", None))
@@ -173,6 +193,8 @@ def build_brain_dependency_audit(
          "Worker handlers exactly match the coordinator's enabled specialist registry."),
         ("specialist_owner_session_boundary", specialist_isolation_ok,
          "Specialist task and plan APIs expose owner-scoped persistence checks and the local approval session boundary."),
+        ("specialist_health_routing", specialist_health_routing_ok,
+         "When enabled, specialist dispatch uses the runtime's exact worker-health, provider-health, and per-agent provider identity stores."),
         ("specialist_cancellation_recovery", specialist_cancellation_recovery_ok,
          "Specialist cancellation can recover exact owner-scoped idempotent enqueues and apply monotonic coordinator projection updates."),
     ]
@@ -181,6 +203,7 @@ def build_brain_dependency_audit(
             "key": key,
             "status": (
                 working_memory_status if key == "task_working_memory"
+                else "disabled" if key == "specialist_health_routing" and not specialist_health_routing_enabled
                 else "connected" if ok else "disconnected"
             ),
             "detail": detail,
