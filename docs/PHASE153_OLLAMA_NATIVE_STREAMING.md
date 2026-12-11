@@ -2,7 +2,7 @@
 
 ## Transport
 
-The Ollama provider now implements `generate_chat_stream` against `POST /api/chat` with `stream: true`. It consumes Ollama's newline-delimited JSON response, emits normalized `text_delta` events, and finishes with a provider-neutral response envelope.
+The Ollama provider implements `generate_chat_stream` against `POST /api/chat` with `stream: true`. It consumes Ollama's newline-delimited JSON response, emits normalized `text_delta` events, and finishes with a provider-neutral response envelope.
 
 ## Tool proposals
 
@@ -10,9 +10,14 @@ Tool calls are read from Ollama message chunks and normalized to Yuki's canonica
 
 The final envelope is processed by the same AgentExecutionLoop and guarded tool protocol used by the OpenAI-compatible SSE adapter.
 
+## Cancellation
+
+The adapter accepts a per-request `cancellation_requested` callback. It checks cancellation before opening the request and after each bounded NDJSON response-line read. The agent loop checks cancellation between yielded events and closes the stream iterator on cancellation. See [Phase 155](PHASE155_GENERATION_CANCELLATION.md) for the end-to-end cancellation path and its limits.
+
+Cancellation is cooperative: if the synchronous HTTP read is blocked, cancellation is observed after the read returns or its configured timeout expires. Local Ollama remains local; cancellation does not trigger cloud fallback.
+
 ## Limits and failure behavior
 
-- Local Ollama remains local; there is no cloud fallback.
 - Redirects are rejected.
 - Total NDJSON response: 2 MB.
 - Individual line: 64 KiB.
@@ -33,10 +38,10 @@ loop = AgentExecutionLoop(
 )
 ```
 
-The same authenticated conversation SSE endpoint can now stream local Ollama text when the application composes its agent loop with `adapter.stream_model`.
+The same authenticated conversation SSE endpoint can stream local Ollama text when the application composes its agent loop with `adapter.stream_model`.
 
 ## Remaining work
 
 - Native Anthropic Messages API streaming is still separate work.
 - The Ollama adapter requires an installed and running Ollama model for a live smoke test.
-- Client disconnect cancellation and provider abort remain later reliability work.
+- Provider-specific hard socket abort remains future work; current cancellation is cooperative.
