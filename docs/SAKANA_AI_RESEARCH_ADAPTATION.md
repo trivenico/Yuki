@@ -113,7 +113,7 @@ Define a versioned experiment schema and store with:
 - artifact digests, metrics, safety findings, and evidence references;
 - reviewer/owner decision and rollback target.
 
-The initial evaluation/research_experiments.py journal now provides bounded owner-scoped experiment records, idempotent creation, candidate/parent digest references, and append-only hash-chained lifecycle events. Its regression tests are authored but not run. The evaluation-run ID is currently an association only: it is not resolved against the run store, and neither evaluator identity nor candidate execution is authenticated. Remaining Phase A work includes verified run linkage, durable candidate lineage records, and tighter integration with coordinator/task/evaluation contracts. The journal reuses the existing SQLite file-security convention and does not duplicate the task store.
+The initial evaluation/research_experiments.py journal provides bounded owner-scoped records, idempotent creation, candidate/parent digest references, and append-only hash-chained lifecycle events. When configured with the exact EvaluationRunStore instance, it verifies owner-scoped run retrieval and matches candidate ID plus benchmark identity/digest before allowing the evaluated state. EvaluationService can complete a running experiment and safely replay the same evaluation. Regression tests are authored but not run. This does not authenticate the evaluator's independent identity or prove candidate code executed; the run store does not bind the candidate artifact digest to an executed artifact. Remaining Phase A work includes durable candidate lineage records, artifact-to-run evidence, and tighter coordinator/task integration. The journal reuses the existing SQLite file-security convention and does not duplicate the task store.
 
 ### Phase B — Trusted experiment runner
 
@@ -151,4 +151,4 @@ Require fresh approval bound to the exact candidate digest and evaluation report
 
 ## Recommendation
 
-Continue Phase A by connecting experiment records to verified evaluation-run records and a durable candidate-lineage registry. The initial journal is a useful persistence foundation, not yet an end-to-end research workflow or evidence that candidate code executed.
+Continue Phase A by adding durable candidate-lineage records and binding immutable artifact digests to trusted execution evidence. The evaluation integration is a useful milestone, not yet a trusted isolated research runner or proof that candidate code executed.
