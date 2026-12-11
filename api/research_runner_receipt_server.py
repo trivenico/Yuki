@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 from cryptography import x509
 from cryptography.x509.oid import ExtendedKeyUsageOID, ExtensionOID
 
+from core.sandbox_runtime import SandboxRuntimeError
+from evaluation.execution_receipt_store import ExecutionReceiptStoreUnavailable
 from evaluation.research_runner_receipt_ingress import (
     AuthenticatedResearchReceiptIngress,
     AuthenticatedResearchRunnerPeer,
@@ -203,6 +205,12 @@ class _ResearchRunnerHandler(BaseHTTPRequestHandler):
             return
         except PermissionError:
             self._reply(403, {"error": "runner_not_authorized"})
+            return
+        except SandboxRuntimeError:
+            self._reply(400, {"error": "receipt_rejected"})
+            return
+        except ExecutionReceiptStoreUnavailable:
+            self._reply(503, {"error": "receipt_verification_unavailable"})
             return
         except (ValueError, OSError, ssl.SSLError):
             self._reply(400, {"error": "receipt_request_invalid"})
