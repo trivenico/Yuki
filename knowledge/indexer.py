@@ -249,7 +249,7 @@ class KnowledgeIndexer:
         with path.open("rb") as handle:
             raw = handle.read(KnowledgeIndexer.MAX_FILE_BYTES + 1)
         if len(raw) > KnowledgeIndexer.MAX_FILE_BYTES:
-            raise ValueError("File exceeds the 500 KB indexing limit.")
+            raise ValueError("File exceeds the 50 MB indexing limit.")
         return raw
 
     def index_file(self, path: str | Path, *, workspace: str | Path) -> dict:
@@ -263,7 +263,7 @@ class KnowledgeIndexer:
         chunks = chunk_document_pages(extracted.pages, max_chunks=self.MAX_CHUNKS_PER_SOURCE)
         # Retain exact page provenance in each independently hashed chunk.
         chunk_bodies = [
-            f"Pages: {chunk.page_start}-{chunk.page_end}\\n{chunk.text}"
+            f"Pages: {chunk.page_start}-{chunk.page_end}\n{chunk.text}"
             for chunk in chunks
         ]
         with file_lock(registry_path):
@@ -290,7 +290,7 @@ class KnowledgeIndexer:
             for body in chunk_bodies:
                 digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
                 item = self.memory.remember(
-                    f"Source: {relative_source}\\n{body}", category="lesson",
+                    f"Source: {relative_source}\n{body}", category="lesson",
                     provenance="imported", claim_key="knowledge_chunk_sha256",
                     claim_value=digest,
                 )
