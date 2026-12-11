@@ -24,6 +24,38 @@ MAX_TITLE_CHARS = 160
 MAX_USER_CHARS = 20_000
 MAX_ASSISTANT_CHARS = 24_000
 MAX_MESSAGES_PER_CONVERSATION = 5_000
+VERIFICATION_SCHEMA = "yuki.verification-provenance.v1"
+_VERIFICATION_FIELDS = {"schema", "citation_integrity", "independent_verifier", "semantic_entailment", "reason"}
+_VERIFICATION_ENUMS = {
+    "citation_integrity": {"passed", "failed", "not_run"},
+    "independent_verifier": {"accepted", "rejected", "not_run", "unavailable"},
+    "semantic_entailment": {"not_proven"},
+    "reason": {"verified", "citation_integrity_failed", "independent_verifier_rejected", "verifier_not_configured", "verifier_unavailable", "no_claims_requiring_check", "direct_application_response", "generation_failed", "legacy_metadata_missing"},
+}
+
+def _normalize_verification(value: Any) -> dict[str, str] | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != _VERIFICATION_FIELDS:
+        raise ValueError("verification metadata has an invalid schema.")
+    if value.get("schema") != VERIFICATION_SCHEMA:
+        raise ValueError("verification metadata schema is unsupported.")
+    normalized = {}
+    for field, allowed in _VERIFICATION_ENUMS.items():
+        item = value.get(field)
+        if not isinstance(item, str) or item not in allowed:
+            raise ValueError("verification metadata field is invalid.")
+        normalized[field] = item
+    normalized["schema"] = VERIFICATION_SCHEMA
+    return normalized
+
+def _read_verification(raw: str | None) -> dict[str, str] | None:
+    if raw is None:
+        return None
+    try:
+        return _normalize_verification(json.loads(raw))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
 
 
 class ConversationError(RuntimeError):
@@ -65,6 +97,7 @@ class ConversationStore:
                     sequence INTEGER NOT NULL CHECK(sequence > 0),
                     role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
                     content TEXT NOT NULL,
+                    verification_json TEXT,
                     idempotency_key TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     UNIQUE(conversation_id, sequence),
@@ -106,6 +139,9 @@ class ConversationStore:
                 CREATE INDEX IF NOT EXISTS idx_generation_runs_owner_status
                     ON conversation_generation_runs(owner_id, status, updated_at);
             """)
+            message_columns = {row["name"] for row in db.execute("PRAGMA table_info(conversation_messages)")}
+            if "verification_json" not in message_columns:
+                db.execute("ALTER TABLE conversation_messages ADD COLUMN verification_json TEXT")
 
     @staticmethod
     def _now() -> str:
@@ -137,6 +173,7 @@ class ConversationStore:
             "sequence": row["sequence"],
             "role": row["role"],
             "content": row["content"],
+            "verification": _read_verification(row["verification_json"]) if "verification_json" in row.keys() else None,
             "created_at": row["created_at"],
         }
 
@@ -198,6 +235,7 @@ class ConversationStore:
         self, *, owner_id: str, conversation_id: str, role: str, content: str,
         idempotency_key: str, expected_version: int | None = None,
         generation_request_id: str | None = None, lease_token: str | None = None,
+        verification: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         owner = self._owner(owner_id)
         if not isinstance(role, str) or role not in {"user", "assistant"}:
@@ -213,6 +251,8 @@ class ConversationStore:
             raise ValueError("lease_token must be non-empty text for fenced assistant messages.")
         if expected_version is not None and (type(expected_version) is not int or expected_version < 0):
             raise ValueError("expected_version must be a non-negative integer.")
+        normalized_verification = _normalize_verification(verification)
+        verification_json = json.dumps(normalized_verification, sort_keys=True, separators=(",", ":")) if normalized_verification is not None else None
         now, message_id = self._now(), str(uuid.uuid4())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -254,9 +294,9 @@ class ConversationStore:
                 sequence = conversation["version"] + 1
                 db.execute(
                     """INSERT INTO conversation_messages
-                       (message_id, conversation_id, sequence, role, content, idempotency_key, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (message_id, conversation_id, sequence, role, content, idempotency_key.strip(), now),
+                       (message_id, conversation_id, sequence, role, content, verification_json, idempotency_key, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (message_id, conversation_id, sequence, role, content, verification_json, idempotency_key.strip(), now),
                 )
                 title = conversation["title"]
                 if role == "user" and sequence == 1 and title == "New conversation":
