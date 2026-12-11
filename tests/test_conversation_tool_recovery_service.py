@@ -51,6 +51,7 @@ def test_completed_result_can_be_recorded_as_executed(tmp_path):
     )
     assert result["decision"] == "executed"
     assert result["replay_performed"] is False
+    assert service.scan(owner_id="owner-1", conversation_id="conversation-123456") == ()
     assert audit.verify_chain()
 
 
@@ -64,6 +65,7 @@ def test_claimed_call_is_fenced_before_not_executed_receipt(tmp_path):
     )
     assert result["decision"] == "not_executed"
     assert ledger.mark_started(execution_id, "call-1") is None
+    assert service.scan(owner_id="owner-1", conversation_id="conversation-123456") == ()
     assert audit.verify_chain()
 
 
