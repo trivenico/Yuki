@@ -1950,10 +1950,16 @@ class TaskStore:
                 "cancelled by request" if next_status == "cancelled" else
                 "task deadline expired during recovery" if next_status == "failed" else None
             )
+            release_checked_at = _stamp()
+            if _lease_expired(task["lease_expires_at"], release_checked_at):
+                raise ValueError("worker lease expired before recovery could be committed")
             released = db.execute(
                 """UPDATE agent_tasks SET status=?,worker_id=NULL,lease_expires_at=NULL,
-                   updated_at=?,error=? WHERE id=? AND status='running' AND worker_id=?""",
-                (next_status, now, next_error, task_id, worker_id.strip()),
+                   updated_at=?,error=? WHERE id=? AND status='running' AND worker_id=?
+                     AND lease_expires_at IS NOT NULL
+                     AND julianday(lease_expires_at)>julianday(?)""",
+                (next_status, release_checked_at, next_error, task_id,
+                 worker_id.strip(), release_checked_at),
             )
             if released.rowcount != 1:
                 raise ValueError("task recovery lease changed during resolution")
@@ -1962,6 +1968,7 @@ class TaskStore:
                 "plan_digest": plan_digest, "actor_id": actor_id.strip(),
                 "resolution_reference": resolution_reference,
                 "next_task_status": next_status,
+                "task_lease_released_at": release_checked_at,
             })
             return {
                 "task_id": task_id, "version": next_version,
