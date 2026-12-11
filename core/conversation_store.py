@@ -399,6 +399,35 @@ class ConversationStore:
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
+    def list_unresolved_memory_operations(
+        self, *, owner_id: str, conversation_id: str, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Inspect unresolved receipts for one owned conversation without replaying them."""
+        owner = self._owner(owner_id)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must be non-empty text.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT mo.request_id, mo.operation, mo.status, mo.created_at, mo.updated_at
+                   FROM conversation_memory_operations AS mo
+                   JOIN conversations AS c ON c.conversation_id=mo.conversation_id
+                   WHERE mo.owner_id=? AND mo.conversation_id=? AND c.owner_id=?
+                     AND mo.status IN ('started', 'unknown')
+                   ORDER BY mo.updated_at ASC, mo.request_id ASC LIMIT ?""",
+                (owner, conversation_id, owner, limit),
+            ).fetchall()
+        # Deliberately omit fingerprints and result payloads. This endpoint is
+        # review-only: it provides no operation that can replay or finalize a receipt.
+        return [{
+            "request_id": row["request_id"],
+            "operation": row["operation"],
+            "status": row["status"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        } for row in rows]
+
     def list_conversations(self, *, owner_id: str, limit: int = 50, include_archived: bool = False):
         owner = self._owner(owner_id)
         if type(limit) is not int or not 1 <= limit <= 100:
