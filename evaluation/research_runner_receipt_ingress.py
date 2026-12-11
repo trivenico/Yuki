@@ -11,7 +11,12 @@ from dataclasses import dataclass
 import hashlib
 import json
 import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from typing import Protocol
+
+from core.sqlite_file_security import prepare_private_sqlite_path
 
 from evaluation.execution_receipt_store import ExecutionReceiptStore, StoredExecutionReceipt
 from core.sandbox_runtime import SandboxRuntimeError
@@ -46,6 +51,84 @@ class AuthorizedResearchRunner:
 class ResearchRunnerIdentityRegistry(Protocol):
     def authorize(self, *, certificate_sha256: str, spiffe_id: str) -> AuthorizedResearchRunner:
         """Return an active operator-provisioned mapping or raise PermissionError."""
+
+
+class SQLiteResearchRunnerIdentityRegistry:
+    """Private operator-managed certificate allowlist with explicit revocation."""
+
+    def __init__(self, database_path: str | Path):
+        if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
+            raise ValueError("research_runner_registry_path_required")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        with closing(self._connect()) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS research_runner_identities (
+                    certificate_sha256 TEXT PRIMARY KEY,
+                    spiffe_id TEXT NOT NULL UNIQUE,
+                    owner_id TEXT NOT NULL,
+                    runner_id TEXT NOT NULL,
+                    key_id TEXT NOT NULL,
+                    active INTEGER NOT NULL CHECK(active IN (0,1)),
+                    created_at_unix INTEGER NOT NULL,
+                    revoked_at_unix INTEGER
+                )
+            """)
+
+    def _connect(self):
+        self.database_path = prepare_private_sqlite_path(self.database_path)
+        db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    def register(
+        self, *, certificate_sha256: str, spiffe_id: str,
+        owner_id: str, runner_id: str, key_id: str, now_unix: int,
+    ) -> None:
+        peer = AuthenticatedResearchRunnerPeer(certificate_sha256, spiffe_id)
+        values = (owner_id, runner_id, key_id)
+        if any(type(value) is not str or not _ID.fullmatch(value) for value in values):
+            raise ValueError("research_runner_registry_identity_invalid")
+        if type(now_unix) is not int or now_unix < 0:
+            raise ValueError("research_runner_registry_timestamp_invalid")
+        with closing(self._connect()) as db:
+            try:
+                db.execute(
+                    """INSERT INTO research_runner_identities
+                    (certificate_sha256,spiffe_id,owner_id,runner_id,key_id,active,created_at_unix)
+                    VALUES (?,?,?,?,?,1,?)""",
+                    (peer.certificate_sha256, peer.spiffe_id, owner_id, runner_id, key_id, now_unix),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("research_runner_identity_already_registered") from exc
+
+    def revoke(self, *, certificate_sha256: str, now_unix: int) -> None:
+        if type(certificate_sha256) is not str or not _HEX64.fullmatch(certificate_sha256):
+            raise ValueError("research_runner_certificate_fingerprint_invalid")
+        if type(now_unix) is not int or now_unix < 0:
+            raise ValueError("research_runner_registry_timestamp_invalid")
+        with closing(self._connect()) as db:
+            changed = db.execute(
+                """UPDATE research_runner_identities SET active=0,revoked_at_unix=?
+                WHERE certificate_sha256=? AND active=1""",
+                (now_unix, certificate_sha256),
+            ).rowcount
+        if changed != 1:
+            raise KeyError("active_research_runner_identity_not_found")
+
+    def authorize(self, *, certificate_sha256: str, spiffe_id: str) -> AuthorizedResearchRunner:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                """SELECT owner_id,runner_id,key_id FROM research_runner_identities
+                WHERE certificate_sha256=? AND spiffe_id=? AND active=1""",
+                (certificate_sha256, spiffe_id),
+            ).fetchone()
+        if row is None:
+            raise PermissionError("research_runner_identity_not_active")
+        return AuthorizedResearchRunner(row["owner_id"], row["runner_id"], row["key_id"])
 
 
 class AuthenticatedResearchReceiptIngress:
