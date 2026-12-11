@@ -1145,14 +1145,26 @@ class ConversationServiceTests(unittest.TestCase):
             idempotency_key="crashed-request", expected_version=0,
             generation_request_id="crashed-request",
         )
-        replay = self.service.reply(
-            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
-            user_text="Potentially side-effecting task", request_id="crashed-request",
-            expected_version=0, tools=[],
-        )
+        observed_recovery_writes = []
+        original_append = self.store.append_message
+
+        def capture_append(**kwargs):
+            if kwargs.get("idempotency_key") == "assistant:crashed-request":
+                observed_recovery_writes.append(kwargs.copy())
+            return original_append(**kwargs)
+
+        from unittest.mock import patch
+        with patch.object(self.store, "append_message", side_effect=capture_append):
+            replay = self.service.reply(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                user_text="Potentially side-effecting task", request_id="crashed-request",
+                expected_version=0, tools=[],
+            )
         self.assertTrue(replay["replayed"])
         self.assertIn("interrupted", replay["answer"])
         self.assertEqual(self.observed, [])
+        self.assertEqual(len(observed_recovery_writes), 1)
+        self.assertTrue(observed_recovery_writes[0].get("lease_token"))
         self.assertEqual(self.store.list_interrupted_generations(
             owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
         ), [])
