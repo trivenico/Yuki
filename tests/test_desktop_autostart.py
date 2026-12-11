@@ -6,6 +6,7 @@ from pathlib import Path
 from ui.desktop.autostart import (
     AutoStartError, _command, disable, enable, is_enabled,
 )
+from ui.desktop.launch import _offer_first_run_autostart
 
 
 class AutoStartTests(unittest.TestCase):
@@ -16,6 +17,43 @@ class AutoStartTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_first_run_prompt_enables_startup_only_after_explicit_yes(self):
+        class Settings:
+            def __init__(self): self.values = {}
+            def value(self, key, default=False, type=None): return self.values.get(key, default)
+            def setValue(self, key, value): self.values[key] = value
+        settings = Settings()
+        calls = []
+        _offer_first_run_autostart(settings, ask=lambda: True, enable=lambda: calls.append('enable'), warn=self.fail)
+        self.assertEqual(calls, ['enable'])
+        self.assertTrue(settings.values['autostart_prompted'])
+
+    def test_first_run_no_is_remembered_without_registering_startup(self):
+        class Settings:
+            def __init__(self): self.values = {}
+            def value(self, key, default=False, type=None): return self.values.get(key, default)
+            def setValue(self, key, value): self.values[key] = value
+        settings = Settings()
+        asks = []
+        enabled = []
+        def ask():
+            asks.append(True)
+            return False
+        _offer_first_run_autostart(settings, ask=ask, enable=lambda: enabled.append(True), warn=self.fail)
+        _offer_first_run_autostart(settings, ask=ask, enable=lambda: enabled.append(True), warn=self.fail)
+        self.assertEqual(len(asks), 1)
+        self.assertEqual(enabled, [])
+
+    def test_first_run_registration_failure_is_reported(self):
+        class Settings:
+            def value(self, key, default=False, type=None): return False
+            def setValue(self, key, value): self.saved = (key, value)
+        warnings = []
+        def fail_enable():
+            raise AutoStartError('permission denied')
+        _offer_first_run_autostart(Settings(), ask=lambda: True, enable=fail_enable, warn=warnings.append)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('permission denied', warnings[0])
     def test_linux_enable_status_and_disable_are_idempotent(self):
         target = enable(
             system="linux", home=self.home,
