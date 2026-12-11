@@ -26,7 +26,7 @@ def apply_grounding_policy(system_text: str) -> str:
     """Append the trusted policy exactly once without changing caller guidance."""
     if not isinstance(system_text, str):
         raise TypeError("system guidance must be text")
-    if GROUNDING_POLICY_MARKER in system_text:
+    if GROUNDING_POLICY in system_text:
         return system_text
     combined = system_text.rstrip() + "\n\n" + GROUNDING_POLICY
     if len(combined) > 10_000:
