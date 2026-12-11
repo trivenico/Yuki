@@ -341,8 +341,6 @@ class ResearchExperimentJournal:
         if to_status != "evaluated" and execution_receipt_id is not None:
             raise ValueError("execution_receipt_id is only valid when transitioning to evaluated")
         if to_status == "evaluated":
-            if self.execution_receipt_store is None:
-                raise ResearchExperimentConflict("trusted execution receipt store and operator runner policy are not configured")
             if self.evaluation_run_store is None:
                 raise ResearchExperimentConflict("verified evaluation-run store is not configured")
             if self.candidate_registry is None:
@@ -378,6 +376,8 @@ class ResearchExperimentJournal:
                 raise ResearchExperimentConflict(
                     "stored candidate artifact bytes do not match the experiment digest"
                 )
+            if self.execution_receipt_store is None:
+                raise ResearchExperimentConflict("trusted execution receipt store and operator runner policy are not configured")
             try:
                 self.execution_receipt_store.get_successful_receipt(
                     owner_id=owner, experiment_id=identifier,
