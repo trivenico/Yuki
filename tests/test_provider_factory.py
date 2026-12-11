@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from providers.factory import create_provider
 from providers.gemini_cli import GeminiCLIProvider
@@ -30,6 +31,40 @@ class ProviderFactoryTests(unittest.TestCase):
         self.assertIsInstance(provider.local_provider, OllamaProvider)
         self.assertIsNone(provider.cloud_provider)
         self.assertEqual(provider.cloud_tasks, frozenset())
+
+    def test_openai_probe_uses_bounded_authenticated_read_only_request(self):
+        class Response:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, limit):
+                self.limit = limit
+                return b'{"id":"probe-model"}'
+
+        class Opener:
+            def __init__(self):
+                self.request = None
+                self.timeout = None
+            def open(self, request, timeout):
+                self.request = request
+                self.timeout = timeout
+                return Response()
+
+        provider = OpenAICompatibleProvider(
+            "probe-model", environ={"OPENAI_API_KEY": "test-key"}, timeout=45,
+        )
+        opener = Opener()
+        with patch("providers.openai_compatible.urllib.request.build_opener", return_value=opener):
+            self.assertTrue(provider.probe())
+        self.assertEqual(opener.request.method, "GET")
+        self.assertTrue(opener.request.full_url.endswith("/models/probe-model"))
+        self.assertEqual(opener.request.get_header("Authorization"), "Bearer test-key")
+        self.assertEqual(opener.timeout, 8)
+
+    def test_openai_probe_fails_closed_without_credentials(self):
+        provider = OpenAICompatibleProvider("probe-model", environ={})
+        self.assertFalse(provider.probe())
 
     def test_openai_factory_uses_configured_model_and_timeout(self):
         provider = create_provider(
