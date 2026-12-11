@@ -35,6 +35,7 @@ from core.brain_status import build_brain_status
 from core.brain_dependencies import build_brain_dependency_audit
 from core.integration_status import build_integration_report
 from automation.capability_catalog import search_capabilities, catalog_summary
+from automation.agent_catalog_status import build_agent_catalog_status
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
@@ -418,18 +419,31 @@ def main():
             print_help()
         elif command == "/agents" or command.startswith("/agents "):
             query = command[len("/agents"):].strip()
-            catalog = catalog_summary()
-            print(f"Yuki specialist catalog: {catalog['total']} planned roles across {len(catalog['domains'])} domains.")
-            print("These are role specifications, not activated agents; execution remains disabled until reviewed handlers are registered.")
+            registrations = ()
+            handler_ids = ()
+            if local_workers is not None:
+                try:
+                    registrations = local_workers.coordinator.list_agents(actor_id=local_workers.operator_actor_id)
+                    handler_ids = tuple(local_workers.supervisor.worker.handlers)
+                except Exception as exc:
+                    print("Yuki > Specialist registry unavailable ({}); showing catalog-only status.".format(type(exc).__name__))
+            report = build_agent_catalog_status(registrations, handler_ids)
+            print("Yuki specialist catalog: {} roles across {} domains.".format(report['total'], len(report['domains'])))
+            print("Status counts: " + ", ".join("{}={}".format(key, value) for key, value in report['statuses'].items()))
+            print(report['semantics'])
             matches = search_capabilities(query, limit=20) if query else ()
             if query and not matches:
                 print("No catalog roles matched that search.")
             elif matches:
+                status_by_id = {entry['capability_id']: entry for entry in report['entries']}
                 for item in matches:
-                    print(f"- {item.name} [{item.domain}] — {item.description} (status: {item.status})")
+                    entry = status_by_id[item.capability_id]
+                    print("- {} [{}] — {}".format(item.name, item.domain, entry['status']))
+                    for agent in entry['registrations']:
+                        print("  registered: {} (enabled={}, handler={})".format(agent['agent_id'], agent['enabled'], agent['handler_registered']))
             else:
-                for domain, count in catalog["domains"].items():
-                    print(f"- {domain}: {count} planned roles")
+                for domain, count in report['domains'].items():
+                    print("- {}: {} catalog roles".format(domain, count))
         elif command == "/integrations":
             report = build_integration_report(
                 {
