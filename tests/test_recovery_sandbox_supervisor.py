@@ -80,6 +80,41 @@ class RecoverySandboxSupervisorTests(unittest.TestCase):
             )
         self.assertFalse(any(call[0] == "stop" for call in mismatch.calls))
 
+    def test_rejects_duplicate_json_keys_in_runtime_inspect(self):
+        class DuplicateInspectRuntime(FakeRuntime):
+            def __call__(self, argv, **kwargs):
+                if argv[1] == "ps":
+                    return type("Result", (), {"returncode": 0, "stdout": "abcdef123456\\n"})()
+                if argv[1] == "inspect":
+                    return type("Result", (), {
+                        "returncode": 0,
+                        "stdout": '[{"Id":"abcdef123456","Id":"ffffffffffff"}]',
+                    })()
+                raise AssertionError("unexpected runtime command")
+        duplicate = DuplicateInspectRuntime()
+        duplicate.lease_digest = self.runtime.lease_digest
+        self.supervisor._runner = duplicate
+        with self.assertRaisesRegex(RuntimeError, "recovery_supervisor_inspect_invalid_json"):
+            self.supervisor.terminate_and_attest(
+                lease_token=self.token, run_id="run-1", evidence_ref="host/logs/run-1",
+            )
+
+    def test_rejects_oversized_runtime_inspect_output(self):
+        class OversizedInspectRuntime(FakeRuntime):
+            def __call__(self, argv, **kwargs):
+                if argv[1] == "ps":
+                    return type("Result", (), {"returncode": 0, "stdout": "abcdef123456\\n"})()
+                if argv[1] == "inspect":
+                    return type("Result", (), {"returncode": 0, "stdout": " " * 262_145})()
+                raise AssertionError("unexpected runtime command")
+        oversized = OversizedInspectRuntime()
+        oversized.lease_digest = self.runtime.lease_digest
+        self.supervisor._runner = oversized
+        with self.assertRaisesRegex(RuntimeError, "recovery_supervisor_runtime_output_exceeded_limit"):
+            self.supervisor.terminate_and_attest(
+                lease_token=self.token, run_id="run-1", evidence_ref="host/logs/run-1",
+            )
+
     def test_requires_host_process_checker_and_positive_process_absence(self):
         with self.assertRaisesRegex(TypeError, "recovery_supervisor_process_checker_required"):
             ContainerRuntimeRecoverySupervisor(
