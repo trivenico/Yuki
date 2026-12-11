@@ -8,9 +8,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from core.sandbox_runtime import SandboxRuntimeError
+from evaluation.execution_receipt_store import ExecutionReceiptStoreUnavailable
 from api.research_runner_receipt_server import (
     ResearchRunnerMTLSConfig,
     _peer_identity,
+    _receipt_error_response,
 )
 
 
@@ -67,3 +70,16 @@ def test_mtls_config_rejects_wildcard_bind_and_invalid_limits(tmp_path):
         ResearchRunnerMTLSConfig(bind_host="127.0.0.1", max_concurrent_requests=129, **kwargs)
     with pytest.raises(ValueError, match="port"):
         ResearchRunnerMTLSConfig(bind_host="127.0.0.1", bind_port=0, **{k:v for k,v in kwargs.items() if k != "bind_port"})
+
+
+
+def test_http_error_mapping_is_stable_and_does_not_expose_internal_errors():
+    assert _receipt_error_response(PermissionError("private detail")) == (403, "runner_not_authorized")
+    assert _receipt_error_response(SandboxRuntimeError("signature detail")) == (400, "receipt_rejected")
+    assert _receipt_error_response(ValueError("parser detail")) == (400, "receipt_request_invalid")
+    assert _receipt_error_response(ExecutionReceiptStoreUnavailable("database detail")) == (
+        503, "receipt_verification_unavailable",
+    )
+    assert _receipt_error_response(RuntimeError("unexpected internal detail")) == (
+        503, "receipt_verification_unavailable",
+    )
