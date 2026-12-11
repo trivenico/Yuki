@@ -2349,8 +2349,6 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertFalse(recovery["automatic_replay"])
         self.assertEqual(self.observed, [])
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 def test_semantic_verifier_evidence_includes_digest_verified_task_result_excerpt():
@@ -2408,3 +2406,6 @@ def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
 
     with unittest.TestCase().assertRaisesRegex(ValueError, "digest or size"):
         _build_semantic_verification_evidence([provider], [])
+
+if __name__ == "__main__":
+    unittest.main()
