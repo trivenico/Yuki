@@ -10,7 +10,16 @@ class Conversation:
         self.enabled = False
     def send(self, message, **kwargs):
         self.calls.append((message, kwargs))
-        return {"status": "completed", "answer": "Yuki reply"}
+        return {
+            "status": "completed", "answer": "Yuki reply",
+            "verification": {
+                "schema": "yuki.verification-provenance.v1",
+                "citation_integrity": "passed",
+                "independent_verifier": "accepted",
+                "semantic_entailment": "not_proven",
+                "reason": "verified",
+            },
+        }
     def set_memory_context_enabled(self, enabled):
         if type(enabled) is not bool:
             raise ValueError("enabled must be bool")
@@ -52,6 +61,14 @@ class SharedDesktopChatControllerTests(unittest.TestCase):
         self.assertTrue(wrapped_cancel())
         self.assertIs(session.conversation.calls[0][1]["on_text_delta"], delta_callback)
 
+    def test_structured_response_preserves_verification_provenance(self):
+        session = Session()
+        controller = SharedDesktopChatController(session)
+        result = controller.respond_with_metadata("Evidence question")
+        self.assertEqual(result["answer"], "Yuki reply")
+        self.assertEqual(result["verification"]["citation_integrity"], "passed")
+        self.assertEqual(result["verification"]["independent_verifier"], "accepted")
+        self.assertEqual(result["verification"]["semantic_entailment"], "not_proven")
     def test_memory_toggle_delegates_to_authenticated_consent_boundary(self):
         session = Session()
         controller = SharedDesktopChatController(session)
