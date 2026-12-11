@@ -95,7 +95,14 @@ def test_records_are_owner_scoped(tmp_path):
 def test_transition_appends_event_and_verifies_evaluation_run(tmp_path):
     path = tmp_path / "experiments.sqlite3"
     evaluation_store, run = _evaluation_store(tmp_path)
-    journal = ResearchExperimentJournal(path, evaluation_run_store=evaluation_store)
+    candidate_registry = CandidateRegistry(tmp_path / "candidates.sqlite3")
+    candidate_registry.register_artifact(
+        owner_id="owner-a", candidate_id="candidate-v1", artifact_type="prompt",
+        artifact_bytes=b"candidate-v1",
+    )
+    journal = ResearchExperimentJournal(
+        path, evaluation_run_store=evaluation_store, candidate_registry=candidate_registry,
+    )
     created = _create(journal)
     queued = journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
     running = journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
@@ -103,7 +110,9 @@ def test_transition_appends_event_and_verifies_evaluation_run(tmp_path):
         owner_id="owner-a", experiment_id=created.experiment_id,
         to_status="evaluated", evaluation_run_id=run.run_id,
     )
-    reopened = ResearchExperimentJournal(path, evaluation_run_store=evaluation_store).get(
+    reopened = ResearchExperimentJournal(
+        path, evaluation_run_store=evaluation_store, candidate_registry=candidate_registry,
+    ).get(
         owner_id="owner-a", experiment_id=created.experiment_id,
     )
     assert (queued.status, running.status, evaluated.status) == ("queued", "running", "evaluated")
@@ -137,7 +146,14 @@ def test_evaluated_requires_verified_run_store_and_reference(tmp_path):
     # A verified run establishes report integrity and matching metadata, not
     # that candidate code executed in a trusted isolated environment.
     store, run = _evaluation_store(tmp_path)
-    verified_journal = ResearchExperimentJournal(path, evaluation_run_store=store)
+    candidate_registry = CandidateRegistry(tmp_path / "verified-candidates.sqlite3")
+    candidate_registry.register_artifact(
+        owner_id="owner-a", candidate_id="candidate-v1", artifact_type="prompt",
+        artifact_bytes=b"candidate-v1",
+    )
+    verified_journal = ResearchExperimentJournal(
+        path, evaluation_run_store=store, candidate_registry=candidate_registry,
+    )
     evaluated = verified_journal.transition(
         owner_id="owner-a", experiment_id=created.experiment_id,
         to_status="evaluated", evaluation_run_id=run.run_id,
