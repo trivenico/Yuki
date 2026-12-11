@@ -141,6 +141,19 @@ class _ResearchRunnerHTTPServer(ThreadingHTTPServer):
         return request, address
 
 
+def _receipt_error_response(exc: Exception) -> tuple[int, str]:
+    """Map internal failures to stable, non-sensitive HTTP outcomes."""
+    if isinstance(exc, PermissionError):
+        return 403, "runner_not_authorized"
+    if isinstance(exc, SandboxRuntimeError):
+        return 400, "receipt_rejected"
+    if isinstance(exc, ExecutionReceiptStoreUnavailable):
+        return 503, "receipt_verification_unavailable"
+    if isinstance(exc, (ValueError, OSError, ssl.SSLError)):
+        return 400, "receipt_request_invalid"
+    return 503, "receipt_verification_unavailable"
+
+
 class _ResearchRunnerHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "YukiResearchRunner"
@@ -203,20 +216,9 @@ class _ResearchRunnerHandler(BaseHTTPRequestHandler):
         except TimeoutError:
             self._reply(408, {"error": "request_deadline_exceeded"})
             return
-        except PermissionError:
-            self._reply(403, {"error": "runner_not_authorized"})
-            return
-        except SandboxRuntimeError:
-            self._reply(400, {"error": "receipt_rejected"})
-            return
-        except ExecutionReceiptStoreUnavailable:
-            self._reply(503, {"error": "receipt_verification_unavailable"})
-            return
-        except (ValueError, OSError, ssl.SSLError):
-            self._reply(400, {"error": "receipt_request_invalid"})
-            return
-        except Exception:
-            self._reply(503, {"error": "receipt_verification_unavailable"})
+        except Exception as exc:
+            status, error = _receipt_error_response(exc)
+            self._reply(status, {"error": error})
             return
         self._reply(200, {
             "accepted": True,
