@@ -1053,11 +1053,13 @@ class TaskStore:
             "step_id": 120,
             "plan_digest": 64,
             "result_sha256": 64,
+            "checkpoint_digest": 64,
+            "recovery_resolution": 32,
             "integrity_status": 32,
             "next_task_status": 16,
             "status": 16,
         }
-        integer_fields = {"version", "checkpoint_version", "attempt", "max_attempts"}
+        integer_fields = {"version", "checkpoint_version", "previous_version", "attempt", "max_attempts"}
         approval_scope = details.get("approval_scope")
         if approval_scope == "authenticated_owner_session":
             projected["approval_scope"] = approval_scope
@@ -2017,9 +2019,20 @@ class TaskStore:
             )
             if released.rowcount != 1:
                 raise ValueError("task recovery lease changed during resolution")
+            recovered_result_digest = None
+            if resolution == "confirmed_completed":
+                recovered_result_digest = hashlib.sha256(
+                    json.dumps(step_result, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+                ).hexdigest()
             self._event(db, task_id, event, {
                 "step_id": step_id, "version": next_version,
-                "plan_digest": plan_digest, "actor_id": actor_id.strip(),
+                "previous_version": row["version"],
+                "plan_digest": plan_digest,
+                "checkpoint_digest": digest,
+                "result_sha256": recovered_result_digest,
+                "recovery_resolution": resolution,
+                "actor_id": actor_id.strip(),
                 "resolution_reference": resolution_reference,
                 "next_task_status": next_status,
                 "task_lease_released_at": release_checked_at,
