@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import time
 
 import pytest
@@ -122,6 +123,25 @@ def test_transition_appends_event_and_verifies_evaluation_run(tmp_path):
     assert (queued.status, running.status, reopened.status) == ("queued", "running", "running")
     assert reopened.event_count == 3
 
+
+
+
+def test_transition_rejects_existing_corrupted_event_chain(tmp_path):
+    path = tmp_path / "tampered-experiments.sqlite3"
+    journal = ResearchExperimentJournal(path)
+    created = _create(journal)
+    journal.transition(
+        owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued",
+    )
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE research_experiment_events SET note=? WHERE experiment_id=? AND sequence=2",
+            ("tampered after persistence", created.experiment_id),
+        )
+    with pytest.raises(ResearchExperimentConflict, match="integrity verification"):
+        journal.transition(
+            owner_id="owner-a", experiment_id=created.experiment_id, to_status="running",
+        )
 
 
 def test_valid_signed_receipt_is_persisted_with_evaluated_lifecycle_event(tmp_path):
