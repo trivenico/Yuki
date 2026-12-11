@@ -12,6 +12,8 @@ import json
 import re
 import sqlite3
 from contextlib import contextmanager
+from functools import wraps
+from threading import RLock
 from typing import Any
 
 from automation.workflow_engine import WorkflowEngine
@@ -24,6 +26,15 @@ _STATES = frozenset({"pending", "approved", "revoked"})
 _MAX_MANIFEST_BYTES = 8_000
 
 
+def execution_serialized(method):
+    """Run a lifecycle mutation under the store's shared execution fence."""
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        with self._execution_lock:
+            return method(self, *args, **kwargs)
+    return guarded
+
+
 class AgentManifestConflict(ValueError):
     """A version already exists or its review state changed."""
 
@@ -34,6 +45,7 @@ class AgentManifestStore:
     def __init__(self, database_path: str, *, reviewer_id: str | None = None,
                  reviewer_token: str | None = None):
         self.database_path = prepare_private_sqlite_path(database_path)
+        self._execution_lock = RLock()
         if reviewer_id is None and reviewer_token is None:
             self._reviewer_id = None
             self._reviewer_token_digest = None
@@ -222,6 +234,7 @@ class AgentManifestStore:
             """, (agent_id, version)).fetchone()
         return self._row_public(updated)
 
+    @execution_serialized
     def revoke(self, *, reviewer_id: str, reviewer_token: str | None = None,
                agent_id: str, version: str, expected_digest: str,
                now: datetime | None = None) -> dict:
