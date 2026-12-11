@@ -234,6 +234,45 @@ def _build_semantic_verification_evidence(
                 "completion_event": dict(completion_event),
                 "content": content,
             })
+            # Task-plan result envelopes are nested inside the task result.
+            # Expand them as separate evidence records so operator recovery
+            # can never be flattened into or mislabeled as handler execution.
+            if isinstance(result_payload, Mapping) and (
+                "task_plan_step_results" in result_payload
+                or "task_plan_step_result_records_omitted" in result_payload
+            ):
+                from core.task_plan_results import validate_step_result_projection
+
+                try:
+                    plan_records = validate_step_result_projection(
+                        result_payload.get("task_plan_step_results", {}),
+                        task_id=task_id,
+                        omitted_step_ids=result_payload.get(
+                            "task_plan_step_result_records_omitted", [],
+                        ),
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        "task-plan semantic verification provenance is invalid"
+                    ) from exc
+                for plan_step_id, plan_record in sorted(plan_records.items()):
+                    provenance = dict(plan_record["provenance"])
+                    step_content = json.dumps(
+                        plan_record["result"], ensure_ascii=False, sort_keys=True,
+                        separators=(",", ":"), allow_nan=False,
+                    )
+                    evidence.append({
+                        "kind": "task_plan_step_result",
+                        "source": "task_plan_step_result",
+                        "source_record_id": task_id,
+                        "step_id": plan_step_id,
+                        "plan_digest": plan_record["plan_digest"],
+                        "result_sha256": plan_record["result_sha256"],
+                        "origin": provenance["origin"],
+                        "provenance": provenance,
+                        "trust": "untrusted_reference",
+                        "content": step_content,
+                    })
     if len(evidence) + len(reconciled_claims) > 32:
         raise ValueError("combined semantic verification evidence exceeds 32 records")
     # Claims remain available for source-key/conflict context, while actual
