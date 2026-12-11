@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from evaluation.candidate_registry import CandidateRegistry
 from evaluation.execution_coordinator import ResearchExecutionCoordinator
 from evaluation.execution_receipt_store import ExecutionReceiptStore
+from core.sandbox_runtime import SandboxRuntimeError
 from evaluation.model_eval import EvalCase, ModelEvaluator
 from evaluation.research_experiments import ResearchExperimentJournal
 from evaluation.research_runner_receipt_ingress import (
@@ -129,7 +130,7 @@ def test_runner_ingress_binds_mtls_identity_challenge_and_signed_receipt(tmp_pat
         "payload": base64.b64encode(payload + b" ").decode("ascii"),
         "signature": base64.b64encode(private.sign(payload + b" ")).decode("ascii"),
     }, sort_keys=True, separators=(",", ":")).encode("ascii")
-    with pytest.raises(Exception):
+    with pytest.raises(SandboxRuntimeError):
         ingress.receive(
             authenticated_peer=AuthenticatedResearchRunnerPeer(fingerprint, spiffe),
             envelope=altered_envelope,
