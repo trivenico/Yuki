@@ -1,5 +1,8 @@
 import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
 from yuki_cli import run_cli
 
@@ -277,6 +280,47 @@ class YukiCliTests(unittest.TestCase):
         })
         self.assertIn("independent_verifier=accepted", summary)
         self.assertIn("semantic_entailment=not_proven", summary)
+
+
+    def test_default_cli_runtime_configures_distinct_verifier_from_environment(self):
+        from unittest.mock import patch
+        from yuki_cli import _build_cli_conversation_runtime
+
+        class ChatProvider:
+            def __init__(self, model):
+                self.model = model
+                self.base_url = ""
+                self.closed = False
+            def generate_chat(self, *, messages, tools, tool_choice):
+                return {"text": "{}", "tool_calls": {"tool_calls": []}}
+            def close(self):
+                self.closed = True
+
+        answer = ChatProvider("answer-model")
+        verifier = ChatProvider("verifier-model")
+        def factory(config, environ=None):
+            if config["provider"] == "openai":
+                return verifier
+            return answer
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = {
+                "YUKI_REQUIRE_SEMANTIC_VERIFIER": "true",
+                "YUKI_VERIFIER_PROVIDER": "openai",
+                "YUKI_VERIFIER_MODEL": "verifier-model",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                runtime = _build_cli_conversation_runtime(
+                    {"provider": "answer", "workspace": directory},
+                    provider_factory=factory,
+                )
+            try:
+                self.assertIs(runtime.conversations.semantic_verifier.provider, verifier)
+                self.assertIsNot(runtime.conversations.semantic_verifier.provider, answer)
+            finally:
+                runtime.close()
+            self.assertTrue(verifier.closed)
+
 
 
 if __name__ == "__main__":
