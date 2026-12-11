@@ -48,9 +48,18 @@ def build_brain_dependency_audit(
     )
     from core.semantic_verification_audit import SemanticVerificationAuditStore
     semantic_audit_store = getattr(conversation_service, "semantic_verification_audit", None)
+    conversation_store = getattr(conversation_service, "store", None)
+    conversation_database_path = getattr(conversation_store, "database_path", None)
+    audit_database_path = getattr(semantic_audit_store, "database_path", None)
     semantic_audit_ok = (
         semantic_verifier is None and semantic_audit_store is None
-    ) or isinstance(semantic_audit_store, SemanticVerificationAuditStore)
+    ) or (
+        semantic_verifier is not None
+        and isinstance(semantic_audit_store, SemanticVerificationAuditStore)
+        and conversation_database_path is not None
+        and audit_database_path is not None
+        and str(conversation_database_path) == str(audit_database_path)
+    )
     memory_factory = getattr(conversation_runtime, "memory_provider", None)
     orchestrator = getattr(task_runtime, "task_orchestrator", None)
 
