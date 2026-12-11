@@ -30,6 +30,64 @@ class ConversationStoreTests(unittest.TestCase):
             expected_version=version,
         )
 
+    def test_message_verification_provenance_is_validated_and_persisted(self):
+        verification = {
+            "schema": "yuki.verification-provenance.v1",
+            "citation_integrity": "passed",
+            "independent_verifier": "accepted",
+            "semantic_entailment": "not_proven",
+            "reason": "verified",
+        }
+        result = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="assistant", content="Evidence-backed answer.",
+            idempotency_key="verified-answer", expected_version=0,
+            verification=verification,
+        )
+        self.assertEqual(result["message"]["verification"], verification)
+        listed = self.store.list_messages(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+        )
+        self.assertEqual(listed[0]["verification"], verification)
+        replay = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="assistant", content="Evidence-backed answer.",
+            idempotency_key="verified-answer", expected_version=0,
+        )
+        self.assertFalse(replay["created"])
+        self.assertEqual(replay["message"]["verification"], verification)
+
+    def test_message_verification_rejects_claim_of_semantic_proof(self):
+        invalid = {
+            "schema": "yuki.verification-provenance.v1",
+            "citation_integrity": "passed",
+            "independent_verifier": "accepted",
+            "semantic_entailment": "proven",
+            "reason": "verified",
+        }
+        with self.assertRaises(ValueError):
+            self.store.append_message(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+                role="assistant", content="Must reject proof claim.",
+                idempotency_key="invalid-verification", expected_version=0,
+                verification=invalid,
+            )
+
+    def test_existing_message_table_receives_additive_verification_migration(self):
+        import sqlite3
+        legacy_path = Path(self.tempdir.name) / "legacy.sqlite3"
+        with sqlite3.connect(legacy_path) as db:
+            db.execute(
+                "CREATE TABLE conversation_messages ("
+                "message_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, "
+                "sequence INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, "
+                "idempotency_key TEXT NOT NULL, created_at TEXT NOT NULL)"
+            )
+        migrated = ConversationStore(legacy_path)
+        with migrated._connect() as db:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(conversation_messages)")}
+        self.assertIn("verification_json", columns)
+
     def test_create_append_and_list_preserve_sequence_and_version(self):
         user = self.append("user", "Hello Yuki", "user-1", 0)
         assistant = self.append("assistant", "Hello. How can I help?", "assistant-1", 1)
