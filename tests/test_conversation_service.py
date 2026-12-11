@@ -6,7 +6,7 @@ from pathlib import Path
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import (
     ConversationService, _format_recalled_memory_entries,
-    _conversation_request_fingerprint, _validate_memory_owner_binding, _validate_task_result_provider_owner,
+    _conversation_request_fingerprint, _memory_operation_fingerprint, _validate_memory_owner_binding, _validate_task_result_provider_owner,
     _validate_owner_memory_result, _validate_provider_claim_bindings, _build_semantic_verification_evidence,
 )
 from core.memory_context import MemoryContextError
@@ -38,6 +38,24 @@ def test_conversation_request_fingerprint_binds_selected_context_and_tools():
     assert original != _conversation_request_fingerprint(**changed_task)
     assert original != _conversation_request_fingerprint(**changed_tools)
     assert original != _conversation_request_fingerprint(**changed_system)
+
+
+def test_memory_operation_fingerprint_binds_operation_target_and_replacement():
+    original = _memory_operation_fingerprint(
+        operation="correct", memory_id="memory-1", content="replacement",
+    )
+    assert original == _memory_operation_fingerprint(
+        operation="correct", memory_id="memory-1", content="replacement",
+    )
+    assert original != _memory_operation_fingerprint(
+        operation="forget", memory_id="memory-1", content="replacement",
+    )
+    assert original != _memory_operation_fingerprint(
+        operation="correct", memory_id="memory-2", content="replacement",
+    )
+    assert original != _memory_operation_fingerprint(
+        operation="correct", memory_id="memory-1", content="different replacement",
+    )
 
 
 def test_memory_facade_owner_binding_rejects_cross_owner_composition():
