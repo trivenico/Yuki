@@ -66,7 +66,7 @@ The Darwin Gödel Machine explores self-improving coding agents by maintaining a
 - a candidate cannot change its evaluator, benchmark corpus, audit trail, or promotion policy;
 - only a human-reviewed release process can move code into the main branch.
 
-The existing Yuki self-evolution architecture already specifies owner approval, digest-bound promotion, monitoring, and rollback. The next step is implementing durable candidate lineage and connecting it to the benchmark run store.
+The self-evolution architecture document specifies owner approval, digest-bound promotion, monitoring, and rollback as target design; these are not yet implemented as an integrated promotion system. Yuki now has an initial experiment journal, but durable candidate registry/lineage and verified run-to-experiment linkage remain future work.
 
 ### 4. Collective intelligence and model orchestration
 
@@ -102,7 +102,7 @@ Important limitation: current benchmark reports can be owner-supplied and unveri
 
 ## Recommended implementation order
 
-### Phase A — Research experiment contract (next)
+### Phase A — Research experiment contract (initial slice implemented; integration remains)
 
 Define a versioned experiment schema and store with:
 - experiment ID, owner, objective, hypothesis, baseline, and status;
@@ -113,7 +113,7 @@ Define a versioned experiment schema and store with:
 - artifact digests, metrics, safety findings, and evidence references;
 - reviewer/owner decision and rollback target.
 
-The store should be append-only for state transitions, bounded, owner-scoped, and explicit about unverified provenance. It should reuse the existing SQLite security conventions and not duplicate the task store.
+The initial evaluation/research_experiments.py journal now provides bounded owner-scoped experiment records, idempotent creation, candidate/parent digest references, and append-only hash-chained lifecycle events. Its regression tests are authored but not run. The evaluation-run ID is currently an association only: it is not resolved against the run store, and neither evaluator identity nor candidate execution is authenticated. Remaining Phase A work includes verified run linkage, durable candidate lineage records, and tighter integration with coordinator/task/evaluation contracts. The journal reuses the existing SQLite file-security convention and does not duplicate the task store.
 
 ### Phase B — Trusted experiment runner
 
@@ -151,4 +151,4 @@ Require fresh approval bound to the exact candidate digest and evaluation report
 
 ## Recommendation
 
-Build **Phase A first**: a durable experiment contract and candidate lineage that reuses Yuki's existing coordinator, task runtime, and evaluation modules. This gives Yuki the foundation to learn from controlled experiments without granting an agent the authority to rewrite or deploy itself.
+Continue Phase A by connecting experiment records to verified evaluation-run records and a durable candidate-lineage registry. The initial journal is a useful persistence foundation, not yet an end-to-end research workflow or evidence that candidate code executed.
