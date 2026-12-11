@@ -68,6 +68,7 @@ def build_task_result_context(
             )
         except (TypeError, ValueError) as exc:
             raise ValueError("task step results must be finite JSON data") from exc
+        decoded_result = json.loads(encoded)
         record = {
             "source": "task_execution_result",
             "trust": "untrusted_reference",
@@ -75,8 +76,45 @@ def build_task_result_context(
             "step_id": step_id,
             "result_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
             "lifecycle": lifecycle,
-            "result": json.loads(encoded),
+            "result": decoded_result,
         }
+        # Add explicit interpretation metadata without changing the
+        # digest-bound task payload. This prevents downstream summarizers
+        # from conflating operator recovery with specialist execution.
+        if step_id == "task_result" and isinstance(decoded_result, Mapping):
+            plan_results = decoded_result.get("task_plan_step_results", {})
+            omitted_ids = decoded_result.get("task_plan_step_result_records_omitted", [])
+            if isinstance(plan_results, Mapping) and isinstance(omitted_ids, list):
+                interpretations = {}
+                for plan_step_id, plan_record in plan_results.items():
+                    if not isinstance(plan_step_id, str) or not isinstance(plan_record, Mapping):
+                        continue
+                    provenance = plan_record.get("provenance")
+                    origin = provenance.get("origin") if isinstance(provenance, Mapping) else None
+                    if origin == "operator_recovery":
+                        interpretations[plan_step_id] = {
+                            "classification": "operator_confirmed_recovery",
+                            "not_handler_execution": True,
+                            "summary_instruction": (
+                                "Describe this as operator-confirmed recovery. "
+                                "Do not claim that a specialist handler executed it."
+                            ),
+                        }
+                    elif origin == "handler_execution":
+                        interpretations[plan_step_id] = {
+                            "classification": "handler_execution",
+                            "not_handler_execution": False,
+                        }
+                record["task_plan_presentation"] = {
+                    "projection_complete": len(omitted_ids) == 0,
+                    "omitted_step_count": len(omitted_ids),
+                    "omitted_step_ids": omitted_ids,
+                    "step_interpretations": interpretations,
+                    "summary_instruction": (
+                        "Do not imply all plan steps are represented or completed "
+                        "when projection_complete is false."
+                    ),
+                }
         rendered = json.dumps(
             record, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
