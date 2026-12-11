@@ -265,7 +265,8 @@ class EvaluationServiceTests(unittest.TestCase):
         journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="queued")
         journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="running")
         adapter = TrustedEvaluationAdapter(
-            "provider-a", "model-a", lambda prompt, *, timeout_seconds: "A bounded retry is safe."
+            "provider-a", "model-a", lambda prompt, *, timeout_seconds: "A bounded retry is safe.",
+            candidate_digest="a" * 64,
         )
         service = self._service(adapter, experiment_journal=journal)
         result = service.run(
