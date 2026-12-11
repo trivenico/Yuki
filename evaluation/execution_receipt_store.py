@@ -354,6 +354,47 @@ class ExecutionReceiptStore:
             raise KeyError("verified execution receipt not found")
         return self._from_row(row)
 
+    def get_successful_receipt(
+        self, *, owner_id: str, experiment_id: str, receipt_id: str,
+        candidate_id: str, candidate_digest: str, benchmark_id: str,
+        benchmark_version: int, benchmark_digest: str, runner_id: str,
+        key_id: str, runner_config_digest: str, manifest_digest: str,
+    ) -> StoredExecutionReceipt:
+        """Return one exact successful receipt or fail closed.
+
+        All identity and digest bindings are required; a merely successful
+        receipt belonging to the same experiment is not sufficient.
+        """
+        owner = self._identifier(owner_id, "owner_id")
+        experiment = self._identifier(experiment_id, "experiment_id")
+        receipt = self._identifier(receipt_id, "receipt_id")
+        candidate = self._identifier(candidate_id, "candidate_id")
+        benchmark = self._identifier(benchmark_id, "benchmark_id")
+        runner = self._identifier(runner_id, "runner_id")
+        key = self._identifier(key_id, "key_id")
+        if type(benchmark_version) is not int or benchmark_version < 1:
+            raise SandboxRuntimeError("benchmark_version must be a positive integer")
+        digests = tuple(self._digest(value, field) for value, field in (
+            (candidate_digest, "candidate_digest"),
+            (benchmark_digest, "benchmark_digest"),
+            (runner_config_digest, "runner_config_digest"),
+            (manifest_digest, "manifest_digest"),
+        ))
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT * FROM verified_execution_receipts
+                WHERE owner_id=? AND experiment_id=? AND receipt_id=?
+                  AND status='succeeded' AND candidate_id=? AND candidate_digest=?
+                  AND benchmark_id=? AND benchmark_version=? AND benchmark_digest=?
+                  AND runner_id=? AND key_id=? AND runner_config_digest=?
+                  AND manifest_digest=?
+            """, (owner, experiment, receipt, candidate, digests[0],
+                  benchmark, benchmark_version, digests[1], runner, key,
+                  digests[2], digests[3])).fetchone()
+        if row is None:
+            raise KeyError("matching successful execution receipt not found")
+        return self._from_row(row)
+
     def has_successful_receipt(
         self, *, owner_id: str, experiment_id: str, candidate_digest: str,
         benchmark_digest: str, runner_config_digest: str, manifest_digest: str,
