@@ -4,6 +4,21 @@ from core.brain_dependencies import build_brain_dependency_audit
 
 
 class BrainDependencyAuditTests(unittest.TestCase):
+    def test_answer_evidence_validator_is_a_required_conversation_dependency(self):
+        from types import SimpleNamespace
+        from core.answer_evidence import validate_answer_evidence
+
+        service = SimpleNamespace(answer_evidence_validator=validate_answer_evidence)
+        runtime = SimpleNamespace(conversations=service)
+        report = build_brain_dependency_audit(object(), runtime, None)
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["answer_evidence_validation"], "connected")
+
+        service.answer_evidence_validator = lambda answer, evidence: {"valid": True}
+        report = build_brain_dependency_audit(object(), runtime, None)
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["answer_evidence_validation"], "disconnected")
+
     def test_missing_composed_dependencies_are_reported(self):
         report = build_brain_dependency_audit(object(), None, None)
         statuses = {item['key']: item['status'] for item in report['checks']}
