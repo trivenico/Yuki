@@ -134,13 +134,16 @@ def build_brain_dependency_audit(
     specialist_manifest_store = getattr(specialist_runtime, "manifest_store", None)
     specialist_activation_bindings = getattr(specialist_activation, "handler_bindings", {})
     specialist_activation_ok = (
-        specialist_activation is not None
-        and specialist_activation is getattr(specialist_runtime, "activation_registry", None)
-        and specialist_manifest_store is not None
-        and getattr(specialist_activation, "catalog", None) is specialist_manifest_store
-        and isinstance(specialist_activation_bindings, Mapping)
-        and callable(getattr(specialist_activation, "resolve", None))
-        and callable(getattr(specialist_activation, "get_active", None))
+        (specialist_activation is None and specialist_manifest_store is None)
+        or (
+            specialist_activation is not None
+            and specialist_activation is getattr(specialist_runtime, "activation_registry", None)
+            and specialist_manifest_store is not None
+            and getattr(specialist_activation, "catalog", None) is specialist_manifest_store
+            and isinstance(specialist_activation_bindings, Mapping)
+            and callable(getattr(specialist_activation, "resolve", None))
+            and callable(getattr(specialist_activation, "get_active", None))
+        )
     )
     specialist_runtime_ok = (
         specialist_task_runtime is not None
