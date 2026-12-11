@@ -1567,29 +1567,27 @@ class ConversationService:
                 # source/key references and selective citations of conflicting evidence.
                 if status == "completed":
                     evidence_check = self.answer_evidence_validator(answer, reconciled_claims)
+                    semantic_check_required = bool(reconciled_claims) or any(
+                        item.source in {"workspace_knowledge", "task_result"}
+                        and bool(item.rendered_text)
+                        for item in provider_results
+                    )
                     if not evidence_check["valid"]:
+                        verification = _verification_provenance(citation_integrity="failed", reason="citation_integrity_failed")
                         status = "failed"
                         answer = (
-                            "I couldn't safely present that answer because one or more "
+                            "I could not safely present that answer because one or more "
                             "evidence references were invalid or a conflict was not fully represented. "
                             "Please retry after the evidence sources are checked."
                         )
-                    elif self.semantic_verifier is not None and (
-                        reconciled_claims or any(
-                            result.source in {"workspace_knowledge", "task_result"}
-                            and bool(result.rendered_text)
-                            for result in provider_results
-                        )
-                    ):
-                        semantic_evidence = _build_semantic_verification_evidence(
-                            provider_results, reconciled_claims,
-                        )
+                    elif semantic_check_required and self.semantic_verifier is None:
+                        verification = _verification_provenance(citation_integrity="passed", independent_verifier="unavailable", reason="verifier_not_configured")
+                    elif semantic_check_required:
+                        semantic_evidence = _build_semantic_verification_evidence(provider_results, reconciled_claims)
                         try:
-                            semantic_check = run_semantic_verifier(
-                                self.semantic_verifier, answer,
-                                semantic_evidence,
-                            )
+                            semantic_check = run_semantic_verifier(self.semantic_verifier, answer, semantic_evidence)
                         except Exception:
+                            verification = _verification_provenance(citation_integrity="passed", independent_verifier="unavailable", reason="verifier_unavailable")
                             self.semantic_verification_audit.record(
                                 owner_id=owner_id, conversation_id=conversation_id,
                                 answer=answer, evidence=semantic_evidence,
@@ -1597,6 +1595,11 @@ class ConversationService:
                                 report=None, reason_code="verifier_execution_or_report_error",
                             )
                             raise
+                        verification = _verification_provenance(
+                            citation_integrity="passed",
+                            independent_verifier="accepted" if semantic_check["valid"] else "rejected",
+                            reason="verified" if semantic_check["valid"] else "independent_verifier_rejected",
+                        )
                         self.semantic_verification_audit.record(
                             owner_id=owner_id, conversation_id=conversation_id,
                             answer=answer, evidence=semantic_evidence,
@@ -1607,7 +1610,7 @@ class ConversationService:
                         if not semantic_check["valid"]:
                             status = "failed"
                             answer = (
-                                "I couldn't safely present that answer because independent "
+                                "I could not safely present that answer because independent "
                                 "evidence verification found unsupported or uncertain claims."
                             )
             except _GenerationLeaseLost:
