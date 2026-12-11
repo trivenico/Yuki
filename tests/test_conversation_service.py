@@ -323,7 +323,7 @@ class ConversationServiceTests(unittest.TestCase):
 
         def model(*, messages, tools, tool_choice):
             return {
-                "text": "The service is healthy. [evidence:task_result:service.status]",
+                "text": "The service is healthy. [evidence:task_result:service.status:healthy]",
                 "tool_calls": {"tool_calls": []},
             }
 
