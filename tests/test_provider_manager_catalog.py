@@ -10,6 +10,8 @@ class ProviderManagerCatalogTests(unittest.TestCase):
                 return "ok"
             def is_available(self):
                 return True
+            def probe(self):
+                return True
             def close(self):
                 self.closed = True
 
