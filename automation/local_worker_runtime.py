@@ -13,10 +13,12 @@ import threading
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
+from automation.provider_health import ProviderHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
     build_provider_specialist_handlers,
+    observe_provider_handler,
 )
 from automation.task_runtime import TaskRuntime
 from automation.worker_supervisor import WorkerSupervisor
@@ -102,6 +104,19 @@ class LocalWorkerRuntime:
     approval_session_id: str
     health: AgentHealthStore
     controller: LocalWorkerController
+    provider_health: ProviderHealthStore
+    provider_probe: object | None = None
+
+    def probe_provider_health(self) -> bool:
+        """Explicitly probe the configured local provider; never infer health from worker liveness."""
+        if not callable(self.provider_probe):
+            raise RuntimeError("provider health probe is not configured for this runtime.")
+        try:
+            available = self.provider_probe() is True
+        except Exception:
+            available = False
+        self.provider_health.record_probe(provider_id="selected", available=available)
+        return available
 
 
 def build_local_worker_runtime(
@@ -168,6 +183,8 @@ def build_local_worker_runtime(
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel", "agent:register", "agent:manage"}
         ),
     )
+    provider_health = ProviderHealthStore(str(root / "yuki_provider_health.sqlite3"))
+    provider_probe = None
     if provider_manager is not None:
         handlers = build_handlers_from_provider_manager(
             provider_manager,
@@ -176,7 +193,18 @@ def build_local_worker_runtime(
             allow_cloud=allow_cloud,
         )
     else:
+        probe = getattr(provider, "is_available", None)
+        if not callable(probe):
+            raise TypeError("provider must implement is_available() for health-gated execution.")
+        provider_probe = probe
         handlers = build_provider_specialist_handlers(provider)
+        handlers = {
+            agent_id: observe_provider_handler(
+                handler, health_store=provider_health,
+                provider_id="selected", agent_id=agent_id,
+            )
+            for agent_id, handler in handlers.items()
+        }
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
@@ -201,4 +229,6 @@ def build_local_worker_runtime(
         approval_session_id=token_urlsafe(32),
         health=health,
         controller=controller,
+        provider_health=provider_health,
+        provider_probe=provider_probe,
     )
