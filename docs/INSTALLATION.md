@@ -60,6 +60,11 @@ python -m pip install -r requirements-ui.txt
 python -m pip install -r requirements-email.txt
 ```
 
+### Desktop automatic startup
+
+The native desktop app can start automatically when the current user signs in (after device startup/login). This is a per-user setting, not a privileged system service and not a background service that runs before login. Open **Settings** in Yuki Desktop and enable **Start Yuki automatically when I sign in**. Yuki registers a reversible startup entry for the current user on Windows, macOS, or Linux; turn the setting off to remove only Yuki's entry. The setting is off until the user explicitly enables it. The desktop app and its optional desktop dependencies must be installed; the CLI-only installer does not silently register a GUI startup task.
+
+Automatic startup opens the desktop app; it does not enable the microphone, wake-word listening, or autonomous tool execution. Voice and other sensitive capabilities retain their separate consent and approval controls.
 ### Voice
 
 Set `YUKI_VOICE_ENABLED=true` in the process environment. Voice is otherwise disabled. Piper requires a separately installed executable and compatible model file configured with `tts_backend: piper` and `piper_model_path`. Set `YUKI_WAKEWORD_ENABLED=true` and configure `wakeword_model_path` for finite wake-word listening. The app does not create/train a custom model; training requires suitable consented audio data and the detector's training workflow.
