@@ -1,6 +1,9 @@
 """mTLS-bound Docker evidence ingress tests; authored, not run."""
 import unittest
 import tempfile
+import json
+import sqlite3
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -74,16 +77,22 @@ class AuthenticatedDockerEvidenceIngressTests(unittest.TestCase):
             lifecycle_attempt_id="attempt-1", lifecycle_version=3,
             payload_digest=self.evidence.signed_observation.payload_digest,
         )
-        self.receipts.finish(
-            certificate_sha256=kwargs["delivery_certificate_sha256"],
-            delivery_id=kwargs["delivery_id"],
-            envelope_sha256=kwargs["delivery_envelope_sha256"],
-            receipt={
-                "lifecycle_attempt_id": receipt.lifecycle_attempt_id,
-                "lifecycle_version": receipt.lifecycle_version,
-                "payload_digest": receipt.payload_digest,
-            },
-        )
+        with sqlite3.connect(self.receipts.database_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                UPDATE sandbox_docker_delivery_receipts
+                SET status='accepted', receipt_json=?, updated_at_unix=?
+                WHERE certificate_sha256=? AND delivery_id=?
+                  AND envelope_sha256=? AND status='started'
+            """, (
+                json.dumps({
+                    "lifecycle_attempt_id": receipt.lifecycle_attempt_id,
+                    "lifecycle_version": receipt.lifecycle_version,
+                    "payload_digest": receipt.payload_digest,
+                }, sort_keys=True, separators=(",", ":")),
+                int(time.time()), kwargs["delivery_certificate_sha256"],
+                kwargs["delivery_id"], kwargs["delivery_envelope_sha256"],
+            ))
         return receipt
 
     def test_round_trip_uses_registry_owner_not_request_envelope(self):
