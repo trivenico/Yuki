@@ -8,13 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-import socket
 import ssl
 import time
 from threading import BoundedSemaphore
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable
 from urllib.parse import urlsplit
 
 from cryptography import x509
