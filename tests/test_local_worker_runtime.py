@@ -121,6 +121,53 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 "cancelled",
             )
 
+    def test_local_operator_can_manage_specialist_registration_and_enabled_state(self):
+        from automation.agent_coordinator import SpecialistAgent
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            registered = SpecialistAgent(
+                "translator", "Translation Specialist",
+                frozenset({"translate"}), "emit",
+            )
+            built.coordinator.register_agent(
+                actor_id=LOCAL_OPERATOR_ACTOR, agent=registered,
+            )
+            disabled = built.coordinator.set_agent_enabled(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                agent_id="translator",
+                enabled=False,
+            )
+            self.assertFalse(disabled.enabled)
+            enabled = built.coordinator.set_agent_enabled(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                agent_id="translator",
+                enabled=True,
+            )
+            self.assertTrue(enabled.enabled)
+            listed = built.coordinator.list_agents(actor_id=LOCAL_OPERATOR_ACTOR)
+            self.assertIn("translator", {item["agent_id"] for item in listed})
+
+    def test_untrusted_actor_cannot_manage_specialist_registry(self):
+        from automation.agent_coordinator import SpecialistAgent
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            with self.assertRaises(PermissionError):
+                built.coordinator.register_agent(
+                    actor_id="untrusted-user",
+                    agent=SpecialistAgent(
+                        "translator", "Translation Specialist",
+                        frozenset({"translate"}), "emit",
+                    ),
+                )
+            with self.assertRaises(PermissionError):
+                built.coordinator.set_agent_enabled(
+                    actor_id="untrusted-user",
+                    agent_id="research",
+                    enabled=False,
+                )
+
     def test_operator_can_list_but_unknown_actor_is_denied(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())
