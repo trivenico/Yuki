@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import posixpath
 import re
 import time
 from typing import Any
@@ -147,7 +148,7 @@ def verify_docker_observation_attestation_once(
         raise SandboxRuntimeError("docker observation peer boot ID invalid")
     if (type(expected_peer_executable_path) is not str
             or not expected_peer_executable_path.startswith("/")
-            or __import__("posixpath").normpath(expected_peer_executable_path) != expected_peer_executable_path):
+            or posixpath.normpath(expected_peer_executable_path) != expected_peer_executable_path):
         raise SandboxRuntimeError("docker observation peer executable path invalid")
     if type(expected_response_sha256) is not tuple or not 1 <= len(expected_response_sha256) <= 129:
         raise SandboxRuntimeError("docker observation response digest set invalid")
