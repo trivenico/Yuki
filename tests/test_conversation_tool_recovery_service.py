@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 
 from core.conversation_tool_recovery import (
@@ -151,3 +154,90 @@ def test_audit_integrity_failure_blocks_all_resolutions(tmp_path, monkeypatch):
             reason="Cannot safely resolve while audit integrity is invalid.",
         )
     assert ledger.get(execution_id, "call-1")["state"] == "claimed"
+
+
+def test_fence_racing_mark_started_has_exactly_one_winner(tmp_path):
+    service, ledger, _, execution_id = _service(tmp_path)
+    ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    ledger.claim(execution_id, "call-1")
+    barrier = Barrier(2)
+
+    def start():
+        barrier.wait()
+        return ledger.mark_started(execution_id, "call-1")
+
+    def fence():
+        barrier.wait()
+        try:
+            return ledger.fence_not_executed(execution_id, "call-1")
+        except Exception as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        started, fenced = pool.submit(start), pool.submit(fence)
+        start_result, fence_result = started.result(), fenced.result()
+    if start_result is not None:
+        assert isinstance(fence_result, Exception)
+        assert ledger.get(execution_id, "call-1")["state"] == "started"
+        assert ledger.get_recovery_fence(execution_id, "call-1") is None
+    else:
+        assert not isinstance(fence_result, Exception)
+        assert ledger.get(execution_id, "call-1")["state"] == "claimed"
+        assert ledger.get_recovery_fence(execution_id, "call-1")["audit_pending"] is True
+
+
+def test_concurrent_resolution_with_same_expected_event_appends_once(tmp_path, monkeypatch):
+    service, ledger, audit, execution_id = _service(tmp_path)
+    ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    ledger.claim(execution_id, "call-1")
+    candidate = _candidate(service)
+    barrier = Barrier(2)
+    append = audit.append_resolution
+
+    def synchronized_append(**kwargs):
+        barrier.wait()
+        return append(**kwargs)
+
+    monkeypatch.setattr(audit, "append_resolution", synchronized_append)
+
+    def resolve(operator):
+        try:
+            return service.resolve(
+                candidate, operator_id=operator, decision="unresolved",
+                reason="Concurrent reviewers cannot determine the outcome.",
+            )
+        except ConversationToolRecoveryError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(resolve, ("admin-a", "admin-b")))
+    assert sum(isinstance(item, dict) for item in results) == 1
+    assert sum(isinstance(item, ConversationToolRecoveryError) for item in results) == 1
+    assert len(audit.list_events(
+        owner_id="owner-1", conversation_id="conversation-123456",
+    )) == 1
+
+
+def test_scan_reconciles_audit_event_committed_before_ledger_receipt(tmp_path, monkeypatch):
+    service, ledger, _, execution_id = _service(tmp_path)
+    ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    ledger.claim(execution_id, "call-1")
+    candidate = _candidate(service)
+    mark = ledger.mark_recovery_audited
+    calls = {"count": 0}
+
+    def fail_once(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise OSError("simulated ledger receipt outage")
+        return mark(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "mark_recovery_audited", fail_once)
+    with pytest.raises(ConversationToolRecoveryError, match="receipt_pending_reconciliation"):
+        service.resolve(
+            candidate, operator_id="admin-1", decision="not_executed",
+            reason="The ledger proves the handler never started.",
+        )
+    assert ledger.get_recovery_fence(execution_id, "call-1")["audit_pending"] is True
+    assert service.scan(owner_id="owner-1", conversation_id="conversation-123456") == ()
+    assert ledger.get_recovery_fence(execution_id, "call-1")["audit_pending"] is False
