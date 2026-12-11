@@ -322,8 +322,12 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
+        # A stable worker label is observability metadata, not a fencing token.
+        # Give every claim a fresh identity so a stale execution cannot act as a
+        # later claim even when the same worker process/label is reused.
+        lease_worker_id = self.worker_id[:150] + ".claim-" + uuid4().hex
         claimed = self.runtime.store.claim_next(
-            worker_id=self.worker_id, lease_seconds=self.lease_seconds,
+            worker_id=lease_worker_id, lease_seconds=self.lease_seconds,
         )
         if claimed is None:
             return None
@@ -361,7 +365,7 @@ class SpecialistTaskWorker:
         if handler is None:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
-                expected_version=claimed.version, worker_id=self.worker_id,
+                expected_version=claimed.version, worker_id=lease_worker_id,
                 error_code=(
                     "agent_activation_required"
                     if self.activation_registry is not None
@@ -377,12 +381,12 @@ class SpecialistTaskWorker:
             while not heartbeat_stop.wait(self.heartbeat_interval_seconds):
                 try:
                     current = self.runtime.store.get(claimed.run_id)
-                    if current is None or current.state != "running" or current.lease_owner != self.worker_id:
+                    if current is None or current.state != "running" or current.lease_owner != lease_worker_id:
                         raise RuntimeError("worker lease ownership was lost.")
                     self.runtime.renew_lease(
                         actor_id=self.service_actor_id,
                         task_id=claimed.run_id,
-                        worker_id=self.worker_id,
+                        worker_id=lease_worker_id,
                         expected_version=current.version,
                         lease_seconds=self.lease_seconds,
                     )
@@ -393,7 +397,7 @@ class SpecialistTaskWorker:
 
         heartbeat = Thread(
             target=renew_while_running,
-            name="yuki-lease-" + self.worker_id[:40],
+            name="yuki-lease-" + lease_worker_id[:40],
             daemon=True,
         )
         heartbeat.start()
@@ -419,7 +423,7 @@ class SpecialistTaskWorker:
                 return self.runtime._record(current)
             if heartbeat_errors:
                 raise RuntimeError("worker lease heartbeat failed.") from heartbeat_errors[0]
-            if current.state != "running" or current.lease_owner != self.worker_id:
+            if current.state != "running" or current.lease_owner != lease_worker_id:
                 raise RuntimeError("task is no longer owned by this worker.")
             if not isinstance(output, str) or not output.strip():
                 raise ValueError("specialist returned an empty result.")
@@ -432,20 +436,20 @@ class SpecialistTaskWorker:
                     # fails this task visibly; the external invocation is never replayed.
                     journal = AgentTaskJournal(
                         self.runtime, actor_id=self.service_actor_id,
-                        task_id=claimed.run_id, worker_id=self.worker_id,
+                        task_id=claimed.run_id, worker_id=lease_worker_id,
                     )
                     journal.record_specialist_invocation(
                         agent_id=output.agent_id, correlation_id=output.correlation_id,
                     )
                     current = self.runtime.store.get(claimed.run_id)
-                    if current is None or current.state != "running" or current.lease_owner != self.worker_id:
+                    if current is None or current.state != "running" or current.lease_owner != lease_worker_id:
                         raise RuntimeError("task lease changed after specialist audit checkpoint.")
                 ensure_activation_current()
                 output = output[:_MAX_OUTPUT_CHARS]
                 envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
                 return self.runtime.complete(
                     actor_id=self.service_actor_id, task_id=claimed.run_id,
-                    expected_version=current.version, worker_id=self.worker_id,
+                    expected_version=current.version, worker_id=lease_worker_id,
                     result=envelope,
                 )
         except Exception:
@@ -458,11 +462,11 @@ class SpecialistTaskWorker:
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
             current = self.runtime.store.get(claimed.run_id)
-            if current is None or current.state != "running" or current.lease_owner != self.worker_id:
+            if current is None or current.state != "running" or current.lease_owner != lease_worker_id:
                 raise
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
-                expected_version=current.version, worker_id=self.worker_id,
+                expected_version=current.version, worker_id=lease_worker_id,
                 error_code="specialist_handler_failed",
             )
 
