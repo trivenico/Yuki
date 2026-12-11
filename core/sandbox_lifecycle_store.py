@@ -45,6 +45,14 @@ class StoredSandboxLifecycle:
     event_head_digest: str
 
 
+@dataclass(frozen=True, slots=True)
+class SandboxRecoveryCandidate:
+    """Verified journal snapshot requiring independent host reconciliation."""
+
+    stored: StoredSandboxLifecycle
+    prior_host_boot: bool
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
@@ -236,6 +244,47 @@ class SandboxLifecycleStore:
         if not self.verify_event_chain(attempt_id=attempt_id, owner_id=owner_id):
             raise ValueError("sandbox_lifecycle_event_chain_invalid")
         return stored
+
+    def list_recovery_candidates(
+        self, *, owner_id: str, supervisor_id: str,
+        current_host_boot_id: str, limit: int = 100,
+    ) -> tuple[SandboxRecoveryCandidate, ...]:
+        """List verified, non-final attempts; never signals or mutates runtimes.
+
+        A boot-ID mismatch means prior PID/start-time values are stale evidence.
+        Callers must rediscover exact runtime identity before taking action and
+        must never signal a PID from a prior host boot.
+        """
+        self._validate_owner(owner_id)
+        if type(supervisor_id) is not str or not _MAX_ID.fullmatch(supervisor_id):
+            raise ValueError("sandbox_lifecycle_supervisor_id_invalid")
+        if type(current_host_boot_id) is not str or not re.fullmatch(
+            r"[A-Fa-f0-9-]{16,64}", current_host_boot_id
+        ):
+            raise ValueError("sandbox_lifecycle_host_boot_id_invalid")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("sandbox_lifecycle_recovery_limit_invalid")
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT attempt_id FROM sandbox_lifecycle_attempts
+                WHERE owner_id=?
+                  AND json_extract(identity_json, '$.supervisor.supervisor_id')=?
+                  AND json_extract(record_json, '$.state') NOT IN ('cleanup_verified', 'cleanup_unknown')
+                ORDER BY updated_at ASC, attempt_id ASC
+                LIMIT ?
+            """, (owner_id, supervisor_id, limit)).fetchall()
+        candidates = []
+        for row in rows:
+            stored = self.get_verified(attempt_id=row["attempt_id"], owner_id=owner_id)
+            # A record may have reached a terminal state between enumeration
+            # and verified read; do not return it as a recovery candidate.
+            if stored.record.state in {"cleanup_verified", "cleanup_unknown"}:
+                continue
+            candidates.append(SandboxRecoveryCandidate(
+                stored=stored,
+                prior_host_boot=stored.record.identity.supervisor.host_boot_id != current_host_boot_id,
+            ))
+        return tuple(candidates)
 
     def transition(
         self, *, attempt_id: str, owner_id: str, expected_version: int,
