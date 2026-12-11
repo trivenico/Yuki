@@ -54,6 +54,8 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertEqual(len(result.claims[0]["claim_value"]), 64)
         self.assertTrue(result.claims[0]["claim_value"].startswith(result.claims[0]["claim_key"][6:]))
         self.assertIn("pages 1-1", result.claims[0]["text"])
+        from core.conversation_service import _validate_provider_claim_bindings
+        _validate_provider_claim_bindings([result])
 
     def test_removed_or_modified_source_is_not_returned_as_conversation_context(self):
         source = self.workspace / "manual.md"
