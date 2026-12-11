@@ -64,6 +64,7 @@ from core.structured_tool_approvals import StructuredToolApprovalService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.task_tool_recovery import TaskToolRecoveryService
 from core.conversation_tool_recovery import ConversationToolRecoveryService
+from core.conversation_tool_recovery_audit import SQLiteConversationToolRecoveryAuditLog
 from core.task_plan_recovery import TaskPlanRecoveryService
 from core.task_execution_runtime import TaskExecutionRuntime
 from core.task_worker_deployment import TaskWorkerDeployment
@@ -621,6 +622,19 @@ def build_conversation_runtime(
         semantic_verifier=semantic_verifier,
     )
     try:
+        if conversation_tool_recovery_service is None and config.get("conversation_tool_recovery_audit_path"):
+            if tool_execution_ledger is None:
+                raise ValueError(
+                    "conversation recovery audit requires the shared tool execution ledger."
+                )
+            conversation_audit = SQLiteConversationToolRecoveryAuditLog(
+                str(config["conversation_tool_recovery_audit_path"])
+            )
+            conversation_tool_recovery_service = ConversationToolRecoveryService(
+                conversation_store=application.store,
+                execution_ledger=tool_execution_ledger,
+                audit_log=conversation_audit,
+            )
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
