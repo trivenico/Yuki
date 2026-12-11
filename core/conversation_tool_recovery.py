@@ -90,6 +90,14 @@ class ConversationToolRecoveryService:
                     owner_id=owner_id, conversation_id=conversation_id,
                     execution_id=execution_id, call_id=record["call_id"],
                 )
+                fence = self._ledger.get_recovery_fence(execution_id, record["call_id"])
+                # Reconcile a crash after the audit append but before its ledger receipt.
+                if (fence is not None and fence["audit_pending"] and latest is not None
+                        and latest["decision"] == "not_executed"):
+                    self._ledger.mark_recovery_audited(
+                        execution_id, record["call_id"], latest["event_id"],
+                    )
+                    fence = self._ledger.get_recovery_fence(execution_id, record["call_id"])
                 # Final decisions close a candidate; unresolved remains reviewable.
                 if latest is not None and latest["decision"] in {"executed", "not_executed"}:
                     continue
@@ -105,6 +113,7 @@ class ConversationToolRecoveryService:
                     "action_digest": self._action_digest(record),
                     "ledger_state": record["state"],
                     "last_event_id": prior,
+                    "fence_audit_pending": bool(fence and fence["audit_pending"]),
                 })
                 if len(candidates) >= limit:
                     return tuple(candidates)
@@ -127,7 +136,7 @@ class ConversationToolRecoveryService:
         fields = {
             "owner_id", "conversation_id", "request_id", "execution_id",
             "call_id", "tool_name", "payload_hash", "action_digest",
-            "ledger_state", "last_event_id",
+            "ledger_state", "last_event_id", "fence_audit_pending",
         }
         if not isinstance(candidate, dict) or set(candidate) != fields:
             raise ValueError("invalid_conversation_recovery_candidate")
@@ -194,6 +203,16 @@ class ConversationToolRecoveryService:
             if isinstance(exc, ConversationToolRecoveryAuditError):
                 raise ConversationToolRecoveryError(str(exc)) from exc
             raise ConversationToolRecoveryError("recovery_audit_write_failed") from exc
+        if decision == "not_executed":
+            try:
+                self._ledger.mark_recovery_audited(
+                    candidate["execution_id"], candidate["call_id"], event_id,
+                )
+            except Exception as exc:
+                # The audit event is durable; a subsequent scan repairs this receipt.
+                raise ConversationToolRecoveryError(
+                    "recovery_audit_receipt_pending_reconciliation"
+                ) from exc
         return {
             "status": "recorded", "event_id": event_id,
             "decision": decision, "request_id": candidate["request_id"],
