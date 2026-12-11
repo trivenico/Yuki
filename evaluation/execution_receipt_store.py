@@ -249,75 +249,73 @@ class ExecutionReceiptStore:
             expected_runner_config_digest=expected_runner_config_digest,
             expected_manifest_digest=expected_manifest_digest, now_unix=now_unix,
         )
-        return self._record_verified(receipt=receipt, now_unix=now_unix)
-
-    def _record_verified(
-        self, *, receipt: VerifiedExecutionReceipt, now_unix: int | None = None,
-    ) -> StoredExecutionReceipt:
-        """Internal atomic nonce consumption; accepts only the local verifier result."""
-        if not isinstance(receipt, VerifiedExecutionReceipt) or receipt.signature_verified is not True:
-            raise SandboxRuntimeError("only a signature-verified execution receipt can be recorded")
-        if receipt.verification_status != "signature_verified":
-            raise SandboxRuntimeError("execution receipt verification status is not accepted")
-        now = int(time.time()) if now_unix is None else now_unix
-        if type(now) is not int or now < 0:
-            raise SandboxRuntimeError("receipt ledger time is invalid")
-        nonce_digest = self._nonce_digest(receipt.nonce)
-        receipt_id = secrets.token_hex(16)
-        try:
-            with closing(self._connect()) as db:
-                db.execute("BEGIN IMMEDIATE")
-                challenge = db.execute(
-                    "SELECT * FROM execution_receipt_challenges WHERE nonce_digest=?",
-                    (nonce_digest,),
-                ).fetchone()
-                if challenge is None or challenge["status"] != "issued":
-                    raise SandboxRuntimeError("execution receipt nonce is unknown, expired, or already consumed")
-                if challenge["expires_at_unix"] <= now:
-                    db.execute("UPDATE execution_receipt_challenges SET status='expired' WHERE nonce_digest=? AND status='issued'", (nonce_digest,))
+        def record_verified_locally() -> StoredExecutionReceipt:
+            if not isinstance(receipt, VerifiedExecutionReceipt) or receipt.signature_verified is not True:
+                raise SandboxRuntimeError("only a signature-verified execution receipt can be recorded")
+            if receipt.verification_status != "signature_verified":
+                raise SandboxRuntimeError("execution receipt verification status is not accepted")
+            now = int(time.time()) if now_unix is None else now_unix
+            if type(now) is not int or now < 0:
+                raise SandboxRuntimeError("receipt ledger time is invalid")
+            nonce_digest = self._nonce_digest(receipt.nonce)
+            receipt_id = secrets.token_hex(16)
+            try:
+                with closing(self._connect()) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    challenge = db.execute(
+                        "SELECT * FROM execution_receipt_challenges WHERE nonce_digest=?",
+                        (nonce_digest,),
+                    ).fetchone()
+                    if challenge is None or challenge["status"] != "issued":
+                        raise SandboxRuntimeError("execution receipt nonce is unknown, expired, or already consumed")
+                    if challenge["expires_at_unix"] <= now:
+                        db.execute("UPDATE execution_receipt_challenges SET status='expired' WHERE nonce_digest=? AND status='issued'", (nonce_digest,))
+                        db.commit()
+                        raise SandboxRuntimeError("execution receipt nonce has expired")
+                    expected = (
+                        challenge["owner_id"], challenge["experiment_id"],
+                        challenge["candidate_digest"], challenge["benchmark_digest"],
+                        challenge["runner_config_digest"], challenge["manifest_digest"],
+                        challenge["key_id"], challenge["candidate_id"], challenge["benchmark_id"],
+                        challenge["benchmark_version"], challenge["runner_id"],
+                    )
+                    actual = (
+                        receipt.owner_id, receipt.experiment_id, receipt.candidate_digest,
+                        receipt.benchmark_digest, receipt.runner_config_digest, receipt.manifest_digest,
+                        receipt.key_id, receipt.candidate_id, receipt.benchmark_id,
+                        receipt.benchmark_version, receipt.runner_id,
+                    )
+                    if expected != actual:
+                        raise SandboxRuntimeError("execution receipt does not match its issued challenge")
+                    db.execute("""
+                        INSERT INTO verified_execution_receipts (
+                            receipt_id, owner_id, experiment_id, nonce_digest, payload_digest,
+                            status, candidate_digest, benchmark_digest, runner_id, key_id,
+                            candidate_id, benchmark_id, benchmark_version, runner_config_digest,
+                            manifest_digest, output_digest, metrics_digest, completed_at_unix
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, (receipt_id, receipt.owner_id, receipt.experiment_id, nonce_digest,
+                          receipt.payload_digest, receipt.status, receipt.candidate_digest,
+                          receipt.benchmark_digest, receipt.runner_id, receipt.key_id,
+                          receipt.candidate_id, receipt.benchmark_id, receipt.benchmark_version,
+                          receipt.runner_config_digest, receipt.manifest_digest,
+                          receipt.output_digest, receipt.metrics_digest, receipt.completed_at_unix))
+                    changed = db.execute(
+                        "UPDATE execution_receipt_challenges SET status='consumed' WHERE nonce_digest=? AND status='issued'",
+                        (nonce_digest,),
+                    ).rowcount
+                    if changed != 1:
+                        raise SandboxRuntimeError("execution receipt nonce was consumed concurrently")
+                    row = db.execute("SELECT * FROM verified_execution_receipts WHERE receipt_id=?", (receipt_id,)).fetchone()
                     db.commit()
-                    raise SandboxRuntimeError("execution receipt nonce has expired")
-                expected = (
-                    challenge["owner_id"], challenge["experiment_id"],
-                    challenge["candidate_digest"], challenge["benchmark_digest"],
-                    challenge["runner_config_digest"], challenge["manifest_digest"],
-                    challenge["key_id"], challenge["candidate_id"], challenge["benchmark_id"],
-                    challenge["benchmark_version"], challenge["runner_id"],
-                )
-                actual = (
-                    receipt.owner_id, receipt.experiment_id, receipt.candidate_digest,
-                    receipt.benchmark_digest, receipt.runner_config_digest, receipt.manifest_digest,
-                    receipt.key_id, receipt.candidate_id, receipt.benchmark_id,
-                    receipt.benchmark_version, receipt.runner_id,
-                )
-                if expected != actual:
-                    raise SandboxRuntimeError("execution receipt does not match its issued challenge")
-                db.execute("""
-                    INSERT INTO verified_execution_receipts (
-                        receipt_id, owner_id, experiment_id, nonce_digest, payload_digest,
-                        status, candidate_digest, benchmark_digest, runner_id, key_id,
-                        candidate_id, benchmark_id, benchmark_version, runner_config_digest,
-                        manifest_digest, output_digest, metrics_digest, completed_at_unix
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """, (receipt_id, receipt.owner_id, receipt.experiment_id, nonce_digest,
-                      receipt.payload_digest, receipt.status, receipt.candidate_digest,
-                      receipt.benchmark_digest, receipt.runner_id, receipt.key_id,
-                      receipt.candidate_id, receipt.benchmark_id, receipt.benchmark_version,
-                      receipt.runner_config_digest, receipt.manifest_digest,
-                      receipt.output_digest, receipt.metrics_digest, receipt.completed_at_unix))
-                changed = db.execute(
-                    "UPDATE execution_receipt_challenges SET status='consumed' WHERE nonce_digest=? AND status='issued'",
-                    (nonce_digest,),
-                ).rowcount
-                if changed != 1:
-                    raise SandboxRuntimeError("execution receipt nonce was consumed concurrently")
-                row = db.execute("SELECT * FROM verified_execution_receipts WHERE receipt_id=?", (receipt_id,)).fetchone()
-                db.commit()
-                return self._from_row(row)
-        except sqlite3.IntegrityError as exc:
-            raise SandboxRuntimeError("execution receipt replay or immutable-ledger constraint failure") from exc
-        except sqlite3.Error as exc:
-            raise SandboxRuntimeError("execution receipt ledger transaction failed") from exc
+                    return self._from_row(row)
+            except sqlite3.IntegrityError as exc:
+                raise SandboxRuntimeError("execution receipt replay or immutable-ledger constraint failure") from exc
+            except sqlite3.Error as exc:
+                raise SandboxRuntimeError("execution receipt ledger transaction failed") from exc
+    
+
+        return record_verified_locally()
 
     @staticmethod
     def _from_row(row: sqlite3.Row) -> StoredExecutionReceipt:
