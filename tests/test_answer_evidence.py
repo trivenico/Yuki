@@ -36,6 +36,41 @@ def test_valid_citation_must_match_an_exact_source_key_and_value():
     assert result["semantic_entailment_verified"] is False
 
 
+def test_answer_cannot_ignore_available_structured_evidence():
+    result = validate_answer_evidence(
+        "The deployment is complete.",
+        _evidence(),
+    )
+    assert result["valid"] is False
+    assert result["structured_evidence_uncited"] is True
+
+
+def test_citation_value_must_appear_in_the_cited_sentence():
+    result = validate_answer_evidence(
+        "The deployment is complete. [evidence:owner_memory:deployment.region:London]",
+        _evidence(),
+    )
+    assert result["valid"] is False
+    assert result["citation_value_not_present_in_sentence"] == [
+        {
+            "source": "owner_memory",
+            "claim_key": "deployment.region",
+            "claim_value": "London",
+        },
+    ]
+
+
+def test_citation_value_in_same_sentence_is_accepted():
+    result = validate_answer_evidence(
+        "The saved deployment region is London "
+        "[evidence:owner_memory:deployment.region:London].",
+        _evidence(),
+    )
+    assert result["valid"] is False
+    # The claim is cited, but the opposing Paris source is intentionally absent.
+    assert result["incomplete_conflict_keys"] == ["deployment.region"]
+
+
 def test_unknown_citation_fails_closed():
     result = validate_answer_evidence(
         "The system is healthy. [evidence:task_result:service.status:healthy]",
