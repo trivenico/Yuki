@@ -1,0 +1,154 @@
+# Sakana AI research: practical adaptations for Yuki
+
+Research review date: 2026-12-11
+
+Status: architecture recommendation; this document does not claim that the proposed research loop is implemented.
+
+## Executive assessment
+
+Sakana AI's most transferable idea is not a large number of autonomous agents. It is a disciplined loop that combines specialist models, explicit experiment scaffolding, measurable evaluation, candidate lineage, and learning from failures. Yuki already has meaningful foundations for several parts of this loop. The missing work is primarily integration and trustworthy experiment provenance, not another agent catalog.
+
+This review uses Sakana AI's public research pages and papers as inspiration. It does not assume their reported results will transfer directly to Yuki.
+
+## Research themes and what they mean for Yuki
+
+### 1. The Agentic Scientist: make the research process explicit
+
+Sakana describes a scaffold that coordinates coding agents across ideation, implementation, experiments, ablations, evaluation, evidence generation, and technical writing. It emphasizes scripted evaluators and checks that an implementation actually tests the hypothesis. Its own write-up notes that earlier autonomous research systems could produce underdeveloped ideas and incorrect implementations.
+
+**Yuki adaptation:** introduce a durable Research Experiment workflow with explicit stages:
+
+1. Problem statement and falsifiable hypothesis.
+2. Baseline selection and immutable evaluation-set version.
+3. Candidate plan and bounded implementation task.
+4. Isolated experiment execution.
+5. Scripted evaluator and safety checks.
+6. Independent review of evidence and interpretation.
+7. Owner decision: reject, revise, or stage.
+8. Versioned result, lineage, and rollback reference.
+
+The experiment record must distinguish generated code from executed code, a successful command from a verified result, and evaluator output from human approval.
+
+Existing building blocks:
+- `automation/agent_coordinator.py` for bounded specialist task decomposition and dependency gating.
+- `automation/task_runtime.py` for durable task execution and approval boundaries.
+- `core/agent_execution_loop.py` for bounded model/tool turns.
+- `evaluation/` for benchmark definitions, scoring, comparison, and run persistence.
+- `docs/SELF_EVOLUTION_ENGINE_ARCHITECTURE.md` for candidate approval and promotion boundaries.
+
+**Gap:** these components are not yet one end-to-end research experiment lifecycle. The first integration should connect them through a typed experiment record and immutable run provenance, not bypass them with a new autonomous executor.
+
+### 2. ShinkaEvolve: search candidate solutions efficiently
+
+ShinkaEvolve applies LLM-guided evolutionary search with adaptive sampling and novelty filtering. The transferable pattern is to retain multiple candidate variants, learn from measured outcomes, and avoid spending the full budget on near-duplicates.
+
+**Yuki adaptation:** add a bounded candidate-search strategy for narrow, measurable tasks such as prompt templates, retrieval parameters, workflow ordering, or algorithm prototypes. Each candidate should record:
+- parent candidate and content digest;
+- mutation/operator and concise rationale;
+- experiment budget and seed;
+- novelty fingerprint;
+- evaluator version and immutable dataset version;
+- quality, safety, latency, and cost metrics;
+- terminal disposition and reviewer decision.
+
+Use a fixed sample/generation budget, deduplicate candidates, retain a Pareto frontier where quality/cost/safety trade-offs matter, and stop when the budget is exhausted or no measurable improvement appears.
+
+Do not apply evolutionary search to permissions, security policy, production credentials, audit controls, or live deployment configuration. Those remain under normal engineering review.
+
+### 3. Darwin Gödel Machine: preserve lineages, not uncontrolled self-editing
+
+The Darwin Gödel Machine explores self-improving coding agents by maintaining an evolving lineage of agent variants and evaluating proposed changes. Its public results are research claims, not a guarantee that unconstrained self-modification is safe or useful in a different codebase.
+
+**Yuki adaptation:** use the lineage concept only inside disposable experiment environments:
+- candidate variants are immutable and content-addressed;
+- every mutation is linked to a parent and an experiment;
+- experiments run without production secrets or ambient host permissions;
+- a candidate cannot change its evaluator, benchmark corpus, audit trail, or promotion policy;
+- only a human-reviewed release process can move code into the main branch.
+
+The existing Yuki self-evolution architecture already specifies owner approval, digest-bound promotion, monitoring, and rollback. The next step is implementing durable candidate lineage and connecting it to the benchmark run store.
+
+### 4. Collective intelligence and model orchestration
+
+Sakana's work on multi-model orchestration and inference-time search suggests that different models can contribute complementary proposals or critiques. The useful unit is not the number of agents but whether their contributions are independent, bounded, and scored against the same objective.
+
+**Yuki adaptation:** add optional multi-model evaluation for high-value tasks:
+- one model proposes;
+- a different model critiques assumptions and missing evidence;
+- a deterministic evaluator checks executable outcomes;
+- a reviewer summarizes disagreements and unresolved uncertainty.
+
+Do not treat majority vote as truth. Preserve dissent, source evidence, model/provider identity, and evaluator results. Keep the current independent semantic verifier separate from the answer provider; a second model's agreement is not proof of factual correctness.
+
+### 5. Alternative architectures and test-time scaling
+
+Sakana's Continuous Thought Machines explore a different neural architecture, while AB-MCTS explores inference-time search and collective reasoning. These are research directions rather than drop-in software components.
+
+**Yuki adaptation:** do not attempt to train a new foundation model or reproduce a custom neural architecture as an MVP dependency. First experiment with bounded inference-time candidate generation and deterministic scoring over existing providers. Only consider a custom architecture if a reproducible Yuki benchmark shows a clear need and the training/data/compute costs are justified.
+
+## Existing Yuki foundations versus gaps
+
+| Capability | Current foundation | Remaining integration |
+|---|---|---|
+| Specialist coordination | Bounded coordinator and task runtime | Research-stage workflow and experiment ownership |
+| Learning from outcomes | Local task history and opt-in evolution observations | Verified lessons linked to source task/evaluation records |
+| Benchmarking | Registry, evaluator, comparison, and run store | Trusted harness provenance and promotion-grade scorecards |
+| Candidate governance | Proposed self-evolution architecture and approval concepts | Durable immutable candidate lineage and state transitions |
+| Evidence and truthfulness | Answer grounding, evidence validation, semantic-verification provenance | Research claims tied to reproducible experiment artifacts |
+| Isolation | Existing task/approval boundaries | Disposable, least-privilege experiment sandbox |
+| Promotion/rollback | Architecture documented | Digest-bound staged promotion and monitored rollback integration |
+
+Important limitation: current benchmark reports can be owner-supplied and unverified. Hashes prove report integrity, not that a model actually produced the output, that the timing/cost labels are true, or that the safety labels are correct. A research loop must not promote a candidate using unverified metrics alone.
+
+## Recommended implementation order
+
+### Phase A — Research experiment contract (next)
+
+Define a versioned experiment schema and store with:
+- experiment ID, owner, objective, hypothesis, baseline, and status;
+- candidate IDs and parent lineage;
+- immutable benchmark/dataset/evaluator versions;
+- task IDs, provider/model versions, prompt/config digests;
+- execution environment identity and resource budget;
+- artifact digests, metrics, safety findings, and evidence references;
+- reviewer/owner decision and rollback target.
+
+The store should be append-only for state transitions, bounded, owner-scoped, and explicit about unverified provenance. It should reuse the existing SQLite security conventions and not duplicate the task store.
+
+### Phase B — Trusted experiment runner
+
+Connect coordinator tasks to a host-provided isolated runner. No implicit worker startup. The runner receives a narrow experiment manifest, has no production secrets, and cannot access the owner filesystem or unrestricted network by default. It emits a signed or otherwise authenticated execution receipt that the evaluator can verify.
+
+### Phase C — Candidate search
+
+Implement a small, deterministic mutation/operator interface with hard limits on candidate count, generations, runtime, and cost. Add novelty filtering and parent-child lineage. Begin with prompt/retrieval/workflow candidates, not arbitrary self-modifying production code.
+
+### Phase D — Multi-model review and Pareto selection
+
+Optionally run independent proposal and critique models. Score candidates on a predeclared multi-objective rubric: task quality, factuality, security/privacy, authorization compliance, latency, and cost. Preserve conflicting assessments and do not let a model approve its own output.
+
+### Phase E — Owner-controlled promotion
+
+Require fresh approval bound to the exact candidate digest and evaluation report. Promote only low-risk artifacts initially, such as approved preferences or prompt templates. Code, dependency, permission, and deployment changes continue through engineering PR review and CI. Keep rollback automatic only for previously approved low-risk configuration, never for arbitrary generated code.
+
+## Non-goals and safety constraints
+
+- No unrestricted self-modification of Yuki's live codebase.
+- No model-created permissions or self-approval.
+- No autonomous production deployments.
+- No benchmark-set contamination or evaluator self-modification.
+- No treating model consensus, lexical frequency, or a hash as proof of correctness.
+- No claim that Sakana's research results are reproduced by Yuki.
+
+## Public references
+
+- Sakana AI, The Agentic Scientist: https://pub.sakana.ai/agentic-scientist/
+- Sakana AI, ShinkaEvolve: https://sakana.ai/shinka-evolve/
+- Sakana AI, Recursive Self-Improvement Lab / Darwin Gödel Machine overview: https://sakana.ai/rsi-lab/
+- Sakana AI, research and publications index: https://pub.sakana.ai/
+- Sakana AI, Frontier Intelligence Group and alternative-paradigm research: https://sakana.ai/frontier-intelligence-group/
+- Sakana AI, The AI Scientist v2 paper: https://pub.sakana.ai/ai-scientist-v2/paper/paper.pdf
+
+## Recommendation
+
+Build **Phase A first**: a durable experiment contract and candidate lineage that reuses Yuki's existing coordinator, task runtime, and evaluation modules. This gives Yuki the foundation to learn from controlled experiments without granting an agent the authority to rewrite or deploy itself.
