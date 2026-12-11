@@ -33,6 +33,7 @@ def build_desktop_conversation_runtime(
     owner_id: str,
     store_factory: Callable[[dict[str, Any]], Any] = create_conversation_store,
     memory_for_owner: Callable[[str], Any] | None = None,
+    semantic_verifier: Callable[..., Any] | None = None,
 ) -> ConversationApplicationRuntime:
     """Build the shared runtime for one authenticated desktop owner.
 
@@ -71,4 +72,5 @@ def build_desktop_conversation_runtime(
         owner_id=owner_id.strip(),
         store_factory=store_factory,
         memory_for_owner=memory_for_owner,
+        semantic_verifier=semantic_verifier,
     )
