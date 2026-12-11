@@ -173,6 +173,14 @@ This is deliberately **diagnostic-only**. The nonce, manifest digest, runtime id
 
 The next security step is a separately deployed host verifier that authenticates its own identity, obtains runtime/process identity from the launch supervisor, independently collects host observations, binds them to a one-time nonce and canonical manifest, and signs a bounded evidence result. That verifier and its trust/bootstrap model do not yet exist.
 
+### Signed host-attestation consumer contract
+
+`core.sandbox_host_attestation` adds a fail-closed Ed25519 consumer for a future separately deployed host verifier. It accepts a bounded canonical JSON payload, a 64-byte signature, and an operator-provisioned 32-byte raw Ed25519 public key. It verifies the signature and exact caller expectations for the outstanding nonce, canonical manifest digest, runtime instance ID, PID/start-time identity, and host boot ID. It also enforces a short validity interval and an exact required-control set; missing, unknown, false, stale, malformed, non-canonical, or incorrectly signed claims are rejected.
+
+This is a **signature-verification primitive, not a deployed host verifier or execution authorization**. The signing service, private-key custody, trusted public-key provisioning/rotation, supervisor-derived runtime identity, independent kernel observation, and one-time challenge persistence are not implemented. The caller must atomically consume the nonce in a trusted one-time challenge store; this function alone does not prevent replay. A valid signature proves only that the configured key signed the payload. It does not prove that the verifier implementation is uncompromised or that its claims are true. The result type is ordinary application data and must not be treated as an unforgeable capability. `validate_runtime_capabilities` remains fail-closed and does not accept this result.
+
+The verifier requires the existing `cryptography` dependency. It is not imported by the default CLI/runtime composition and does not add a new automatic startup service.
+
 ### Acceptance test protocol
 
 The canary suite must run only on a dedicated disposable test host with no owner secrets and no production credentials. Each test records its exact policy/image/runtime digests and expected denial. At minimum, test host sentinel access, source write attempts, symlink traversal, host socket/device access, host/loopback/link-local/metadata egress, namespace entry, capability escalation, seccomp-denied syscalls, LSM denials, cgroup CPU/memory/PID limits, disk/output quotas, cancellation, daemon restart, and complete cleanup. A test that cannot run is inconclusive, not a pass.
