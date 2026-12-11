@@ -126,8 +126,10 @@ uses an argv vector with no shell, an empty/explicitly sanitized environment,
 are drained concurrently with nonblocking reads; one combined byte budget is
 enforced during collection. A deadline covers collection and process exit.
 Timeout, output overflow, or collector failure triggers process-group SIGKILL
-and bounded wait/pipe cleanup. Nonzero exit is a typed failure, not a partial
-success.
+and bounded wait/pipe cleanup. After the direct probe exits, residual members
+of its private process group are also terminated so a helper that closed its
+inherited pipes is not silently left behind. Nonzero exit is a typed failure,
+not a partial success.
 
 The generic environment deliberately excludes Docker endpoint and context
 variables. A future Docker adapter must define and authenticate one trusted
