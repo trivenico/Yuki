@@ -278,14 +278,20 @@ No model-directed tool execution or autonomous project editing is enabled. AI an
 
 
 
+_CLOSED_RUNTIME_OBJECTS = []
+
+
 def _close_runtime_resources(task_runtime=None, conversation_runtime=None):
-    """Close host-owned durable runtimes in dependency order, best-effort."""
+    """Close each host-owned durable runtime at most once, in dependency order."""
     for label, runtime in (("durable task runtime", task_runtime), ("durable conversation storage", conversation_runtime)):
-        if runtime is None:
+        if runtime is None or any(closed is runtime for closed in _CLOSED_RUNTIME_OBJECTS):
             continue
         close = getattr(runtime, "close", None)
         if not callable(close):
             continue
+        # Record before invoking close: explicit /quit and atexit may both call
+        # this helper, and a failed close must not trigger unsafe repeated teardown.
+        _CLOSED_RUNTIME_OBJECTS.append(runtime)
         try:
             close()
         except Exception:
