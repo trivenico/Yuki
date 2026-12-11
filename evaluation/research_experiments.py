@@ -19,6 +19,7 @@ import sqlite3
 from typing import Any, Mapping
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from evaluation.run_store import EvaluationRunStore
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -98,9 +99,12 @@ def _optional_digest(value: str | None, field: str) -> str | None:
 class ResearchExperimentJournal:
     """SQLite experiment contract with owner-scoped idempotency and hash-chained events."""
 
-    def __init__(self, database_path: str | Path):
+    def __init__(self, database_path: str | Path, *, evaluation_run_store: EvaluationRunStore | None = None):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path must be a non-empty path")
+        if evaluation_run_store is not None and not isinstance(evaluation_run_store, EvaluationRunStore):
+            raise TypeError("evaluation_run_store must be an EvaluationRunStore")
+        self.evaluation_run_store = evaluation_run_store
         self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -284,6 +288,26 @@ class ResearchExperimentJournal:
             raise ValueError("evaluated status requires an evaluation_run_id reference")
         if to_status != "evaluated" and evaluation_run_id is not None:
             raise ValueError("evaluation_run_id is only valid when transitioning to evaluated")
+        if to_status == "evaluated":
+            if self.evaluation_run_store is None:
+                raise ResearchExperimentConflict("verified evaluation-run store is not configured")
+            run = self.evaluation_run_store.get(owner_id=owner, run_id=evaluation_run_id)
+            with self._connect() as db:
+                experiment = db.execute(
+                    "SELECT * FROM research_experiments WHERE owner_id=? AND experiment_id=?",
+                    (owner, identifier),
+                ).fetchone()
+            if experiment is None:
+                raise KeyError("research experiment not found")
+            if (
+                run.candidate_id != experiment["candidate_id"]
+                or run.benchmark_id != experiment["benchmark_id"]
+                or run.benchmark_version != experiment["benchmark_version"]
+                or run.benchmark_digest != experiment["benchmark_digest"]
+            ):
+                raise ResearchExperimentConflict(
+                    "evaluation run does not match experiment owner, candidate, and benchmark"
+                )
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
