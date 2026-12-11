@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 import tempfile
 import unittest
@@ -128,6 +129,26 @@ class SandboxLifecycleStoreTests(unittest.TestCase):
             db.execute(
                 "UPDATE sandbox_lifecycle_events SET event_json=? WHERE attempt_id=? AND sequence=2",
                 ('{"tampered":true}', "attempt-store-1"),
+            )
+        self.assertFalse(self.store.verify_event_chain(
+            attempt_id="attempt-store-1", owner_id="owner-store-1",
+        ))
+
+    def test_event_chain_is_bound_to_current_record_projection(self):
+        self.store.create(self.record)
+        self.assertTrue(self.store.verify_event_chain(
+            attempt_id="attempt-store-1", owner_id="owner-store-1",
+        ))
+        with sqlite3.connect(self.database) as db:
+            raw = db.execute(
+                "SELECT record_json FROM sandbox_lifecycle_attempts WHERE attempt_id=?",
+                ("attempt-store-1",),
+            ).fetchone()[0]
+            changed = raw.replace('"state":"requested"', '"state":"failed"')
+            digest = hashlib.sha256(changed.encode("utf-8")).hexdigest()
+            db.execute(
+                "UPDATE sandbox_lifecycle_attempts SET record_json=?, record_digest=? WHERE attempt_id=?",
+                (changed, digest, "attempt-store-1"),
             )
         self.assertFalse(self.store.verify_event_chain(
             attempt_id="attempt-store-1", owner_id="owner-store-1",
