@@ -318,14 +318,18 @@ class ExecutionReceiptStore:
             existing.key_id, existing.candidate_id, existing.candidate_digest,
             existing.benchmark_id, existing.benchmark_version, existing.benchmark_digest,
             existing.runner_id, existing.runner_config_digest, existing.manifest_digest,
-            existing.status, existing.started_at_unix, existing.completed_at_unix,
+            existing.runner_version, existing.runtime_instance_id,
+            existing.status, existing.started_at_unix, existing.output_digest,
+            existing.metrics_digest, existing.completed_at_unix,
         )
         verified_bindings = (
             verified.owner_id, verified.experiment_id, verified.evaluation_run_id,
             verified.key_id, verified.candidate_id, verified.candidate_digest,
             verified.benchmark_id, verified.benchmark_version, verified.benchmark_digest,
             verified.runner_id, verified.runner_config_digest, verified.manifest_digest,
-            verified.status, verified.started_at_unix, verified.completed_at_unix,
+            verified.runner_version, verified.runtime_instance_id,
+            verified.status, verified.started_at_unix, verified.output_digest,
+            verified.metrics_digest, verified.completed_at_unix,
         )
         if (verified.signature_verified is not True
                 or verified.payload_digest != existing.payload_digest
