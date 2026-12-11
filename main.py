@@ -350,6 +350,17 @@ def main():
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
     indexer = KnowledgeIndexer(searchable_memory)
+    if conversation_runtime is not None:
+        # The local CLI has one authenticated local owner. Do not expose the
+        # workspace index to any other owner if this runtime is reused.
+        def retrieve_owner_knowledge(requested_owner, query, *, max_chars):
+            if requested_owner != conversation_runtime.owner_id:
+                raise PermissionError("Workspace knowledge is not available to this conversation owner.")
+            return indexer.retrieve_context_result(
+                query, workspace=workspace, max_chars=max_chars,
+            )
+
+        conversation_runtime.conversations.knowledge_context_for_owner = retrieve_owner_knowledge
     planner = Planner(max_steps=config["max_agent_steps"])
     executive_planner = ExecutivePlanner(planner=planner)
     recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
