@@ -90,7 +90,7 @@ def build_local_worker_runtime(
             SpecialistAgent(
                 agent_id=role,
                 name=f"Yuki {role.title()} Specialist",
-                capabilities=frozenset({role}),
+                capabilities=frozenset({role, {"research": "research-analyst", "coding": "backend-engineer", "testing": "test-engineer", "reporting": "document-analyst"}[role]}),
                 action="emit",
             )
             for role in ("research", "coding", "testing", "reporting")
