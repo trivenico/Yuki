@@ -317,18 +317,37 @@ class SandboxLifecycleStore:
         stored = self.get(attempt_id=attempt_id, owner_id=owner_id)
         previous = _ZERO_DIGEST
         with closing(self._connect()) as db:
+            attempt = db.execute(
+                "SELECT record_digest FROM sandbox_lifecycle_attempts WHERE attempt_id=? AND owner_id=?",
+                (attempt_id, owner_id),
+            ).fetchone()
             rows = db.execute("""
                 SELECT sequence, owner_id, previous_digest, event_json, event_digest
                 FROM sandbox_lifecycle_events
                 WHERE attempt_id=? AND owner_id=? ORDER BY sequence
             """, (attempt_id, owner_id)).fetchall()
-        if len(rows) != stored.event_count:
+        if attempt is None or len(rows) != stored.event_count:
             return False
+        final_event = None
         for expected_sequence, row in enumerate(rows, start=1):
-            if row["sequence"] != expected_sequence or row["previous_digest"] != previous:
+            if row["sequence"] != expected_sequence or row["owner_id"] != owner_id:
+                return False
+            if row["previous_digest"] != previous:
+                return False
+            try:
+                event = json.loads(row["event_json"])
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return False
+            if type(event) is not dict or event.get("attempt_id") != attempt_id or event.get("owner_id") != owner_id:
                 return False
             digest = _sha(previous + row["event_json"])
             if digest != row["event_digest"]:
                 return False
             previous = digest
-        return previous == stored.event_head_digest and len(rows) == stored.version + 1
+            final_event = event
+        return (
+            previous == stored.event_head_digest
+            and len(rows) == stored.version + 1
+            and isinstance(final_event, dict)
+            and final_event.get("record_digest") == attempt["record_digest"]
+        )
