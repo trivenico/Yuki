@@ -180,6 +180,41 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.completed")
 
+    def test_each_claim_uses_a_fresh_lease_identity(self):
+        first_task_id = self.create_task()
+        second_plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="worker-task-second-claim",
+            subtasks=[SubtaskSpec("implement", "Propose another safe patch", ("coding",),
+                                  requires_approval=False)],
+        )
+        second_plan = self.coordinator.advance(
+            actor_id="alice", plan_id=second_plan.plan_id,
+        )
+        second_task_id = second_plan.subtasks[0].task_id
+        claimed_worker_ids = []
+        original_claim_next = self.store.claim_next
+
+        def capture_claim(worker_id, **kwargs):
+            claimed_worker_ids.append(worker_id)
+            return original_claim_next(worker_id, **kwargs)
+
+        self.store.claim_next = capture_claim
+        try:
+            worker = self.worker({"code-review": lambda text: "reviewed: " + text})
+            first = worker.run_once()
+            second = worker.run_once()
+        finally:
+            self.store.claim_next = original_claim_next
+
+        self.assertEqual(first.task_id, first_task_id)
+        self.assertEqual(second.task_id, second_task_id)
+        self.assertEqual(first.state, "succeeded")
+        self.assertEqual(second.state, "succeeded")
+        self.assertEqual(len(claimed_worker_ids), 2)
+        self.assertNotEqual(claimed_worker_ids[0], claimed_worker_ids[1])
+        self.assertTrue(all(item.startswith("worker-a.claim-") for item in claimed_worker_ids))
+        self.assertLessEqual(max(map(len, claimed_worker_ids)), 200)
+
     def test_manifest_submitter_cannot_approve_own_submission(self):
         catalog = AgentManifestStore(str(Path(self.tmp.name) / "self-review-catalog.sqlite"))
         submitted = catalog.submit(owner_id="same-actor", manifest={
