@@ -140,3 +140,27 @@ descendant which deliberately escaped the group is gone. The executable must
 therefore be a host-owned trusted binary. The module is not yet connected to
 the Docker observer or any lifecycle state transition. No workload execution
 is enabled.
+
+### Explicit read-only Docker runtime adapter (implemented; diagnostic only)
+
+`core/sandbox_docker_runtime.py` now composes the bounded collector with
+container listing and inspect parsing. It requires host-provisioned absolute
+Docker executable, Unix socket, and private empty CLI-config paths; expected
+socket UID/GID and config-owner UID; a root-owned, non-group/world-writable
+Docker executable; a socket with exact owner/group and no world permissions;
+and an empty config directory owned by the effective runtime UID with no
+group/world access. The adapter supplies Docker's global `--config` and
+explicit `--host unix://...` options, passes no Docker endpoint/context
+environment variables, filters by exact host-owned labels, requires the
+listing to equal the complete expected container-ID set, then inspects only
+those full IDs. It issues only `ps` and `inspect`.
+
+This is still not daemon authentication. Filesystem metadata preflight does
+not authenticate the peer at connect time and has a check/connect race; a
+compromised root host or Docker daemon can fabricate inspect data. The
+independent image content-ID pin must originate in trusted host provisioning.
+The adapter is not wired to lifecycle transitions, does not stop/start or
+signal containers, and grants no execution authorization. The collector's
+streaming byte budget bounds captured stdout/stderr, while the parser imposes
+its own stricter JSON limit. This remains a diagnostic observer, not proof of
+isolation or cleanup.
