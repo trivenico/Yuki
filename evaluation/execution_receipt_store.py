@@ -34,6 +34,11 @@ class ExecutionReceiptChallenge:
     benchmark_digest: str
     runner_config_digest: str
     manifest_digest: str
+    key_id: str
+    candidate_id: str
+    benchmark_id: str
+    benchmark_version: int
+    runner_id: str
     issued_at_unix: int
     expires_at_unix: int
 
@@ -49,6 +54,10 @@ class StoredExecutionReceipt:
     candidate_digest: str
     benchmark_digest: str
     runner_id: str
+    key_id: str
+    candidate_id: str
+    benchmark_id: str
+    benchmark_version: int
     runner_config_digest: str
     manifest_digest: str
     output_digest: str
@@ -83,6 +92,11 @@ class ExecutionReceiptStore:
                     benchmark_digest TEXT NOT NULL,
                     runner_config_digest TEXT NOT NULL,
                     manifest_digest TEXT NOT NULL,
+                    key_id TEXT NOT NULL,
+                    candidate_id TEXT NOT NULL,
+                    benchmark_id TEXT NOT NULL,
+                    benchmark_version INTEGER NOT NULL CHECK(benchmark_version > 0),
+                    runner_id TEXT NOT NULL,
                     issued_at_unix INTEGER NOT NULL,
                     expires_at_unix INTEGER NOT NULL,
                     status TEXT NOT NULL CHECK(status IN ('issued','consumed','expired')),
@@ -98,6 +112,10 @@ class ExecutionReceiptStore:
                     candidate_digest TEXT NOT NULL,
                     benchmark_digest TEXT NOT NULL,
                     runner_id TEXT NOT NULL,
+                    key_id TEXT NOT NULL,
+                    candidate_id TEXT NOT NULL,
+                    benchmark_id TEXT NOT NULL,
+                    benchmark_version INTEGER NOT NULL CHECK(benchmark_version > 0),
                     runner_config_digest TEXT NOT NULL,
                     manifest_digest TEXT NOT NULL,
                     output_digest TEXT NOT NULL,
@@ -143,7 +161,8 @@ class ExecutionReceiptStore:
     def issue(
         self, *, owner_id: str, experiment_id: str, candidate_digest: str,
         benchmark_digest: str, runner_config_digest: str, manifest_digest: str,
-        ttl_seconds: int = 300, now_unix: int | None = None,
+        key_id: str, candidate_id: str, benchmark_id: str, benchmark_version: int,
+        runner_id: str, ttl_seconds: int = 300, now_unix: int | None = None,
     ) -> ExecutionReceiptChallenge:
         owner = self._identifier(owner_id, "owner_id")
         experiment = self._identifier(experiment_id, "experiment_id")
@@ -151,6 +170,14 @@ class ExecutionReceiptStore:
         benchmark = self._digest(benchmark_digest, "benchmark_digest")
         runner_config = self._digest(runner_config_digest, "runner_config_digest")
         manifest = self._digest(manifest_digest, "manifest_digest")
+        key = self._identifier(key_id, "key_id")
+        candidate_name = self._identifier(candidate_id, "candidate_id")
+        benchmark_name = self._identifier(benchmark_id, "benchmark_id")
+        runner = self._identifier(runner_id, "runner_id")
+        if type(benchmark_version) is not int or benchmark_version < 1:
+            raise SandboxRuntimeError("benchmark_version must be a positive integer")
+        if key not in self._trusted_runner_keys:
+            raise SandboxRuntimeError("challenge key_id is not operator-trusted")
         if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 3600:
             raise SandboxRuntimeError("execution receipt challenge TTL must be 1–3600 seconds")
         now = int(time.time()) if now_unix is None else now_unix
@@ -166,15 +193,18 @@ class ExecutionReceiptStore:
                     INSERT INTO execution_receipt_challenges (
                         nonce_digest, owner_id, experiment_id, candidate_digest,
                         benchmark_digest, runner_config_digest, manifest_digest,
+                        key_id, candidate_id, benchmark_id, benchmark_version, runner_id,
                         issued_at_unix, expires_at_unix, status
-                    ) VALUES (?,?,?,?,?,?,?,?,?,'issued')
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'issued')
                 """, (nonce_digest, owner, experiment, candidate, benchmark,
-                      runner_config, manifest, now, expires))
+                      runner_config, manifest, key, candidate_name, benchmark_name,
+                      benchmark_version, runner, now, expires))
                 db.commit()
         except sqlite3.Error as exc:
             raise SandboxRuntimeError("execution receipt challenge could not be persisted") from exc
         return ExecutionReceiptChallenge(nonce, owner, experiment, candidate,
-            benchmark, runner_config, manifest, now, expires)
+            benchmark, runner_config, manifest, key, candidate_name, benchmark_name,
+            benchmark_version, runner, now, expires)
 
     def verify_and_record(
         self, *, payload: bytes, signature: bytes, expected_key_id: str,
@@ -233,25 +263,30 @@ class ExecutionReceiptStore:
                     challenge["owner_id"], challenge["experiment_id"],
                     challenge["candidate_digest"], challenge["benchmark_digest"],
                     challenge["runner_config_digest"], challenge["manifest_digest"],
+                    challenge["key_id"], challenge["candidate_id"], challenge["benchmark_id"],
+                    challenge["benchmark_version"], challenge["runner_id"],
                 )
                 actual = (
                     receipt.owner_id, receipt.experiment_id, receipt.candidate_digest,
                     receipt.benchmark_digest, receipt.runner_config_digest, receipt.manifest_digest,
+                    receipt.key_id, receipt.candidate_id, receipt.benchmark_id,
+                    receipt.benchmark_version, receipt.runner_id,
                 )
                 if expected != actual:
                     raise SandboxRuntimeError("execution receipt does not match its issued challenge")
                 db.execute("""
                     INSERT INTO verified_execution_receipts (
                         receipt_id, owner_id, experiment_id, nonce_digest, payload_digest,
-                        status, candidate_digest, benchmark_digest, runner_id,
-                        runner_config_digest, manifest_digest, output_digest,
-                        metrics_digest, completed_at_unix
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        status, candidate_digest, benchmark_digest, runner_id, key_id,
+                        candidate_id, benchmark_id, benchmark_version, runner_config_digest,
+                        manifest_digest, output_digest, metrics_digest, completed_at_unix
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, (receipt_id, receipt.owner_id, receipt.experiment_id, nonce_digest,
                       receipt.payload_digest, receipt.status, receipt.candidate_digest,
-                      receipt.benchmark_digest, receipt.runner_id, receipt.runner_config_digest,
-                      receipt.manifest_digest, receipt.output_digest, receipt.metrics_digest,
-                      receipt.completed_at_unix))
+                      receipt.benchmark_digest, receipt.runner_id, receipt.key_id,
+                      receipt.candidate_id, receipt.benchmark_id, receipt.benchmark_version,
+                      receipt.runner_config_digest, receipt.manifest_digest,
+                      receipt.output_digest, receipt.metrics_digest, receipt.completed_at_unix))
                 changed = db.execute(
                     "UPDATE execution_receipt_challenges SET status='consumed' WHERE nonce_digest=? AND status='issued'",
                     (nonce_digest,),
@@ -273,7 +308,9 @@ class ExecutionReceiptStore:
             experiment_id=row["experiment_id"], nonce_digest=row["nonce_digest"],
             payload_digest=row["payload_digest"], status=row["status"],
             candidate_digest=row["candidate_digest"], benchmark_digest=row["benchmark_digest"],
-            runner_id=row["runner_id"], runner_config_digest=row["runner_config_digest"],
+            runner_id=row["runner_id"], key_id=row["key_id"], candidate_id=row["candidate_id"],
+            benchmark_id=row["benchmark_id"], benchmark_version=row["benchmark_version"],
+            runner_config_digest=row["runner_config_digest"],
             manifest_digest=row["manifest_digest"], output_digest=row["output_digest"],
             metrics_digest=row["metrics_digest"], completed_at_unix=row["completed_at_unix"],
         )
