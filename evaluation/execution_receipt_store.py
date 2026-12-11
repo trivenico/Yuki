@@ -132,6 +132,24 @@ class ExecutionReceiptStore:
                     BEFORE DELETE ON verified_execution_receipts
                     BEGIN SELECT RAISE(ABORT, 'execution_receipt_immutable'); END;
             """)
+            # Additive compatibility for ledgers created by earlier Yuki builds.
+            # Legacy rows remain unbound (NULL) and cannot satisfy the new challenge
+            # comparison; new writes always populate every identity field.
+            migrations = {
+                "execution_receipt_challenges": {
+                    "key_id": "TEXT", "candidate_id": "TEXT", "benchmark_id": "TEXT",
+                    "benchmark_version": "INTEGER", "runner_id": "TEXT",
+                },
+                "verified_execution_receipts": {
+                    "key_id": "TEXT", "candidate_id": "TEXT", "benchmark_id": "TEXT",
+                    "benchmark_version": "INTEGER",
+                },
+            }
+            for table, columns in migrations.items():
+                existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+                for column, sql_type in columns.items():
+                    if column not in existing:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
 
     def _connect(self) -> sqlite3.Connection:
         self.database_path = prepare_private_sqlite_path(self.database_path)
