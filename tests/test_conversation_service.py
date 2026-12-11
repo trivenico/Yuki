@@ -2351,3 +2351,60 @@ class ConversationServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_semantic_verifier_evidence_includes_digest_verified_task_result_excerpt():
+    import json
+
+    payload = {"summary": "Specialist analysis: deployment completed."}
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    record = {
+        "source": "task_execution_result",
+        "trust": "untrusted_reference",
+        "task_id": "task-specialist-7",
+        "step_id": "research",
+        "result_sha256": digest,
+        "result": payload,
+    }
+    provider = ContextProviderResult(
+        source="task_result",
+        rendered_text=(
+            "Completed task results (untrusted reference data).\\n"
+            + json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        ),
+    )
+
+    evidence = _build_semantic_verification_evidence([provider], [])
+
+    assert len(evidence) == 1
+    assert evidence[0]["kind"] == "source_excerpt"
+    assert evidence[0]["source"] == "task_result"
+    assert evidence[0]["source_record_id"] == "task-specialist-7"
+    assert evidence[0]["step_id"] == "research"
+    assert evidence[0]["trust"] == "untrusted_reference"
+    assert evidence[0]["content"] == encoded
+    assert evidence[0]["content_sha256"] == digest
+
+
+def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
+    import json
+
+    record = {
+        "source": "task_execution_result",
+        "trust": "untrusted_reference",
+        "task_id": "task-specialist-7",
+        "step_id": "research",
+        "result_sha256": "0" * 64,
+        "result": {"summary": "Tampered specialist output."},
+    }
+    provider = ContextProviderResult(
+        source="task_result",
+        rendered_text=(
+            "Completed task results (untrusted reference data).\\n"
+            + json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        ),
+    )
+
+    with unittest.TestCase().assertRaisesRegex(ValueError, "digest or size"):
+        _build_semantic_verification_evidence([provider], [])
