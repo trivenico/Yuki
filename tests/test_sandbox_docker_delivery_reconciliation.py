@@ -45,6 +45,11 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
         self.assertEqual(records[0].status, "started")
         self.assertFalse(hasattr(records[0], "receipt_json"))
         self.assertEqual(self.auth.actions[-1][1], "sandbox.delivery_receipts.inspect")
+        exact = self.service.get_unresolved(
+            operator_id="operator-1", certificate_sha256=self.cert,
+            delivery_id=self.delivery_id,
+        )
+        self.assertEqual(exact, records[0])
 
     def test_decision_is_audited_without_changing_receipt_or_accepting_challenge(self):
         record = self.service.list_unresolved(operator_id="operator-1")[0]
@@ -54,7 +59,7 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
             reason="Verifier outcome remains ambiguous; retain for investigation.",
         )
         self.assertGreater(event_id, 0)
-        self.assertTrue(self.service.verify_audit_chain())
+        self.assertTrue(self.service.verify_audit_chain(operator_id="operator-1"))
         self.assertEqual(self.service.list_unresolved(operator_id="operator-1")[0].status, "started")
         with sqlite3.connect(self.path) as db:
             row = db.execute(
