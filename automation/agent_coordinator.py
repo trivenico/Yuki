@@ -918,6 +918,8 @@ class SpecialistAgentCoordinator:
                 if len(matches) != 1:
                     raise AgentPlanError("persisted dispatch intent has no unambiguous specialist identity.")
                 persisted_agent_id = matches[0]
+            if existing["name"] != f"agent-{persisted_agent_id}-{subtask_id}":
+                raise AgentPlanError("persisted dispatch specialist identity does not match its task name.")
             db.execute(
                 "UPDATE agent_plan_subtasks SET dispatch_agent_id=?, agent_id=? "
                 "WHERE plan_id=? AND subtask_id=? AND task_id IS NULL "
