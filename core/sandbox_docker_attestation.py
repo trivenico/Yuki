@@ -18,6 +18,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from core.sandbox_attestation_challenges import SandboxAttestationChallengeStore
+from core.sandbox_lifecycle_store import SandboxLifecycleStore
 from core.sandbox_runtime import SandboxRuntimeError
 
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -96,13 +97,9 @@ def verify_docker_observation_attestation_once(
     signature: bytes,
     trusted_public_key: bytes,
     expected_nonce: str,
-    expected_manifest_digest: str,
-    expected_runtime_instance_id: str,
-    expected_process_pid: int,
-    expected_process_start_time_ticks: int,
-    expected_host_boot_id: str,
-    expected_lifecycle_attempt_id: str,
-    expected_lifecycle_version: int,
+    lifecycle_store: SandboxLifecycleStore,
+    owner_id: str,
+    attempt_id: str,
     expected_peer_pid: int,
     expected_peer_uid: int,
     expected_peer_gid: int | None,
@@ -112,21 +109,38 @@ def verify_docker_observation_attestation_once(
     expected_peer_host_boot_id: str,
     expected_peer_socket_device: int,
     expected_peer_socket_inode: int,
-    expected_response_sha256: tuple[tuple[str, str], ...],
-    expected_observation_digest: str,
+    expected_container_ids: tuple[str, ...],
     now_unix: int | None = None,
     max_validity_seconds: int = 30,
 ) -> VerifiedDockerObservationAttestation:
     """Verify every signed binding before atomically consuming its nonce."""
     if not isinstance(challenge_store, SandboxAttestationChallengeStore):
         raise SandboxRuntimeError("trusted challenge store required")
+    if not isinstance(lifecycle_store, SandboxLifecycleStore):
+        raise SandboxRuntimeError("trusted lifecycle store required")
+    if type(owner_id) is not str or not owner_id.strip() or type(attempt_id) is not str or not _ID.fullmatch(attempt_id):
+        raise SandboxRuntimeError("docker observation lifecycle lookup invalid")
+    try:
+        lifecycle = lifecycle_store.get_verified(attempt_id=attempt_id, owner_id=owner_id)
+    except (ValueError, RuntimeError):
+        raise SandboxRuntimeError("docker observation lifecycle is not verified") from None
+    record = lifecycle.record
+    if record.state not in {"started", "running"} or record.container_id is None or record.process_pid is None or record.process_start_time_ticks is None:
+        raise SandboxRuntimeError("docker observation lifecycle is not active")
+    expected_manifest_digest = record.identity.manifest_digest
+    expected_runtime_instance_id = record.container_id
+    expected_process_pid = record.process_pid
+    expected_process_start_time_ticks = record.process_start_time_ticks
+    expected_host_boot_id = record.identity.supervisor.host_boot_id
+    expected_lifecycle_attempt_id = record.identity.attempt_id
+    expected_lifecycle_version = lifecycle.version
     if type(signature) is not bytes or len(signature) != 64:
         raise SandboxRuntimeError("docker observation signature size invalid")
     if type(trusted_public_key) is not bytes or len(trusted_public_key) != 32:
         raise SandboxRuntimeError("docker observation public key size invalid")
     if type(expected_nonce) is not str or not _NONCE.fullmatch(expected_nonce):
         raise SandboxRuntimeError("docker observation expected nonce invalid")
-    for value in (expected_manifest_digest, expected_peer_executable_sha256, expected_observation_digest):
+    for value in (expected_manifest_digest, expected_peer_executable_sha256):
         if type(value) is not str or not _DIGEST.fullmatch(value):
             raise SandboxRuntimeError("docker observation expected digest invalid")
     if type(expected_runtime_instance_id) is not str or not _ID.fullmatch(expected_runtime_instance_id):
@@ -150,13 +164,14 @@ def verify_docker_observation_attestation_once(
             or not expected_peer_executable_path.startswith("/")
             or posixpath.normpath(expected_peer_executable_path) != expected_peer_executable_path):
         raise SandboxRuntimeError("docker observation peer executable path invalid")
-    if type(expected_response_sha256) is not tuple or not 1 <= len(expected_response_sha256) <= 129:
-        raise SandboxRuntimeError("docker observation response digest set invalid")
-    for path, digest in expected_response_sha256:
-        if type(path) is not str or not _PATH.fullmatch(path) or type(digest) is not str or not _DIGEST.fullmatch(digest):
-            raise SandboxRuntimeError("docker observation response digest entry invalid")
-    if len({path for path, _ in expected_response_sha256}) != len(expected_response_sha256):
-        raise SandboxRuntimeError("docker observation response paths duplicated")
+    if (type(expected_container_ids) is not tuple or not 1 <= len(expected_container_ids) <= 128
+            or any(type(item) is not str or not re.fullmatch(r"[a-f0-9]{64}", item)
+                   for item in expected_container_ids)
+            or len(set(expected_container_ids)) != len(expected_container_ids)):
+        raise SandboxRuntimeError("docker observation expected container set invalid")
+    expected_paths = ("/version",) + tuple(
+        f"/v1.41/containers/{item}/json" for item in sorted(expected_container_ids)
+    )
     if type(max_validity_seconds) is not int or not 1 <= max_validity_seconds <= 300:
         raise SandboxRuntimeError("docker observation validity bound invalid")
     now = int(time.time()) if now_unix is None else now_unix
@@ -187,7 +202,6 @@ def verify_docker_observation_attestation_once(
         "lifecycle_attempt_id": expected_lifecycle_attempt_id,
         "lifecycle_version": expected_lifecycle_version,
         "api_version": "1.41",
-        "observation_digest": expected_observation_digest,
     }
     for key, expected in exact.items():
         if type(claims.get(key)) is not type(expected) or claims[key] != expected:
@@ -229,14 +243,20 @@ def verify_docker_observation_attestation_once(
         if type(item) is not dict or set(item) != {"path", "sha256"}:
             raise SandboxRuntimeError("docker observation response entry invalid")
         normalized.append((item["path"], item["sha256"]))
-    if tuple(normalized) != expected_response_sha256:
-        raise SandboxRuntimeError("docker observation response digest mismatch")
+    if tuple(path for path, _ in normalized) != expected_paths:
+        raise SandboxRuntimeError("docker observation response path set mismatch")
+    if any(type(path) is not str or not _PATH.fullmatch(path)
+           or type(digest) is not str or not _DIGEST.fullmatch(digest)
+           for path, digest in normalized):
+        raise SandboxRuntimeError("docker observation response digest entry invalid")
     digest_peer = {key: peer[key] for key in sorted(peer_fields)}
     computed_observation_digest = docker_observation_digest(
         peer=digest_peer, api_version=claims["api_version"],
         response_sha256=tuple(normalized),
     )
-    if computed_observation_digest != expected_observation_digest:
+    if (type(claims.get("observation_digest")) is not str
+            or not _DIGEST.fullmatch(claims["observation_digest"])
+            or computed_observation_digest != claims["observation_digest"]):
         raise SandboxRuntimeError("docker observation aggregate digest mismatch")
 
     issued, expires = claims.get("issued_at_unix"), claims.get("expires_at_unix")
@@ -244,6 +264,22 @@ def verify_docker_observation_attestation_once(
             or expires <= issued or expires - issued > max_validity_seconds
             or issued > now or expires <= now):
         raise SandboxRuntimeError("docker observation attestation stale or malformed")
+
+    # Re-read immediately before consumption. This narrows, but cannot eliminate,
+    # the cross-database race: lifecycle and challenge ledgers are separate SQLite
+    # transactions. Strict atomic fencing requires a shared transaction authority.
+    try:
+        latest = lifecycle_store.get_verified(attempt_id=attempt_id, owner_id=owner_id)
+    except (ValueError, RuntimeError):
+        raise SandboxRuntimeError("docker observation lifecycle changed before consumption") from None
+    if (latest.version != expected_lifecycle_version
+            or latest.record.state not in {"started", "running"}
+            or latest.record.container_id != expected_runtime_instance_id
+            or latest.record.process_pid != expected_process_pid
+            or latest.record.process_start_time_ticks != expected_process_start_time_ticks
+            or latest.record.identity.manifest_digest != expected_manifest_digest
+            or latest.record.identity.supervisor.host_boot_id != expected_host_boot_id):
+        raise SandboxRuntimeError("docker observation lifecycle version fence failed")
 
     consumed = challenge_store.consume_verified(
         nonce=expected_nonce,
@@ -266,7 +302,7 @@ def verify_docker_observation_attestation_once(
         peer_executable_sha256=peer["executable_sha256"],
         peer_socket_device=peer["socket_device"], peer_socket_inode=peer["socket_inode"],
         api_version=claims["api_version"], response_sha256=tuple(normalized),
-        observation_digest=expected_observation_digest,
+        observation_digest=computed_observation_digest,
         issued_at_unix=issued, expires_at_unix=expires,
         payload_digest=hashlib.sha256(payload).hexdigest(), consumption=consumed,
     )
