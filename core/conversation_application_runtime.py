@@ -88,6 +88,7 @@ def build_conversation_application_runtime(
     owner_loop_lifecycle: Any = None,
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
     tool_execution_ledger: Any = None,
+    semantic_verifier: Callable[..., Any] | None = None,
 ) -> ConversationApplicationRuntime:
     """Compose the common durable conversation core for API, CLI and companion.
 
@@ -103,6 +104,8 @@ def build_conversation_application_runtime(
         raise TypeError("store_factory must be callable.")
     if memory_for_owner is not None and not callable(memory_for_owner):
         raise TypeError("memory_for_owner must be callable.")
+    if semantic_verifier is not None and not callable(semantic_verifier):
+        raise TypeError("semantic_verifier must be callable.")
     if task_result_context_for_owner is not None and not callable(task_result_context_for_owner):
         raise TypeError("task_result_context_for_owner must be callable.")
     if approval_recovery_scanner is not None and not isinstance(approval_recovery_scanner, ApprovalRecoveryScanner):
@@ -120,6 +123,7 @@ def build_conversation_application_runtime(
             memory_for_owner=memory_for_owner,
             task_result_context_for_owner=task_result_context_for_owner,
             tool_execution_ledger=tool_execution_ledger,
+            semantic_verifier=semantic_verifier,
         )
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
