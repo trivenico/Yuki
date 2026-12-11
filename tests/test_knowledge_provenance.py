@@ -31,12 +31,13 @@ class IndexedKnowledgeProvenanceTests(unittest.TestCase):
         self.assertEqual(evidence[0]["source_id"], result["records"][0]["memory_id"])
         self.assertEqual(evidence[0]["content_sha256"], result["records"][0]["content_sha256"])
         self.assertTrue(evidence[0]["source"].endswith("docs/architecture.md"))
+        self.assertTrue(evidence[0]["content"].startswith("Pages: 1-1\\n"))
 
     def test_oversized_source_is_rejected_without_partial_indexing(self):
         source = self.workspace / "large.md"
         source.write_text("x" * (KnowledgeIndexer.MAX_INDEXED_TEXT_CHARS + 1), encoding="utf-8")
 
-        with self.assertRaisesRegex(ValueError, "not partially indexed"):
+        with self.assertRaisesRegex(ValueError, "nothing was indexed"):
             self.indexer.index_file("large.md", workspace=self.workspace)
 
         registry_path = self.workspace / ".yuki" / "knowledge_sources.json"
