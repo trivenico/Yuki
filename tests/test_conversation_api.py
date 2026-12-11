@@ -144,6 +144,48 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
 
+    def test_conversation_tool_recovery_review_is_owner_scoped_and_read_only(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        request_id = "tool-recovery-review-request"
+        store = self.app.conversations.store
+        store.append_message(
+            owner_id=self.user.user_id, conversation_id=cid, role="user",
+            content="Run the approved action", idempotency_key=request_id,
+            expected_version=0, generation_request_id=request_id,
+        )
+        checkpoint = {"phase": "model_running", "tool_recovery": {
+            "state": "operator_review_required", "call_count": 2,
+            "completed_count": 1, "recoverable_result_count": 1,
+            "prepared_count": 0, "claimed_count": 0,
+            "started_count": 1, "unknown_count": 0,
+            "automatic_replay": False,
+        }}
+        store.update_generation_checkpoint(
+            owner_id=self.user.user_id, conversation_id=cid,
+            request_id=request_id, checkpoint=checkpoint,
+        )
+        store.finish_generation(
+            owner_id=self.user.user_id, conversation_id=cid,
+            request_id=request_id, status="interrupted",
+        )
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/tool-operations",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["review_only"])
+        self.assertEqual(data["operations"][0]["state"], "operator_review_required")
+        self.assertEqual(data["operations"][0]["counts"]["started_count"], 1)
+        self.assertFalse(data["operations"][0]["automatic_replay"])
+        self.assertNotIn("execution_id", data["operations"][0])
+        other = store.create_conversation(owner_id="another-owner")
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{other['conversation_id']}/tool-operations",
+            token=self.issued.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(data, {"error": "not_found"})
     def test_unresolved_memory_receipt_review_validates_limit(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
