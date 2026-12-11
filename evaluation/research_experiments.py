@@ -306,7 +306,7 @@ class ResearchExperimentJournal:
             """, (identifier, seq, current, to_status, actor, note, now,
                   row["event_head_digest"], event_digest))
             db.execute("""
-                UPDATE research_experiments SET status=?, updated_at=?, evaluation_run_id=?,
+                UPDATE research_experiments SET status=?, updated_at=?, evaluation_run_id=COALESCE(?, evaluation_run_id),
                     event_count=?, event_head_digest=?
                 WHERE experiment_id=? AND owner_id=? AND status=? AND event_count=?
             """, (to_status, now, evaluation_run_id, seq, event_digest,
