@@ -139,18 +139,19 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(runtime.conversations.reply_calls, 1)
         self.assertTrue(any("Generation interrupted" in line for line in output))
 
-    def test_ask_uses_configured_provider_and_returns_answer(self):
-        provider = FakeProvider(answer="real answer")
+    def test_ask_shortcut_is_disabled_before_provider_initialization(self):
         output = []
+        def forbidden_provider_factory(config):
+            raise AssertionError("direct provider shortcut must not initialize provider")
         code = run_cli(
             ["ask", "hello"],
-            config_loader=lambda: {"provider": "fake"},
-            provider_factory=lambda config: provider,
+            config_loader=lambda: {},
+            provider_factory=forbidden_provider_factory,
             output_fn=output.append,
         )
-        self.assertEqual(code, 0)
-        self.assertEqual(output, ["real answer"])
-        self.assertEqual(provider.prompts, ["hello"])
+        self.assertEqual(code, 5)
+        self.assertIn("bypasses conversation grounding and verification", output[0])
+        self.assertIn("yuki chat", output[0].lower())
 
     def test_provider_test_sends_explicit_fixed_probe_and_hides_response(self):
         provider = FakeProvider(answer="YUKI_CONNECTION_OK")
@@ -258,46 +259,7 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(output[0])["operating_system"], "TestOS")
 
-    def test_ask_returns_nonzero_when_provider_generation_fails(self):
-        class FailingProvider(FakeProvider):
-            def generate(self, prompt):
-                raise RuntimeError("private payload")
 
-        output = []
-        code = run_cli(
-            ["ask", "hello"],
-            config_loader=lambda: {},
-            provider_factory=lambda config: FailingProvider(),
-            output_fn=output.append,
-        )
-        self.assertEqual(code, 4)
-        self.assertNotIn("private payload", output[0])
-
-    def test_ask_returns_unavailable_exit_code(self):
-        output = []
-        code = run_cli(
-            ["ask", "hello"],
-            config_loader=lambda: {},
-            provider_factory=lambda config: FakeProvider(available=False),
-            output_fn=output.append,
-        )
-        self.assertEqual(code, 3)
-        self.assertIn("unavailable", output[0].lower())
-
-    def test_provider_initialization_failure_is_sanitized(self):
-        output = []
-        code = run_cli(
-            ["ask", "hello"],
-            config_loader=lambda: {},
-            provider_factory=lambda config: (_ for _ in ()).throw(RuntimeError("secret payload")),
-            output_fn=output.append,
-        )
-        self.assertEqual(code, 2)
-        self.assertNotIn("secret payload", output[0])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
     def test_verification_summary_fails_closed_for_legacy_missing_metadata(self):
         from yuki_cli import _verification_summary
@@ -315,3 +277,7 @@ if __name__ == "__main__":
         })
         self.assertIn("independent_verifier=accepted", summary)
         self.assertIn("semantic_entailment=not_proven", summary)
+
+
+if __name__ == "__main__":
+    unittest.main()
