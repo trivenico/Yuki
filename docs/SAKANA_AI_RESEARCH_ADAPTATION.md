@@ -152,3 +152,9 @@ Require fresh approval bound to the exact candidate digest and evaluation report
 ## Recommendation
 
 Continue Phase A by binding stored artifact bytes and immutable digests to trusted execution evidence. Candidate lineage and evaluation-run association are now implemented foundations, not yet a trusted isolated research runner or proof that candidate code executed.
+
+### Receipt-to-evaluation-run binding: remaining contract gap
+
+The current signed execution-receipt schema binds owner, experiment, candidate, benchmark, runner identity, runner configuration, and manifest, but it does **not** bind the specific immutable evaluation-run ID. The journal independently verifies that the supplied evaluation run and receipt each match the experiment's candidate and benchmark. That is not equivalent to proving that both records refer to the same run instance: two evaluation runs for the same candidate and benchmark could satisfy those independent checks.
+
+Do not interpret the current receipt gate as exact run-to-receipt association. Before enabling a trusted research runner or allowing promotion-grade completion, introduce a versioned receipt-contract change that includes the evaluation-run ID in the one-time challenge, canonical signed claims, durable challenge row, immutable receipt row, exact-match lookup, and journal transition check. Legacy rows must migrate as unbound (NULL) and remain ineligible for the stronger gate; do not backfill an inferred run ID. Update end-to-end, replay, mismatch, and legacy-migration regression coverage. Until that change is complete and verified, keep trusted candidate execution and promotion disabled.
