@@ -220,39 +220,106 @@ class CandidateRegistry:
                           parent_candidate_id: str | None = None,
                           parent_content_digest: str | None = None,
                           metadata: Mapping[str, Any] | None = None) -> CandidateRecord:
-        """Hash and persist exact artifact bytes before returning their identity."""
+        """Atomically bind candidate identity to the exact persisted artifact bytes."""
         if not isinstance(artifact_bytes, bytes):
             raise TypeError("artifact_bytes must be bytes")
         if not artifact_bytes or len(artifact_bytes) > _MAX_ARTIFACT_BYTES:
             raise ValueError(f"artifact_bytes must contain 1 to {_MAX_ARTIFACT_BYTES} bytes")
+
+        owner = _required_text(owner_id, "owner_id", _MAX_OWNER_CHARS)
+        candidate = _required_text(candidate_id, "candidate_id", 200)
+        kind = _required_text(artifact_type, "artifact_type", 80)
+        if not _ID.fullmatch(candidate) or not _ID.fullmatch(kind):
+            raise ValueError("candidate_id and artifact_type must be bounded identifiers")
+        if (parent_candidate_id is None) != (parent_content_digest is None):
+            raise ValueError("parent candidate ID and content digest must be supplied together")
+        if parent_candidate_id is not None:
+            parent_candidate_id = _required_text(parent_candidate_id, "parent_candidate_id", 200)
+            if not _ID.fullmatch(parent_candidate_id) or parent_candidate_id == candidate:
+                raise ValueError("parent_candidate_id must be a different valid candidate ID")
+            if not isinstance(parent_content_digest, str) or not _DIGEST.fullmatch(parent_content_digest):
+                raise ValueError("parent_content_digest must be a lowercase SHA-256 hex digest")
+
         digest = hashlib.sha256(artifact_bytes).hexdigest()
-        record = self.register(
-            owner_id=owner_id, candidate_id=candidate_id, artifact_type=artifact_type,
+        metadata_json = _canonical(dict(metadata or {}), _MAX_METADATA_BYTES, "metadata")
+        metadata_digest = _sha(metadata_json)
+        now = datetime.now(timezone.utc).isoformat()
+        fields = self._record_fields(
+            owner_id=owner, candidate_id=candidate, artifact_type=kind,
             content_digest=digest, parent_candidate_id=parent_candidate_id,
-            parent_content_digest=parent_content_digest, metadata=metadata,
+            parent_content_digest=parent_content_digest,
+            metadata_digest=metadata_digest, created_at=now,
         )
+        record_digest = _sha(_canonical(fields, _MAX_METADATA_BYTES, "candidate record"))
+
+        # Candidate metadata and bytes share one transaction. A failed artifact
+        # insert cannot leave behind a candidate that appears registered but
+        # cannot be retrieved as the artifact it claims to identify.
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT content_digest, artifact_bytes FROM research_candidate_artifacts "
-                "WHERE owner_id=? AND candidate_id=?",
-                (record.owner_id, record.candidate_id),
+                "SELECT * FROM research_candidates WHERE owner_id=? AND candidate_id=?",
+                (owner, candidate),
             ).fetchone()
             if existing is not None:
-                stored_bytes = bytes(existing["artifact_bytes"])
-                if (existing["content_digest"] != digest
+                record = self._from_row(existing)
+                if not self.verify(record):
+                    raise RuntimeError("stored candidate failed integrity verification")
+                if (
+                    record.artifact_type != kind
+                    or record.content_digest != digest
+                    or record.parent_candidate_id != parent_candidate_id
+                    or record.parent_content_digest != parent_content_digest
+                    or record.metadata_digest != metadata_digest
+                ):
+                    raise CandidateConflict("candidate ID is already bound to different immutable content")
+            else:
+                if parent_candidate_id is not None:
+                    parent_row = db.execute(
+                        "SELECT * FROM research_candidates WHERE owner_id=? AND candidate_id=?",
+                        (owner, parent_candidate_id),
+                    ).fetchone()
+                    if parent_row is None:
+                        raise CandidateConflict("parent candidate must already exist for this owner")
+                    parent = self._from_row(parent_row)
+                    if not self.verify(parent):
+                        raise RuntimeError("stored parent candidate failed integrity verification")
+                    if not hmac.compare_digest(parent.content_digest, parent_content_digest):
+                        raise CandidateConflict("parent candidate digest does not match registered parent")
+                db.execute("""
+                    INSERT INTO research_candidates (
+                        owner_id, candidate_id, artifact_type, content_digest,
+                        parent_candidate_id, parent_content_digest, metadata_json,
+                        metadata_digest, created_at, record_digest
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (owner, candidate, kind, digest, parent_candidate_id,
+                      parent_content_digest, metadata_json, metadata_digest, now, record_digest))
+                record = self._from_row(db.execute(
+                    "SELECT * FROM research_candidates WHERE owner_id=? AND candidate_id=?",
+                    (owner, candidate),
+                ).fetchone())
+
+            artifact_row = db.execute(
+                "SELECT content_digest, artifact_bytes FROM research_candidate_artifacts "
+                "WHERE owner_id=? AND candidate_id=?",
+                (owner, candidate),
+            ).fetchone()
+            if artifact_row is not None:
+                stored_bytes = bytes(artifact_row["artifact_bytes"])
+                if (
+                    artifact_row["content_digest"] != digest
                     or not hmac.compare_digest(stored_bytes, artifact_bytes)
-                    or not hmac.compare_digest(hashlib.sha256(stored_bytes).hexdigest(), digest)):
+                    or not hmac.compare_digest(hashlib.sha256(stored_bytes).hexdigest(), digest)
+                ):
                     raise CandidateConflict("candidate already has different immutable artifact bytes")
             else:
                 db.execute(
                     "INSERT INTO research_candidate_artifacts "
                     "(owner_id, candidate_id, content_digest, artifact_bytes, created_at) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (record.owner_id, record.candidate_id, digest, sqlite3.Binary(artifact_bytes),
-                     datetime.now(timezone.utc).isoformat()),
+                    (owner, candidate, digest, sqlite3.Binary(artifact_bytes), now),
                 )
-        return record
+            return record
 
     def get_artifact(self, *, owner_id: str, candidate_id: str) -> bytes:
         """Return artifact bytes only after verifying registry and byte digests."""
