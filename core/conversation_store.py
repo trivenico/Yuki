@@ -30,7 +30,7 @@ _VERIFICATION_ENUMS = {
     "citation_integrity": {"passed", "failed", "not_run"},
     "independent_verifier": {"accepted", "rejected", "not_run", "unavailable"},
     "semantic_entailment": {"not_proven"},
-    "reason": {"verified", "citation_integrity_failed", "independent_verifier_rejected", "verifier_not_configured", "verifier_unavailable", "no_claims_requiring_check", "direct_application_response", "generation_failed", "generation_cancelled", "audit_persistence_failed", "legacy_metadata_missing"},
+    "reason": {"independent_verifier_accepted", "citation_integrity_failed", "independent_verifier_rejected", "verifier_not_configured", "verifier_unavailable", "no_claims_requiring_check", "direct_application_response", "generation_failed", "generation_cancelled", "audit_persistence_failed", "legacy_metadata_missing"},
 }
 
 def _normalize_verification(value: Any) -> dict[str, str] | None:
