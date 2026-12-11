@@ -1019,8 +1019,13 @@ class ConversationService:
                 try:
                     continuity_text = build_continuity_context(
                         older_messages,
-                        max_chars=max(0, context_budget.continuity_chars - knowledge_chars),
-                    ) if context_budget.continuity_chars - knowledge_chars >= 256 else None
+                        max_chars=max(
+                            0, context_budget.continuity_chars
+                            - (len(knowledge_text) if knowledge_text is not None else 0),
+                        ),
+                    ) if context_budget.continuity_chars - (
+                        len(knowledge_text) if knowledge_text is not None else 0
+                    ) >= 256 else None
                     continuity_text = validate_context_source_block(
                         "conversation_continuity", continuity_text,
                         max_chars=context_budget.continuity_chars,
@@ -1073,7 +1078,10 @@ class ConversationService:
                         "owner_memory": context_budget.owner_memory_chars,
                         "working_memory": context_budget.working_memory_chars,
                         "selected_task_result": context_budget.task_result_chars,
-                        "conversation_continuity": max(0, context_budget.continuity_chars - knowledge_chars),
+                        "conversation_continuity": max(
+                            0, context_budget.continuity_chars
+                            - (len(knowledge_text) if knowledge_text is not None else 0),
+                        ),
                         "workspace_knowledge": knowledge_chars,
                         "structured_evidence": 1_200,
                     },
