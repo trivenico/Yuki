@@ -430,9 +430,14 @@ class SpecialistAgentCoordinator:
             raise TypeError("health_router_must_provide_select")
         self._health_router = router
 
-    def _route(self, subtask: SubtaskSpec) -> SpecialistAgent:
-        if self._health_router is not None:
-            decision = self._health_router.select(subtask)
+    def _route(
+        self, subtask: SubtaskSpec, *, use_health_router: bool = True,
+        require_worker_health: bool = True,
+    ) -> SpecialistAgent:
+        if use_health_router and self._health_router is not None:
+            decision = self._health_router.select(
+                subtask, require_worker_health=require_worker_health,
+            )
             agent_id = getattr(decision, "agent_id", None)
             with self._agent_lock:
                 selected = self.agents.get(agent_id)
@@ -465,7 +470,13 @@ class SpecialistAgentCoordinator:
         items = self._validate_subtasks(subtasks, self.max_subtasks)
         # Use one registry snapshot for the whole plan to avoid mixed-version routing.
         self._refresh_agent_registry()
-        assignments = {item.subtask_id: self._route(item) for item in items}
+        # Planning is intentionally independent of runtime/provider liveness.
+        # Durable plans can be created while workers or providers are offline;
+        # health-aware selection is applied later, immediately before enqueue.
+        assignments = {
+            item.subtask_id: self._route(item, use_health_router=False)
+            for item in items
+        }
         canonical = [
             {"subtask_id": i.subtask_id, "description": i.description.strip(),
              "required_capabilities": sorted(i.required_capabilities),
@@ -608,7 +619,10 @@ class SpecialistAgentCoordinator:
                     required_permissions=tuple(json.loads(row["permissions_json"])),
                     priority=row["priority"], deadline_at=row["deadline_at"],
                 )
-                selected = self._route(spec)
+                # A live worker heartbeat is not required to enqueue durable work.
+                # Provider health is still required; the task remains pending if
+                # no provider has a fresh positive probe and a closed breaker.
+                selected = self._route(spec, require_worker_health=False)
                 if selected.agent_id != row["agent_id"]:
                     self._set_subtask(
                         plan_id, row["subtask_id"], status=row["status"],
