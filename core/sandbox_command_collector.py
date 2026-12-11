@@ -28,10 +28,7 @@ class BoundedCommandResult:
     elapsed_seconds: float
 
 
-_ALLOWED_ENV = frozenset({
-    "PATH", "LANG", "LC_ALL", "HOME", "DOCKER_CONFIG", "DOCKER_HOST",
-    "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
-})
+_ALLOWED_ENV = frozenset({"PATH", "LANG", "LC_ALL", "HOME"})
 _ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 
 
@@ -45,8 +42,6 @@ def _validate_environment(environment: Mapping[str, str]) -> dict[str, str]:
                 or len(value) > 4096 or any(char in value for char in ("\x00", "\n", "\r"))):
             raise BoundedCommandError("sandbox_probe_environment_invalid")
         result[key] = value
-    if "DOCKER_CONTEXT" in result:
-        raise BoundedCommandError("sandbox_probe_context_override_forbidden")
     return result
 
 
