@@ -246,7 +246,8 @@ def print_help():
   /task GOAL                      Bounded model-guided task; approve each skill call
   /ask-cloud TASK | PROMPT       Explicitly send an allow-listed task prompt to cloud
   /skill NAME [ARG]              Request one registered skill
-  /plan GOAL                     Propose a bounded plan (no automatic execution)
+  /plan GOAL                     Inspect an Executive Planner proposal (no dispatch)
+  /plan-basic GOAL                Propose a basic local-memory-informed plan
   /memory add TEXT               Save a local note (approval required)
   /memory list | /memory search QUERY
   /memory delete ID | /memory clear
@@ -605,8 +606,8 @@ def main():
             print(f"Yuki > {response.message}")
             if response.ok and response.data is not None:
                 print(response.data)
-        elif command.startswith("/plan "):
-            goal = command[len("/plan "):].strip()
+        elif command.startswith("/plan-basic "):
+            goal = command[len("/plan-basic "):].strip()
             try:
                 matches = searchable_memory.search(goal, limit=5)
                 plan = planner.propose(goal, memory_context=[m["text"] for m in matches])
