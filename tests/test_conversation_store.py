@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -286,6 +287,40 @@ class ConversationStoreTests(unittest.TestCase):
         )
         self.assertEqual(fetched["status"], "completed")
         self.assertEqual(fetched["result"], {"changed": True})
+
+    def test_expired_generation_lease_cannot_finalize_memory_receipt(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="remember detail", idempotency_key="expired-memory-request",
+            expected_version=0, generation_request_id="expired-memory-request",
+        )
+        self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="expired-memory-lease", ttl_seconds=30,
+        )
+        self.store.begin_memory_operation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="expired-memory-request", operation="remember",
+            fingerprint="e" * 64, lease_token="expired-memory-lease",
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE conversation_generation_leases SET expires_at=? WHERE conversation_id=?",
+                (time.time() - 1, conversation_id),
+            )
+        with self.assertRaisesRegex(ConversationConflict, "lease is no longer owned"):
+            self.store.finish_memory_operation(
+                owner_id=self.owner, conversation_id=conversation_id,
+                request_id="expired-memory-request", status="completed",
+                result={"changed": True}, lease_token="expired-memory-lease",
+            )
+        receipt = self.store.get_memory_operation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="expired-memory-request",
+        )
+        self.assertEqual(receipt["status"], "started")
+        self.assertIsNone(receipt["result"])
 
     def test_generation_request_idempotency_binds_execution_context(self):
         conversation_id = self.conversation["conversation_id"]
