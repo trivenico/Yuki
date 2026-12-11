@@ -449,7 +449,12 @@ class ConversationServiceTests(unittest.TestCase):
         )
         self.store.update_generation_checkpoint(
             owner_id="owner-a", conversation_id=cid, request_id=request_id,
-            checkpoint={"tool_recovery": {"call_count": 1}},
+            checkpoint={"tool_recovery": {
+                "state": "operator_review_required", "call_count": 1,
+                "completed_count": 0, "recoverable_result_count": 0,
+                "prepared_count": 0, "claimed_count": 0,
+                "started_count": 1, "unknown_count": 0,
+            }},
         )
         self.store.finish_generation(
             owner_id="owner-a", conversation_id=cid, request_id=request_id,
