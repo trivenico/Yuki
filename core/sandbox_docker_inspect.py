@@ -133,9 +133,15 @@ def inspect_docker_container_configuration(
     cap_drop = host.get("CapDrop")
     if type(cap_drop) is not list or "ALL" not in cap_drop:
         raise SandboxRuntimeError("Docker container does not drop all capabilities")
+    cap_add = host.get("CapAdd")
+    if cap_add not in (None, []):
+        raise SandboxRuntimeError("Docker container unexpectedly adds Linux capabilities")
     security_options = host.get("SecurityOpt")
     if type(security_options) is not list or "no-new-privileges:true" not in security_options:
         raise SandboxRuntimeError("Docker container does not report no-new-privileges")
+    lowered_security_options = [item.lower() for item in security_options if type(item) is str]
+    if any(item in {"seccomp=unconfined", "apparmor=unconfined", "label=disable"} for item in lowered_security_options):
+        raise SandboxRuntimeError("Docker container disables a mandatory security profile")
     memory = _integer(host.get("Memory"), "Docker memory limit", minimum=1)
     memory_swap = _integer(host.get("MemorySwap"), "Docker memory-swap limit", minimum=1)
     nano_cpus = _integer(host.get("NanoCpus"), "Docker NanoCpus limit", minimum=1)
@@ -164,6 +170,12 @@ def inspect_docker_container_configuration(
     tmpfs = host.get("Tmpfs")
     if type(tmpfs) is not dict or "/tmp" not in tmpfs or type(tmpfs["/tmp"]) is not str:
         raise SandboxRuntimeError("Docker bounded temporary filesystem is missing")
+    tmpfs_options = set(tmpfs["/tmp"].split(","))
+    if not {"noexec", "nosuid", "nodev"} <= tmpfs_options:
+        raise SandboxRuntimeError("Docker temporary filesystem lacks noexec, nosuid, or nodev")
+    size_options = [item[5:] for item in tmpfs_options if item.startswith("size=")]
+    if len(size_options) != 1 or not re.fullmatch(r"[1-9][0-9]{0,8}[kKmMgG]?", size_options[0]):
+        raise SandboxRuntimeError("Docker temporary filesystem size is missing or invalid")
     binds = host.get("Binds")
     if binds not in (None, []):
         raise SandboxRuntimeError("unexpected legacy Docker bind mounts are present")
