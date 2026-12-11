@@ -8,15 +8,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import re
 import secrets
 import sqlite3
 import time
 from pathlib import Path
+from contextlib import closing
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.sandbox_runtime import SandboxRuntimeError
 
-_DIGEST_RE = __import__("re").compile(r"^[a-f0-9]{64}$")
+_DIGEST_RE = re.compile(r"^[a-f0-9]{64}$")
 _NONCE_RE = __import__("re").compile(r"^[a-f0-9]{64,128}$")
 _RUNTIME_ID_RE = __import__("re").compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
@@ -45,7 +47,7 @@ class SandboxAttestationChallengeStore:
 
     def __init__(self, database_path: str | Path):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS sandbox_attestation_challenges (
@@ -92,7 +94,7 @@ class SandboxAttestationChallengeStore:
             raise SandboxRuntimeError("challenge process PID is invalid")
         if type(process_start_time_ticks) is not int or process_start_time_ticks < 0:
             raise SandboxRuntimeError("challenge process start time is invalid")
-        if type(host_boot_id) is not str or not __import__("re").fullmatch(r"[A-Fa-f0-9-]{16,64}", host_boot_id):
+        if type(host_boot_id) is not str or not re.fullmatch(r"[A-Fa-f0-9-]{16,64}", host_boot_id):
             raise SandboxRuntimeError("challenge host boot identity is invalid")
 
     @staticmethod
