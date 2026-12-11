@@ -48,6 +48,16 @@ class SpecialistReviewerAuthenticationTests(unittest.TestCase):
         }):
             self.assertEqual(_configured_specialist_handler_roles(), {})
 
+    def test_host_binding_configuration_rejects_invalid_ids_and_duplicate_keys(self):
+        for raw in (
+            '{"bad id":"research"}',
+            '{"translator":"research","translator":"coding"}',
+        ):
+            with self.subTest(raw=raw), patch.dict(
+                "os.environ", {"YUKI_SPECIALIST_HANDLER_BINDINGS": raw},
+            ):
+                self.assertEqual(_configured_specialist_handler_roles(), {})
+
     def test_missing_or_short_reviewer_configuration_fails_closed(self):
         with patch.dict("os.environ", {
             "YUKI_SPECIALIST_REVIEWER_ID": "independent-reviewer",
