@@ -889,15 +889,33 @@ class SpecialistAgentCoordinator:
         before a runtime task has been attached.
         """
         terminal = ("succeeded", "failed", "cancelled", "blocked")
+        progress = {"pending": 0, "queued": 1, "running": 2}
+        if status not in {*terminal, *progress}:
+            raise ValueError("subtask status is not recognized.")
         with self._connect() as db:
+            # Serialize the read/decision/write sequence across coordinator
+            # processes. SQLite's deferred default transaction is insufficient
+            # for a read-then-write monotonicity check.
+            db.execute("BEGIN IMMEDIATE")
             current = db.execute(
                 "SELECT status, task_id FROM agent_plan_subtasks "
                 "WHERE plan_id=? AND subtask_id=?",
                 (plan_id, subtask_id),
             ).fetchone()
-            if current is None or current["status"] in terminal:
+            if current is None:
                 return False
+            if current["status"] in terminal:
+                # Reattaching the exact same durable task is an idempotent
+                # success, but a terminal projection is never resurrected.
+                return task_id is not None and current["task_id"] == task_id
+            current_rank = progress.get(current["status"], -1)
+            incoming_rank = progress.get(status, -1)
+            if current_rank > incoming_rank and status not in terminal:
+                # A delayed observer must not regress running -> queued/pending.
+                return task_id is not None and current["task_id"] == task_id
             if task_id is not None:
+                if current["task_id"] not in (None, task_id):
+                    return False
                 cursor = db.execute(
                     "UPDATE agent_plan_subtasks SET task_id=?, status=? "
                     "WHERE plan_id=? AND subtask_id=? AND status NOT IN "
