@@ -16,6 +16,7 @@ class KnowledgeIndexer:
     MAX_FILE_BYTES = 500_000
     MAX_FILES = 200
     MAX_HISTORY = 5000
+    MAX_INDEXED_TEXT_CHARS = 30_000
 
     def __init__(self, memory: VectorMemory):
         self.memory = memory
@@ -254,7 +255,12 @@ class KnowledgeIndexer:
         content = raw.decode("utf-8", errors="replace").strip()
         if not content:
             raise ValueError("File is empty.")
-        chunks = [content[i:i + 3000] for i in range(0, min(len(content), 30000), 3000)]
+        if len(content) > self.MAX_INDEXED_TEXT_CHARS:
+            raise ValueError(
+                "Extracted document text exceeds the 30000-character indexing limit; "
+                "the source was not partially indexed."
+            )
+        chunks = [content[i:i + 3000] for i in range(0, len(content), 3000)]
         with file_lock(registry_path):
             registry = self._load_registry(registry_path)
             previous = registry["sources"].get(relative_source)
