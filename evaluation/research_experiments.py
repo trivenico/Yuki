@@ -353,6 +353,7 @@ class ResearchExperimentJournal:
             current_record = self._from_row(row)
             if not self.verify(current_record, existing_events):
                 raise ResearchExperimentConflict("stored experiment or event chain failed integrity verification")
+            current = row["status"]
             if to_status == "evaluated":
                 if self.evaluation_run_store is None:
                     raise ResearchExperimentConflict("verified evaluation-run store is not configured")
