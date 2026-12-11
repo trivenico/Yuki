@@ -20,13 +20,13 @@ class TaskPlanTests(unittest.TestCase):
     def test_ready_steps_follow_dependencies_and_preserve_plan_order(self):
         self.assertEqual(
             ready_task_steps(self.plan, []),
-            [{"id": "research", "title": "Gather evidence"}],
+            [{"id": "research", "title": "Gather evidence", "depends_on": []}],
         )
         completed = complete_task_step(self.plan, [], "research")
         self.assertEqual(completed, ["research"])
         self.assertEqual(
             ready_task_steps(self.plan, completed),
-            [{"id": "draft", "title": "Prepare a draft"}],
+            [{"id": "draft", "title": "Prepare a draft", "depends_on": ["research"]}],
         )
 
     def test_independent_steps_can_progress_without_ordering_assumptions(self):
