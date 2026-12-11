@@ -171,16 +171,11 @@ class EvaluationService:
                     current_experiment = self.experiment_journal.get(
                         owner_id=owner_id, experiment_id=experiment_id,
                     )
-                    if current_experiment.status == "evaluated":
-                        if current_experiment.evaluation_run_id != previous.run_id:
-                            raise ResearchExperimentConflict(
-                                "evaluated experiment is linked to a different evaluation run"
-                            )
-                    else:
-                        self.experiment_journal.transition(
-                            owner_id=owner_id, experiment_id=experiment_id,
-                            to_status="evaluated", actor="system",
-                            evaluation_run_id=previous.run_id,
+                    if current_experiment.status == "evaluated" and (
+                        current_experiment.evaluation_run_id != previous.run_id
+                    ):
+                        raise ResearchExperimentConflict(
+                            "evaluated experiment is linked to a different evaluation run"
                         )
                 return previous
             request_digest = self.store.request_digest_for(
@@ -246,12 +241,9 @@ class EvaluationService:
                     lease_token=lease_token,
                     candidate_digest=adapter.candidate_digest,
                 )
-                if self.experiment_journal is not None:
-                    self.experiment_journal.transition(
-                        owner_id=owner_id, experiment_id=experiment_id,
-                        to_status="evaluated", actor="system",
-                        evaluation_run_id=recorded.run_id,
-                    )
+                # A benchmark run is not an isolated-run attestation. Keep the
+                # experiment in running until a separately verified execution
+                # receipt is supplied to ResearchExperimentJournal.transition().
                 return recorded
             finally:
                 self.store.release_claim(
