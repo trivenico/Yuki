@@ -12,10 +12,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from core.sandbox_docker_evidence_transport import (
-    AuthorizedObserverAttempt,
-    ObserverIdentityRegistry,
-)
+from core.sandbox_docker_evidence_transport import AuthorizedObserverAttempt
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
