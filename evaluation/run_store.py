@@ -48,6 +48,7 @@ class EvaluationRun:
     benchmark_version: int
     benchmark_digest: str
     candidate_id: str
+    candidate_digest: str | None
     provider_id: str
     model_id: str
     environment: dict[str, str]
@@ -94,6 +95,7 @@ class EvaluationRunStore:
                     benchmark_version INTEGER NOT NULL CHECK(benchmark_version > 0),
                     benchmark_digest TEXT NOT NULL,
                     candidate_id TEXT NOT NULL,
+                    candidate_digest TEXT,
                     provider_id TEXT NOT NULL,
                     model_id TEXT NOT NULL,
                     environment_json TEXT NOT NULL,
@@ -104,6 +106,9 @@ class EvaluationRunStore:
                     UNIQUE(owner_id, idempotency_key)
                 )
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(evaluation_runs)").fetchall()}
+            if "candidate_digest" not in columns:
+                db.execute("ALTER TABLE evaluation_runs ADD COLUMN candidate_digest TEXT")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_evaluation_runs_owner_created "
                 "ON evaluation_runs(owner_id, created_at DESC, run_id)"
@@ -169,7 +174,8 @@ class EvaluationRunStore:
             idempotency_key=row["idempotency_key"], request_digest=row["request_digest"],
             benchmark_id=row["benchmark_id"],
             benchmark_version=row["benchmark_version"], benchmark_digest=row["benchmark_digest"],
-            candidate_id=row["candidate_id"], provider_id=row["provider_id"],
+            candidate_id=row["candidate_id"], candidate_digest=row["candidate_digest"],
+            provider_id=row["provider_id"],
             model_id=row["model_id"], environment=json.loads(row["environment_json"]),
             report=json.loads(row["report_json"]), report_digest=row["report_digest"],
             record_digest=row["record_digest"], created_at=row["created_at"],
@@ -179,7 +185,7 @@ class EvaluationRunStore:
     def request_digest_for(
         *, benchmark_id: str, benchmark_version: int, benchmark_digest: str,
         candidate_id: str, provider_id: str, model_id: str,
-        environment: Mapping[str, str],
+        environment: Mapping[str, str], candidate_digest: str | None = None,
     ) -> str:
         benchmark = EvaluationRunStore._required_text(benchmark_id, "benchmark_id", 100)
         candidate = EvaluationRunStore._required_text(candidate_id, "candidate_id", 200)
@@ -194,6 +200,7 @@ class EvaluationRunStore:
             "benchmark_id": benchmark, "benchmark_version": benchmark_version,
             "benchmark_digest": benchmark_digest, "candidate_id": candidate,
             "provider_id": provider, "model_id": model, "environment": env,
+            "candidate_digest": candidate_digest,
         })
 
     def acquire_claim(
@@ -263,6 +270,7 @@ class EvaluationRunStore:
         provider_id: str, model_id: str, environment: Mapping[str, str],
         report: EvalReport,
         lease_token: str | None = None,
+        candidate_digest: str | None = None,
     ) -> EvaluationRun:
         owner = self._required_text(owner_id, "owner_id", _MAX_OWNER_CHARS)
         key = self._required_text(idempotency_key, "idempotency_key", _MAX_IDEMPOTENCY_CHARS)
@@ -278,6 +286,8 @@ class EvaluationRunStore:
             raise TypeError("report must be an EvalReport")
         if report.candidate_id != candidate:
             raise ValueError("report candidate_id must match candidate_id")
+        if candidate_digest is not None and (not isinstance(candidate_digest, str) or not _DIGEST_RE.fullmatch(candidate_digest)):
+            raise ValueError("candidate_digest must be a SHA-256 hex digest")
         env = self._environment(environment)
         report_json = _canonical_json(report.to_dict(), _MAX_REPORT_BYTES, "report")
         environment_json = _canonical_json(env, _MAX_ENVIRONMENT_BYTES, "environment")
@@ -286,6 +296,7 @@ class EvaluationRunStore:
             "benchmark_id": benchmark, "benchmark_version": benchmark_version,
             "benchmark_digest": benchmark_digest, "candidate_id": candidate,
             "provider_id": provider, "model_id": model, "environment": env,
+            "candidate_digest": candidate_digest,
         }
         request_digest = self._record_digest(request_fields)
         now = datetime.now(timezone.utc).isoformat()
@@ -329,12 +340,12 @@ class EvaluationRunStore:
                 INSERT INTO evaluation_runs (
                     run_id, owner_id, idempotency_key, request_digest,
                     benchmark_id, benchmark_version, benchmark_digest,
-                    candidate_id, provider_id, model_id, environment_json,
+                    candidate_id, candidate_digest, provider_id, model_id, environment_json,
                     report_json, report_digest, record_digest, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 run_id, owner, key, request_digest, benchmark, benchmark_version,
-                benchmark_digest, candidate, provider, model, environment_json,
+                benchmark_digest, candidate, candidate_digest, provider, model, environment_json,
                 report_json, report_digest, record_digest, now,
             ))
             if lease_token is not None:
@@ -403,6 +414,7 @@ class EvaluationRunStore:
             "benchmark_version": run.benchmark_version,
             "benchmark_digest": run.benchmark_digest,
             "candidate_id": run.candidate_id,
+            "candidate_digest": run.candidate_digest,
             "provider_id": run.provider_id,
             "model_id": run.model_id,
             "environment": run.environment,
