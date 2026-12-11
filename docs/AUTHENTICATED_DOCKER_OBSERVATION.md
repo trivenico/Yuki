@@ -32,3 +32,14 @@ API version 1.41 is pinned. The daemon's advertised minimum must be no newer tha
 `SO_PEERCRED` authenticates kernel-reported credentials for the connected peer at connection establishment; it does not prove that the process is uncompromised, that the host kernel is trustworthy, or that a root attacker cannot replace the daemon. Executable path and digest checks are additional identity constraints, not remote attestation. The process may exit after the check while the connected socket remains open. Socket path metadata is recorded for correlation, not treated as peer authentication.
 
 The transport does not prove daemon honesty, kernel integrity, host integrity, effective container isolation, or cleanup. It does not sign observations, extend the attestation verifier schema, advance lifecycle state, or authorize execution. Workload execution remains disabled.
+
+
+## Challenge-bound signed evidence
+
+`core/sandbox_docker_attestation.py` adds a separate verifier for a canonical Ed25519-signed observation statement. Its exact schema binds the outstanding nonce, manifest digest, runtime and workload process identity, lifecycle attempt ID and version, Docker peer PID/UID/GID/start-time/boot ID/executable path and digest/socket device+inode, pinned API version, ordered request-path/response SHA-256 pairs, and issue/expiry times.
+
+The verifier compares every claim against trusted caller expectations, validates the response digest list, recomputes an aggregate observation digest over the complete peer identity/API version/response-hash tuple, and only then atomically consumes the existing challenge. A failed signature, schema, expectation, digest, or freshness check leaves the challenge unconsumed. Replay is rejected by the challenge ledger.
+
+This verifier is intentionally separate from the general sandbox host-attestation schema. The current challenge ledger still binds nonce to manifest/runtime/workload process/boot identity; lifecycle attempt/version and Docker peer expectations are checked against independently supplied trusted expectations at verification time. The trusted caller must obtain those values from its verified lifecycle record and operator-provisioned host policy, not from the signed payload itself.
+
+This is not yet a host signing service or a complete lifecycle integration. No code here signs claims, protects private keys, independently fetches expected lifecycle values, or authorizes state transitions. A trusted host observer must construct/sign the exact schema from the actual authenticated API observation, and the control plane must verify it using separately provisioned public-key and lifecycle expectations.
