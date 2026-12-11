@@ -54,6 +54,9 @@ class StoredExecutionReceipt:
     candidate_digest: str
     benchmark_digest: str
     runner_id: str
+    runner_version: str
+    runtime_instance_id: str
+    started_at_unix: int
     key_id: str
     candidate_id: str
     benchmark_id: str
@@ -112,6 +115,9 @@ class ExecutionReceiptStore:
                     candidate_digest TEXT NOT NULL,
                     benchmark_digest TEXT NOT NULL,
                     runner_id TEXT NOT NULL,
+                    runner_version TEXT NOT NULL,
+                    runtime_instance_id TEXT NOT NULL,
+                    started_at_unix INTEGER NOT NULL,
                     key_id TEXT NOT NULL,
                     candidate_id TEXT NOT NULL,
                     benchmark_id TEXT NOT NULL,
@@ -142,7 +148,8 @@ class ExecutionReceiptStore:
                 },
                 "verified_execution_receipts": {
                     "key_id": "TEXT", "candidate_id": "TEXT", "benchmark_id": "TEXT",
-                    "benchmark_version": "INTEGER",
+                    "benchmark_version": "INTEGER", "runner_version": "TEXT",
+                    "runtime_instance_id": "TEXT", "started_at_unix": "INTEGER",
                 },
             }
             for table, columns in migrations.items():
@@ -290,13 +297,15 @@ class ExecutionReceiptStore:
                     db.execute("""
                         INSERT INTO verified_execution_receipts (
                             receipt_id, owner_id, experiment_id, nonce_digest, payload_digest,
-                            status, candidate_digest, benchmark_digest, runner_id, key_id,
-                            candidate_id, benchmark_id, benchmark_version, runner_config_digest,
-                            manifest_digest, output_digest, metrics_digest, completed_at_unix
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            status, candidate_digest, benchmark_digest, runner_id, runner_version,
+                            runtime_instance_id, started_at_unix, key_id, candidate_id, benchmark_id,
+                            benchmark_version, runner_config_digest, manifest_digest, output_digest,
+                            metrics_digest, completed_at_unix
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """, (receipt_id, receipt.owner_id, receipt.experiment_id, nonce_digest,
                           receipt.payload_digest, receipt.status, receipt.candidate_digest,
-                          receipt.benchmark_digest, receipt.runner_id, receipt.key_id,
+                          receipt.benchmark_digest, receipt.runner_id, receipt.runner_version,
+                          receipt.runtime_instance_id, receipt.started_at_unix, receipt.key_id,
                           receipt.candidate_id, receipt.benchmark_id, receipt.benchmark_version,
                           receipt.runner_config_digest, receipt.manifest_digest,
                           receipt.output_digest, receipt.metrics_digest, receipt.completed_at_unix))
@@ -324,7 +333,9 @@ class ExecutionReceiptStore:
             experiment_id=row["experiment_id"], nonce_digest=row["nonce_digest"],
             payload_digest=row["payload_digest"], status=row["status"],
             candidate_digest=row["candidate_digest"], benchmark_digest=row["benchmark_digest"],
-            runner_id=row["runner_id"], key_id=row["key_id"], candidate_id=row["candidate_id"],
+            runner_id=row["runner_id"], runner_version=row["runner_version"],
+            runtime_instance_id=row["runtime_instance_id"], started_at_unix=row["started_at_unix"],
+            key_id=row["key_id"], candidate_id=row["candidate_id"],
             benchmark_id=row["benchmark_id"], benchmark_version=row["benchmark_version"],
             runner_config_digest=row["runner_config_digest"],
             manifest_digest=row["manifest_digest"], output_digest=row["output_digest"],
