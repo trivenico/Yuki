@@ -100,6 +100,21 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "forbidden"):
             denied.verify_audit_chain(operator_id="operator-1")
 
+    def test_verification_evidence_is_authorized_and_absent_without_atomic_acceptance(self):
+        with self.assertRaisesRegex(sqlite3.OperationalError, "no such table"):
+            self.service.get_verification_evidence(
+                operator_id="operator-1", certificate_sha256=self.cert,
+                delivery_id=self.delivery_id,
+            )
+        denied = SQLiteDockerDeliveryReconciliation(
+            database_path=self.path, authorization=_Authorization(False),
+        )
+        with self.assertRaisesRegex(PermissionError, "forbidden"):
+            denied.get_verification_evidence(
+                operator_id="operator-1", certificate_sha256=self.cert,
+                delivery_id=self.delivery_id,
+            )
+
     def test_invalid_decision_and_short_reason_are_rejected(self):
         record = self.service.list_unresolved(operator_id="operator-1")[0]
         with self.assertRaisesRegex(ValueError, "decision_invalid"):
