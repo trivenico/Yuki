@@ -468,5 +468,64 @@ class TaskResultContextProviderTests(unittest.TestCase):
             "task-123", owner_id="owner-a", session_id="conversation-a",
         ), str)
 
+    def test_result_requires_matching_owner_scoped_completion_journal_digest(self):
+        valid = {
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {"summary": "The migration plan is ready."},
+        }
+
+        class TamperedJournalStore(FakeTaskStore):
+            def get_completion_event_for_owner(self, task_id, *, owner_id, session_id, task_type=None):
+                event = super().get_completion_event_for_owner(
+                    task_id, owner_id=owner_id, session_id=session_id, task_type=task_type,
+                )
+                event["details"]["result_sha256"] = "0" * 64
+                return event
+
+        provider = TaskResultContextProvider(TamperedJournalStore(valid))
+        with self.assertRaisesRegex(TaskResultContextError, "does not match"):
+            provider.get_context("task-123", owner_id="owner-a", session_id="conversation-a")
+
+    def test_result_is_not_exposed_when_completion_journal_is_missing(self):
+        valid = {
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {"summary": "The migration plan is ready."},
+        }
+
+        class MissingJournalStore(FakeTaskStore):
+            def get_completion_event_for_owner(self, task_id, *, owner_id, session_id, task_type=None):
+                return None
+
+        provider = TaskResultContextProvider(MissingJournalStore(valid))
+        with self.assertRaisesRegex(TaskResultContextError, "does not match"):
+            provider.get_context("task-123", owner_id="owner-a", session_id="conversation-a")
+
+    def test_real_task_store_completion_event_binds_result_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStore(Path(directory) / "tasks.sqlite3")
+            task = store.submit(
+                "read_only", {"request": "summarize"}, approval_required=False,
+                owner_id="owner-a", session_id="conversation-a",
+            )
+            store.claim_next("worker-a")
+            result = {"summary": "Journal-bound result"}
+            store.complete(task["id"], "worker-a", result)
+            event = store.get_completion_event_for_owner(
+                task["id"], owner_id="owner-a", session_id="conversation-a",
+            )
+            expected = hashlib.sha256(json.dumps(
+                result, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            ).encode("utf-8")).hexdigest()
+            self.assertEqual(event["event"], "succeeded")
+            self.assertEqual(event["details"]["result_sha256"], expected)
+            context = TaskResultContextProvider(store).get_context(
+                task["id"], owner_id="owner-a", session_id="conversation-a",
+            )
+            self.assertIn("Journal-bound result", context)
+
 if __name__ == "__main__":
     unittest.main()
