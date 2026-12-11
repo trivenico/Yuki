@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import Any
 from collections.abc import Mapping
 
+from core.answer_evidence import validate_answer_evidence
+
 
 def _provider(runtime: Any, *, conversation: bool = False) -> Any:
     root = getattr(runtime, "conversations", None) if conversation else runtime
@@ -29,6 +31,11 @@ def build_brain_dependency_audit(
     worker = getattr(task_runtime, "worker", None)
     recovery = getattr(task_runtime, "recovery", None)
     conversation_service = getattr(conversation_runtime, "conversations", None)
+    answer_evidence_validator_ok = (
+        conversation_service is not None
+        and getattr(conversation_service, "answer_evidence_validator", None)
+            is validate_answer_evidence
+    )
     memory_factory = getattr(conversation_runtime, "memory_provider", None)
     orchestrator = getattr(task_runtime, "task_orchestrator", None)
 
@@ -156,6 +163,8 @@ def build_brain_dependency_audit(
     )
 
     checks = [
+        ("answer_evidence_validation", answer_evidence_validator_ok,
+         "Conversation responses use the deterministic structured-evidence citation integrity validator before persistence or streaming."),
         ("conversation_provider", provider is not None and conversation_provider is provider,
          "Conversation model adapter shares the composition-root provider."),
         ("conversation_memory_factory", memory_factory_ok,
