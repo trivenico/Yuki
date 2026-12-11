@@ -33,6 +33,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
             self.assertTrue((Path(directory) / "yuki_agent_health.sqlite3").exists())
+            self.assertTrue((Path(directory) / "yuki_provider_health.sqlite3").exists())
             self.assertIs(built.supervisor.agent_health_store, built.health)
             self.assertEqual(built.health.snapshot(), ())
             self.assertEqual(built.controller.status()["status"], "stopped")
@@ -40,6 +41,31 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertFalse(built.controller.start())
             self.assertTrue(built.controller.stop(timeout_seconds=2.0))
             self.assertEqual(built.controller.status()["status"], "stopped")
+
+    def test_direct_provider_execution_requires_explicit_fresh_health_probe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            handler = built.supervisor.worker.handlers["research"]
+            with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
+                handler("Collect public sources")
+            self.assertTrue(built.probe_provider_health())
+            self.assertEqual(handler("Collect public sources"), "bounded specialist output")
+            snapshot = built.provider_health.snapshot()
+            self.assertEqual(len(snapshot), 1)
+            self.assertTrue(snapshot[0]["available"])
+            self.assertEqual(snapshot[0]["outcome_count"], 1)
+            self.assertEqual(snapshot[0]["success_rate"], 1.0)
+
+    def test_provider_probe_failure_fails_closed(self):
+        class UnavailableProvider(FakeProvider):
+            def is_available(self):
+                return False
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, UnavailableProvider())
+            self.assertFalse(built.probe_provider_health())
+            with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
+                built.supervisor.worker.handlers["research"]("Collect public sources")
 
     def test_controller_stop_is_idempotent_when_not_running(self):
         with tempfile.TemporaryDirectory() as directory:
