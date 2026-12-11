@@ -25,6 +25,7 @@ from api.coding_tasks import AuthenticatedCodingTaskAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from api.sandbox_docker_delivery_reconciliation import AuthenticatedDockerDeliveryReconciliationAPI
 from api.memory_management import AuthenticatedMemoryManagementAPI
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
@@ -321,6 +322,7 @@ def build_conversation_runtime(
     executive_planner: ExecutivePlanner | None = None,
     task_plan_submission_authorize: Callable[[Any, str, str], bool] | None = None,
     semantic_verifier: Callable[..., Any] | None = None,
+    sandbox_docker_delivery_database_path: str | None = None,
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
 
@@ -568,6 +570,11 @@ def build_conversation_runtime(
         raise TypeError("worker_fleet_audit_store must be a WorkerFleetAuditStore")
     if (worker_fleet is None) != (worker_fleet_audit_store is None):
         raise ValueError("worker_fleet and worker_fleet_audit_store must be configured together")
+    if sandbox_docker_delivery_database_path is not None and (
+        not isinstance(sandbox_docker_delivery_database_path, str)
+        or not sandbox_docker_delivery_database_path.strip()
+    ):
+        raise ValueError("sandbox_docker_delivery_database_path must be a non-empty path")
     if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
         raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
     if incident_scheduler_deployment is not None and not isinstance(incident_scheduler_deployment, SpecialistIncidentSchedulerDeployment):
@@ -703,6 +710,10 @@ def build_conversation_runtime(
             raise TypeError("recovery_archive_retention_monitor must be a RecoveryArchiveRetentionMonitor")
         if memory_for_owner is not None and specialist_tool_audit_store is not None:
             app = AuthenticatedMemoryManagementAPI(app, auth_service, memory_for_owner, specialist_tool_audit_store)
+        if sandbox_docker_delivery_database_path is not None:
+            app = AuthenticatedDockerDeliveryReconciliationAPI(
+                app, auth_service, database_path=sandbox_docker_delivery_database_path,
+            )
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store, proactive_alert_store,
