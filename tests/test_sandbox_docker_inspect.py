@@ -91,6 +91,17 @@ class DockerInspectEvidenceTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(SandboxRuntimeError):
                 self.inspect(inspect_payload(**mutation))
 
+    def test_rejects_capability_additions_and_unsafe_tmpfs(self):
+        mutations = (
+            {"HostConfig.CapAdd": ["SYS_ADMIN"]},
+            {"HostConfig.SecurityOpt": ["no-new-privileges:true", "seccomp=unconfined"]},
+            {"HostConfig.Tmpfs": {"/tmp": "rw,size=256m"}},
+            {"HostConfig.Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev"}},
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), self.assertRaises(SandboxRuntimeError):
+                self.inspect(inspect_payload(**mutation))
+
     def test_rejects_workspace_source_substitution(self):
         with self.assertRaisesRegex(SandboxRuntimeError, "workspace mount source"):
             self.inspect(inspect_payload(Mounts=[{
