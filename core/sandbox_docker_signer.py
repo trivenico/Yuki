@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from core.sandbox_attestation_challenges import SandboxAttestationChallenge
 from core.sandbox_docker_api import DockerAPIObservation
 from core.sandbox_docker_attestation import docker_observation_digest
-from core.sandbox_lifecycle_store import StoredSandboxLifecycle
+from core.sandbox_lifecycle_store import SandboxLifecycleStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +45,9 @@ def sign_authenticated_docker_observation(
     *,
     observation: DockerAPIObservation,
     challenge: SandboxAttestationChallenge,
-    lifecycle: StoredSandboxLifecycle,
+    lifecycle_store: SandboxLifecycleStore,
+    owner_id: str,
+    attempt_id: str,
     signing_key: Ed25519PrivateKey,
     now_unix: int | None = None,
     validity_seconds: int = 20,
@@ -55,8 +57,12 @@ def sign_authenticated_docker_observation(
         raise ValueError("docker_observation_type_invalid")
     if not isinstance(challenge, SandboxAttestationChallenge):
         raise ValueError("docker_observation_challenge_type_invalid")
-    if not isinstance(lifecycle, StoredSandboxLifecycle):
-        raise ValueError("docker_observation_lifecycle_type_invalid")
+    if not isinstance(lifecycle_store, SandboxLifecycleStore):
+        raise ValueError("trusted_sandbox_lifecycle_store_required")
+    if type(owner_id) is not str or not owner_id.strip():
+        raise ValueError("docker_observation_owner_invalid")
+    if type(attempt_id) is not str or not attempt_id.strip():
+        raise ValueError("docker_observation_attempt_invalid")
     if not isinstance(signing_key, Ed25519PrivateKey):
         raise ValueError("operator_provisioned_ed25519_key_required")
     if type(validity_seconds) is not int or not 1 <= validity_seconds <= 30:
@@ -65,6 +71,12 @@ def sign_authenticated_docker_observation(
     if type(now) is not int or now < challenge.issued_at_unix or now >= challenge.expires_at_unix:
         raise ValueError("docker_observation_challenge_not_current")
 
+    # The signer itself obtains a transactionally verified owner-scoped snapshot.
+    # Callers cannot supply a hand-constructed lifecycle dataclass as authority.
+    try:
+        lifecycle = lifecycle_store.get_verified(attempt_id=attempt_id, owner_id=owner_id)
+    except (ValueError, RuntimeError):
+        raise ValueError("docker_observation_lifecycle_not_verified") from None
     record = lifecycle.record
     identity = record.identity
     if record.state not in {"started", "running"}:
