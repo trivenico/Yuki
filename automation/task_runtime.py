@@ -395,7 +395,11 @@ class TaskRuntime:
         while depth <= _MAX_RETRY_GENERATIONS:
             events = self.store.list_task_events(current.run_id, limit=100)
             creation = next((event for event in events if event.kind == "task.created"), None)
-            parent_id = creation.payload.get("retry_of") if creation else None
+            if creation is None:
+                raise WorkflowTransitionError(
+                    "retry creation evidence is missing; manual review is required."
+                )
+            parent_id = creation.payload.get("retry_of")
             if parent_id is None:
                 return depth
             if (not isinstance(parent_id, str) or not parent_id.strip()
