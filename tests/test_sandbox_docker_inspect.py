@@ -53,6 +53,7 @@ class DockerInspectEvidenceTests(unittest.TestCase):
             payload or inspect_payload(),
             expected_container_id=CONTAINER_ID,
             expected_image=IMAGE,
+            expected_workspace_source="/srv/yuki/workspace",
             policy=policy or SandboxPolicy(),
             expected_uid=1000,
             expected_gid=1000,
@@ -90,6 +91,13 @@ class DockerInspectEvidenceTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(SandboxRuntimeError):
                 self.inspect(inspect_payload(**mutation))
 
+    def test_rejects_workspace_source_substitution(self):
+        with self.assertRaisesRegex(SandboxRuntimeError, "workspace mount source"):
+            self.inspect(inspect_payload(Mounts=[{
+                "Type": "bind", "Source": "/etc",
+                "Destination": "/workspace", "RW": False,
+            }]))
+
     def test_rejects_mount_mode_mismatch_and_ambiguous_workspace(self):
         with self.assertRaises(SandboxRuntimeError):
             self.inspect(inspect_payload(Mounts=[{
@@ -123,7 +131,8 @@ class DockerInspectEvidenceTests(unittest.TestCase):
             with self.subTest(uid=uid, gid=gid), self.assertRaises(SandboxRuntimeError):
                 inspect_docker_container_configuration(
                     payload, expected_container_id=CONTAINER_ID,
-                    expected_image=IMAGE, policy=SandboxPolicy(),
+                    expected_image=IMAGE, expected_workspace_source="/srv/yuki/workspace",
+                    policy=SandboxPolicy(),
                     expected_uid=uid, expected_gid=gid,
                 )
 
