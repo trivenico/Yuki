@@ -101,12 +101,26 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "forbidden"):
             denied.verify_audit_chain(operator_id="operator-1")
 
-    def test_verification_evidence_is_authorized_and_absent_without_atomic_acceptance(self):
+    def test_verification_evidence_is_authorized_and_queryable(self):
         SandboxAttestationChallengeStore(self.path)
         self.assertIsNone(self.service.get_verification_evidence(
             operator_id="operator-1", certificate_sha256=self.cert,
             delivery_id=self.delivery_id,
         ))
+        with sqlite3.connect(self.path) as db:
+            db.execute("""
+                INSERT INTO sandbox_docker_delivery_verifications
+                (certificate_sha256,delivery_id,envelope_sha256,challenge_nonce_sha256,
+                 owner_id,attempt_id,lifecycle_version,payload_sha256,consumed_at_unix)
+                VALUES (?,?,?,?,?,?,?,?,?)
+            """, (self.cert,self.delivery_id,self.envelope,"c"*64,
+                  "owner-1","attempt-1",3,"d"*64,1700000000))
+        evidence = self.service.get_verification_evidence(
+            operator_id="operator-1", certificate_sha256=self.cert,
+            delivery_id=self.delivery_id,
+        )
+        self.assertEqual(evidence["attempt_id"], "attempt-1")
+        self.assertEqual(evidence["lifecycle_version"], 3)
         denied = SQLiteDockerDeliveryReconciliation(
             database_path=self.path, authorization=_Authorization(False),
         )
@@ -119,6 +133,13 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
     def test_verification_evidence_records_reject_mutation(self):
         SandboxAttestationChallengeStore(self.path)
         with sqlite3.connect(self.path) as db:
+            db.execute("""
+                INSERT INTO sandbox_docker_delivery_verifications
+                (certificate_sha256,delivery_id,envelope_sha256,challenge_nonce_sha256,
+                 owner_id,attempt_id,lifecycle_version,payload_sha256,consumed_at_unix)
+                VALUES (?,?,?,?,?,?,?,?,?)
+            """, (self.cert,self.delivery_id,self.envelope,"c"*64,
+                  "owner-1","attempt-1",3,"d"*64,1700000000))
             with self.assertRaisesRegex(sqlite3.IntegrityError, "delivery_verification_immutable"):
                 db.execute("""
                     UPDATE sandbox_docker_delivery_verifications
