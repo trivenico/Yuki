@@ -552,13 +552,44 @@ class ConversationService:
                 reconciled.append({**item, "state": "outcome_unknown", "counts": {},
                                    "reconciliation_source": "ledger_records_missing"})
                 continue
-            states = [entry.get("state") for entry in ledger_records]
-            if any(state not in {"prepared", "claimed", "started", "completed", "unknown"}
-                   for state in states):
+            if not isinstance(ledger_records, list):
                 reconciled.append({**item, "state": "outcome_unknown", "counts": {},
-                                   "reconciliation_source": "ledger_state_invalid"})
+                                   "reconciliation_source": "ledger_record_invalid"})
                 continue
-            completed = [entry for entry in ledger_records if entry.get("state") == "completed"]
+            valid_records = True
+            seen_call_ids = set()
+            for entry in ledger_records:
+                if not isinstance(entry, dict):
+                    valid_records = False
+                    break
+                call_id = entry.get("call_id")
+                payload_hash = entry.get("payload_hash")
+                if (
+                    entry.get("execution_id") != execution_id
+                    or not isinstance(call_id, str)
+                    or not call_id
+                    or len(call_id) > 64
+                    or call_id in seen_call_ids
+                    or not isinstance(entry.get("tool_name"), str)
+                    or not entry.get("tool_name")
+                    or len(entry["tool_name"]) > 128
+                    or not isinstance(payload_hash, str)
+                    or len(payload_hash) != 64
+                    or any(char not in "0123456789abcdef" for char in payload_hash)
+                    or entry.get("state") not in {"prepared", "claimed", "started", "completed", "unknown"}
+                    or type(entry.get("idempotency_supported")) is not bool
+                    or not isinstance(entry.get("created_at"), str)
+                    or not isinstance(entry.get("updated_at"), str)
+                ):
+                    valid_records = False
+                    break
+                seen_call_ids.add(call_id)
+            if not valid_records:
+                reconciled.append({**item, "state": "outcome_unknown", "counts": {},
+                                   "reconciliation_source": "ledger_record_invalid"})
+                continue
+            states = [entry["state"] for entry in ledger_records]
+            completed = [entry for entry in ledger_records if entry["state"] == "completed"]
             recoverable = 0
             for entry in completed:
                 try:
