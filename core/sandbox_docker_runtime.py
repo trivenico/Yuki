@@ -62,6 +62,8 @@ def _validate_endpoint(endpoint: TrustedDockerEndpoint) -> None:
 
 
 def _preflight_trusted_paths(endpoint: TrustedDockerEndpoint) -> None:
+    if not hasattr(os, "geteuid") or os.geteuid() != endpoint.config_owner_uid:
+        raise DockerRuntimeAdapterError("docker_config_runtime_owner_mismatch")
     try:
         executable = os.stat(endpoint.executable, follow_symlinks=False)
         socket_info = os.stat(endpoint.socket_path, follow_symlinks=False)
