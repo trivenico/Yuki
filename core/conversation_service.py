@@ -1839,8 +1839,11 @@ class ConversationService:
                 if receipt["status"] == "completed":
                     result = receipt.get("result")
                     if isinstance(result, dict) and type(result.get("changed")) is bool:
+                        operation = receipt["operation"]
                         response["memory_status"] = (
-                            receipt["operation"] if result["changed"] else "not_found"
+                            ("saved" if result["changed"] else "not_saved")
+                            if operation == "remember"
+                            else (operation if result["changed"] else "not_found")
                         )
                     else:
                         response["memory_status"] = "outcome_unknown"
