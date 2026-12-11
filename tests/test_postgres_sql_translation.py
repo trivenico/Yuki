@@ -12,6 +12,20 @@ class PostgresSQLTranslationTests(unittest.TestCase):
             "UPDATE conversations SET archived=TRUE WHERE conversation_id=%s",
         )
 
+    def test_unresolved_memory_receipt_query_remains_postgres_compatible(self):
+        translated = PostgresConversationStore._postgres_sql(
+            """SELECT mo.request_id, mo.operation, mo.status, mo.created_at, mo.updated_at
+               FROM conversation_memory_operations AS mo
+               JOIN conversations AS c ON c.conversation_id=mo.conversation_id
+               WHERE mo.owner_id=? AND mo.conversation_id=? AND c.owner_id=?
+                 AND mo.status IN ('started', 'unknown')
+               ORDER BY mo.updated_at ASC, mo.request_id ASC LIMIT ?"""
+        )
+        self.assertIn("mo.status IN ('started', 'unknown')", translated)
+        self.assertIn("c.owner_id=%s", translated)
+        self.assertEqual(translated.count("%s"), 4)
+        self.assertNotIn("?", translated)
+
     def test_memory_history_join_query_remains_postgres_compatible(self):
         translated = PostgresConversationStore._postgres_sql(
             """SELECT m.*, mo.operation AS memory_operation,
