@@ -388,7 +388,7 @@ class ResearchExperimentJournal:
                 try:
                     self.execution_receipt_store.get_successful_receipt(
                         owner_id=owner, experiment_id=identifier,
-                        receipt_id=execution_receipt_id,
+                        evaluation_run_id=evaluation_run_id, receipt_id=execution_receipt_id,
                         candidate_id=row["candidate_id"],
                         candidate_digest=row["candidate_digest"],
                         benchmark_id=row["benchmark_id"],
