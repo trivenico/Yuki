@@ -11,6 +11,24 @@ from ui.desktop.autostart import AutoStartError, disable as disable_autostart, e
 from typing import Any
 
 
+
+def _offer_first_run_autostart(settings, ask, enable, warn) -> None:
+    """Ask once for consent to register per-user startup on first desktop launch."""
+    if settings.value("autostart_prompted", False, type=bool):
+        return
+    if is_autostart_enabled():
+        settings.setValue("autostart_prompted", True)
+        return
+    accepted = bool(ask())
+    settings.setValue("autostart_prompted", True)
+    if not accepted:
+        return
+    try:
+        enable()
+    except AutoStartError as exc:
+        warn("Yuki could not enable automatic startup: " + str(exc))
+
+
 def _close_expired_controller(controller: Any) -> Exception | None:
     """Best-effort revoke and close a controller before returning to login.
 
@@ -330,7 +348,7 @@ def run() -> int:
             raise
 
     try:
-        from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+        from PySide6.QtCore import QObject, QRunnable, QSettings, QThreadPool, Signal, Slot
         from PySide6.QtWidgets import (
             QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
             QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
@@ -2246,6 +2264,22 @@ Version: {version}",
             self.pool.start(worker)
 
     app = QApplication.instance() or QApplication(sys.argv)
+    app.setOrganizationName("Yuki")
+    app.setApplicationName("YukiDesktop")
+    settings = QSettings()
+    _offer_first_run_autostart(
+        settings,
+        ask=lambda: QMessageBox.question(
+            None,
+            "Start Yuki automatically?",
+            "Would you like Yuki to open automatically each time you sign in to this device? "
+            "You can change this later in Settings.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        ) == QMessageBox.Yes,
+        enable=enable_autostart,
+        warn=lambda message: QMessageBox.warning(None, "Automatic startup", message),
+    )
     window = YukiWindow()
     window.show()
     return app.exec()
