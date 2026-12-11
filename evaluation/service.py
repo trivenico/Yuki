@@ -13,6 +13,7 @@ from typing import Any, Callable, Mapping
 from evaluation.benchmark_registry import BenchmarkRegistry
 from evaluation.model_eval import EvalReport, ModelEvaluator
 from evaluation.run_store import EvaluationRun, EvaluationRunConflict, EvaluationRunStore
+from evaluation.research_experiments import ResearchExperimentConflict, ResearchExperimentJournal
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +50,7 @@ class EvaluationService:
         evaluator: ModelEvaluator | None = None,
         environment: Mapping[str, str] | None = None,
         max_concurrent_runs: int = 2,
+        experiment_journal: ResearchExperimentJournal | None = None,
     ) -> None:
         if not isinstance(registry, BenchmarkRegistry):
             raise TypeError("registry must be a BenchmarkRegistry")
@@ -60,11 +62,16 @@ class EvaluationService:
             raise TypeError("evaluator must be a ModelEvaluator")
         if type(max_concurrent_runs) is not int or not 1 <= max_concurrent_runs <= 32:
             raise ValueError("max_concurrent_runs must be between 1 and 32")
+        if experiment_journal is not None and not isinstance(experiment_journal, ResearchExperimentJournal):
+            raise TypeError("experiment_journal must be a ResearchExperimentJournal")
+        if experiment_journal is not None and experiment_journal.evaluation_run_store is not store:
+            raise ValueError("experiment journal must use this exact EvaluationRunStore instance")
         self.registry = registry
         self.store = store
         self.adapter_for_candidate = adapter_for_candidate
         self.evaluator = evaluator or ModelEvaluator()
         self.environment = dict(environment or {})
+        self.experiment_journal = experiment_journal
         self._slots = threading.BoundedSemaphore(max_concurrent_runs)
 
     def run(
@@ -76,6 +83,7 @@ class EvaluationService:
         benchmark_version: int,
         benchmark_digest: str,
         candidate_id: str,
+        experiment_id: str | None = None,
     ) -> EvaluationRun:
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
             raise ValueError("owner_id must be non-empty bounded text")
@@ -83,12 +91,30 @@ class EvaluationService:
             raise ValueError("idempotency_key must be non-empty bounded text")
         if not isinstance(candidate_id, str) or not candidate_id.strip() or len(candidate_id) > 200:
             raise ValueError("candidate_id must be non-empty bounded text")
+        if self.experiment_journal is None and experiment_id is not None:
+            raise ValueError("experiment_id requires a configured experiment_journal")
+        if self.experiment_journal is not None and (not isinstance(experiment_id, str) or not experiment_id.strip()):
+            raise ValueError("experiment_id is required when an experiment_journal is configured")
         if not self._slots.acquire(blocking=False):
             raise EvaluationCapacityError("evaluation capacity is currently full")
         try:
             benchmark = self.registry.resolve(
                 benchmark_id, benchmark_version, expected_digest=benchmark_digest,
             )
+            if self.experiment_journal is not None:
+                experiment = self.experiment_journal.get(
+                    owner_id=owner_id, experiment_id=experiment_id,
+                )
+                if (
+                    experiment.status != "running"
+                    or experiment.candidate_id != candidate_id
+                    or experiment.benchmark_id != benchmark.benchmark_id
+                    or experiment.benchmark_version != benchmark.version
+                    or experiment.benchmark_digest != benchmark.digest
+                ):
+                    raise ResearchExperimentConflict(
+                        "experiment must be running and match the requested candidate and benchmark"
+                    )
             adapter = self.adapter_for_candidate(owner_id, candidate_id)
             if not isinstance(adapter, TrustedEvaluationAdapter):
                 raise TypeError("candidate resolver must return a TrustedEvaluationAdapter")
@@ -108,6 +134,12 @@ class EvaluationService:
                 if not same_request:
                     raise EvaluationRunConflict(
                         "idempotency key was used for a different evaluation request"
+                    )
+                if self.experiment_journal is not None:
+                    self.experiment_journal.transition(
+                        owner_id=owner_id, experiment_id=experiment_id,
+                        to_status="evaluated", actor="system",
+                        evaluation_run_id=previous.run_id,
                     )
                 return previous
             request_digest = self.store.request_digest_for(
@@ -158,7 +190,7 @@ class EvaluationService:
                 )
                 if not isinstance(report, EvalReport):
                     raise RuntimeError("evaluator returned an invalid report")
-                return self.store.record(
+                recorded = self.store.record(
                     owner_id=owner_id,
                     idempotency_key=idempotency_key,
                     benchmark_id=benchmark.benchmark_id,
@@ -171,6 +203,13 @@ class EvaluationService:
                     report=report,
                     lease_token=lease_token,
                 )
+                if self.experiment_journal is not None:
+                    self.experiment_journal.transition(
+                        owner_id=owner_id, experiment_id=experiment_id,
+                        to_status="evaluated", actor="system",
+                        evaluation_run_id=recorded.run_id,
+                    )
+                return recorded
             finally:
                 self.store.release_claim(
                     owner_id=owner_id,
