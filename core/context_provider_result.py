@@ -217,6 +217,7 @@ def reconcile_context_evidence(
         "conflict_resolution": item["conflict_resolution"],
         **({"source_record_id": item["source_record_id"]} if "source_record_id" in item else {}),
         **({"source_sequence": item["source_sequence"]} if "source_sequence" in item else {}),
+        **({"temporal_evidence": item["temporal_evidence"]} if "temporal_evidence" in item else {}),
     } for item in reconciled]
     encoded = json.dumps(compact, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     if len(encoded) > max_output_chars:
