@@ -74,6 +74,11 @@ def observe_linux_process_identity(
     """Return current-boot process identity, rejecting PID reuse when pinned."""
     boot_id = read_linux_host_boot_id(proc_root=proc_root)
     start_ticks = read_linux_process_start_time_ticks(pid, proc_root=proc_root)
+    # Detect a host reboot racing the two procfs reads. This does not prevent
+    # process exit/reuse immediately afterwards; callers still need fresh
+    # observations at the point of any later action.
+    if read_linux_host_boot_id(proc_root=proc_root) != boot_id:
+        raise RuntimeError("sandbox_host_boot_changed_during_observation")
     if expected_start_time_ticks is not None:
         if type(expected_start_time_ticks) is not int or expected_start_time_ticks < 0:
             raise ValueError("sandbox_process_expected_start_time_invalid")
