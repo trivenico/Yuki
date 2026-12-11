@@ -148,6 +148,8 @@ The verification pipeline validates structured evidence references, then checks 
 
 When verification is configured, Yuki records privacy-minimized attempt metadata in a local SQLite audit ledger: answer digest, bounded evidence-reference digests, verifier identity, outcome, counts, reason code, and timestamps. Raw prompts, answers, evidence content, and credentials are not stored. The ledger supports owner-scoped reads internally, but an authenticated audit-history API/diagnostics view is not yet exposed. Retention defaults to 90 days (configurable in the store from 1 to 3650 days) and expired rows are pruned during writes. This local database is not a tamper-proof external archive.
 
+When the authenticated conversation API is composed with a configured verification audit store, signed-in users can read their own operational history at `GET /v1/diagnostics/semantic-verification` (optional `limit`, 1–100; default 50). The session identity supplies the owner scope; request-supplied owner IDs are rejected. The endpoint returns operational counts and outcomes only, omitting answer digests, evidence-reference digests, and verifier endpoint/model identity. It is read-only and returns `503` when the audit store is not configured.
+
 This is an opt-in second-model check, not a proof of truth. A distinct model can still share training data, provider infrastructure, or correlated failure modes. The verifier's report and the deterministic lexical backstop cannot guarantee complete claim extraction or semantic entailment. Do not treat this feature as a substitute for authoritative source review.
 
 ## Launch the integrated Yuki assistant
