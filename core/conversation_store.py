@@ -344,7 +344,8 @@ class ConversationStore:
                            WHERE owner_id=? AND conversation_id=? AND request_id=?""",
                         (owner, conversation_id, request_id),
                     ).fetchone()
-                    if existing is None or existing["status"] != status:
+                    if (existing is None or existing["status"] != status
+                            or existing["result_json"] != result_json):
                         raise ConversationConflict("memory operation receipt is missing or already finalized differently.")
                 row = db.execute(
                     """SELECT status, result_json FROM conversation_memory_operations
