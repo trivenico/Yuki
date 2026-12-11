@@ -400,6 +400,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(
                 directory, FakeProvider(),
+                specialist_reviewer_id="reviewer", specialist_reviewer_token="r" * 40,
                 trusted_specialist_handlers={
                     "translator": TrustedHandlerBinding(
                         lambda _: "trusted translation",
@@ -416,7 +417,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 },
             )
             approved = built.manifest_store.review(
-                reviewer_id="reviewer", agent_id="translator", version="1.0.0",
+                reviewer_id="reviewer", reviewer_token="r" * 40, agent_id="translator", version="1.0.0",
                 expected_digest=submitted["digest"], approve=True,
             )
             kwargs = dict(
@@ -434,6 +435,51 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 ) if item["agent_id"] == "translator"
             )["enabled"])
 
+    def test_manifest_revocation_disables_active_routing_pin(self):
+        from automation.agent_activation import TrustedHandlerBinding
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(),
+                specialist_reviewer_id="reviewer", specialist_reviewer_token="r" * 40,
+                trusted_specialist_handlers={
+                    "translator": TrustedHandlerBinding(
+                        lambda _: "trusted translation",
+                        frozenset({"translate"}), frozenset(),
+                    )
+                },
+            )
+            submitted = built.manifest_store.submit(
+                owner_id="manifest-owner",
+                manifest={
+                    "agent_id": "translator", "name": "Translator",
+                    "version": "1.0.0", "capabilities": ["translate"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = built.manifest_store.review(
+                reviewer_id="reviewer", reviewer_token="r" * 40,
+                agent_id="translator", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            built.activate_specialist(
+                actor_id=LOCAL_OPERATOR_ACTOR, agent_id="translator",
+                version="1.0.0", expected_digest=approved["digest"],
+            )
+            revoked = built.revoke_specialist(
+                actor_id=LOCAL_OPERATOR_ACTOR, reviewer_id="reviewer",
+                reviewer_token="r" * 40, agent_id="translator",
+                version="1.0.0", expected_digest=approved["digest"],
+            )
+            self.assertEqual(revoked["state"], "revoked")
+            self.assertTrue(revoked["routing_deactivated"])
+            self.assertIsNone(built.activation_registry.get_active(agent_id="translator"))
+            self.assertIsNone(built.activation_registry.resolve(agent_id="translator"))
+            self.assertFalse(next(
+                item for item in built.coordinator.list_agents(
+                    actor_id=LOCAL_OPERATOR_ACTOR,
+                ) if item["agent_id"] == "translator"
+            )["enabled"])
     def test_host_bindings_cannot_shadow_builtin_handlers(self):
         from automation.agent_activation import TrustedHandlerBinding
 
