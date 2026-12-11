@@ -241,6 +241,27 @@ class SQLiteDockerDeliveryReconciliation:
                 "operator_hash","reason_hash","created_at","previous_hash","event_hash")
         return tuple(dict(zip(keys, tuple(row))) for row in reversed(rows))
 
+    def get_verification_evidence(self, *, operator_id: str,
+                                   certificate_sha256: str, delivery_id: str) -> dict | None:
+        """Return the immutable transaction proof for one successfully accepted delivery."""
+        self._authorize(operator_id, "sandbox.delivery_receipts.inspect")
+        if type(certificate_sha256) is not str or not _SHA.fullmatch(certificate_sha256):
+            raise ValueError("delivery_certificate_fingerprint_invalid")
+        if (type(delivery_id) is not str
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{15,127}", delivery_id)):
+            raise ValueError("delivery_id_invalid")
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT certificate_sha256,delivery_id,envelope_sha256,
+                       challenge_nonce_sha256,owner_id,attempt_id,lifecycle_version,
+                       payload_sha256,consumed_at_unix
+                FROM sandbox_docker_delivery_verifications
+                WHERE certificate_sha256=? AND delivery_id=?
+            """, (certificate_sha256, delivery_id)).fetchone()
+        if row is None:
+            return None
+        return dict(row)
+
     def verify_audit_chain(self, *, operator_id: str) -> bool:
         self._authorize(operator_id, "sandbox.delivery_receipts.inspect")
         with closing(self._connect()) as db:
