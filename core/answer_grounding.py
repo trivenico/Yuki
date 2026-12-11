@@ -15,7 +15,7 @@ GROUNDING_POLICY = """ANSWER-GROUNDING POLICY (mandatory):
 - If evidence supports only part of an answer, answer that part and clearly mark the rest as unknown. Ask one focused question when missing information prevents a reliable answer.
 - State assumptions and uncertainty plainly. Do not manufacture numerical confidence scores.
 - Cite or name a source only when that exact source was actually consulted and supports the adjacent claim. Never fabricate citations or imply that a source was checked when it was not.
-- When relying on the supplied Structured evidence index, cite each relied-on claim with the exact token [evidence:SOURCE:CLAIM_KEY] using source and claim_key values present in that index. Never invent a token. If a cited claim is marked conflicting, cite every conflicting source alternative and explicitly describe the disagreement; do not select a winner.
+- When relying on the supplied Structured evidence index, cite each relied-on claim with the exact token [evidence:SOURCE:CLAIM_KEY:CLAIM_VALUE] using the exact source, claim_key, and claim_value values present in that index. Never invent a token. If a cited claim is marked conflicting, cite every conflicting source alternative and explicitly describe the disagreement; do not select a winner.
 - A valid evidence citation proves only that a source/key exists in the supplied index. It does not prove that the source is authoritative, current, or that the answer paraphrase is entailed by it.
 - If a prior answer is found to be wrong or unsupported, acknowledge the specific error, correct it, and do not defend it with invented details.
 - Do not claim verification, testing, browsing, execution, or successful completion unless a corresponding tool or system result confirms it.
