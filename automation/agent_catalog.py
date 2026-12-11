@@ -39,7 +39,7 @@ class AgentManifestStore:
             self._reviewer_token_digest = None
         elif (not isinstance(reviewer_id, str) or not reviewer_id.strip()
               or len(reviewer_id) > 200 or not isinstance(reviewer_token, str)
-              or len(reviewer_token) < 32):
+              or not 32 <= len(reviewer_token) <= 4096):
             raise ValueError("reviewer_authentication_configuration_invalid")
         else:
             self._reviewer_id = reviewer_id.strip()
