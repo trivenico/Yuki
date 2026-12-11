@@ -17,6 +17,7 @@ from contextlib import closing
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.sandbox_runtime import SandboxRuntimeError
+from core.sandbox_lifecycle_store import SandboxLifecycleStore, SandboxLifecycleNotFound, _ZERO_DIGEST, _sha
 
 _DIGEST_RE = re.compile(r"^[a-f0-9]{64}$")
 _NONCE_RE = re.compile(r"^[a-f0-9]{64,128}$")
@@ -228,6 +229,133 @@ class SandboxAttestationChallengeStore:
             nonce_digest=digest,
             consumed_at_unix=now,
         )
+
+    def consume_verified_with_lifecycle(
+        self,
+        *,
+        lifecycle_store: SandboxLifecycleStore,
+        owner_id: str,
+        attempt_id: str,
+        expected_lifecycle_version: int,
+        nonce: str,
+        manifest_digest: str,
+        runtime_instance_id: str,
+        process_pid: int,
+        process_start_time_ticks: int,
+        host_boot_id: str,
+        now_unix: int | None = None,
+    ) -> SandboxAttestationConsumption:
+        """Atomically fence lifecycle version and consume its challenge in one SQLite transaction.
+
+        Both stores must point at the exact same SQLite database file. A single
+        BEGIN IMMEDIATE then serializes lifecycle transitions and challenge use.
+        """
+        if not isinstance(lifecycle_store, SandboxLifecycleStore):
+            raise SandboxRuntimeError("trusted lifecycle store required")
+        if Path(self.database_path).resolve() != Path(lifecycle_store.database_path).resolve():
+            raise SandboxRuntimeError("lifecycle and challenge stores must share one database")
+        if type(owner_id) is not str or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
+            raise SandboxRuntimeError("challenge lifecycle owner invalid")
+        if type(attempt_id) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", attempt_id):
+            raise SandboxRuntimeError("challenge lifecycle attempt invalid")
+        if type(expected_lifecycle_version) is not int or expected_lifecycle_version < 0:
+            raise SandboxRuntimeError("challenge lifecycle version invalid")
+        if type(nonce) is not str or not _NONCE_RE.fullmatch(nonce):
+            raise SandboxRuntimeError("challenge nonce is invalid")
+        self._validate_binding(
+            manifest_digest, runtime_instance_id, process_pid,
+            process_start_time_ticks, host_boot_id,
+        )
+        now = int(time.time()) if now_unix is None else now_unix
+        if type(now) is not int or now < 0:
+            raise SandboxRuntimeError("challenge consumption time is invalid")
+        digest = self._nonce_digest(nonce)
+        try:
+            with closing(self._connect()) as db:
+                db.execute("BEGIN IMMEDIATE")
+                lifecycle_row = db.execute("""
+                    SELECT * FROM sandbox_lifecycle_attempts
+                    WHERE attempt_id=? AND owner_id=?
+                """, (attempt_id, owner_id)).fetchone()
+                if lifecycle_row is None:
+                    raise SandboxRuntimeError("challenge lifecycle attempt not found")
+                stored = lifecycle_store._stored(lifecycle_row)
+                events = db.execute("""
+                    SELECT sequence, owner_id, previous_digest, event_json, event_digest
+                    FROM sandbox_lifecycle_events
+                    WHERE attempt_id=? AND owner_id=? ORDER BY sequence
+                """, (attempt_id, owner_id)).fetchall()
+                if len(events) != stored.event_count:
+                    raise SandboxRuntimeError("challenge lifecycle event chain invalid")
+                previous = _ZERO_DIGEST
+                final_event = None
+                for sequence, event_row in enumerate(events, start=1):
+                    if (event_row["sequence"] != sequence or event_row["owner_id"] != owner_id
+                            or event_row["previous_digest"] != previous):
+                        raise SandboxRuntimeError("challenge lifecycle event chain invalid")
+                    try:
+                        event = json.loads(event_row["event_json"])
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        raise SandboxRuntimeError("challenge lifecycle event chain invalid") from None
+                    if (type(event) is not dict or event.get("attempt_id") != attempt_id
+                            or event.get("owner_id") != owner_id):
+                        raise SandboxRuntimeError("challenge lifecycle event chain invalid")
+                    event_digest = _sha(previous + event_row["event_json"])
+                    if event_digest != event_row["event_digest"]:
+                        raise SandboxRuntimeError("challenge lifecycle event chain invalid")
+                    previous = event_digest
+                    final_event = event
+                if (previous != stored.event_head_digest or len(events) != stored.version + 1
+                        or type(final_event) is not dict
+                        or final_event.get("record_digest") != lifecycle_row["record_digest"]):
+                    raise SandboxRuntimeError("challenge lifecycle event chain invalid")
+                record = stored.record
+                if (stored.version != expected_lifecycle_version
+                        or record.state not in {"started", "running"}
+                        or record.container_id != runtime_instance_id
+                        or record.process_pid != process_pid
+                        or record.process_start_time_ticks != process_start_time_ticks
+                        or record.identity.manifest_digest != manifest_digest
+                        or record.identity.supervisor.host_boot_id != host_boot_id):
+                    raise SandboxRuntimeError("challenge lifecycle version fence failed")
+
+                row = db.execute("""
+                    SELECT * FROM sandbox_attestation_challenges WHERE nonce_digest=?
+                """, (digest,)).fetchone()
+                if row is None:
+                    raise SandboxRuntimeError("challenge is unknown or already pruned")
+                if row["status"] != "issued":
+                    raise SandboxRuntimeError("challenge has already been consumed or expired")
+                if row["expires_at_unix"] <= now:
+                    db.execute("""
+                        UPDATE sandbox_attestation_challenges SET status='expired'
+                        WHERE nonce_digest=? AND status='issued'
+                    """, (digest,))
+                    db.commit()
+                    raise SandboxRuntimeError("challenge has expired")
+                expected = (
+                    row["manifest_digest"], row["runtime_instance_id"],
+                    row["process_pid"], row["process_start_time_ticks"], row["host_boot_id"],
+                )
+                supplied = (
+                    manifest_digest, runtime_instance_id, process_pid,
+                    process_start_time_ticks, host_boot_id,
+                )
+                if expected != supplied:
+                    raise SandboxRuntimeError("challenge binding does not match verified attestation")
+                changed = db.execute("""
+                    UPDATE sandbox_attestation_challenges
+                    SET status='consumed', consumed_at_unix=?
+                    WHERE nonce_digest=? AND status='issued' AND expires_at_unix>?
+                """, (now, digest, now)).rowcount
+                if changed != 1:
+                    raise SandboxRuntimeError("challenge could not be consumed exactly once")
+                db.commit()
+        except SandboxRuntimeError:
+            raise
+        except (sqlite3.Error, ValueError, TypeError) as exc:
+            raise SandboxRuntimeError("atomic lifecycle challenge consumption failed") from exc
+        return SandboxAttestationConsumption(nonce_digest=digest, consumed_at_unix=now)
 
     def prune(self, *, now_unix: int | None = None, retain_seconds: int = 86400) -> int:
         """Delete expired/consumed challenge rows after a bounded retention period."""
