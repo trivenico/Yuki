@@ -243,6 +243,50 @@ class ConversationStoreTests(unittest.TestCase):
                 request_id="checkpoint-1", checkpoint={"payload": "x" * 5000},
             )
 
+    def test_memory_operation_receipt_is_durable_and_never_reclaimed(self):
+        conversation_id = self.conversation["conversation_id"]
+        self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="remember detail", idempotency_key="memory-op-request",
+            expected_version=0, generation_request_id="memory-op-request",
+        )
+        self.store.acquire_generation_lease(
+            owner_id=self.owner, conversation_id=conversation_id,
+            lease_token="memory-op-lease", ttl_seconds=30,
+        )
+        first = self.store.begin_memory_operation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="memory-op-request", operation="remember",
+            fingerprint="a" * 64, lease_token="memory-op-lease",
+        )
+        self.assertTrue(first["created"])
+        self.assertEqual(first["status"], "started")
+        replay = self.store.begin_memory_operation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="memory-op-request", operation="remember",
+            fingerprint="a" * 64, lease_token="memory-op-lease",
+        )
+        self.assertFalse(replay["created"])
+        self.assertEqual(replay["status"], "started")
+        with self.assertRaisesRegex(ConversationConflict, "different content"):
+            self.store.begin_memory_operation(
+                owner_id=self.owner, conversation_id=conversation_id,
+                request_id="memory-op-request", operation="remember",
+                fingerprint="b" * 64, lease_token="memory-op-lease",
+            )
+        completed = self.store.finish_memory_operation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="memory-op-request", status="completed",
+            result={"changed": True}, lease_token="memory-op-lease",
+        )
+        self.assertEqual(completed, {"status": "completed", "result": {"changed": True}})
+        fetched = self.store.get_memory_operation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id="memory-op-request",
+        )
+        self.assertEqual(fetched["status"], "completed")
+        self.assertEqual(fetched["result"], {"changed": True})
+
     def test_generation_request_idempotency_binds_execution_context(self):
         conversation_id = self.conversation["conversation_id"]
         first = self.store.append_message(
