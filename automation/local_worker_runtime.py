@@ -105,18 +105,22 @@ class LocalWorkerRuntime:
     health: AgentHealthStore
     controller: LocalWorkerController
     provider_health: ProviderHealthStore
+    provider_ids: tuple[str, ...]
     provider_probe: object | None = None
 
     def probe_provider_health(self) -> bool:
-        """Explicitly probe the configured local provider; never infer health from worker liveness."""
+        """Explicitly probe every configured provider identity; never infer health from worker liveness."""
         if not callable(self.provider_probe):
             raise RuntimeError("provider health probe is not configured for this runtime.")
-        try:
-            available = self.provider_probe() is True
-        except Exception:
-            available = False
-        self.provider_health.record_probe(provider_id="selected", available=available)
-        return available
+        results = []
+        for provider_id in self.provider_ids:
+            try:
+                available = self.provider_probe(provider_id) is True
+            except Exception:
+                available = False
+            self.provider_health.record_probe(provider_id=provider_id, available=available)
+            results.append(available)
+        return bool(results) and all(results)
 
 
 def build_local_worker_runtime(
@@ -185,23 +189,56 @@ def build_local_worker_runtime(
     )
     provider_health = ProviderHealthStore(str(root / "yuki_provider_health.sqlite3"))
     provider_probe = None
+    roles = ("research", "coding", "testing", "reporting")
+    provider_ids = {}
     if provider_manager is not None:
+        preferences = provider_preferences or {}
+        current_factory = getattr(provider_manager, "current", None)
+        current_info = current_factory() if callable(current_factory) else None
+        selected_name = getattr(current_info, "name", None)
+        registry_factory = getattr(provider_manager, "routing_registry", None)
+        registry = registry_factory() if callable(registry_factory) else None
+        for agent_id in roles:
+            names = preferences.get(agent_id)
+            if names:
+                if callable(getattr(registry, "route", None)):
+                    selected_route = registry.route(
+                        required=("text",), preference=names,
+                        allow_cloud=allow_cloud, strict_preference=True,
+                    )
+                    provider_ids[agent_id] = selected_route.provider
+                else:
+                    # Legacy/custom managers must supply an explicit single-provider
+                    # preference; the first configured name is the only safe identity.
+                    provider_ids[agent_id] = names[0].strip().lower()
+            else:
+                provider_ids[agent_id] = (
+                    selected_name.strip().lower()
+                    if isinstance(selected_name, str) and selected_name.strip()
+                    else "selected"
+                )
         handlers = build_handlers_from_provider_manager(
             provider_manager,
-            {role: role for role in ("research", "coding", "testing", "reporting")},
+            {role: role for role in roles},
             provider_preferences=provider_preferences,
             allow_cloud=allow_cloud,
+            provider_health_store=provider_health,
+            provider_ids=provider_ids,
         )
+        probe_provider = getattr(provider_manager, "probe_provider", None)
+        if callable(probe_provider):
+            provider_probe = probe_provider
     else:
         probe = getattr(provider, "is_available", None)
         if not callable(probe):
             raise TypeError("provider must implement is_available() for health-gated execution.")
-        provider_probe = probe
+        provider_probe = lambda _provider_id: probe()
+        provider_ids = {agent_id: "selected" for agent_id in ("research", "coding", "testing", "reporting")}
         handlers = build_provider_specialist_handlers(provider)
         handlers = {
             agent_id: observe_provider_handler(
                 handler, health_store=provider_health,
-                provider_id="selected", agent_id=agent_id,
+                provider_id=provider_ids[agent_id], agent_id=agent_id,
             )
             for agent_id, handler in handlers.items()
         }
@@ -230,5 +267,6 @@ def build_local_worker_runtime(
         health=health,
         controller=controller,
         provider_health=provider_health,
+        provider_ids=tuple(sorted(set(provider_ids.values()))),
         provider_probe=provider_probe,
     )
