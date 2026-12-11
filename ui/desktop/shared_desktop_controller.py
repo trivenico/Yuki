@@ -58,6 +58,14 @@ class SharedDesktopControllerBridge:
             self._close_after_authorization_failure()
             raise
 
+    def respond_with_metadata(self, message: str, **kwargs: Any) -> dict[str, Any]:
+        self._ensure_open()
+        try:
+            return self._chat.respond_with_metadata(message, **kwargs)
+        except PermissionError:
+            self._close_after_authorization_failure()
+            raise
+
     def list_conversations(self, *, limit: int = 50) -> Any:
         self._ensure_open()
         try:
