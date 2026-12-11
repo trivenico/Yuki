@@ -119,6 +119,34 @@ class SQLiteDockerDeliveryReconciliation:
             updated_at_unix=row["updated_at_unix"],
         ) for row in rows)
 
+    def get_unresolved(self, *, operator_id: str, certificate_sha256: str,
+                       delivery_id: str) -> UnresolvedDelivery | None:
+        """Fetch one unresolved receipt without relying on a truncated inventory page."""
+        self._authorize(operator_id, "sandbox.delivery_receipts.inspect")
+        if type(certificate_sha256) is not str or not _SHA.fullmatch(certificate_sha256):
+            raise ValueError("delivery_certificate_fingerprint_invalid")
+        if (type(delivery_id) is not str
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{15,127}", delivery_id)):
+            raise ValueError("delivery_id_invalid")
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT certificate_sha256,delivery_id,envelope_sha256,status,
+                       created_at_unix,updated_at_unix
+                FROM sandbox_docker_delivery_receipts
+                WHERE certificate_sha256=? AND delivery_id=?
+                  AND status IN ('started','unknown')
+            """, (certificate_sha256, delivery_id)).fetchone()
+        if row is None:
+            return None
+        return UnresolvedDelivery(
+            certificate_sha256=row["certificate_sha256"],
+            delivery_id=row["delivery_id"],
+            envelope_sha256=row["envelope_sha256"],
+            status=row["status"],
+            created_at_unix=row["created_at_unix"],
+            updated_at_unix=row["updated_at_unix"],
+        )
+
     def record_decision(self, *, operator_id: str, delivery: UnresolvedDelivery,
                         decision: str, reason: str) -> int:
         self._authorize(operator_id, "sandbox.delivery_receipts.reconcile")
@@ -213,7 +241,8 @@ class SQLiteDockerDeliveryReconciliation:
                 "operator_hash","reason_hash","created_at","previous_hash","event_hash")
         return tuple(dict(zip(keys, tuple(row))) for row in reversed(rows))
 
-    def verify_audit_chain(self) -> bool:
+    def verify_audit_chain(self, *, operator_id: str) -> bool:
+        self._authorize(operator_id, "sandbox.delivery_receipts.inspect")
         with closing(self._connect()) as db:
             rows = db.execute("""
                 SELECT certificate_sha256,delivery_id_hash,envelope_sha256,observed_status,
