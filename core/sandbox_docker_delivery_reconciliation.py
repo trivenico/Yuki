@@ -192,8 +192,10 @@ class SQLiteDockerDeliveryReconciliation:
                 raise
 
     def list_decisions(self, *, operator_id: str, certificate_sha256: str,
-                       delivery_id: str) -> tuple[dict, ...]:
+                       delivery_id: str, limit: int = 100) -> tuple[dict, ...]:
         self._authorize(operator_id, "sandbox.delivery_receipts.inspect")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("delivery_reconciliation_limit_invalid")
         if type(certificate_sha256) is not str or not _SHA.fullmatch(certificate_sha256):
             raise ValueError("delivery_certificate_fingerprint_invalid")
         if (type(delivery_id) is not str
@@ -205,11 +207,11 @@ class SQLiteDockerDeliveryReconciliation:
                        operator_hash,reason_hash,created_at,previous_hash,event_hash
                 FROM sandbox_docker_delivery_review_events
                 WHERE certificate_sha256=? AND delivery_id_hash=?
-                ORDER BY event_id ASC
-            """, (certificate_sha256, self._digest(delivery_id))).fetchall()
+                ORDER BY event_id DESC LIMIT ?
+            """, (certificate_sha256, self._digest(delivery_id), limit)).fetchall()
         keys = ("event_id","envelope_sha256","observed_status","decision",
                 "operator_hash","reason_hash","created_at","previous_hash","event_hash")
-        return tuple(dict(zip(keys, tuple(row))) for row in rows)
+        return tuple(dict(zip(keys, tuple(row))) for row in reversed(rows))
 
     def verify_audit_chain(self) -> bool:
         with closing(self._connect()) as db:
@@ -217,10 +219,10 @@ class SQLiteDockerDeliveryReconciliation:
                 SELECT certificate_sha256,delivery_id_hash,envelope_sha256,observed_status,
                        decision,operator_hash,reason_hash,created_at,previous_hash,event_hash
                 FROM sandbox_docker_delivery_review_events ORDER BY event_id ASC
-            """).fetchall()
-        previous = _ZERO
-        for row in rows:
-            event = {
+            """)
+            previous = _ZERO
+            for row in rows:
+                event = {
                 "certificate_sha256": row["certificate_sha256"],
                 "delivery_id_hash": row["delivery_id_hash"],
                 "envelope_sha256": row["envelope_sha256"],
@@ -231,10 +233,10 @@ class SQLiteDockerDeliveryReconciliation:
                 "created_at": row["created_at"],
                 "previous_hash": row["previous_hash"],
             }
-            if not hmac.compare_digest(row["previous_hash"], previous):
-                return False
-            expected = self._event_hash(event)
-            if not hmac.compare_digest(expected, row["event_hash"]):
-                return False
-            previous = row["event_hash"]
-        return True
+                if not hmac.compare_digest(row["previous_hash"], previous):
+                    return False
+                expected = self._event_hash(event)
+                if not hmac.compare_digest(expected, row["event_hash"]):
+                    return False
+                previous = row["event_hash"]
+            return True
