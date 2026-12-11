@@ -176,6 +176,8 @@ class AgentManifestStore:
             """, (agent_id, version)).fetchone()
             if row is None:
                 raise KeyError("manifest_not_found")
+            if reviewer_id == row["owner_id"]:
+                raise PermissionError("manifest_submitter_cannot_review_own_submission")
             if row["state"] != "pending" or row["digest"] != expected_digest:
                 raise AgentManifestConflict("manifest_review_conflict")
             state = "approved" if approve else "revoked"
