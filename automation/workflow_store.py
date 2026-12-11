@@ -798,7 +798,10 @@ class WorkflowRunStore:
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
                 WHERE run_id=? AND version=?
-                  AND (? IS NULL OR (state='running' AND lease_owner=? AND lease_expires_at>?))
+                  AND (? IS NULL OR (
+                      state='running' AND lease_owner=?
+                      AND julianday(lease_expires_at)>julianday(?)
+                  ))
             """, (to_state, result_json, error_code, now, run_id, expected_version,
                   expected_lease_owner, expected_lease_owner, now))
             if updated.rowcount != 1:
