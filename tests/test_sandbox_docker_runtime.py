@@ -1,5 +1,7 @@
 """Tests for the read-only Docker CLI adapter; authored, not executed."""
 import json
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +9,7 @@ from core.sandbox_command_collector import BoundedCommandResult
 from core.sandbox_docker_runtime import (
     DockerRuntimeAdapterError,
     TrustedDockerEndpoint,
+    _assert_trusted_parent_chain,
     observe_expected_docker_containers,
 )
 
@@ -91,6 +94,15 @@ class DockerRuntimeAdapterTests(unittest.TestCase):
             )
         run.assert_not_called()
         _preflight.assert_not_called()
+
+    def test_rejects_symlinked_endpoint_parent_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            real_parent = os.path.join(temporary, "real")
+            os.mkdir(real_parent)
+            linked_parent = os.path.join(temporary, "linked")
+            os.symlink(real_parent, linked_parent)
+            with self.assertRaisesRegex(DockerRuntimeAdapterError, "parent_not_host_trusted"):
+                _assert_trusted_parent_chain(os.path.join(linked_parent, "docker.sock"))
 
     def test_rejects_invalid_endpoint_and_expected_identity_before_runtime_call(self):
         invalid = TrustedDockerEndpoint(
