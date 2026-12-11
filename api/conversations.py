@@ -17,6 +17,7 @@ from api.auth_headers import single_authorization_header
 
 from core.auth import AuthenticationError, BuiltInAuthService
 from core.conversation_service import ConversationService
+from core.semantic_verification_audit import SemanticVerificationAuditStore
 from core.task_result_context_provider import TaskResultContextError
 from core.conversation_store import (
     ConversationConflict,
@@ -39,6 +40,7 @@ class YukiConversationAPI:
         tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
         provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
+        semantic_verification_audit: SemanticVerificationAuditStore | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -55,6 +57,11 @@ class YukiConversationAPI:
         if provider_selector is not None and not callable(provider_selector):
             raise TypeError("provider_selector must be callable")
         self.provider_selector = provider_selector
+        if semantic_verification_audit is not None and not isinstance(
+            semantic_verification_audit, SemanticVerificationAuditStore
+        ):
+            raise TypeError("semantic_verification_audit must be a SemanticVerificationAuditStore.")
+        self.semantic_verification_audit = semantic_verification_audit
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
@@ -95,6 +102,33 @@ class YukiConversationAPI:
             user, _ = await self._principal(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+
+            if method == "GET" and path == "/v1/diagnostics/semantic-verification":
+                if self.semantic_verification_audit is None:
+                    return await self._respond(send, 503, {"error": "semantic_verification_audit_unavailable"})
+                query = self._query(scope)
+                if set(query) - {"limit"}:
+                    return await self._respond(send, 400, {"error": "invalid_pagination"})
+                try:
+                    limit = int(query.get("limit", "50"))
+                except (TypeError, ValueError):
+                    return await self._respond(send, 400, {"error": "invalid_pagination"})
+                if not 1 <= limit <= 100:
+                    return await self._respond(send, 400, {"error": "invalid_pagination"})
+                records = await asyncio.to_thread(
+                    self.semantic_verification_audit.recent,
+                    owner_id=user.user_id, limit=limit,
+                )
+                # Expose operational counts only. Do not return answer digests,
+                # evidence-reference digests, or verifier endpoint/model identity.
+                safe_records = [{
+                    key: record[key] for key in (
+                        "event_id", "conversation_id", "created_at", "outcome",
+                        "claim_count", "supported_count", "unsupported_count",
+                        "uncertain_count", "reason_code", "schema_version",
+                    ) if key in record
+                } for record in records]
+                return await self._respond(send, 200, {"records": safe_records, "limit": limit})
 
             if method == "GET" and path == "/v1/auth/me":
                 return await self._respond(send, 200, {
