@@ -25,7 +25,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         )
         self.now = 1_800_000_000
         self.challenge = self.store.issue(
-            owner_id="owner-1", experiment_id="experiment-1",
+            owner_id="owner-1", experiment_id="experiment-1", evaluation_run_id="evaluation-run-1",
             candidate_digest="b" * 64, benchmark_digest="c" * 64,
             runner_config_digest="d" * 64, manifest_digest="e" * 64,
             key_id="runner-key-1", candidate_id="candidate-1",
@@ -33,9 +33,10 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
             ttl_seconds=60, now_unix=self.now - 5,
         )
         self.claims = {
-            "schema_version": 1, "key_id": "runner-key-1",
+            "schema_version": 2, "key_id": "runner-key-1",
             "nonce": self.challenge.nonce, "owner_id": "owner-1",
-            "experiment_id": "experiment-1", "candidate_id": "candidate-1",
+            "experiment_id": "experiment-1", "evaluation_run_id": "evaluation-run-1",
+            "candidate_id": "candidate-1",
             "candidate_digest": "b" * 64, "benchmark_id": "benchmark-1",
             "benchmark_version": 1, "benchmark_digest": "c" * 64,
             "runner_id": "runner-1", "runner_version": "1.0",
@@ -59,7 +60,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         expected = dict(
             expected_key_id="runner-key-1", expected_nonce=self.challenge.nonce,
             expected_owner_id="owner-1", expected_experiment_id="experiment-1",
-            expected_candidate_id="candidate-1", expected_candidate_digest="b" * 64,
+            expected_evaluation_run_id="evaluation-run-1", expected_candidate_id="candidate-1", expected_candidate_digest="b" * 64,
             expected_benchmark_id="benchmark-1", expected_benchmark_version=1,
             expected_benchmark_digest="c" * 64, expected_runner_id="runner-1",
             expected_runner_config_digest="d" * 64, expected_manifest_digest="e" * 64,
@@ -74,6 +75,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         payload, signature = self.signed()
         stored = self.record(payload, signature)
         self.assertEqual(stored.owner_id, "owner-1")
+        self.assertEqual(stored.evaluation_run_id, "evaluation-run-1")
         self.assertEqual(stored.status, "succeeded")
         self.assertEqual(stored.runner_version, "1.0")
         self.assertEqual(stored.runtime_instance_id, "runtime-1")
@@ -95,7 +97,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
                 payload=payload, signature=signature,
                 expected_key_id="runner-key-1", expected_nonce=self.challenge.nonce,
                 expected_owner_id="owner-1", expected_experiment_id="experiment-1",
-                expected_candidate_id="candidate-1", expected_candidate_digest="b" * 64,
+                expected_evaluation_run_id="evaluation-run-1", expected_candidate_id="candidate-1", expected_candidate_digest="b" * 64,
                 expected_benchmark_id="benchmark-1", expected_benchmark_version=1,
                 expected_benchmark_digest="c" * 64, expected_runner_id="runner-1",
                 expected_runner_config_digest="d" * 64, expected_manifest_digest="e" * 64,
@@ -106,7 +108,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         payload, signature = self.signed()
         stored = self.record(payload, signature)
         exact = self.store.get_successful_receipt(
-            owner_id="owner-1", experiment_id="experiment-1",
+            owner_id="owner-1", experiment_id="experiment-1", evaluation_run_id="evaluation-run-1",
             receipt_id=stored.receipt_id, candidate_id="candidate-1",
             candidate_digest="b" * 64, benchmark_id="benchmark-1",
             benchmark_version=1, benchmark_digest="c" * 64,
@@ -125,13 +127,21 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
             )
         with self.assertRaises(KeyError):
             self.store.get_successful_receipt(
-                owner_id="other-owner", experiment_id="experiment-1",
+                owner_id="other-owner", experiment_id="experiment-1", evaluation_run_id="evaluation-run-1",
                 receipt_id=stored.receipt_id, candidate_id="candidate-1",
                 candidate_digest="b" * 64, benchmark_id="benchmark-1",
                 benchmark_version=1, benchmark_digest="c" * 64,
                 runner_id="runner-1", key_id="runner-key-1",
                 runner_config_digest="d" * 64, manifest_digest="e" * 64,
             )
+
+    def test_evaluation_run_id_is_signed_and_bound_to_challenge(self):
+        payload, signature = self.signed(evaluation_run_id="another-run")
+        with self.assertRaises(SandboxRuntimeError):
+            self.record(payload, signature)
+        payload, signature = self.signed()
+        with self.assertRaises(SandboxRuntimeError):
+            self.record(payload, signature, expected_evaluation_run_id="another-run")
 
     def test_rejects_forged_signature_and_untrusted_key_id(self):
         payload, signature = self.signed()
@@ -199,8 +209,8 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
             receipt_columns = {row[1] for row in db.execute(
                 "PRAGMA table_info(verified_execution_receipts)"
             )}
-        self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version", "runner_id"} <= challenge_columns)
-        self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version", "runner_version", "runtime_instance_id", "started_at_unix"} <= receipt_columns)
+        self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version", "runner_id", "evaluation_run_id"} <= challenge_columns)
+        self.assertTrue({"key_id", "candidate_id", "benchmark_id", "benchmark_version", "runner_version", "runtime_instance_id", "started_at_unix", "evaluation_run_id"} <= receipt_columns)
         self.assertIsInstance(migrated, ExecutionReceiptStore)
 
     def test_receipt_rows_are_immutable(self):
