@@ -47,6 +47,18 @@ class HybridProvider:
         except Exception:
             return False
 
+    def probe(self) -> bool:
+        """Probe every explicitly configured route without generating model output."""
+        if self._closed:
+            return False
+        local_probe = getattr(self.local_provider, "probe", None)
+        if not callable(local_probe) or local_probe() is not True:
+            return False
+        if not self.cloud_tasks:
+            return True
+        cloud_probe = getattr(self.cloud_provider, "probe", None)
+        return callable(cloud_probe) and cloud_probe() is True
+
     def generate(self, prompt: str) -> str:
         """Default route is local; callers must opt in to a named cloud task."""
         return self.generate_for("general", prompt)
