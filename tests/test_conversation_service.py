@@ -943,6 +943,24 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertTrue(replay["replayed"])
         self.assertEqual(len(self.observed), 1)
 
+    def test_verification_provenance_is_persisted_and_replayed_without_reverification(self):
+        first = self.send()
+        expected = {
+            "schema": "yuki.verification-provenance.v1",
+            "citation_integrity": "passed",
+            "independent_verifier": "not_run",
+            "semantic_entailment": "not_proven",
+            "reason": "no_claims_requiring_check",
+        }
+        self.assertEqual(first["verification"], expected)
+        history = self.service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+        )
+        self.assertEqual(history[-1]["verification"], expected)
+        replay = self.send()
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["verification"], expected)
+        self.assertEqual(len(self.observed), 1)
     def test_idempotent_retry_does_not_construct_owner_model(self):
         selected = []
         service = ConversationService(
