@@ -476,13 +476,17 @@ class ResearchExperimentJournal:
             return False
         previous = "0" * 64
         current = None
+        recorded_receipt_id = None
         for expected, row in enumerate(events, start=1):
             event = {"sequence": row["sequence"], "from_status": row["from_status"],
                      "to_status": row["to_status"], "actor": row["actor"],
                      "note": row["note"], "occurred_at": row["occurred_at"],
                      "previous_digest": row["previous_digest"]}
             if row["execution_receipt_id"] is not None:
-                event["execution_receipt_id"] = row["execution_receipt_id"]
+                if row["to_status"] != "evaluated" or recorded_receipt_id is not None:
+                    return False
+                recorded_receipt_id = row["execution_receipt_id"]
+                event["execution_receipt_id"] = recorded_receipt_id
             if row["sequence"] != expected or row["previous_digest"] != previous:
                 return False
             if row["to_status"] not in _STATUSES:
@@ -496,7 +500,11 @@ class ResearchExperimentJournal:
             if not hmac.compare_digest(digest, row["event_digest"]):
                 return False
             previous, current = digest, row["to_status"]
-        return current == experiment.status and previous == experiment.event_head_digest
+        return (
+            current == experiment.status
+            and previous == experiment.event_head_digest
+            and recorded_receipt_id == experiment.execution_receipt_id
+        )
 
 
 class _Connection:
