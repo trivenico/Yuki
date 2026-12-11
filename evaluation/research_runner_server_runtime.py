@@ -59,8 +59,9 @@ class ResearchRunnerServerSupervisor:
             self._close_listener()
         else:
             with self._lock:
-                if self._state == "running":
+                if self._state in {"running", "stopping"}:
                     self._state = "stopped"
+            self._close_listener()
 
     def _close_listener(self) -> None:
         with self._lock:
