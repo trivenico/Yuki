@@ -212,6 +212,20 @@ def test_deterministic_coverage_splits_compound_factual_clauses():
         validate_semantic_verification(answer, [{}], report)
 
 
+def test_one_compound_verifier_claim_cannot_cover_multiple_factual_units():
+    answer = "The service has 3 replicas and the database has 2 replicas."
+    report = _report(claim=answer)
+    with pytest.raises(SemanticVerificationError, match="coverage"):
+        validate_semantic_verification(answer, [{}], report)
+
+
+def test_negated_fact_cannot_be_covered_by_opposite_polarity_claim():
+    answer = "The endpoint is not available."
+    report = _report(claim="The endpoint is available.")
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification(answer, [{}], report)
+
+
 
 def test_operator_recovered_step_claim_requires_explicit_recovery_wording():
     answer = "The publish step completed."
