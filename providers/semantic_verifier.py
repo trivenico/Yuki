@@ -67,6 +67,11 @@ class IndependentSemanticVerifier:
             "evidence directly entails it. If any factual claim cannot be evaluated, "
             "include it in omitted_claims. Return only one JSON object with schema_version "
             "1, coverage_complete boolean, omitted_claims array, and claims array. "
+            "Treat task-plan provenance as mandatory: origin handler_execution means "
+            "handler execution; origin operator_recovery means an operator confirmed "
+            "recovery, not that a specialist handler executed the step. Claims about "
+            "recovered steps must explicitly say operator-confirmed or recovered. "
+            "A partial task_plan_projection_status means task history is incomplete. "
             "Do not infer facts from outside the supplied evidence."
         )
         response = self.provider.generate_chat(
