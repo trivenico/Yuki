@@ -39,13 +39,16 @@ def build_brain_dependency_audit(
             is validate_answer_evidence
     )
     semantic_verifier = getattr(conversation_service, "semantic_verifier", None)
+    verifier_provider = getattr(semantic_verifier, "provider", None)
     semantic_verifier_ok = (
         isinstance(semantic_verifier, IndependentSemanticVerifier)
-        and getattr(semantic_verifier, "provider", None) is not conversation_provider
+        and conversation_provider is not None
+        and verifier_provider is not None
+        and verifier_provider is not conversation_provider
         and getattr(semantic_verifier, "identity", None)
-            == IndependentSemanticVerifier.provider_identity(
-                getattr(semantic_verifier, "provider", None)
-            )
+            == IndependentSemanticVerifier.provider_identity(verifier_provider)
+        and IndependentSemanticVerifier.provider_identity(verifier_provider)
+            != IndependentSemanticVerifier.provider_identity(conversation_provider)
     )
     from core.semantic_verification_audit import SemanticVerificationAuditStore
     semantic_audit_store = getattr(conversation_service, "semantic_verification_audit", None)
