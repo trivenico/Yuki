@@ -584,5 +584,28 @@ class TaskRuntimeTests(unittest.TestCase):
             )
 
 
+    def test_retry_fails_closed_when_creation_provenance_is_missing(self):
+        task = self.create("retry-missing-provenance")
+        claimed = self.store.claim_next(worker_id="missing-provenance-worker")
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version,
+            worker_id="missing-provenance-worker",
+            error_code="provider_error",
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "DELETE FROM task_events WHERE task_id=? AND kind='task.created'",
+                (task.task_id,),
+            )
+        with self.assertRaisesRegex(
+            WorkflowTransitionError, "creation evidence is missing"
+        ):
+            self.runtime.retry_failed(
+                actor_id="alice", task_id=failed.task_id,
+                expected_version=failed.version,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
