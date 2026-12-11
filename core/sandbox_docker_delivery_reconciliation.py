@@ -45,7 +45,7 @@ class SQLiteDockerDeliveryReconciliation:
     cannot mark a receipt accepted or permit reuse of an ambiguous delivery ID.
     """
 
-    _DECISIONS = frozenset({"keep_unresolved", "retire_delivery_id"})
+    _DECISIONS = frozenset({"keep_unresolved", "recommend_retirement"})
 
     def __init__(self, *, database_path: str | Path,
                  authorization: DeliveryReconciliationAuthorization):
