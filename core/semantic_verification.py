@@ -199,7 +199,7 @@ def validate_semantic_verification(
                     break
             if refers_to_recovered_step and not any(
                 phrase in claim_folded
-                for phrase in ("operator-confirmed", "operator confirmed", "recovered")
+                for phrase in ("operator-confirmed", "operator confirmed")
             ):
                 claim_item["verdict"] = "uncertain"
 
