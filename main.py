@@ -34,6 +34,7 @@ from core.readiness import build_readiness_report
 from core.brain_status import build_brain_status
 from core.brain_dependencies import build_brain_dependency_audit
 from core.integration_status import build_integration_report
+from automation.capability_catalog import search_capabilities, catalog_summary
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
@@ -240,6 +241,7 @@ def print_help():
   /status                        Show capability status
   /readiness                     Detect runtime and local model readiness
   /integrations                  Inventory composed, disabled, and missing integrations
+  /agents [QUERY]                Discover planned specialist roles (not executable agents)
   /health                        Run read-only core health checks
   /recovery actions               List approved recovery handlers
   /recovery run NAME | REASON     Request approval for a recovery handler
@@ -414,6 +416,20 @@ def main():
             return
         if command == "/help":
             print_help()
+        elif command == "/agents" or command.startswith("/agents "):
+            query = command[len("/agents"):].strip()
+            catalog = catalog_summary()
+            print(f"Yuki specialist catalog: {catalog['total']} planned roles across {len(catalog['domains'])} domains.")
+            print("These are role specifications, not activated agents; execution remains disabled until reviewed handlers are registered.")
+            matches = search_capabilities(query, limit=20) if query else ()
+            if query and not matches:
+                print("No catalog roles matched that search.")
+            elif matches:
+                for item in matches:
+                    print(f"- {item.name} [{item.domain}] — {item.description} (status: {item.status})")
+            else:
+                for domain, count in catalog["domains"].items():
+                    print(f"- {domain}: {count} planned roles")
         elif command == "/integrations":
             report = build_integration_report(
                 {
