@@ -59,10 +59,17 @@ class SQLiteToolExecutionLedger:
                 call_id TEXT NOT NULL,
                 decision TEXT NOT NULL CHECK(decision='not_executed'),
                 created_at TEXT NOT NULL,
+                audit_pending INTEGER NOT NULL DEFAULT 1 CHECK(audit_pending IN (0,1)),
+                audit_event_id INTEGER,
                 PRIMARY KEY (execution_id, call_id),
                 FOREIGN KEY (execution_id, call_id)
                     REFERENCES tool_execution_ledger(execution_id, call_id)
             )""")
+            fence_columns = {row[1] for row in db.execute("PRAGMA table_info(tool_execution_recovery_fences)")}
+            if "audit_pending" not in fence_columns:
+                db.execute("ALTER TABLE tool_execution_recovery_fences ADD COLUMN audit_pending INTEGER NOT NULL DEFAULT 1")
+            if "audit_event_id" not in fence_columns:
+                db.execute("ALTER TABLE tool_execution_recovery_fences ADD COLUMN audit_event_id INTEGER")
 
     @contextmanager
     def _connect(self):
@@ -244,6 +251,44 @@ class SQLiteToolExecutionLedger:
                     (execution_id, call_id, "not_executed", now))
                 db.execute("COMMIT")
                 return self._record(row)
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def get_recovery_fence(self, execution_id: str, call_id: str) -> dict[str, Any] | None:
+        """Return durable fence and audit-receipt state without changing execution."""
+        self._validate_identity(execution_id, call_id)
+        with self._connect() as db:
+            row = db.execute("""SELECT decision,created_at,audit_pending,audit_event_id
+                FROM tool_execution_recovery_fences WHERE execution_id=? AND call_id=?""",
+                (execution_id, call_id)).fetchone()
+        if row is None:
+            return None
+        return {"decision": row[0], "created_at": row[1],
+                "audit_pending": bool(row[2]), "audit_event_id": row[3]}
+
+    def mark_recovery_audited(self, execution_id: str, call_id: str,
+                              audit_event_id: int) -> dict[str, Any]:
+        """Record the audit receipt after its independent journal commit."""
+        self._validate_identity(execution_id, call_id)
+        if type(audit_event_id) is not int or audit_event_id < 1:
+            raise ValueError("audit_event_id must be a positive integer")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT audit_pending,audit_event_id
+                    FROM tool_execution_recovery_fences WHERE execution_id=? AND call_id=?""",
+                    (execution_id, call_id)).fetchone()
+                if row is None:
+                    raise ExecutionLedgerConflict("recovery_fence_not_found")
+                if row[1] is not None and row[1] != audit_event_id:
+                    raise ExecutionLedgerConflict("recovery_audit_receipt_conflict")
+                db.execute("""UPDATE tool_execution_recovery_fences
+                    SET audit_pending=0,audit_event_id=?
+                    WHERE execution_id=? AND call_id=?""",
+                    (audit_event_id, execution_id, call_id))
+                db.execute("COMMIT")
+                return {"audit_pending": False, "audit_event_id": audit_event_id}
             except Exception:
                 db.execute("ROLLBACK")
                 raise
