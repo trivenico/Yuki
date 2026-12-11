@@ -110,6 +110,9 @@ def verify_docker_observation_attestation_once(
     expected_peer_socket_device: int,
     expected_peer_socket_inode: int,
     expected_container_ids: tuple[str, ...],
+    delivery_certificate_sha256: str | None = None,
+    delivery_id: str | None = None,
+    delivery_envelope_sha256: str | None = None,
     now_unix: int | None = None,
     max_validity_seconds: int = 30,
 ) -> VerifiedDockerObservationAttestation:
@@ -275,6 +278,14 @@ def verify_docker_observation_attestation_once(
         process_start_time_ticks=expected_process_start_time_ticks,
         host_boot_id=expected_host_boot_id,
         now_unix=now,
+        delivery_certificate_sha256=delivery_certificate_sha256,
+        delivery_id=delivery_id,
+        delivery_envelope_sha256=delivery_envelope_sha256,
+        delivery_receipt={
+            "lifecycle_attempt_id": expected_lifecycle_attempt_id,
+            "lifecycle_version": expected_lifecycle_version,
+            "payload_digest": hashlib.sha256(payload).hexdigest(),
+        } if delivery_certificate_sha256 is not None else None,
     )
     return VerifiedDockerObservationAttestation(
         nonce=expected_nonce, manifest_digest=expected_manifest_digest,
