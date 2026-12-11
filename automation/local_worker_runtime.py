@@ -52,7 +52,15 @@ class LocalWorkerController:
             )
             self._stop_event, self._thread = stop_event, thread
             self._last_error_code = None
-            thread.start()
+            try:
+                thread.start()
+            except Exception:
+                # A failed host thread launch must remain visible as a failed
+                # service, not look like a cleanly stopped worker.
+                self._last_error_code = "worker_thread_start_failed"
+                self._stop_event = None
+                self._thread = None
+                raise RuntimeError("worker thread could not be started.") from None
             return True
 
     def _run(self, stop_event) -> None:
