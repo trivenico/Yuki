@@ -122,12 +122,12 @@ class ConversationToolRecoveryService:
     def history(self, *, owner_id: str, conversation_id: str,
                 limit: int = 100) -> tuple[dict[str, Any], ...]:
         """Return bounded, owner-scoped recovery audit metadata after chain verification."""
-        if not self._audit.verify_chain():
-            raise ConversationToolRecoveryError("audit_integrity_check_failed")
         try:
             return tuple(self._audit.list_events(
                 owner_id=owner_id, conversation_id=conversation_id, limit=limit,
             ))
+        except ConversationToolRecoveryAuditError as exc:
+            raise ConversationToolRecoveryError("audit_integrity_check_failed") from exc
         except (TypeError, ValueError) as exc:
             raise ConversationToolRecoveryError("recovery_history_request_invalid") from exc
 
