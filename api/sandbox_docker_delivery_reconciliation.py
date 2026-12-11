@@ -139,6 +139,23 @@ class AuthenticatedDockerDeliveryReconciliationAPI:
                 )
                 return await self._respond(send, 200, {"review_events": list(events)})
 
+            verification = re.fullmatch(
+                re.escape(_PREFIX) + r"/([a-f0-9]{64})/([A-Za-z0-9][A-Za-z0-9_.:-]{15,127})/verification",
+                path,
+            )
+            if verification:
+                if method != "GET":
+                    return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if scope.get("query_string", b""):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                evidence = await asyncio.to_thread(
+                    service.get_verification_evidence, operator_id=operator_id,
+                    certificate_sha256=verification.group(1), delivery_id=verification.group(2),
+                )
+                if evidence is None:
+                    return await self._respond(send, 404, {"error": "verification_evidence_not_found"})
+                return await self._respond(send, 200, {"verification_evidence": evidence})
+
             if path == _PREFIX + "/audit/verify":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
