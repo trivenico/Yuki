@@ -107,6 +107,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             built = build_local_worker_runtime(
                 Path(directory), FakeProvider(),
                 trusted_specialist_handler_roles={"translator": "research"},
+                specialist_reviewer_id="independent-reviewer",
+                specialist_reviewer_token="r" * 40,
             )
             self.assertTrue(built.probe_provider_health())
             submitted = built.manifest_store.submit(
@@ -118,7 +120,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 },
             )
             approved = built.manifest_store.review(
-                reviewer_id="independent-reviewer", agent_id="translator",
+                reviewer_id="independent-reviewer", reviewer_token="r" * 40,
+                agent_id="translator",
                 version="1.0.0", expected_digest=submitted["digest"],
                 approve=True,
             )
