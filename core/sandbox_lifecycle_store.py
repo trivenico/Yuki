@@ -239,11 +239,64 @@ class SandboxLifecycleStore:
         return self._stored(row)
 
     def get_verified(self, *, attempt_id: str, owner_id: str) -> StoredSandboxLifecycle:
-        """Return a record only when its complete journal chain verifies."""
-        stored = self.get(attempt_id=attempt_id, owner_id=owner_id)
-        if not self.verify_event_chain(attempt_id=attempt_id, owner_id=owner_id):
-            raise ValueError("sandbox_lifecycle_event_chain_invalid")
-        return stored
+        """Return one transactionally consistent snapshot with a verified journal."""
+        self._validate_owner(owner_id)
+        if type(attempt_id) is not str or not _MAX_ID.fullmatch(attempt_id):
+            raise ValueError("sandbox_lifecycle_attempt_id_invalid")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            try:
+                row = db.execute(
+                    "SELECT * FROM sandbox_lifecycle_attempts WHERE attempt_id=? AND owner_id=?",
+                    (attempt_id, owner_id),
+                ).fetchone()
+                if row is None:
+                    raise SandboxLifecycleNotFound("sandbox_lifecycle_attempt_not_found")
+                stored = self._stored(row)
+                events = db.execute("""
+                    SELECT sequence, owner_id, previous_digest, event_json, event_digest
+                    FROM sandbox_lifecycle_events
+                    WHERE attempt_id=? AND owner_id=? ORDER BY sequence
+                """, (attempt_id, owner_id)).fetchall()
+                if len(events) != stored.event_count:
+                    raise ValueError("sandbox_lifecycle_event_chain_invalid")
+                previous = _ZERO_DIGEST
+                final_event = None
+                for sequence, event_row in enumerate(events, start=1):
+                    if (
+                        event_row["sequence"] != sequence
+                        or event_row["owner_id"] != owner_id
+                        or event_row["previous_digest"] != previous
+                    ):
+                        raise ValueError("sandbox_lifecycle_event_chain_invalid")
+                    try:
+                        event = json.loads(event_row["event_json"])
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        raise ValueError("sandbox_lifecycle_event_chain_invalid") from None
+                    if (
+                        type(event) is not dict
+                        or event.get("attempt_id") != attempt_id
+                        or event.get("owner_id") != owner_id
+                    ):
+                        raise ValueError("sandbox_lifecycle_event_chain_invalid")
+                    digest = _sha(previous + event_row["event_json"])
+                    if digest != event_row["event_digest"]:
+                        raise ValueError("sandbox_lifecycle_event_chain_invalid")
+                    previous = digest
+                    final_event = event
+                if (
+                    previous != stored.event_head_digest
+                    or len(events) != stored.version + 1
+                    or type(final_event) is not dict
+                    or final_event.get("record_digest") != row["record_digest"]
+                ):
+                    raise ValueError("sandbox_lifecycle_event_chain_invalid")
+                db.execute("COMMIT")
+                return stored
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
 
     def list_recovery_candidates(
         self, *, owner_id: str, supervisor_id: str,
@@ -370,40 +423,8 @@ class SandboxLifecycleStore:
         )
 
     def verify_event_chain(self, *, attempt_id: str, owner_id: str) -> bool:
-        stored = self.get(attempt_id=attempt_id, owner_id=owner_id)
-        previous = _ZERO_DIGEST
-        with closing(self._connect()) as db:
-            attempt = db.execute(
-                "SELECT record_digest FROM sandbox_lifecycle_attempts WHERE attempt_id=? AND owner_id=?",
-                (attempt_id, owner_id),
-            ).fetchone()
-            rows = db.execute("""
-                SELECT sequence, owner_id, previous_digest, event_json, event_digest
-                FROM sandbox_lifecycle_events
-                WHERE attempt_id=? AND owner_id=? ORDER BY sequence
-            """, (attempt_id, owner_id)).fetchall()
-        if attempt is None or len(rows) != stored.event_count:
+        try:
+            self.get_verified(attempt_id=attempt_id, owner_id=owner_id)
+            return True
+        except ValueError:
             return False
-        final_event = None
-        for expected_sequence, row in enumerate(rows, start=1):
-            if row["sequence"] != expected_sequence or row["owner_id"] != owner_id:
-                return False
-            if row["previous_digest"] != previous:
-                return False
-            try:
-                event = json.loads(row["event_json"])
-            except (TypeError, ValueError, json.JSONDecodeError):
-                return False
-            if type(event) is not dict or event.get("attempt_id") != attempt_id or event.get("owner_id") != owner_id:
-                return False
-            digest = _sha(previous + row["event_json"])
-            if digest != row["event_digest"]:
-                return False
-            previous = digest
-            final_event = event
-        return (
-            previous == stored.event_head_digest
-            and len(rows) == stored.version + 1
-            and isinstance(final_event, dict)
-            and final_event.get("record_digest") == attempt["record_digest"]
-        )
