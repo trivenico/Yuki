@@ -10,9 +10,14 @@ from dataclasses import dataclass
 import hashlib
 import json
 import time
-from typing import Any
+from typing import Any, Protocol
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+class Ed25519SigningHandle(Protocol):
+    """Non-exporting signing interface; may be backed by a remote host service/HSM."""
+
+    def sign(self, data: bytes) -> bytes:
+        """Sign bytes with the provisioned Ed25519 key without exporting it."""
 
 from core.sandbox_attestation_challenges import SandboxAttestationChallenge
 from core.sandbox_docker_api import DockerAPIObservation
@@ -48,7 +53,7 @@ def sign_authenticated_docker_observation(
     lifecycle_store: SandboxLifecycleStore,
     owner_id: str,
     attempt_id: str,
-    signing_key: Ed25519PrivateKey,
+    signing_key: Ed25519SigningHandle,
     now_unix: int | None = None,
     validity_seconds: int = 20,
 ) -> SignedDockerObservation:
@@ -63,8 +68,8 @@ def sign_authenticated_docker_observation(
         raise ValueError("docker_observation_owner_invalid")
     if type(attempt_id) is not str or not attempt_id.strip():
         raise ValueError("docker_observation_attempt_invalid")
-    if not isinstance(signing_key, Ed25519PrivateKey):
-        raise ValueError("operator_provisioned_ed25519_key_required")
+    if not callable(getattr(signing_key, "sign", None)):
+        raise ValueError("operator_provisioned_ed25519_signer_required")
     if type(validity_seconds) is not int or not 1 <= validity_seconds <= 30:
         raise ValueError("docker_observation_validity_invalid")
     now = int(time.time()) if now_unix is None else now_unix
