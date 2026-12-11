@@ -82,3 +82,24 @@ class IndependentSemanticVerifierTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_close_is_idempotent_and_rejects_later_verification(self):
+        class ClosableProvider(FakeProvider):
+            def __init__(self, model, text):
+                super().__init__(model, text)
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        answer = FakeProvider("answer-model", "")
+        verifier_provider = ClosableProvider("verify-model", "{}")
+        verifier = IndependentSemanticVerifier(
+            verifier_provider, answer_provider=answer,
+        )
+        verifier.close()
+        verifier.close()
+        self.assertEqual(verifier_provider.close_calls, 1)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            verifier("A factual answer.", [{"source": "docs"}])
