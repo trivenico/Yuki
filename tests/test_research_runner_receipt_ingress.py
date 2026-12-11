@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import time
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from evaluation.candidate_registry import CandidateRegistry
+from evaluation.execution_coordinator import ResearchExecutionCoordinator
+from evaluation.execution_receipt_store import ExecutionReceiptStore
+from evaluation.model_eval import EvalCase, ModelEvaluator
+from evaluation.research_experiments import ResearchExperimentJournal
+from evaluation.research_runner_receipt_ingress import (
+    AuthenticatedResearchRunnerPeer,
+    AuthenticatedResearchReceiptIngress,
+    AuthorizedResearchRunner,
+)
+from evaluation.run_store import EvaluationRunStore
+
+
+def _sha(value: bytes | str) -> str:
+    return hashlib.sha256(value.encode() if isinstance(value, str) else value).hexdigest()
+
+
+class _Registry:
+    def __init__(self, fingerprint: str, spiffe: str, mapping: AuthorizedResearchRunner):
+        self.fingerprint, self.spiffe, self.mapping = fingerprint, spiffe, mapping
+
+    def authorize(self, *, certificate_sha256: str, spiffe_id: str):
+        if (certificate_sha256, spiffe_id) != (self.fingerprint, self.spiffe):
+            raise PermissionError("runner_identity_not_registered")
+        return self.mapping
+
+
+def test_runner_ingress_binds_mtls_identity_challenge_and_signed_receipt(tmp_path):
+    owner = "owner-a"
+    source = b"immutable candidate"
+    candidate_digest = _sha(source)
+    benchmark_digest = _sha("benchmark-v1")
+    runs = EvaluationRunStore(tmp_path / "runs.sqlite3")
+    report = ModelEvaluator().run(
+        "candidate-1", lambda _: "bounded output", [EvalCase("case-1", "reasoning", "Evaluate")],
+    )
+    run = runs.record(
+        owner_id=owner, idempotency_key="run-1", benchmark_id="benchmark-1",
+        benchmark_version=1, benchmark_digest=benchmark_digest,
+        candidate_id="candidate-1", candidate_digest=candidate_digest,
+        provider_id="local", model_id="test", environment={}, report=report,
+    )
+    candidates = CandidateRegistry(tmp_path / "candidates.sqlite3")
+    candidates.register_artifact(owner_id=owner, candidate_id="candidate-1", artifact_type="source", artifact_bytes=source)
+    private = Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw,
+    )
+    receipts = ExecutionReceiptStore(tmp_path / "receipts.sqlite3", trusted_runner_keys={"key-1": public})
+    config_digest, manifest_digest = _sha("runner-config"), _sha("manifest")
+    journal = ResearchExperimentJournal(
+        tmp_path / "experiments.sqlite3", evaluation_run_store=runs,
+        candidate_registry=candidates, execution_receipt_store=receipts,
+        trusted_runner_id="runner-1", trusted_runner_key_id="key-1",
+        runner_config_digest=config_digest, manifest_digest=manifest_digest,
+    )
+    experiment = journal.create(
+        owner_id=owner, idempotency_key="experiment-1", hypothesis="H",
+        objective="O", benchmark_id="benchmark-1", benchmark_version=1,
+        benchmark_digest=benchmark_digest, baseline_candidate_id="baseline",
+        candidate_id="candidate-1", candidate_digest=candidate_digest,
+    )
+    journal.transition(owner_id=owner, experiment_id=experiment.experiment_id, to_status="queued")
+    journal.transition(owner_id=owner, experiment_id=experiment.experiment_id, to_status="running")
+    coordinator = ResearchExecutionCoordinator(journal=journal, evaluation_runs=runs, receipts=receipts)
+    now = int(time.time())
+    challenge = coordinator.issue_challenge(
+        owner_id=owner, experiment_id=experiment.experiment_id,
+        evaluation_run_id=run.run_id, now_unix=now - 1,
+    )
+    claims = {
+        "schema_version": 2, "key_id": "key-1", "nonce": challenge.nonce,
+        "owner_id": owner, "experiment_id": experiment.experiment_id,
+        "evaluation_run_id": run.run_id, "candidate_id": "candidate-1",
+        "candidate_digest": candidate_digest, "benchmark_id": "benchmark-1",
+        "benchmark_version": 1, "benchmark_digest": benchmark_digest,
+        "runner_id": "runner-1", "runner_version": "1.0",
+        "runner_config_digest": config_digest, "manifest_digest": manifest_digest,
+        "runtime_instance_id": "runtime-1", "status": "succeeded",
+        "started_at_unix": now - 1, "completed_at_unix": now,
+        "output_digest": _sha("output"), "metrics_digest": _sha("metrics"),
+    }
+    payload = json.dumps(claims, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    envelope = json.dumps({
+        "schema_version": 1, "nonce": challenge.nonce,
+        "payload": base64.b64encode(payload).decode("ascii"),
+        "signature": base64.b64encode(private.sign(payload)).decode("ascii"),
+    }, sort_keys=True, separators=(",", ":")).encode("ascii")
+    fingerprint = _sha("client-certificate")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-1"
+    ingress = AuthenticatedResearchReceiptIngress(
+        identities=_Registry(fingerprint, spiffe, AuthorizedResearchRunner(owner, "runner-1", "key-1")),
+        receipts=receipts,
+    )
+    with pytest.raises(PermissionError):
+        ingress.receive(
+            authenticated_peer=AuthenticatedResearchRunnerPeer(_sha("other-cert"), spiffe),
+            envelope=envelope,
+        )
+    stored = ingress.receive(
+        authenticated_peer=AuthenticatedResearchRunnerPeer(fingerprint, spiffe),
+        envelope=envelope,
+    )
+    assert stored.owner_id == owner
+    assert stored.runner_id == "runner-1"
+    assert stored.evaluation_run_id == run.run_id
+    completed = coordinator.complete(
+        owner_id=owner, experiment_id=experiment.experiment_id,
+        evaluation_run_id=run.run_id, receipt_id=stored.receipt_id,
+    )
+    assert completed.status == "evaluated"
