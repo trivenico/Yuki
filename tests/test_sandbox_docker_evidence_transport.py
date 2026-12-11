@@ -60,6 +60,9 @@ class AuthenticatedDockerEvidenceIngressTests(unittest.TestCase):
             Path(self.temp.name) / "delivery-receipts.db",
         )
         self.verifier = Mock()
+        self.verifier._challenge_store = SimpleNamespace(
+            database_path=str(Path(self.temp.name) / "delivery-receipts.db"),
+        )
         self.verifier.verify.return_value = SimpleNamespace(
             lifecycle_attempt_id="attempt-1", lifecycle_version=3,
             payload_digest=self.evidence.signed_observation.payload_digest,
