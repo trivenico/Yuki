@@ -1,5 +1,7 @@
 """Integrated guarded Yuki runtime. Optional capabilities require separate dependencies and opt-in."""
 import atexit
+import getpass
+import hmac
 import os
 from datetime import datetime, timezone
 import uuid
@@ -58,6 +60,18 @@ def _ask_approval(request):
 
 def _confirm(action, reason, risk="medium"):
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
+
+
+def _authenticate_specialist_reviewer():
+    """Authenticate a separately configured local reviewer without echoing its token."""
+    reviewer_id = os.environ.get("YUKI_SPECIALIST_REVIEWER_ID", "").strip()
+    expected_token = os.environ.get("YUKI_SPECIALIST_REVIEWER_TOKEN", "")
+    if not reviewer_id or len(reviewer_id) > 200 or len(expected_token) < 32:
+        raise PermissionError("A distinct reviewer ID and 32-character reviewer token must be configured.")
+    supplied = getpass.getpass("Specialist reviewer token: ")
+    if not hmac.compare_digest(supplied.encode("utf-8"), expected_token.encode("utf-8")):
+        raise PermissionError("Reviewer authentication failed.")
+    return reviewer_id
 
 
 
@@ -251,6 +265,12 @@ def print_help():
   /agents provider-probe         Explicitly probe configured specialist providers
   /agents worker start|stop|status Manage the explicit local worker lifecycle
   /agents register ID CAPABILITY Register a metadata-only specialist role
+  /agents manifest submit ID VERSION CAPABILITY Submit a versioned specialist manifest
+  /agents manifest list [STATE]  List pending, approved, or revoked manifests
+  /agents manifest review ID VERSION DIGEST approve|reject  Separate reviewer approval
+  /agents manifest audit ID VERSION  Show manifest governance audit history
+  /agents activate ID VERSION DIGEST  Activate an approved host-bound specialist
+  /agents deactivate ID           Deactivate a dynamic specialist
   /agents enable ID              Enable a registered specialist for future routing
   /agents disable ID             Disable a registered specialist for future routing
   /health                        Run read-only core health checks
@@ -543,6 +563,132 @@ def main():
                             ))
                     except Exception as exc:
                         print("Yuki > Specialist health unavailable ({}).".format(type(exc).__name__))
+                continue
+            if len(agent_args) >= 3 and agent_args[1] == "manifest":
+                if local_workers is None or local_workers.manifest_store is None:
+                    print("Yuki > Specialist manifest governance is unavailable.")
+                    continue
+                store = local_workers.manifest_store
+                operation = agent_args[2]
+                try:
+                    if operation == "submit" and len(agent_args) == 6:
+                        _, _, _, agent_id, version, capability_id = agent_args
+                        capability = next(
+                            (item for item in CAPABILITIES if item.capability_id == capability_id),
+                            None,
+                        )
+                        if capability is None:
+                            print("Yuki > Unknown catalog capability ID.")
+                            continue
+                        if not _confirm(
+                            "specialist:manifest-submit",
+                            "Submit the exact specialist manifest for independent review?",
+                            "medium",
+                        ):
+                            print("Yuki > Manifest submission cancelled.")
+                            continue
+                        submitted = store.submit(
+                            owner_id=local_workers.operator_actor_id,
+                            manifest={
+                                "agent_id": agent_id, "name": capability.name,
+                                "version": version, "capabilities": [capability_id],
+                                "action": "emit", "permissions": [],
+                            },
+                        )
+                        print("Yuki > Manifest submitted for independent review.")
+                        print("Yuki > Digest: {}".format(submitted["digest"]))
+                    elif operation == "list" and len(agent_args) in {3, 4}:
+                        state = agent_args[3] if len(agent_args) == 4 else None
+                        rows = store.list(state=state, limit=100)
+                        if not rows:
+                            print("Yuki > No specialist manifests matched.")
+                        for row in rows:
+                            manifest = row["manifest"]
+                            print("- {}@{} state={} owner={} digest={}".format(
+                                manifest["agent_id"], manifest["version"], row["state"],
+                                row["owner_id"], row["digest"],
+                            ))
+                    elif operation == "review" and len(agent_args) == 7:
+                        _, _, _, agent_id, version, digest, decision = agent_args
+                        if decision not in {"approve", "reject"}:
+                            print("Yuki > Review decision must be approve or reject.")
+                            continue
+                        reviewer_id = _authenticate_specialist_reviewer()
+                        if not _confirm(
+                            "specialist:manifest-review",
+                            "Record {} for manifest {}@{} ({})?".format(
+                                decision, agent_id, version, digest,
+                            ),
+                            "high",
+                        ):
+                            print("Yuki > Manifest review cancelled.")
+                            continue
+                        reviewed = store.review(
+                            reviewer_id=reviewer_id, agent_id=agent_id,
+                            version=version, expected_digest=digest,
+                            approve=(decision == "approve"),
+                        )
+                        print("Yuki > Manifest {}.".format(reviewed["state"]))
+                    elif operation == "audit" and len(agent_args) == 5:
+                        rows = store.audit(
+                            agent_id=agent_args[3], version=agent_args[4], limit=100,
+                        )
+                        for row in rows:
+                            print("- {} {} {}@{} digest={} at={}".format(
+                                row["actor_id"], row["action"], row["agent_id"],
+                                row["version"], row["digest"], row["occurred_at"],
+                            ))
+                        if not rows:
+                            print("Yuki > No manifest audit events found.")
+                    else:
+                        print("Usage: /agents manifest submit ID VERSION CAPABILITY | /agents manifest list [STATE] | /agents manifest review ID VERSION DIGEST approve|reject | /agents manifest audit ID VERSION")
+                except (ValueError, KeyError, PermissionError) as exc:
+                    print("Yuki > Manifest operation rejected ({}).".format(type(exc).__name__))
+                except Exception as exc:
+                    print("Yuki > Manifest operation failed safely ({}).".format(type(exc).__name__))
+                continue
+            if len(agent_args) == 5 and agent_args[1] == "activate":
+                if local_workers is None:
+                    print("Yuki > Specialist worker runtime is unavailable.")
+                elif not _confirm(
+                    "specialist:activate",
+                    "Activate this exact independently reviewed manifest against a trusted host handler?",
+                    "high",
+                ):
+                    print("Yuki > Specialist activation cancelled.")
+                else:
+                    try:
+                        activated = local_workers.activate_specialist(
+                            actor_id=local_workers.operator_actor_id,
+                            agent_id=agent_args[2], version=agent_args[3],
+                            expected_digest=agent_args[4],
+                        )
+                        print("Yuki > Specialist {}@{} activated.".format(
+                            activated["agent_id"], activated["version"],
+                        ))
+                    except Exception as exc:
+                        print("Yuki > Specialist activation rejected ({}).".format(type(exc).__name__))
+                continue
+            if len(agent_args) == 3 and agent_args[1] == "deactivate":
+                if local_workers is None:
+                    print("Yuki > Specialist worker runtime is unavailable.")
+                elif not _confirm(
+                    "specialist:deactivate",
+                    "Disable routing and deactivate this dynamic specialist?",
+                    "high",
+                ):
+                    print("Yuki > Specialist deactivation cancelled.")
+                else:
+                    try:
+                        result = local_workers.deactivate_specialist(
+                            actor_id=local_workers.operator_actor_id,
+                            agent_id=agent_args[2],
+                        )
+                        print("Yuki > Specialist {} is {}.".format(
+                            result["agent_id"], result["state"],
+                        ))
+                    except Exception as exc:
+                        print("Yuki > Specialist deactivation rejected ({}).".format(type(exc).__name__))
                 continue
             if len(agent_args) == 4 and agent_args[1] == "register":
                 if local_workers is None:
