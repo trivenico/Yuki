@@ -6,6 +6,8 @@ single background worker; widgets never access provider clients or stores.
 from __future__ import annotations
 
 import sys
+
+from ui.desktop.autostart import AutoStartError, disable as disable_autostart, enable as enable_autostart, is_enabled as is_autostart_enabled
 from typing import Any
 
 
@@ -822,9 +824,47 @@ def run() -> int:
             self.migration_status.setWordWrap(True)
             migration_layout.addWidget(self.migration_status)
             tabs.addTab(migration_page, "Migration")
+
+            settings_page = QWidget()
+            settings_layout = QVBoxLayout(settings_page)
+            settings_layout.addWidget(QLabel(
+                "Choose whether Yuki should open automatically when you sign in to this device. "
+                "This setting applies only to your current operating-system user."
+            ))
+            self.autostart_checkbox = QCheckBox("Start Yuki automatically when I sign in")
+            self.autostart_checkbox.setChecked(is_autostart_enabled())
+            self.autostart_checkbox.toggled.connect(self._set_autostart_enabled)
+            settings_layout.addWidget(self.autostart_checkbox)
+            self.autostart_status = QLabel(
+                "Automatic startup is enabled." if self.autostart_checkbox.isChecked()
+                else "Automatic startup is disabled. Yuki will only open when you launch it."
+            )
+            self.autostart_status.setWordWrap(True)
+            settings_layout.addWidget(self.autostart_status)
+            settings_layout.addStretch(1)
+            tabs.addTab(settings_page, "Settings")
             self.authenticated_tabs = tabs
 
             self.pages.addWidget(tabs)
+
+        def _set_autostart_enabled(self, enabled):
+            try:
+                if enabled:
+                    enable_autostart()
+                else:
+                    disable_autostart()
+                self.autostart_status.setText(
+                    "Yuki will start automatically when you sign in."
+                    if enabled else
+                    "Automatic startup is disabled. Yuki will only open when you launch it."
+                )
+            except AutoStartError as exc:
+                self.autostart_checkbox.blockSignals(True)
+                self.autostart_checkbox.setChecked(is_autostart_enabled())
+                self.autostart_checkbox.blockSignals(False)
+                self.autostart_status.setText(
+                    "Could not update automatic startup: " + str(exc)
+                )
 
         def _clear_migration_preview(self):
             self.migration_preview = None
