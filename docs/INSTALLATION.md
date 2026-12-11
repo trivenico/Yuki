@@ -62,7 +62,7 @@ python -m pip install -r requirements-email.txt
 
 ### Desktop automatic startup
 
-The native desktop app can start automatically when the current user signs in (after device startup/login). This is a per-user setting, not a privileged system service and not a background service that runs before login. Open **Settings** in Yuki Desktop and enable **Start Yuki automatically when I sign in**. Yuki registers a reversible startup entry for the current user on Windows, macOS, or Linux; turn the setting off to remove only Yuki's entry. The setting is off until the user explicitly enables it. The desktop app and its optional desktop dependencies must be installed; the CLI-only installer does not silently register a GUI startup task.
+The native desktop app can start automatically when the current user signs in (after device startup/login). This is a per-user setting, not a privileged system service and not a background service that runs before login. On first desktop launch, Yuki asks whether to enable automatic startup; choosing **Yes** registers a reversible startup entry for the current user on Windows, macOS, or Linux. Choosing **No** is remembered and leaves startup disabled. You can change the choice later in **Settings** using **Start Yuki automatically when I sign in**; turning it off removes only Yuki's entry. The desktop app and its optional desktop dependencies must be installed; the CLI-only installer does not silently register a GUI startup task.
 
 Automatic startup opens the desktop app; it does not enable the microphone, wake-word listening, or autonomous tool execution. Voice and other sensitive capabilities retain their separate consent and approval controls.
 ### Voice
