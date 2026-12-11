@@ -112,3 +112,13 @@ def test_cli_skill_output_is_not_presented_as_semantically_verified_answer():
     source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
     assert "Skill execution result (not independently semantically verified)" in source
     assert "Skill output (tool-provided data; verify before relying on factual claims)" in source
+
+
+def test_cli_required_semantic_verifier_policy_is_fail_closed():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    assert 'YUKI_REQUIRE_SEMANTIC_VERIFIER' in source
+    assert 'must be exactly \'true\' or \'false\'' in source
+    assert 'refusing to start without semantic verification' in source
+    assert 'refusing to continue.' in source
