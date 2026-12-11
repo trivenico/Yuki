@@ -6,7 +6,7 @@ from pathlib import Path
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import (
     ConversationService, _format_recalled_memory_entries,
-    _validate_memory_owner_binding, _validate_task_result_provider_owner,
+    _conversation_request_fingerprint, _validate_memory_owner_binding, _validate_task_result_provider_owner,
     _validate_owner_memory_result, _validate_provider_claim_bindings, _build_semantic_verification_evidence,
 )
 from core.memory_context import MemoryContextError
@@ -20,6 +20,24 @@ from core.structured_tool_protocol import StructuredToolProtocol
 class AllowNothing:
     def authorize_tool(self, name):
         return False
+
+
+def test_conversation_request_fingerprint_binds_selected_context_and_tools():
+    base = {
+        "user_text": "Summarize the result",
+        "tools": [{"name": "read_task", "parameters": {"type": "object"}}],
+        "task_result_id": "task-1",
+        "working_memory_task_id": "task-1",
+        "system_text": "Yuki system guidance",
+    }
+    original = _conversation_request_fingerprint(**base)
+    assert original == _conversation_request_fingerprint(**base)
+    changed_task = {**base, "task_result_id": "task-2", "working_memory_task_id": "task-2"}
+    changed_tools = {**base, "tools": [{"name": "write_task", "parameters": {"type": "object"}}]}
+    changed_system = {**base, "system_text": "Changed guidance"}
+    assert original != _conversation_request_fingerprint(**changed_task)
+    assert original != _conversation_request_fingerprint(**changed_tools)
+    assert original != _conversation_request_fingerprint(**changed_system)
 
 
 def test_memory_facade_owner_binding_rejects_cross_owner_composition():
