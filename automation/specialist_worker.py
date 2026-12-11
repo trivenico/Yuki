@@ -332,11 +332,31 @@ class SpecialistTaskWorker:
             registered_ids.update(self.activation_registry.handler_bindings)
         agent_id = self._agent_id(claimed.workflow_name, registered_ids)
         handler = self.handlers.get(agent_id)
+        active_pin = None
+        dynamic_binding = (
+            self.activation_registry is not None
+            and agent_id in self.activation_registry.handler_bindings
+        )
         # Only host-declared dynamic bindings require a reviewed activation pin.
-        # Existing built-in handlers keep their established execution path.
-        if self.activation_registry is not None and agent_id in self.activation_registry.handler_bindings:
+        # Capture the exact pin before invoking the handler; it must still be
+        # approved and active before the result can be journaled or committed.
+        if dynamic_binding:
+            active_pin = self.activation_registry.get_active(agent_id=agent_id)
             active_binding = self.activation_registry.resolve(agent_id=agent_id)
             handler = active_binding.handler if active_binding is not None else None
+        def ensure_activation_current() -> None:
+            if not dynamic_binding:
+                return
+            current_pin = self.activation_registry.get_active(agent_id=agent_id)
+            current_binding = self.activation_registry.resolve(agent_id=agent_id)
+            if (
+                active_pin is None
+                or current_pin is None
+                or current_pin.get("version") != active_pin.get("version")
+                or current_pin.get("digest") != active_pin.get("digest")
+                or current_binding is None
+            ):
+                raise RuntimeError("specialist activation changed during execution.")
         if handler is None:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
@@ -381,6 +401,9 @@ class SpecialistTaskWorker:
                 raise ValueError("unsupported specialist task definition.")
             argument = claimed.definition[0].get("argument", "")
             output = handler(argument)
+            # Revocation/deactivation during an in-flight provider call must
+            # prevent the stale result from being journaled or completed.
+            ensure_activation_current()
             heartbeat_stop.set()
             heartbeat.join(timeout=self.heartbeat_interval_seconds + 1)
             if heartbeat.is_alive():
@@ -415,6 +438,7 @@ class SpecialistTaskWorker:
                 current = self.runtime.store.get(claimed.run_id)
                 if current is None or current.state != "running" or current.lease_owner != self.worker_id:
                     raise RuntimeError("task lease changed after specialist audit checkpoint.")
+            ensure_activation_current()
             output = output[:_MAX_OUTPUT_CHARS]
             envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
             return self.runtime.complete(
