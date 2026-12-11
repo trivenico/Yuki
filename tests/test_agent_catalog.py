@@ -44,7 +44,7 @@ class AgentManifestStoreTests(unittest.TestCase):
                 expected_digest="0" * 64, approve=True, now=self.now,
             )
         approved = self.store.review(
-            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            reviewer_id="reviewer", reviewer_token="t" * 40, agent_id="research", version="1.2.0",
             expected_digest=submitted["digest"], approve=True, now=self.now,
         )
         self.assertEqual(approved["state"], "approved")
@@ -99,7 +99,7 @@ class AgentManifestStoreTests(unittest.TestCase):
 
     def test_submission_and_review_are_committed_with_audit_events(self):
         submitted = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
-        reopened = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"))
+        reopened = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite3"), reviewer_id="reviewer", reviewer_token="t" * 40)
         self.assertEqual(reopened.get(agent_id="research", version="1.2.0")["state"], "pending")
         approved = reopened.review(
             reviewer_id="reviewer", agent_id="research", version="1.2.0",
@@ -119,6 +119,35 @@ class AgentManifestStoreTests(unittest.TestCase):
         self.assertEqual([item["action"] for item in after_reopen.audit(
             agent_id="research", version="1.2.0",
         )], ["submitted", "approved", "revoked"])
+
+
+    def test_review_and_revoke_fail_closed_without_store_level_authentication(self):
+        submitted = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
+        unconfigured = AgentManifestStore(str(Path(self.tmp.name) / "unconfigured.sqlite3"))
+        with self.assertRaisesRegex(PermissionError, "not_configured"):
+            unconfigured.review(
+                reviewer_id="reviewer", reviewer_token="t" * 40,
+                agent_id="research", version="1.2.0",
+                expected_digest=submitted["digest"], approve=True, now=self.now,
+            )
+        with self.assertRaisesRegex(PermissionError, "authentication_failed"):
+            self.store.review(
+                reviewer_id="reviewer", reviewer_token="x" * 40,
+                agent_id="research", version="1.2.0",
+                expected_digest=submitted["digest"], approve=True, now=self.now,
+            )
+        approved = self.store.review(
+            reviewer_id="reviewer", reviewer_token="t" * 40,
+            agent_id="research", version="1.2.0",
+            expected_digest=submitted["digest"], approve=True, now=self.now,
+        )
+        with self.assertRaisesRegex(PermissionError, "authentication_failed"):
+            self.store.revoke(
+                reviewer_id="reviewer", reviewer_token="x" * 40,
+                agent_id="research", version="1.2.0",
+                expected_digest=submitted["digest"], now=self.now,
+            )
+        self.assertEqual(approved["state"], "approved")
 
     def test_manifest_versions_are_separate_and_immutable(self):
         first = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
