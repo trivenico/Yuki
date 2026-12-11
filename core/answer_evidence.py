@@ -49,7 +49,7 @@ def validate_answer_evidence(
         available.setdefault((source, key, value), set()).add(status)
         record_id = item.get("source_record_id")
         sequence = item.get("source_sequence")
-        if record_id is not None or sequence is not None:
+        if "source_record_id" in item or "source_sequence" in item:
             if (
                 not isinstance(record_id, str) or not record_id.strip()
                 or len(record_id) > 128 or record_id != record_id.strip()
