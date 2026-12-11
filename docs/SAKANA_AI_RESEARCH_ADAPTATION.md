@@ -192,3 +192,10 @@ This is an application ingress service, not a deployed HTTPS listener. It is not
 - Server construction binds the configured socket but does not call `serve_forever`; the embedding host must explicitly supervise startup, shutdown, health, and failure handling.
 
 The adapter is not wired into `main.py` or ASGI lifespan, and no listener is started by imports or normal Yuki startup. CRL distribution/rotation, CA issuance, private-key custody, network policy, certificate expiry monitoring, and operational supervision remain deployment requirements. This implementation uses CRL checking; it does not implement OCSP. It also does not prove runner host isolation or that signed observations are truthful. Candidate execution remains disabled. Tests are authored but have not been run.
+
+
+### Supervised research receipt listener lifecycle
+
+Added `evaluation/research_runner_server_runtime.py` as an explicit host lifecycle primitive. It requires an already-bound server adapter with an in-loop readiness signal, starts a non-daemon serving thread only after `start()`, exposes lifecycle state and startup failure, supports bounded startup/shutdown waits, closes the listener exactly once, and is idempotent for repeated start/stop calls. It does not install signal handlers or register global `atexit` callbacks; the application host must own process shutdown ordering. The HTTPS adapter signals readiness only after its serving loop enters the poll cycle, avoiding the `BaseServer.shutdown()` precondition race. Tests are authored but not run.
+
+The supervisor is not yet wired into `main.py`: the repository does not currently compose the complete candidate registry, evaluation-run store, receipt store, trusted runner policy, identity registry, and journal into a single operator-approved runtime. Enabling an ingress listener without those exact shared instances would create a misleading or unsafe partial integration. No listener is started by this commit, and candidate execution remains disabled.
