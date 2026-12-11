@@ -305,6 +305,11 @@ class ConversationServiceTests(unittest.TestCase):
             tools=[],
         )
 
+    def test_conversation_service_owns_canonical_evidence_validator(self):
+        from core.answer_evidence import validate_answer_evidence
+
+        self.assertIs(self.service.answer_evidence_validator, validate_answer_evidence)
+
     def test_conversation_preflight_includes_grounding_policy(self):
         guidance = self.service._system_guidance(None)
         self.assertIn("ANSWER-GROUNDING POLICY (mandatory):", guidance)
