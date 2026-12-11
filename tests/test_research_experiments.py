@@ -244,6 +244,13 @@ def test_valid_signed_receipt_is_persisted_with_evaluated_lifecycle_event(tmp_pa
     assert reopened.evaluation_run_id == run.run_id
     assert reopened.execution_receipt_id == receipt.receipt_id
     assert reopened.event_count == 4
+    with sqlite3.connect(tmp_path / "receipt-experiments.sqlite3") as db:
+        event = db.execute(
+            "SELECT evaluation_run_id, execution_receipt_id FROM research_experiment_events "
+            "WHERE experiment_id=? AND to_status='evaluated'",
+            (experiment.experiment_id,),
+        ).fetchone()
+    assert event == (run.run_id, receipt.receipt_id)
 
 def test_evaluated_rejects_missing_candidate_artifact_bytes(tmp_path):
     store, run = _evaluation_store(tmp_path)
