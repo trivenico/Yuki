@@ -97,3 +97,22 @@ Its NUL-byte guard rejects malformed stat payloads. The snapshot's
 enumeration were read and parsed within configured bounds; it cannot detect
 processes created after enumeration or make the scan atomic. It must not be
 interpreted as proof that no unobserved descendant exists.
+
+### Read-only Docker identity observer (implemented; daemon trust still absent)
+
+`core/sandbox_docker_observer.py` adds bounded parsers for full container-ID
+listings and exact inspect records. It rejects abbreviated/duplicate IDs,
+duplicate JSON keys, oversized payloads, record-set substitution, missing or
+mismatched host-provisioned labels, configured image-reference mismatch, and
+content image-ID mismatch. The expected content image ID must be supplied by
+trusted host provisioning independently of the inspect response; comparing
+the daemon's reported image ID with that pin is stronger than checking only
+`Config.Image`, but it still does not authenticate the daemon or prove that
+the running container uses those bytes.
+
+This is a parser/reconciliation primitive, not a runtime client. It does not
+invoke Docker, establish socket ownership, verify TLS or peer credentials,
+launch or stop containers, or authorize workload execution. The accepted
+payload limit is a parser bound only; a future collector must enforce limits
+while streaming from the runtime, before buffering the complete response.
+No container operation or untrusted execution path is enabled.
