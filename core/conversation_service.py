@@ -766,7 +766,7 @@ class ConversationService:
                 if following and following[0]["role"] == "assistant":
                     self.store.finish_generation(
                         owner_id=owner_id, conversation_id=conversation_id,
-                        request_id=generation["request_id"], status="completed",
+                        request_id=generation["request_id"], status="completed", lease_token=lease_token,
                     )
                 elif user_message is not None:
                     recovery_checkpoint = dict(generation.get("checkpoint") or {})
@@ -815,7 +815,7 @@ class ConversationService:
                         self.store.update_generation_checkpoint(
                             owner_id=owner_id, conversation_id=conversation_id,
                             request_id=generation["request_id"],
-                            checkpoint=recovery_checkpoint,
+                            checkpoint=recovery_checkpoint, lease_token=lease_token,
                         )
                     self.store.append_message(
                         owner_id=owner_id, conversation_id=conversation_id,
@@ -828,7 +828,7 @@ class ConversationService:
                     )
                     self.store.finish_generation(
                         owner_id=owner_id, conversation_id=conversation_id,
-                        request_id=generation["request_id"], status="interrupted",
+                        request_id=generation["request_id"], status="interrupted", lease_token=lease_token,
                     )
             # Check ownership and stale versions before invoking a model.
             conversation = self.store.get_conversation(
@@ -924,7 +924,7 @@ class ConversationService:
                 )
                 self.store.finish_generation(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    request_id=request_id, status="completed",
+                    request_id=request_id, status="completed", lease_token=lease_token,
                 )
                 return {
                     "conversation_id": conversation_id,
@@ -1531,7 +1531,7 @@ class ConversationService:
                 checkpoint["tool_execution_id"] = tool_execution_id
             self.store.update_generation_checkpoint(
                 owner_id=owner_id, conversation_id=conversation_id,
-                request_id=request_id, checkpoint=checkpoint,
+                request_id=request_id, checkpoint=checkpoint, lease_token=lease_token,
             )
             try:
                 kwargs = {"tools": list(tools), "history": history}
@@ -1650,6 +1650,7 @@ class ConversationService:
                 owner_id=owner_id, conversation_id=conversation_id,
                 request_id=request_id,
                 status=status if status in {"completed", "failed", "cancelled"} else "failed",
+                lease_token=lease_token,
             )
             # Stream only the final, persisted answer. No provider token is sent
             # to the caller before citation integrity checks have completed.
