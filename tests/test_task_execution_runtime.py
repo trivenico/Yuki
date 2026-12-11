@@ -96,8 +96,8 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
             approval_required=False,
         )
         result = runtime.run_once()
-        self.assertEqual(result["status"], "succeeded")
-        self.assertEqual(calls, [task["id"] + ":prepare"])
+        self.assertEqual(result["status"], "succeeded", msg=f"runtime result: {result!r}")
+        self.assertEqual(calls, [task["id"] + ":prepare"], msg=f"runtime result: {result!r}")
         durable_result = self.store.get(task["id"])["result"]
         step_record = durable_result["task_plan_step_results"]["prepare"]
         self.assertEqual(step_record["provenance"]["origin"], "handler_execution")
@@ -128,7 +128,7 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
             },
         )
         first_result = first_runtime.run_once()
-        self.assertEqual(first_result["status"], "recovery_required")
+        self.assertEqual(first_result["status"], "recovery_required", msg=f"runtime result: {first_result!r}")
         self.assertEqual(self.store.get(task["id"])["status"], "running")
         checkpoint = self.store.get_checkpoint(
             task["id"], self.store.get(task["id"])["worker_id"]
@@ -220,7 +220,7 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
             self.store.complete = original_complete
             self.store.fail = original_fail
 
-        self.assertEqual(interrupted["status"], "recovery_required")
+        self.assertEqual(interrupted["status"], "recovery_required", msg=f"runtime result: {interrupted!r}")
         self.assertEqual(calls, ["executed"])
         self.assertEqual(self.store.get(task["id"])["status"], "running")
         checkpoint = self.store.get_checkpoint(task["id"], self.store.get(task["id"])["worker_id"])
