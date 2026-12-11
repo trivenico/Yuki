@@ -251,6 +251,8 @@ class ConversationStore:
             raise ValueError("lease_token must be non-empty text for fenced assistant messages.")
         if expected_version is not None and (type(expected_version) is not int or expected_version < 0):
             raise ValueError("expected_version must be a non-negative integer.")
+        if verification is not None and role != "assistant":
+            raise ValueError("verification metadata is only valid for assistant messages.")
         normalized_verification = _normalize_verification(verification)
         verification_json = json.dumps(normalized_verification, sort_keys=True, separators=(",", ":")) if normalized_verification is not None else None
         now, message_id = self._now(), str(uuid.uuid4())
