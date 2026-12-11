@@ -210,7 +210,7 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
                     value = record.get("result") if isinstance(record, dict) else None
                     output = value.get("output") if isinstance(value, dict) else None
                     if isinstance(output, str):
-                        print(f"Yuki > {step_id}:\n{output}")
+                        print(f"Yuki > Executive plan step output (execution-recorded, not independently semantically verified) — {step_id}:\n{output}")
     except Exception as exc:
         print(f"Yuki > Executive plan failed safely ({type(exc).__name__}).")
 
