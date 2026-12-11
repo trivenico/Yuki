@@ -26,7 +26,7 @@ def _evidence():
     ]
 
 
-def test_valid_citation_must_match_an_exact_source_and_claim_key():
+def test_valid_citation_must_match_an_exact_source_key_and_value():
     result = validate_answer_evidence(
         "Your saved preference is concise. [evidence:owner_memory:response.style:concise]",
         _evidence(),
@@ -43,7 +43,7 @@ def test_unknown_citation_fails_closed():
     )
     assert result["valid"] is False
     assert result["unknown_citations"] == [
-        {"source": "task_result", "claim_key": "service.status"},
+        {"source": "task_result", "claim_key": "service.status", "claim_value": "healthy"},
     ]
 
 
@@ -58,7 +58,7 @@ def test_conflicting_claim_requires_citations_to_every_source_alternative():
 
 def test_conflicting_claim_is_reference_complete_when_all_sources_are_cited():
     result = validate_answer_evidence(
-        "Sources disagree. [evidence:owner_memory:deployment.region] "
+        "Sources disagree. [evidence:owner_memory:deployment.region:London] "
         "[evidence:task_result:deployment.region:Paris]",
         _evidence(),
     )
