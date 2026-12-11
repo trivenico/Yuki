@@ -1508,6 +1508,7 @@ class ConversationService:
                         guard.__exit__(None, None, None)
                 return synchronized_guard()
             status, answer, model_turns, tool_calls = "completed", "", 0, 0
+            verification = _verification_provenance(reason="no_claims_requiring_check")
             pending_approval_ids = ()
             tool_execution_id = None
             if self.tool_execution_ledger is not None:
