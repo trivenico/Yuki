@@ -42,7 +42,11 @@ class BoundedCommandCollectorTests(unittest.TestCase):
                 allowed_executables=(),
                 environment={},
             )
-        result = self.run_python("import sys; print(sys.argv[1])", extra="; touch /tmp/yuki-no")
+        result = run_bounded_command(
+            (sys.executable, "-c", "import sys; print(sys.argv[1])", "; touch /tmp/yuki-no"),
+            allowed_executables=(sys.executable,),
+            environment={},
+        )
         self.assertEqual(result.stdout.strip(), b"; touch /tmp/yuki-no")
 
     def test_rejects_inherited_environment_and_invalid_bounds(self):
