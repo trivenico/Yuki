@@ -58,7 +58,7 @@ class TrustedDockerHostObserverTests(unittest.TestCase):
             socket_path="/run/docker.sock", expected_peer_uid=0, expected_peer_gid=0,
             expected_executable_path="/usr/bin/dockerd",
             expected_labels=(("io.yuki.managed", "true"),),
-            expected_image_reference="registry.example/yuki@sha256:" + "e" * 64,
+            expected_image_reference="registry.example/yuki@sha256:" + "c" * 64,
             expected_image_id="sha256:" + "f" * 64,
         )
         self.provider = _KeyProvider()
@@ -92,6 +92,24 @@ class TrustedDockerHostObserverTests(unittest.TestCase):
         self.assertEqual(sign.call_args.kwargs["challenge"], result.challenge)
         self.assertEqual(result.lifecycle_version, self.active.version)
         self.assertEqual(result.signing_key_id, "observer-key")
+
+    def test_operator_image_pin_must_match_lifecycle_digest(self):
+        wrong_config = DockerHostObserverConfig(
+            socket_path="/run/docker.sock", expected_peer_uid=0, expected_peer_gid=0,
+            expected_executable_path="/usr/bin/dockerd",
+            expected_labels=(("io.yuki.managed", "true"),),
+            expected_image_reference="registry.example/yuki@sha256:" + "e" * 64,
+            expected_image_id="sha256:" + "f" * 64,
+        )
+        observer = TrustedDockerHostObserver(
+            config=wrong_config, lifecycle_store=self.lifecycle,
+            challenge_store=self.challenges, key_provider=self.provider,
+        )
+        with patch("core.sandbox_docker_host_observer.observe_docker_api_over_authenticated_peer") as observe:
+            with self.assertRaisesRegex(RuntimeError, "image_pin_lifecycle_mismatch"):
+                observer.collect(owner_id="owner-1", attempt_id="attempt-1")
+        observe.assert_not_called()
+        self.assertEqual(self.provider.requested, [])
 
     def test_inactive_lifecycle_is_rejected_before_challenge_or_key_access(self):
         self.lifecycle.transition(
