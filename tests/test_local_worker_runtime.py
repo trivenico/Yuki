@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from automation.agent_coordinator import SubtaskSpec
@@ -46,6 +47,17 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertTrue(built.controller.stop())
             with self.assertRaises(ValueError):
                 built.controller.stop(timeout_seconds=0)
+
+    def test_controller_reports_thread_start_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            with patch("threading.Thread.start", side_effect=RuntimeError("host thread limit")):
+                with self.assertRaisesRegex(RuntimeError, "worker thread could not be started"):
+                    built.controller.start()
+            status = built.controller.status()
+            self.assertEqual(status["status"], "failed")
+            self.assertFalse(status["thread_alive"])
+            self.assertEqual(status["last_error_code"], "worker_thread_start_failed")
 
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
