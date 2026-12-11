@@ -81,10 +81,28 @@ class ConversationToolRecoveryAPITests(unittest.TestCase):
         self.assertNotIn("output", result)
         self.assertNotIn("arguments", result)
 
+    def test_admin_can_read_bounded_metadata_only_history(self):
+        prefix = "/v1/conversation-tool-recovery/owner-1/conversation-123456"
+        _, candidates = self.request("GET", prefix)
+        candidate = candidates["candidates"][0]
+        self.request("POST", prefix + "/" + candidate["execution_id"] + "/" + candidate["call_id"], body=json.dumps({
+            "decision": "not_executed",
+            "reason": "The durable ledger proves the handler never started.",
+        }).encode())
+        status, payload = self.request("GET", prefix + "/history")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(payload["events"]), 1)
+        event = payload["events"][0]
+        self.assertEqual(event["decision"], "not_executed")
+        self.assertNotIn("reason", event)
+        self.assertNotIn("actor_id", event)
+        self.assertNotIn("output", event)
+
     def test_non_admin_and_unauthenticated_requests_are_rejected(self):
         path = "/v1/conversation-tool-recovery/owner-1/conversation-123456"
         self.assertEqual(self.request("GET", path, token="member")[0], 403)
         self.assertEqual(self.request("GET", path, token="missing")[0], 401)
+        self.assertEqual(self.request("GET", path + "/history", token="member")[0], 403)
 
     def test_unknown_owner_scope_does_not_return_another_owners_candidate(self):
         status, payload = self.request(
