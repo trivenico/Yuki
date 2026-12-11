@@ -71,6 +71,30 @@ class SandboxAttestationChallengeStore:
                 CREATE INDEX IF NOT EXISTS idx_sandbox_attestation_expiry
                 ON sandbox_attestation_challenges(status, expires_at_unix)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS sandbox_docker_delivery_verifications (
+                    certificate_sha256 TEXT NOT NULL,
+                    delivery_id TEXT NOT NULL,
+                    envelope_sha256 TEXT NOT NULL,
+                    challenge_nonce_sha256 TEXT NOT NULL UNIQUE,
+                    owner_id TEXT NOT NULL,
+                    attempt_id TEXT NOT NULL,
+                    lifecycle_version INTEGER NOT NULL CHECK(lifecycle_version >= 0),
+                    payload_sha256 TEXT NOT NULL,
+                    consumed_at_unix INTEGER NOT NULL,
+                    PRIMARY KEY(certificate_sha256, delivery_id)
+                )
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS sandbox_docker_delivery_verifications_no_update
+                BEFORE UPDATE ON sandbox_docker_delivery_verifications
+                BEGIN SELECT RAISE(ABORT, 'delivery_verification_immutable'); END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS sandbox_docker_delivery_verifications_no_delete
+                BEFORE DELETE ON sandbox_docker_delivery_verifications
+                BEGIN SELECT RAISE(ABORT, 'delivery_verification_immutable'); END
+            """)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
@@ -389,6 +413,21 @@ class SandboxAttestationChallengeStore:
                     )).rowcount
                     if receipt_changed != 1:
                         raise SandboxRuntimeError("delivery receipt reservation missing or conflicting")
+                    try:
+                        db.execute("""
+                            INSERT INTO sandbox_docker_delivery_verifications
+                            (certificate_sha256,delivery_id,envelope_sha256,challenge_nonce_sha256,
+                             owner_id,attempt_id,lifecycle_version,payload_sha256,consumed_at_unix)
+                            VALUES (?,?,?,?,?,?,?,?,?)
+                        """, (
+                            delivery_certificate_sha256, delivery_id, delivery_envelope_sha256,
+                            digest, owner_id, attempt_id, expected_lifecycle_version,
+                            delivery_receipt["payload_digest"], now,
+                        ))
+                    except sqlite3.IntegrityError as exc:
+                        raise SandboxRuntimeError(
+                            "delivery verification evidence conflicts with prior consumption"
+                        ) from exc
                 db.commit()
         except SandboxRuntimeError:
             raise
