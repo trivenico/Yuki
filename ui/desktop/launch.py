@@ -1222,6 +1222,49 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 context.application, context.identity, self.sessions,
                 workspace_path=Path(config["workspace"]),
             )
+            # Match the CLI's explicit opt-in policy: semantic verification is
+            # enabled only with a separately configured provider/model identity.
+            semantic_verifier = None
+            verifier_provider_name = __import__("os").environ.get(
+                "YUKI_VERIFIER_PROVIDER", ""
+            ).strip().lower()
+            verifier_model = __import__("os").environ.get(
+                "YUKI_VERIFIER_MODEL", ""
+            ).strip()
+            if verifier_provider_name or verifier_model:
+                try:
+                    if not verifier_provider_name or not verifier_model:
+                        raise ValueError(
+                            "both YUKI_VERIFIER_PROVIDER and YUKI_VERIFIER_MODEL are required"
+                        )
+                    if verifier_provider_name not in {"openai", "ollama"}:
+                        raise ValueError("YUKI_VERIFIER_PROVIDER must be openai or ollama")
+                    from providers.factory import create_provider
+                    from providers.semantic_verifier import IndependentSemanticVerifier
+                    verifier_env = dict(__import__("os").environ)
+                    verifier_env["YUKI_OPENAI_MODEL"] = verifier_model
+                    verifier_env["YUKI_OLLAMA_MODEL"] = verifier_model
+                    verifier_config = dict(config)
+                    verifier_config["provider"] = verifier_provider_name
+                    verifier_base_url = __import__("os").environ.get(
+                        "YUKI_VERIFIER_BASE_URL"
+                    )
+                    if verifier_base_url:
+                        if verifier_provider_name == "openai":
+                            verifier_env["YUKI_OPENAI_BASE_URL"] = verifier_base_url
+                        else:
+                            verifier_config["ollama_base_url"] = verifier_base_url
+                    verifier_provider = create_provider(
+                        verifier_config, environ=verifier_env,
+                    )
+                    semantic_verifier = IndependentSemanticVerifier(
+                        verifier_provider, answer_provider=self.provider,
+                    )
+                except Exception as exc:
+                    self.chat_status.setText(
+                        "Independent verification unavailable ("
+                        + type(exc).__name__ + "); replies will use grounding checks only."
+                    )
             # Durable chat uses the canonical owner-scoped conversation runtime.
             # The existing specialist controller remains the authority for task
             # approvals, backups, restore and migration during this cutover.
@@ -1233,7 +1276,10 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 sessions=self.sessions,
                 specialist_controller=specialist_controller,
                 memory=context.application.memory,
+                semantic_verifier=semantic_verifier,
             )
+            if semantic_verifier is not None:
+                self.chat_status.setText("Ready · independent semantic verification enabled")
             self.identity_label.setText("Signed in · " + identity.actor_id[:12])
             self.memory_toggle.setChecked(False)
             self.memory_write_toggle.blockSignals(True)
