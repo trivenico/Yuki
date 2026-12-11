@@ -242,6 +242,8 @@ class AgentManifestStore:
             ).fetchone()
             if row is None:
                 raise KeyError("manifest_not_found")
+            if reviewer_id == row["owner_id"]:
+                raise PermissionError("manifest_submitter_cannot_revoke_own_submission")
             if row["state"] != "approved" or row["digest"] != expected_digest:
                 raise AgentManifestConflict("manifest_revoke_conflict")
             db.execute("""
