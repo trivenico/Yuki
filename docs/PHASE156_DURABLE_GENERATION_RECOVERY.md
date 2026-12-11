@@ -61,7 +61,7 @@ A dedicated `SQLiteConversationToolRecoveryAuditLog` now provides a separate app
 
 This now includes a first `ConversationToolRecoveryService` foundation. It enumerates candidates only from interrupted generation summaries already scoped to an owner and conversation, derives the opaque execution identity from that scope and request ID, and binds each decision to the exact call, tool, payload digest, and current per-call audit event ID. An `executed` decision requires `get_result` to validate the durable result checksum and identity; this confirms ledger completion only, not a third-party side effect. A `not_executed` decision is limited to prepared/claimed states and commits the ledger fence before writing the audit event. An `unresolved` decision is an uncertainty receipt and never changes ledger state. If audit insertion fails after fencing, the service raises the explicit `execution_fenced_but_audit_incomplete` outcome; the fence is not rolled back and no replay is attempted.
 
-The authenticated administrator API and runtime composition are not wired yet, so this service is not externally reachable in this iteration. Regression tests are authored but have not been run. The local hash chain is tamper-evident against accidental or partial record modification, not independently tamper-proof against an attacker who can replace the complete database. External immutable anchoring and cross-store atomicity remain separate requirements.
+At the time this audit foundation was introduced, the operator-resolution service and API were not yet wired. The authenticated administrator API and runtime composition are now described below. Regression tests are authored but have not been run. The local hash chain is tamper-evident against accidental or partial record modification, not independently tamper-proof against an attacker who can replace the complete database. External immutable anchoring and cross-store atomicity remain separate requirements.
 
 ### Administrator conversation recovery API
 
@@ -75,9 +75,10 @@ constructed service is also supported only when both object identities match.
 The administrator-only routes are:
 
 - `GET /v1/conversation-tool-recovery/{owner_id}/{conversation_id}`
+- `GET /v1/conversation-tool-recovery/{owner_id}/{conversation_id}/history`
 - `POST /v1/conversation-tool-recovery/{owner_id}/{conversation_id}/{execution_id}/{call_id}`
 
-Both routes require a valid administrator session. The operator identity is
+All routes require a valid administrator session. The history route verifies the complete audit chain before returning a bounded, read-only event list; it includes decision metadata and hashes, never raw operator identities or reason text. The operator identity is
 taken from that session, never from the request body. Owner and conversation
 scope are explicit in the route and passed unchanged to the owner-scoped store
 query. The response exposes bounded ledger metadata and opaque digests only;
