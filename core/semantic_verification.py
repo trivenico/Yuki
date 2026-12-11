@@ -19,17 +19,17 @@ _ALLOWED_VERDICTS = {"supported", "unsupported", "uncertain"}
 # Conservative deterministic coverage signals. This is a structural backstop,
 # not a complete natural-language claim parser.
 _FACTUAL_PREDICATE = re.compile(
-    r"\\b(?:is|are|was|were|be|been|being|has|have|had|contains?|includes?|"
+    r"\b(?:is|are|was|were|be|been|being|has|have|had|contains?|includes?|"
     r"supports?|requires?|uses?|runs?|serves?|provides?|offers?|costs?|"
     r"equals?|increased?|decreased?|grew|fell|reached|occurred|launched|"
     r"released|created|added|removed|located|based|founded|built|"
-    r"will|would|can|could|should|must|may|might)\\b",
+    r"will|would|can|could|should|must|may|might)\b",
     re.IGNORECASE,
 )
 _FACTUAL_VALUE = re.compile(
-    r"(?:\\d|%|[$€£]|https?://|\\b(?:19|20)\\d{2}\\b|\\b(?:Jan(?:uary)?|"
+    r"(?:\d|%|[$€£]|https?://|\b(?:19|20)\d{2}\b|\b(?:Jan(?:uary)?|"
     r"Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|"
-    r"Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b)",
+    r"Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b)",
     re.IGNORECASE,
 )
 
@@ -46,7 +46,7 @@ def extract_factual_coverage_units(answer: str) -> list[str]:
         raise SemanticVerificationError("answer exceeds deterministic coverage limits")
     units = []
     for line in answer.splitlines():
-        line = re.sub(r"^\\s*(?:[-*+]\\s+|\\d+[.)]\\s+|>\\s*)", "", line).strip()
+        line = re.sub(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)", "", line).strip()
         if not line or re.fullmatch(r"[-|: ]+", line):
             continue
         # Markdown table rows contain independent factual cells. Keep the row
@@ -55,8 +55,8 @@ def extract_factual_coverage_units(answer: str) -> list[str]:
         if "|" in line:
             pieces = [part.strip() for part in line.strip("|").split("|") if part.strip()]
         for piece in pieces:
-            for sentence in re.split(r"(?<=[.!?])\\s+|;\\s*", piece):
-                candidate = sentence.strip(" \\t-*")
+            for sentence in re.split(r"(?<=[.!?])\s+|;\s*", piece):
+                candidate = sentence.strip(" \t-*")
                 if len(candidate) < 12:
                     continue
                 if _FACTUAL_PREDICATE.search(candidate) or _FACTUAL_VALUE.search(candidate):
