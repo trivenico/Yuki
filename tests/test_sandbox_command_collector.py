@@ -49,6 +49,14 @@ class BoundedCommandCollectorTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip(), b"; touch /tmp/yuki-no")
 
+    def test_timeout_cleans_descendant_holding_pipe_open(self):
+        source = (
+            "import subprocess, sys; "
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)'])"
+        )
+        with self.assertRaisesRegex(BoundedCommandError, "timeout"):
+            self.run_python(source, timeout_seconds=0.3)
+
     def test_rejects_inherited_environment_and_invalid_bounds(self):
         with self.assertRaisesRegex(BoundedCommandError, "environment_invalid"):
             run_bounded_command(
