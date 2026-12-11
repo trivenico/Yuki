@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_urlsafe
+import threading
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
@@ -28,6 +29,62 @@ _OPERATOR_ACTIONS = frozenset({"task:create", "task:list", "task:read", "task:ap
 _WORKER_ACTIONS = frozenset({"task:complete", "task:fail", "task:recover", "task:lease:renew"})
 
 
+class LocalWorkerController:
+    """Explicit, single-process host lifecycle for the local specialist supervisor."""
+
+    def __init__(self, supervisor: WorkerSupervisor):
+        self._supervisor = supervisor
+        self._lock = threading.RLock()
+        self._stop_event = None
+        self._thread = None
+        self._last_error_code = None
+
+    def start(self) -> bool:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            stop_event = threading.Event()
+            thread = threading.Thread(
+                target=self._run,
+                args=(stop_event,),
+                name="yuki-local-specialist-worker",
+                daemon=True,
+            )
+            self._stop_event, self._thread = stop_event, thread
+            self._last_error_code = None
+            thread.start()
+            return True
+
+    def _run(self, stop_event) -> None:
+        try:
+            self._supervisor.run_forever(stop_event=stop_event)
+        except Exception:
+            with self._lock:
+                self._last_error_code = "worker_service_failed"
+
+    def stop(self, *, timeout_seconds: float = 5.0) -> bool:
+        if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
+                or not 0.1 <= timeout_seconds <= 30.0):
+            raise ValueError("timeout_seconds must be between 0.1 and 30 seconds.")
+        with self._lock:
+            thread, stop_event = self._thread, self._stop_event
+            if thread is None or not thread.is_alive():
+                return True
+            stop_event.set()
+        thread.join(timeout=float(timeout_seconds))
+        return not thread.is_alive()
+
+    def status(self) -> dict:
+        with self._lock:
+            thread = self._thread
+            alive = bool(thread is not None and thread.is_alive())
+            return {
+                "status": "running" if alive else ("failed" if self._last_error_code else "stopped"),
+                "thread_alive": alive,
+                "last_error_code": self._last_error_code,
+            }
+
+
 @dataclass(frozen=True)
 class LocalWorkerRuntime:
     runtime: TaskRuntime
@@ -36,6 +93,7 @@ class LocalWorkerRuntime:
     operator_actor_id: str
     approval_session_id: str
     health: AgentHealthStore
+    controller: LocalWorkerController
 
 
 def build_local_worker_runtime(
@@ -126,6 +184,7 @@ def build_local_worker_runtime(
         max_workers=max_workers,
         agent_health_store=health,
     )
+    controller = LocalWorkerController(supervisor)
     return LocalWorkerRuntime(
         runtime=runtime,
         supervisor=supervisor,
@@ -133,4 +192,5 @@ def build_local_worker_runtime(
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
         approval_session_id=token_urlsafe(32),
         health=health,
+        controller=controller,
     )
