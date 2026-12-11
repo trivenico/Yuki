@@ -182,6 +182,31 @@ class LocalWorkerRuntime:
             expected_version=active["version"], expected_digest=active["digest"],
         )
 
+    def revoke_specialist(
+        self, *, actor_id: str, reviewer_id: str, reviewer_token: str,
+        agent_id: str, version: str, expected_digest: str,
+    ) -> dict:
+        """Revoke a reviewed manifest and immediately remove its active routing pin."""
+        if actor_id != self.operator_actor_id:
+            raise PermissionError("specialist revocation is not authorized.")
+        if self.manifest_store is None or self.activation_registry is None:
+            raise RuntimeError("specialist activation is not configured.")
+        revoked = self.manifest_store.revoke(
+            reviewer_id=reviewer_id, reviewer_token=reviewer_token,
+            agent_id=agent_id, version=version, expected_digest=expected_digest,
+        )
+        active = self.activation_registry.get_active(agent_id=agent_id)
+        deactivated = False
+        if active is not None and active["version"] == version and active["digest"] == expected_digest:
+            self.coordinator.set_agent_enabled(
+                actor_id=actor_id, agent_id=agent_id, enabled=False,
+            )
+            self.activation_registry.deactivate(
+                actor_id=actor_id, agent_id=agent_id,
+                expected_version=version, expected_digest=expected_digest,
+            )
+            deactivated = True
+        return {**revoked, "routing_deactivated": deactivated}
     def probe_provider_health(self) -> bool:
         """Explicitly probe every configured provider identity; never infer health from worker liveness."""
         if not callable(self.provider_probe):
