@@ -128,6 +128,12 @@ class ExecutionReceiptVerificationTests(unittest.TestCase):
         with self.assertRaises(SandboxRuntimeError):
             self.verify(payload, signature)
 
+    def test_rejects_non_string_status_without_leaking_type_error(self):
+        claims = dict(self.claims, status=[])
+        payload, signature = self.signed(claims)
+        with self.assertRaises(SandboxRuntimeError):
+            self.verify(payload, signature)
+
     def test_failed_execution_is_authentic_but_not_successful(self):
         claims = dict(self.claims, status="failed")
         payload, signature = self.signed(claims)
