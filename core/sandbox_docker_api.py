@@ -166,8 +166,10 @@ def observe_docker_api_over_authenticated_peer(
         if (type(api_version) is not str or not re.fullmatch(r"[0-9]+\.[0-9]+", api_version)
                 or type(minimum) is not str or not re.fullmatch(r"[0-9]+\.[0-9]+", minimum)):
             raise DockerAPITransportError("docker_api_version_invalid")
-        if tuple(map(int, minimum.split("."))) > tuple(map(int, _API_VERSION.split("."))):
-            raise DockerAPITransportError("docker_api_version_too_new")
+        requested_version = tuple(map(int, _API_VERSION.split(".")))
+        if (tuple(map(int, minimum.split("."))) > requested_version
+                or tuple(map(int, api_version.split("."))) < requested_version):
+            raise DockerAPITransportError("docker_api_version_unsupported")
         hashes = [("/version", hashlib.sha256(version_body).hexdigest())]
         total = len(version_body)
         observations = []
