@@ -53,6 +53,14 @@ class BrainDependencyAuditTests(unittest.TestCase):
             self.assertEqual(statuses["semantic_claim_verification"], "connected")
             self.assertEqual(statuses["semantic_verification_audit"], "connected")
 
+            # Distinct Python objects are insufficient when both adapters
+            # identify the same model and endpoint.
+            verifier.provider = Provider("answer-model")
+            verifier.identity = IndependentSemanticVerifier.provider_identity(verifier.provider)
+            report = build_brain_dependency_audit(answer_provider, runtime, None)
+            statuses = {item["key"]: item["status"] for item in report["checks"]}
+            self.assertEqual(statuses["semantic_claim_verification"], "disconnected")
+
             service.semantic_verification_audit = SemanticVerificationAuditStore(
                 Path(directory) / "orphan-audit.sqlite3",
             )
