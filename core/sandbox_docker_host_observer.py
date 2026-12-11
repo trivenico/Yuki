@@ -68,7 +68,7 @@ class DockerHostObserverConfig:
                 or len({key for key, _ in self.expected_labels}) != len(self.expected_labels)):
             raise ValueError("docker_observer_labels_invalid")
         if (type(self.expected_image_reference) is not str
-                or not re.search(r"@sha256:[a-f0-9]{64}$", self.expected_image_reference)):
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:+-]{0,200}@sha256:[a-f0-9]{64}", self.expected_image_reference)):
             raise ValueError("docker_observer_image_reference_not_pinned")
         if type(self.expected_image_id) is not str or not re.fullmatch(r"sha256:[a-f0-9]{64}", self.expected_image_id):
             raise ValueError("docker_observer_image_id_invalid")
@@ -138,7 +138,14 @@ class TrustedDockerHostObserver:
                 or record.process_pid is None or record.process_start_time_ticks is None):
             raise RuntimeError("docker_observer_lifecycle_not_active")
         identity = record.identity
+        # The operator's immutable image reference must carry the same digest
+        # that the lifecycle contract bound when this attempt was created.
+        if not self._config.expected_image_reference.endswith("@sha256:" + identity.image_digest):
+            raise RuntimeError("docker_observer_image_pin_lifecycle_mismatch")
         key_id = identity.supervisor.signing_key_id
+        key = self._key_provider.signing_key(key_id)
+        if not isinstance(key, Ed25519PrivateKey):
+            raise RuntimeError("docker_observer_key_provider_returned_invalid_key")
         challenge = self._challenge_store.issue(
             manifest_digest=identity.manifest_digest,
             runtime_instance_id=record.container_id,
@@ -147,9 +154,6 @@ class TrustedDockerHostObserver:
             host_boot_id=identity.supervisor.host_boot_id,
             ttl_seconds=self._config.challenge_ttl_seconds,
         )
-        key = self._key_provider.signing_key(key_id)
-        if not isinstance(key, Ed25519PrivateKey):
-            raise RuntimeError("docker_observer_key_provider_returned_invalid_key")
         observation = observe_docker_api_over_authenticated_peer(
             socket_path=self._config.socket_path,
             expected_peer_uid=self._config.expected_peer_uid,
