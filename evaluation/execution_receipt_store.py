@@ -1,9 +1,9 @@
 """Durable single-use nonce and immutable receipt ledger.
 
-This is a trusted-control-plane persistence primitive. Call record_verified only
-after verify_execution_receipt has checked a receipt with the operator-pinned
-public key and exact expectations. The ledger prevents replay; it cannot make a
-forged in-process VerifiedExecutionReceipt trustworthy by itself.
+This is a trusted-control-plane persistence primitive. Its public write path
+accepts raw signed bytes and performs Ed25519 verification with constructor-
+pinned operator keys before atomically consuming the nonce and storing a receipt.
+It does not prove that the signed runner observations are truthful.
 """
 from __future__ import annotations
 
