@@ -125,6 +125,7 @@ class PostgresConversationStore(ConversationStore):
                 started_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 finished_at TEXT,
+                request_fingerprint TEXT,
                 UNIQUE(conversation_id, request_id)
             )""",
             """CREATE INDEX IF NOT EXISTS idx_generation_runs_owner_status
@@ -138,6 +139,10 @@ class PostgresConversationStore(ConversationStore):
             db.execute(
                 "ALTER TABLE conversation_messages "
                 "ADD COLUMN IF NOT EXISTS verification_json TEXT"
+            )
+            db.execute(
+                "ALTER TABLE conversation_generation_runs "
+                "ADD COLUMN IF NOT EXISTS request_fingerprint TEXT"
             )
 
     def close(self) -> None:
