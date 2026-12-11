@@ -78,10 +78,10 @@ def validate_answer_evidence(
             answer.rfind(".", 0, citation_start),
             answer.rfind("?", 0, citation_start),
             answer.rfind("!", 0, citation_start),
-            answer.rfind("\\n", 0, citation_start),
+            answer.rfind("\n", 0, citation_start),
         ) + 1
         sentence_ends = [
-            position for token in (".", "?", "!", "\\n")
+            position for token in (".", "?", "!", "\n")
             if (position := answer.find(token, citation_start)) >= 0
         ]
         sentence_end = min(sentence_ends) if sentence_ends else len(answer)
