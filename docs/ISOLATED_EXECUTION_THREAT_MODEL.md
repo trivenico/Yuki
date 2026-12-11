@@ -189,6 +189,14 @@ After signature and claim verification, `verify_host_attestation_once` consumes 
 
 This is a replay-prevention primitive, not a complete verifier service. The SQLite file must be on storage shared by every control-plane process that may verify the same challenge; separate local databases do not provide cross-host replay protection. SQLite is not a substitute for a highly available transactional ledger in a multi-host deployment. Challenge issuance must occur only after the trusted launch supervisor has established the actual runtime/process binding. The store does not authenticate that supervisor, verify the host key, or authorize execution. The current sandbox runtime remains fail-closed.
 
+### Docker container inspect configuration diagnostics
+
+`core/sandbox_docker_inspect.py` adds a bounded, duplicate-key-rejecting parser for a single Docker inspect record. It compares the daemon-reported full container ID and digest-pinned image with supervisor expectations, and checks the reported running state, non-root UID/GID, disabled network mode, read-only root filesystem, non-privileged mode, dropped capabilities, no-new-privileges, memory/swap/CPU/PID limits, workspace mount mode, temporary filesystem, and absence of additional mounts/devices.
+
+The parser rejects unexpected mount destinations, legacy bind mounts, host PID/network configuration, malformed or oversized inspect payloads, and mismatches against the requested policy. Regression tests cover configuration mismatches, duplicate JSON keys, additional mounts, weakened controls, and explicit workspace-write policy.
+
+**This is configuration evidence, not host attestation.** Docker inspect output is supplied by the daemon and is not independently authenticated by this parser. Reported configuration does not prove kernel enforcement, seccomp syscall coverage, LSM policy, namespace isolation, host-secret exclusion, network reachability restrictions, or cleanup after crashes. The result is explicitly `diagnostic_only` and `attested=False`. It is not wired as an execution authorization input; `validate_runtime_capabilities` remains fail-closed. A trusted host-side supervisor/verifier and independently reviewed deployment are still required.
+
 ### Cgroup-v2 ancestor limit inspection
 
 `inspect_cgroup_v2_hierarchy_limits` supplements the leaf-only diagnostic reader by walking the canonical cgroup path from the cgroup-v2 root to the workload leaf. It records each ancestor's CPU quota/period, memory, swap, and PID limits; checks that the CPU, memory, and PID controllers are available at the root and enabled for every descendant subtree; and reports the most restrictive finite limits. CPU quota is compared as a quota/period ratio rather than comparing raw quota values. Missing controls, disabled controllers, malformed values, symlinked directories, and inaccessible ancestors fail closed.
