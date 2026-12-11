@@ -11,6 +11,7 @@ import json
 import socket
 import ssl
 import time
+from threading import BoundedSemaphore
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
@@ -103,8 +104,25 @@ class _ObserverHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address, handler, *, tls_context, ingress, timeout):
         self._ingress = ingress
         self._request_timeout = timeout
+        self._request_slots = BoundedSemaphore(16)
         super().__init__(server_address, handler, bind_and_activate=True)
         self.socket = tls_context.wrap_socket(self.socket, server_side=True)
+
+    def process_request(self, request, client_address):
+        if not self._request_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_slots.release()
 
     def get_request(self):
         request, address = super().get_request()
