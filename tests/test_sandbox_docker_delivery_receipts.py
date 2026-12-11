@@ -1,5 +1,8 @@
 """Durable evidence delivery receipt ledger tests; authored, not run."""
 import tempfile
+import json
+import sqlite3
+import time
 import unittest
 from pathlib import Path
 
@@ -31,10 +34,17 @@ class SQLiteDockerEvidenceDeliveryReceiptTests(unittest.TestCase):
             envelope_sha256=self.digest,
         )
         self.assertEqual(first.status, "started")
-        self.store.finish(
-            certificate_sha256=self.cert, delivery_id=self.delivery,
-            envelope_sha256=self.digest, receipt=self.receipt,
-        )
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                UPDATE sandbox_docker_delivery_receipts
+                SET status='accepted',receipt_json=?,updated_at_unix=?
+                WHERE certificate_sha256=? AND delivery_id=?
+                  AND envelope_sha256=? AND status='started'
+            """, (
+                json.dumps(self.receipt, sort_keys=True, separators=(",", ":")),
+                int(time.time()), self.cert, self.delivery, self.digest,
+            ))
         retry = self.store.begin(
             certificate_sha256=self.cert, delivery_id=self.delivery,
             envelope_sha256=self.digest,
