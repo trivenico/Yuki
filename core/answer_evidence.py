@@ -9,7 +9,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-_CITATION = re.compile(r"\[evidence:([a-z][a-z0-9_]{0,63}):([a-z][a-z0-9_.-]{0,127})\]")
+_CITATION = re.compile(r"\[evidence:([a-z][a-z0-9_]{0,63}):([a-z][a-z0-9_.-]{0,127}):([^\]\r\n]{1,4000})\]")
 _CITATION_PREFIX = "[evidence:"
 
 
@@ -28,21 +28,23 @@ def validate_answer_evidence(
     if not isinstance(evidence, (list, tuple)) or len(evidence) > 32:
         raise ValueError("evidence must be a bounded list or tuple")
 
-    available: dict[tuple[str, str], set[str]] = {}
+    available: dict[tuple[str, str, str], set[str]] = {}
     for item in evidence:
         if not isinstance(item, Mapping):
             raise ValueError("evidence entries must be mappings")
-        source, key, status = (
-            item.get("source"), item.get("claim_key"), item.get("conflict_status"),
+        source, key, value, status = (
+            item.get("source"), item.get("claim_key"), item.get("claim_value"),
+            item.get("conflict_status"),
         )
         if (
             not isinstance(source, str) or not isinstance(key, str)
+            or not isinstance(value, str)
             or status not in {"conflicting", "consistent_with_supplied_evidence"}
         ):
             raise ValueError("evidence entry has an invalid source, key, or status")
-        available.setdefault((source, key), set()).add(status)
+        available.setdefault((source, key, value), set()).add(status)
 
-    citations: list[tuple[str, str]] = []
+    citations: list[tuple[str, str, str]] = []
     malformed = False
     cursor = 0
     while True:
@@ -54,17 +56,17 @@ def validate_answer_evidence(
             malformed = True
             cursor = start + len(_CITATION_PREFIX)
             continue
-        citations.append((match.group(1), match.group(2)))
+        citations.append((match.group(1), match.group(2), match.group(3)))
         cursor = match.end()
 
     unknown = sorted({item for item in citations if item not in available})
     cited = set(citations)
-    cited_conflicts = {key for source, key in cited if "conflicting" in available.get((source, key), set())}
+    cited_conflicts = {key for source, key, value in cited if "conflicting" in available.get((source, key, value), set())}
     incomplete_conflicts = sorted(
         key for key in cited_conflicts
         if any(
-            (source, key) not in cited and "conflicting" in statuses
-            for (source, candidate_key), statuses in available.items()
+            (source, candidate_key, value) not in cited and "conflicting" in statuses
+            for (source, candidate_key, value), statuses in available.items()
             if candidate_key == key
         )
     )
@@ -73,7 +75,8 @@ def validate_answer_evidence(
         "valid": valid,
         "citation_count": len(citations),
         "unknown_citations": [
-            {"source": source, "claim_key": key} for source, key in unknown
+            {"source": source, "claim_key": key, "claim_value": value}
+            for source, key, value in unknown
         ],
         "malformed_citation": malformed,
         "incomplete_conflict_keys": incomplete_conflicts,
