@@ -1,6 +1,7 @@
 import json
 import unittest
 
+from core.answer_grounding import GROUNDING_POLICY
 from core.agent_execution_loop import (
     AgentExecutionError, AgentExecutionLoop, validate_model_request_budget,
 )
@@ -69,7 +70,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
             observed.append(kwargs["messages"][0]["content"])
             return {"text": "Unknown.", "tool_calls": {"tool_calls": []}}
 
-        policy = "ANSWER-GROUNDING POLICY (mandatory): supplied once."
+        policy = GROUNDING_POLICY + "\nAdditional trusted test guidance."
         loop = AgentExecutionLoop(model, self.protocol)
         loop.run("Answer carefully", tools=[], system_text=policy)
         self.assertEqual(observed[0].count("ANSWER-GROUNDING POLICY (mandatory):"), 1)
