@@ -60,6 +60,7 @@ def build_authenticated_desktop_conversation(
     memory: Any = None,
     memory_for_owner: Callable[[str], Any] | None = None,
     store_factory: Callable[[dict[str, Any]], Any] = create_conversation_store,
+    semantic_verifier: Callable[..., Any] | None = None,
 ) -> DesktopConversationSession:
     """Compose a live-session-checked durable chat for one authenticated owner.
 
@@ -82,6 +83,7 @@ def build_authenticated_desktop_conversation(
         owner_id=actor_id,
         store_factory=store_factory,
         memory_for_owner=memory_for_owner,
+        semantic_verifier=semantic_verifier,
     )
     try:
         facade = AuthenticatedDesktopConversation(
