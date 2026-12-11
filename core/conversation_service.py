@@ -1605,13 +1605,21 @@ class ConversationService:
                             independent_verifier="accepted" if semantic_check["valid"] else "rejected",
                             reason="verified" if semantic_check["valid"] else "independent_verifier_rejected",
                         )
-                        self.semantic_verification_audit.record(
-                            owner_id=owner_id, conversation_id=conversation_id,
-                            answer=answer, evidence=semantic_evidence,
-                            verifier_identity=getattr(self.semantic_verifier, "identity", ()),
-                            report=semantic_check,
-                            reason_code="all_claims_supported" if semantic_check["valid"] else "unsupported_or_uncertain_claim",
-                        )
+                        try:
+                            self.semantic_verification_audit.record(
+                                owner_id=owner_id, conversation_id=conversation_id,
+                                answer=answer, evidence=semantic_evidence,
+                                verifier_identity=getattr(self.semantic_verifier, "identity", ()),
+                                report=semantic_check,
+                                reason_code="all_claims_supported" if semantic_check["valid"] else "unsupported_or_uncertain_claim",
+                            )
+                        except Exception:
+                            verification = _verification_provenance(
+                                citation_integrity="passed",
+                                independent_verifier="accepted" if semantic_check["valid"] else "rejected",
+                                reason="audit_persistence_failed",
+                            )
+                            raise
                         if not semantic_check["valid"]:
                             status = "failed"
                             answer = (
@@ -1626,6 +1634,9 @@ class ConversationService:
                     verification = _verification_provenance(reason="generation_failed")
                 answer = "I could not complete that request because the AI service or a guarded operation failed."
 
+            if status != "completed" and verification["reason"] == "no_claims_requiring_check":
+                reason = "generation_cancelled" if status == "cancelled" else "generation_failed"
+                verification = _verification_provenance(reason=reason)
             assistant_result = self.store.append_message(
                 owner_id=owner_id, conversation_id=conversation_id,
                 role="assistant", content=answer,
