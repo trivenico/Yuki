@@ -20,6 +20,33 @@ class BrainDependencyAuditTests(unittest.TestCase):
         statuses = {item["key"]: item["status"] for item in report["checks"]}
         self.assertEqual(statuses["answer_evidence_validation"], "disconnected")
 
+    def test_workspace_knowledge_chat_requires_exact_indexer_and_owner_provider(self):
+        from types import SimpleNamespace
+
+        memory = object()
+        indexer = SimpleNamespace(memory=memory)
+        service = SimpleNamespace(knowledge_indexer=indexer, knowledge_context_for_owner=None)
+        runtime = SimpleNamespace(conversations=service)
+        report = build_brain_dependency_audit(
+            object(), runtime, None, knowledge_indexer=indexer, searchable_memory=memory,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["workspace_knowledge_chat"], "disconnected")
+
+        service.knowledge_context_for_owner = lambda owner, query, *, max_chars: None
+        report = build_brain_dependency_audit(
+            object(), runtime, None, knowledge_indexer=indexer, searchable_memory=memory,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["workspace_knowledge_chat"], "connected")
+
+        service.knowledge_indexer = object()
+        report = build_brain_dependency_audit(
+            object(), runtime, None, knowledge_indexer=indexer, searchable_memory=memory,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["workspace_knowledge_chat"], "disconnected")
+
     def test_missing_composed_dependencies_are_reported(self):
         report = build_brain_dependency_audit(object(), None, None)
         statuses = {item['key']: item['status'] for item in report['checks']}
