@@ -249,6 +249,100 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             listed = built.coordinator.list_agents(actor_id=LOCAL_OPERATOR_ACTOR)
             self.assertIn("translator", {item["agent_id"] for item in listed})
 
+    def test_local_runtime_activates_only_reviewed_host_bound_specialists(self):
+        from automation.agent_activation import TrustedHandlerBinding
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(),
+                trusted_specialist_handlers={
+                    "translator": TrustedHandlerBinding(
+                        lambda _: "trusted translation",
+                        frozenset({"translate"}), frozenset(),
+                    )
+                },
+            )
+            submitted = built.manifest_store.submit(
+                owner_id="manifest-owner",
+                manifest={
+                    "agent_id": "translator", "name": "Translation Specialist",
+                    "version": "1.0.0", "capabilities": ["translate"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = built.manifest_store.review(
+                reviewer_id="reviewer", agent_id="translator", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            activated = built.activate_specialist(
+                actor_id=LOCAL_OPERATOR_ACTOR, agent_id="translator",
+                version="1.0.0", expected_digest=approved["digest"],
+            )
+            self.assertEqual(activated["state"], "active")
+            self.assertIsNotNone(built.activation_registry.resolve(agent_id="translator"))
+            self.assertIn("translator", {
+                item["agent_id"] for item in built.coordinator.list_agents(
+                    actor_id=LOCAL_OPERATOR_ACTOR,
+                )
+            })
+            deactivated = built.deactivate_specialist(
+                actor_id=LOCAL_OPERATOR_ACTOR, agent_id="translator",
+            )
+            self.assertEqual(deactivated["state"], "inactive")
+            self.assertIsNone(built.activation_registry.resolve(agent_id="translator"))
+            self.assertFalse(
+                next(item for item in built.coordinator.list_agents(
+                    actor_id=LOCAL_OPERATOR_ACTOR,
+                ) if item["agent_id"] == "translator")["enabled"]
+            )
+
+    def test_local_runtime_activation_rejects_untrusted_actor_and_unbound_manifest(self):
+        from automation.agent_activation import TrustedHandlerBinding
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(),
+                trusted_specialist_handlers={
+                    "translator": TrustedHandlerBinding(
+                        lambda _: "trusted", frozenset({"translate"}), frozenset(),
+                    )
+                },
+            )
+            submitted = built.manifest_store.submit(
+                owner_id="manifest-owner",
+                manifest={
+                    "agent_id": "translator", "name": "Translation Specialist",
+                    "version": "1.0.0", "capabilities": ["translate"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = built.manifest_store.review(
+                reviewer_id="reviewer", agent_id="translator", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            with self.assertRaises(PermissionError):
+                built.activate_specialist(
+                    actor_id="untrusted", agent_id="translator", version="1.0.0",
+                    expected_digest=approved["digest"],
+                )
+            unbound = built.manifest_store.submit(
+                owner_id="manifest-owner",
+                manifest={
+                    "agent_id": "summarizer", "name": "Summarizer",
+                    "version": "1.0.0", "capabilities": ["summarize"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved_unbound = built.manifest_store.review(
+                reviewer_id="reviewer", agent_id="summarizer", version="1.0.0",
+                expected_digest=unbound["digest"], approve=True,
+            )
+            with self.assertRaisesRegex(Exception, "trusted_handler_not_configured"):
+                built.activate_specialist(
+                    actor_id=LOCAL_OPERATOR_ACTOR, agent_id="summarizer",
+                    version="1.0.0", expected_digest=approved_unbound["digest"],
+                )
+
     def test_untrusted_actor_cannot_manage_specialist_registry(self):
         from automation.agent_coordinator import SpecialistAgent
 
