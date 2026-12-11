@@ -1,10 +1,12 @@
 import tempfile
+import hashlib
 import time
 import threading
 import unittest
 from pathlib import Path
 
 from evaluation.benchmark_registry import BenchmarkDefinition, BenchmarkRegistry
+from evaluation.candidate_registry import CandidateRegistry
 from evaluation.model_eval import EvalCase, ModelEvaluator
 from evaluation.run_store import EvaluationRunStore
 from evaluation.research_experiments import ResearchExperimentJournal, ResearchExperimentConflict
@@ -249,9 +251,16 @@ class EvaluationServiceTests(unittest.TestCase):
 
 
     def test_experiment_journal_is_completed_only_by_matching_verified_evaluation(self):
+        candidate_bytes = b"candidate-a"
+        candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
+        candidate_registry = CandidateRegistry(Path(self.temp_dir.name) / "candidates.sqlite3")
+        candidate_registry.register_artifact(
+            owner_id="owner-a", candidate_id="candidate-a", artifact_type="prompt",
+            artifact_bytes=candidate_bytes,
+        )
         journal = ResearchExperimentJournal(
             Path(self.temp_dir.name) / "experiments.sqlite3",
-            evaluation_run_store=self.store,
+            evaluation_run_store=self.store, candidate_registry=candidate_registry,
         )
         experiment = journal.create(
             owner_id="owner-a", idempotency_key="experiment-1",
@@ -260,13 +269,13 @@ class EvaluationServiceTests(unittest.TestCase):
             benchmark_id="smoke", benchmark_version=1,
             benchmark_digest=self.benchmark.digest,
             baseline_candidate_id="baseline",
-            candidate_id="candidate-a", candidate_digest="a" * 64,
+            candidate_id="candidate-a", candidate_digest=candidate_digest,
         )
         journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="queued")
         journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="running")
         adapter = TrustedEvaluationAdapter(
             "provider-a", "model-a", lambda prompt, *, timeout_seconds: "A bounded retry is safe.",
-            candidate_digest="a" * 64,
+            candidate_digest=candidate_digest,
         )
         service = self._service(adapter, experiment_journal=journal)
         result = service.run(
@@ -291,9 +300,16 @@ class EvaluationServiceTests(unittest.TestCase):
         )
 
     def test_experiment_rejects_adapter_with_different_candidate_digest(self):
+        candidate_bytes = b"candidate-a"
+        candidate_digest = hashlib.sha256(candidate_bytes).hexdigest()
+        candidate_registry = CandidateRegistry(Path(self.temp_dir.name) / "mismatch-candidates.sqlite3")
+        candidate_registry.register_artifact(
+            owner_id="owner-a", candidate_id="candidate-a", artifact_type="prompt",
+            artifact_bytes=candidate_bytes,
+        )
         journal = ResearchExperimentJournal(
             Path(self.temp_dir.name) / "digest-mismatch-experiments.sqlite3",
-            evaluation_run_store=self.store,
+            evaluation_run_store=self.store, candidate_registry=candidate_registry,
         )
         experiment = journal.create(
             owner_id="owner-a", idempotency_key="experiment-digest-mismatch",
@@ -302,7 +318,7 @@ class EvaluationServiceTests(unittest.TestCase):
             benchmark_id="smoke", benchmark_version=1,
             benchmark_digest=self.benchmark.digest,
             baseline_candidate_id="baseline",
-            candidate_id="candidate-a", candidate_digest="a" * 64,
+            candidate_id="candidate-a", candidate_digest=candidate_digest,
         )
         journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="queued")
         journal.transition(owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="running")
