@@ -12,6 +12,8 @@ from core.semantic_verification import (
 def _report(claim="The service has 3 replicas.", verdict="supported", refs=(0,)):
     return {
         "schema_version": 1,
+        "coverage_complete": True,
+        "omitted_claims": [],
         "claims": [{
             "claim": claim,
             "verdict": verdict,
@@ -57,12 +59,12 @@ def test_rejects_out_of_range_evidence_reference():
 
 def test_rejects_missing_or_wrong_schema():
     with pytest.raises(SemanticVerificationError):
-        validate_semantic_verification("Answer", [{}], {"schema_version": 2, "claims": []})
+        validate_semantic_verification("Answer", [{}], {"schema_version": 2, "coverage_complete": True, "claims": []})
 
 
 def test_rejects_empty_claim_report_when_evidence_exists():
     with pytest.raises(SemanticVerificationError):
-        validate_semantic_verification("Answer", [{}], {"schema_version": 1, "claims": []})
+        validate_semantic_verification("Answer", [{}], {"schema_version": 1, "coverage_complete": True, "claims": []})
 
 
 def test_missing_verifier_fails_closed():
