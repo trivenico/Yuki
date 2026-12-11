@@ -1,12 +1,16 @@
 import json
 import unittest
+import tempfile
+from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from core.sandbox_host_attestation import (
     verify_host_attestation,
+    verify_host_attestation_once,
 )
+from core.sandbox_attestation_challenges import SandboxAttestationChallengeStore
 from core.sandbox_runtime import SandboxRuntimeError
 
 
@@ -135,6 +139,37 @@ class HostAttestationVerificationTests(unittest.TestCase):
         duplicate = b'{"schema_version":1,"schema_version":1}'
         with self.assertRaises(SandboxRuntimeError):
             self.verify(duplicate, b"x" * 64)
+
+    def test_one_time_verification_consumes_nonce_only_after_valid_signature(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SandboxAttestationChallengeStore(Path(directory) / "challenge.sqlite3")
+            challenge = store.issue(
+                manifest_digest=self.claims["manifest_digest"],
+                runtime_instance_id=self.claims["runtime_instance_id"],
+                process_pid=self.claims["process_pid"],
+                process_start_time_ticks=self.claims["process_start_time_ticks"],
+                host_boot_id=self.claims["host_boot_id"],
+                ttl_seconds=30,
+                now_unix=self.now - 1,
+            )
+            claims = dict(self.claims, nonce=challenge.nonce)
+            payload, signature = self.signed(claims)
+            args = {
+                "challenge_store": store, "payload": payload, "signature": signature,
+                "trusted_public_key": self.public_key, "expected_nonce": challenge.nonce,
+                "expected_manifest_digest": challenge.manifest_digest,
+                "expected_runtime_instance_id": challenge.runtime_instance_id,
+                "expected_process_pid": challenge.process_pid,
+                "expected_process_start_time_ticks": challenge.process_start_time_ticks,
+                "expected_host_boot_id": challenge.host_boot_id, "now_unix": self.now,
+            }
+            with self.assertRaises(SandboxRuntimeError):
+                verify_host_attestation_once(**{**args, "signature": b"x" * 64})
+            result = verify_host_attestation_once(**args)
+            self.assertTrue(result.attestation.signature_verified)
+            self.assertEqual(result.consumption.status, "consumed")
+            with self.assertRaises(SandboxRuntimeError):
+                verify_host_attestation_once(**args)
 
     def test_rejects_invalid_key_and_signature_sizes(self):
         payload, signature = self.signed()
