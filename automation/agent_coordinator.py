@@ -431,7 +431,8 @@ class SpecialistAgentCoordinator:
     def set_health_router(self, router) -> None:
         """Install a trusted, startup-configured health-aware selection policy."""
         if router is not None and not callable(getattr(router, "select", None)):
-            raise TypeError("health_router_must_provide_select")        self._health_router = router
+            raise TypeError("health_router_must_provide_select")
+        self._health_router = router
 
     def _route(
         self, subtask: SubtaskSpec, *, use_health_router: bool = True,
