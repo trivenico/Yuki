@@ -76,10 +76,30 @@ class SemanticVerificationAuditStore:
             source = item.get("source")
             record_id = item.get("source_record_id")
             claim_key = item.get("claim_key")
+            kind = item.get("kind")
+            projection_status = kind == "task_plan_projection_status"
+            omitted_ids = item.get("omitted_step_ids", ()) if projection_status else ()
+            if (
+                projection_status
+                and (
+                    not isinstance(item.get("complete"), bool)
+                    or not isinstance(omitted_ids, (list, tuple))
+                    or len(omitted_ids) > 32
+                    or any(not isinstance(step_id, str) or not step_id or len(step_id) > 128
+                           for step_id in omitted_ids)
+                )
+            ):
+                raise ValueError("task-plan projection audit metadata is invalid")
             refs.append({
                 "source": str(source)[:80] if isinstance(source, str) else "unknown",
+                "kind": str(kind)[:80] if isinstance(kind, str) else "unknown",
                 "record_digest": self._digest(record_id) if isinstance(record_id, str) else None,
                 "claim_key_digest": self._digest(claim_key) if isinstance(claim_key, str) else None,
+                "projection_complete": item.get("complete") if projection_status else None,
+                "omitted_step_count": len(omitted_ids) if projection_status else None,
+                "omitted_step_ids_digest": self._digest(
+                    json.dumps(sorted(omitted_ids), separators=(",", ":"))
+                ) if projection_status and omitted_ids else None,
             })
         identity = verifier_identity if isinstance(verifier_identity, (list, tuple)) else ()
         safe_identity = [str(part)[:256] for part in identity[:3]]
