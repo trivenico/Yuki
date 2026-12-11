@@ -568,6 +568,18 @@ class SpecialistAgentCoordinator:
         for row in rows:
             if row["task_id"] is not None or row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
                 continue
+            # A prior coordinator may have committed TaskRuntime.enqueue and
+            # crashed before attaching the task ID to this plan projection.
+            # Resolve that deterministic owner-scoped key before routing or
+            # rebuilding dependency handoffs, which may have since changed.
+            recovered = self._recover_existing_dispatch(
+                actor_id=actor_id, plan_id=plan_id, plan_key=plan_key,
+                subtask_id=row["subtask_id"],
+            )
+            if recovered is not None:
+                row["task_id"] = recovered.task_id
+                row["status"] = recovered.state
+                continue
             dependencies = json.loads(row["dependencies_json"])
             dependency_states = []
             dependency_outputs: list[str] = []
@@ -812,6 +824,51 @@ class SpecialistAgentCoordinator:
             self._set_subtask(plan_id, row["subtask_id"], status=state)
 
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
+
+    def _recover_existing_dispatch(
+        self, *, actor_id: str, plan_id: str, plan_key: str, subtask_id: str,
+    ) -> TaskRecord | None:
+        """Attach a previously enqueued task after a coordinator crash.
+
+        The lookup uses the same owner-scoped idempotency key as dispatch. It
+        must happen before routing/handoff recomputation so a retry cannot
+        change the payload associated with an already-created task.
+        """
+        key = f"agent-plan:{plan_key}:{subtask_id}"
+        task = self.runtime.get_by_idempotency_key(
+            actor_id=actor_id, idempotency_key=key,
+        )
+        if task is None:
+            return None
+        if self._set_subtask(
+            plan_id, subtask_id, task_id=task.task_id, status=task.state,
+        ):
+            return task
+
+        # Cancellation may have won while the task was being recovered. A
+        # failed projection CAS must never leave an unattached queued task live.
+        current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+        if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+            try:
+                current = self.runtime.cancel(
+                    actor_id=actor_id, task_id=task.task_id,
+                    expected_version=current.version,
+                )
+            except WorkflowConflict:
+                current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+                if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+                    try:
+                        current = self.runtime.cancel(
+                            actor_id=actor_id, task_id=task.task_id,
+                            expected_version=current.version,
+                        )
+                    except WorkflowConflict:
+                        current = self.runtime.get(actor_id=actor_id, task_id=task.task_id)
+        if current.state not in {"succeeded", "failed", "cancelled", "interrupted"}:
+            raise WorkflowConflict(
+                "specialist dispatch recovery compensation remains pending; retry plan reconciliation."
+            )
+        return current
 
     def _set_subtask(
         self, plan_id: str, subtask_id: str, *, status: str,
