@@ -1,0 +1,279 @@
+"""Durable single-use nonce and immutable receipt ledger.
+
+This is a trusted-control-plane persistence primitive. Call record_verified only
+after verify_execution_receipt has checked a receipt with the operator-pinned
+public key and exact expectations. The ledger prevents replay; it cannot make a
+forged in-process VerifiedExecutionReceipt trustworthy by itself.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+from core.sandbox_runtime import SandboxRuntimeError
+from evaluation.execution_receipts import VerifiedExecutionReceipt
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
+_DIGEST = re.compile(r"^[a-f0-9]{64}$")
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionReceiptChallenge:
+    nonce: str
+    owner_id: str
+    experiment_id: str
+    candidate_digest: str
+    benchmark_digest: str
+    runner_config_digest: str
+    manifest_digest: str
+    issued_at_unix: int
+    expires_at_unix: int
+
+
+@dataclass(frozen=True, slots=True)
+class StoredExecutionReceipt:
+    receipt_id: str
+    owner_id: str
+    experiment_id: str
+    nonce_digest: str
+    payload_digest: str
+    status: str
+    candidate_digest: str
+    benchmark_digest: str
+    runner_id: str
+    runner_config_digest: str
+    manifest_digest: str
+    output_digest: str
+    metrics_digest: str
+    completed_at_unix: int
+
+
+class ExecutionReceiptStore:
+    """Private SQLite ledger with atomic nonce consumption and immutable receipts."""
+
+    def __init__(self, database_path: str | Path):
+        if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
+            raise ValueError("database_path must be a non-empty path")
+        self.database_path = prepare_private_sqlite_path(database_path)
+        with closing(self._connect()) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS execution_receipt_challenges (
+                    nonce_digest TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    experiment_id TEXT NOT NULL,
+                    candidate_digest TEXT NOT NULL,
+                    benchmark_digest TEXT NOT NULL,
+                    runner_config_digest TEXT NOT NULL,
+                    manifest_digest TEXT NOT NULL,
+                    issued_at_unix INTEGER NOT NULL,
+                    expires_at_unix INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('issued','consumed','expired')),
+                    CHECK(expires_at_unix > issued_at_unix)
+                );
+                CREATE TABLE IF NOT EXISTS verified_execution_receipts (
+                    receipt_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    experiment_id TEXT NOT NULL,
+                    nonce_digest TEXT NOT NULL UNIQUE,
+                    payload_digest TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('succeeded','failed','cancelled','timed_out')),
+                    candidate_digest TEXT NOT NULL,
+                    benchmark_digest TEXT NOT NULL,
+                    runner_id TEXT NOT NULL,
+                    runner_config_digest TEXT NOT NULL,
+                    manifest_digest TEXT NOT NULL,
+                    output_digest TEXT NOT NULL,
+                    metrics_digest TEXT NOT NULL,
+                    completed_at_unix INTEGER NOT NULL,
+                    UNIQUE(owner_id, experiment_id, receipt_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_execution_receipts_owner_experiment
+                    ON verified_execution_receipts(owner_id, experiment_id, completed_at_unix);
+                CREATE TRIGGER IF NOT EXISTS verified_execution_receipts_no_update
+                    BEFORE UPDATE ON verified_execution_receipts
+                    BEGIN SELECT RAISE(ABORT, 'execution_receipt_immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS verified_execution_receipts_no_delete
+                    BEFORE DELETE ON verified_execution_receipts
+                    BEGIN SELECT RAISE(ABORT, 'execution_receipt_immutable'); END;
+            """)
+
+    def _connect(self) -> sqlite3.Connection:
+        self.database_path = prepare_private_sqlite_path(self.database_path)
+        db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    @staticmethod
+    def _identifier(value: str, field: str) -> str:
+        if type(value) is not str or not _ID.fullmatch(value):
+            raise SandboxRuntimeError(f"{field} is invalid")
+        return value
+
+    @staticmethod
+    def _digest(value: str, field: str) -> str:
+        if type(value) is not str or not _DIGEST.fullmatch(value):
+            raise SandboxRuntimeError(f"{field} must be a lowercase SHA-256 digest")
+        return value
+
+    @staticmethod
+    def _nonce_digest(nonce: str) -> str:
+        return hashlib.sha256(nonce.encode("ascii")).hexdigest()
+
+    def issue(
+        self, *, owner_id: str, experiment_id: str, candidate_digest: str,
+        benchmark_digest: str, runner_config_digest: str, manifest_digest: str,
+        ttl_seconds: int = 300, now_unix: int | None = None,
+    ) -> ExecutionReceiptChallenge:
+        owner = self._identifier(owner_id, "owner_id")
+        experiment = self._identifier(experiment_id, "experiment_id")
+        candidate = self._digest(candidate_digest, "candidate_digest")
+        benchmark = self._digest(benchmark_digest, "benchmark_digest")
+        runner_config = self._digest(runner_config_digest, "runner_config_digest")
+        manifest = self._digest(manifest_digest, "manifest_digest")
+        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 3600:
+            raise SandboxRuntimeError("execution receipt challenge TTL must be 1–3600 seconds")
+        now = int(time.time()) if now_unix is None else now_unix
+        if type(now) is not int or now < 0:
+            raise SandboxRuntimeError("challenge issuance time is invalid")
+        nonce = secrets.token_hex(32)
+        nonce_digest = self._nonce_digest(nonce)
+        expires = now + ttl_seconds
+        try:
+            with closing(self._connect()) as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""
+                    INSERT INTO execution_receipt_challenges (
+                        nonce_digest, owner_id, experiment_id, candidate_digest,
+                        benchmark_digest, runner_config_digest, manifest_digest,
+                        issued_at_unix, expires_at_unix, status
+                    ) VALUES (?,?,?,?,?,?,?,?,?,'issued')
+                """, (nonce_digest, owner, experiment, candidate, benchmark,
+                      runner_config, manifest, now, expires))
+                db.commit()
+        except sqlite3.Error as exc:
+            raise SandboxRuntimeError("execution receipt challenge could not be persisted") from exc
+        return ExecutionReceiptChallenge(nonce, owner, experiment, candidate,
+            benchmark, runner_config, manifest, now, expires)
+
+    def record_verified(
+        self, *, receipt: VerifiedExecutionReceipt, now_unix: int | None = None,
+    ) -> StoredExecutionReceipt:
+        """Atomically consume the exact issued nonce and persist one immutable receipt.
+
+        Caller must first verify the raw signed payload with the host-pinned key.
+        """
+        if not isinstance(receipt, VerifiedExecutionReceipt) or receipt.signature_verified is not True:
+            raise SandboxRuntimeError("only a signature-verified execution receipt can be recorded")
+        if receipt.verification_status != "signature_verified":
+            raise SandboxRuntimeError("execution receipt verification status is not accepted")
+        now = int(time.time()) if now_unix is None else now_unix
+        if type(now) is not int or now < 0:
+            raise SandboxRuntimeError("receipt ledger time is invalid")
+        nonce_digest = self._nonce_digest(receipt.nonce)
+        receipt_id = secrets.token_hex(16)
+        try:
+            with closing(self._connect()) as db:
+                db.execute("BEGIN IMMEDIATE")
+                challenge = db.execute(
+                    "SELECT * FROM execution_receipt_challenges WHERE nonce_digest=?",
+                    (nonce_digest,),
+                ).fetchone()
+                if challenge is None or challenge["status"] != "issued":
+                    raise SandboxRuntimeError("execution receipt nonce is unknown, expired, or already consumed")
+                if challenge["expires_at_unix"] <= now:
+                    db.execute("UPDATE execution_receipt_challenges SET status='expired' WHERE nonce_digest=? AND status='issued'", (nonce_digest,))
+                    db.commit()
+                    raise SandboxRuntimeError("execution receipt nonce has expired")
+                expected = (
+                    challenge["owner_id"], challenge["experiment_id"],
+                    challenge["candidate_digest"], challenge["benchmark_digest"],
+                    challenge["runner_config_digest"], challenge["manifest_digest"],
+                )
+                actual = (
+                    receipt.owner_id, receipt.experiment_id, receipt.candidate_digest,
+                    receipt.benchmark_digest, receipt.runner_config_digest, receipt.manifest_digest,
+                )
+                if expected != actual:
+                    raise SandboxRuntimeError("execution receipt does not match its issued challenge")
+                db.execute("""
+                    INSERT INTO verified_execution_receipts (
+                        receipt_id, owner_id, experiment_id, nonce_digest, payload_digest,
+                        status, candidate_digest, benchmark_digest, runner_id,
+                        runner_config_digest, manifest_digest, output_digest,
+                        metrics_digest, completed_at_unix
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """, (receipt_id, receipt.owner_id, receipt.experiment_id, nonce_digest,
+                      receipt.payload_digest, receipt.status, receipt.candidate_digest,
+                      receipt.benchmark_digest, receipt.runner_id, receipt.runner_config_digest,
+                      receipt.manifest_digest, receipt.output_digest, receipt.metrics_digest,
+                      receipt.completed_at_unix))
+                changed = db.execute(
+                    "UPDATE execution_receipt_challenges SET status='consumed' WHERE nonce_digest=? AND status='issued'",
+                    (nonce_digest,),
+                ).rowcount
+                if changed != 1:
+                    raise SandboxRuntimeError("execution receipt nonce was consumed concurrently")
+                row = db.execute("SELECT * FROM verified_execution_receipts WHERE receipt_id=?", (receipt_id,)).fetchone()
+                db.commit()
+                return self._from_row(row)
+        except sqlite3.IntegrityError as exc:
+            raise SandboxRuntimeError("execution receipt replay or immutable-ledger constraint failure") from exc
+        except sqlite3.Error as exc:
+            raise SandboxRuntimeError("execution receipt ledger transaction failed") from exc
+
+    @staticmethod
+    def _from_row(row: sqlite3.Row) -> StoredExecutionReceipt:
+        return StoredExecutionReceipt(
+            receipt_id=row["receipt_id"], owner_id=row["owner_id"],
+            experiment_id=row["experiment_id"], nonce_digest=row["nonce_digest"],
+            payload_digest=row["payload_digest"], status=row["status"],
+            candidate_digest=row["candidate_digest"], benchmark_digest=row["benchmark_digest"],
+            runner_id=row["runner_id"], runner_config_digest=row["runner_config_digest"],
+            manifest_digest=row["manifest_digest"], output_digest=row["output_digest"],
+            metrics_digest=row["metrics_digest"], completed_at_unix=row["completed_at_unix"],
+        )
+
+    def get(self, *, owner_id: str, receipt_id: str) -> StoredExecutionReceipt:
+        owner = self._identifier(owner_id, "owner_id")
+        identifier = self._identifier(receipt_id, "receipt_id")
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM verified_execution_receipts WHERE owner_id=? AND receipt_id=?",
+                (owner, identifier),
+            ).fetchone()
+        if row is None:
+            raise KeyError("verified execution receipt not found")
+        return self._from_row(row)
+
+    def has_successful_receipt(
+        self, *, owner_id: str, experiment_id: str, candidate_digest: str,
+        benchmark_digest: str, runner_config_digest: str, manifest_digest: str,
+    ) -> bool:
+        owner = self._identifier(owner_id, "owner_id")
+        experiment = self._identifier(experiment_id, "experiment_id")
+        values = tuple(self._digest(v, f) for v, f in (
+            (candidate_digest, "candidate_digest"), (benchmark_digest, "benchmark_digest"),
+            (runner_config_digest, "runner_config_digest"), (manifest_digest, "manifest_digest"),
+        ))
+        with closing(self._connect()) as db:
+            row = db.execute("""
+                SELECT 1 FROM verified_execution_receipts
+                WHERE owner_id=? AND experiment_id=? AND status='succeeded'
+                  AND candidate_digest=? AND benchmark_digest=?
+                  AND runner_config_digest=? AND manifest_digest=?
+                LIMIT 1
+            """, (owner, experiment, *values)).fetchone()
+        return row is not None
