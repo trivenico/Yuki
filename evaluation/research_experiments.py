@@ -21,6 +21,7 @@ from typing import Any, Mapping
 from core.sqlite_file_security import prepare_private_sqlite_path
 from evaluation.run_store import EvaluationRunStore
 from evaluation.candidate_registry import CandidateRegistry, CandidateConflict
+from evaluation.execution_receipt_store import ExecutionReceiptStore
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -64,6 +65,7 @@ class ResearchExperiment:
     created_at: str
     updated_at: str
     evaluation_run_id: str | None
+    execution_receipt_id: str | None
     event_count: int
     event_head_digest: str
 
@@ -100,15 +102,33 @@ def _optional_digest(value: str | None, field: str) -> str | None:
 class ResearchExperimentJournal:
     """SQLite experiment contract with owner-scoped idempotency and hash-chained events."""
 
-    def __init__(self, database_path: str | Path, *, evaluation_run_store: EvaluationRunStore | None = None, candidate_registry: CandidateRegistry | None = None):
+    def __init__(self, database_path: str | Path, *, evaluation_run_store: EvaluationRunStore | None = None, candidate_registry: CandidateRegistry | None = None, execution_receipt_store: ExecutionReceiptStore | None = None, trusted_runner_id: str | None = None, trusted_runner_key_id: str | None = None, runner_config_digest: str | None = None, manifest_digest: str | None = None):
         if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
             raise ValueError("database_path must be a non-empty path")
         if evaluation_run_store is not None and not isinstance(evaluation_run_store, EvaluationRunStore):
             raise TypeError("evaluation_run_store must be an EvaluationRunStore")
         if candidate_registry is not None and not isinstance(candidate_registry, CandidateRegistry):
             raise TypeError("candidate_registry must be a CandidateRegistry")
+        if execution_receipt_store is not None and not isinstance(execution_receipt_store, ExecutionReceiptStore):
+            raise TypeError("execution_receipt_store must be an ExecutionReceiptStore")
+        policy_values = (trusted_runner_id, trusted_runner_key_id, runner_config_digest, manifest_digest)
+        if execution_receipt_store is None and any(value is not None for value in policy_values):
+            raise ValueError("runner trust policy requires an execution receipt store")
+        if execution_receipt_store is not None:
+            if any(not isinstance(value, str) or not value.strip() for value in policy_values):
+                raise ValueError("receipt enforcement requires operator-pinned runner, key, config, and manifest")
+            _text(trusted_runner_id, "trusted_runner_id", 100)
+            _text(trusted_runner_key_id, "trusted_runner_key_id", 100)
+            for value, field in ((runner_config_digest, "runner_config_digest"), (manifest_digest, "manifest_digest")):
+                if not isinstance(value, str) or not _DIGEST.fullmatch(value):
+                    raise ValueError(f"{field} must be a lowercase SHA-256 hex digest")
         self.evaluation_run_store = evaluation_run_store
         self.candidate_registry = candidate_registry
+        self.execution_receipt_store = execution_receipt_store
+        self.trusted_runner_id = trusted_runner_id
+        self.trusted_runner_key_id = trusted_runner_key_id
+        self.runner_config_digest = runner_config_digest
+        self.manifest_digest = manifest_digest
         self.database_path = prepare_private_sqlite_path(database_path)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -133,6 +153,7 @@ class ResearchExperimentJournal:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     evaluation_run_id TEXT,
+                    execution_receipt_id TEXT,
                     event_count INTEGER NOT NULL CHECK(event_count > 0),
                     event_head_digest TEXT NOT NULL,
                     UNIQUE(owner_id, idempotency_key)
@@ -149,9 +170,15 @@ class ResearchExperimentJournal:
                     occurred_at TEXT NOT NULL,
                     previous_digest TEXT NOT NULL,
                     event_digest TEXT NOT NULL,
+                    execution_receipt_id TEXT,
                     PRIMARY KEY(experiment_id, sequence)
                 )
             """)
+            for table, column in (("research_experiments", "execution_receipt_id"),
+                                  ("research_experiment_events", "execution_receipt_id")):
+                columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                if column not in columns:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_research_experiments_owner_created ON research_experiments(owner_id, created_at DESC, experiment_id)")
 
     def _connect(self):
@@ -196,7 +223,7 @@ class ResearchExperimentJournal:
             candidate_digest=row["candidate_digest"], parent_candidate_id=row["parent_candidate_id"],
             parent_candidate_digest=row["parent_candidate_digest"], record_digest=row["record_digest"],
             status=row["status"], created_at=row["created_at"], updated_at=row["updated_at"],
-            evaluation_run_id=row["evaluation_run_id"], event_count=row["event_count"],
+            evaluation_run_id=row["evaluation_run_id"], execution_receipt_id=row["execution_receipt_id"], event_count=row["event_count"],
             event_head_digest=row["event_head_digest"],
         )
 
@@ -274,13 +301,13 @@ class ResearchExperimentJournal:
                     experiment_id, owner_id, idempotency_key, hypothesis, objective,
                     benchmark_id, benchmark_version, benchmark_digest, baseline_candidate_id,
                     candidate_id, candidate_digest, parent_candidate_id, parent_candidate_digest,
-                    record_digest, status, created_at, updated_at, evaluation_run_id,
+                    record_digest, status, created_at, updated_at, evaluation_run_id, execution_receipt_id,
                     event_count, event_head_digest
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (experiment_id, owner, key, hypothesis, objective, benchmark,
                   benchmark_version, benchmark_digest, baseline, candidate, candidate_digest,
                   parent_candidate_id, parent_candidate_digest, record_digest, "proposed",
-                  now, now, None, 1, event_digest))
+                  now, now, None, None, 1, event_digest))
             db.execute("""
                 INSERT INTO research_experiment_events (
                     experiment_id, sequence, from_status, to_status, actor, note,
@@ -291,7 +318,7 @@ class ResearchExperimentJournal:
             return self._from_row(db.execute("SELECT * FROM research_experiments WHERE experiment_id=?", (experiment_id,)).fetchone())
 
     def transition(self, *, owner_id: str, experiment_id: str, to_status: str,
-                   actor: str = "owner", note: str = "", evaluation_run_id: str | None = None) -> ResearchExperiment:
+                   actor: str = "owner", note: str = "", evaluation_run_id: str | None = None, execution_receipt_id: str | None = None) -> ResearchExperiment:
         owner = _text(owner_id, "owner_id", _MAX_OWNER)
         identifier = _text(experiment_id, "experiment_id", 100)
         if to_status not in _STATUSES or to_status == "proposed":
@@ -307,7 +334,15 @@ class ResearchExperimentJournal:
             raise ValueError("evaluated status requires an evaluation_run_id reference")
         if to_status != "evaluated" and evaluation_run_id is not None:
             raise ValueError("evaluation_run_id is only valid when transitioning to evaluated")
+        if execution_receipt_id is not None:
+            execution_receipt_id = _text(execution_receipt_id, "execution_receipt_id", 100)
+        if to_status == "evaluated" and execution_receipt_id is None:
+            raise ValueError("evaluated status requires an execution_receipt_id reference")
+        if to_status != "evaluated" and execution_receipt_id is not None:
+            raise ValueError("execution_receipt_id is only valid when transitioning to evaluated")
         if to_status == "evaluated":
+            if self.execution_receipt_store is None:
+                raise ResearchExperimentConflict("trusted execution receipt store and operator runner policy are not configured")
             if self.evaluation_run_store is None:
                 raise ResearchExperimentConflict("verified evaluation-run store is not configured")
             if self.candidate_registry is None:
@@ -343,6 +378,24 @@ class ResearchExperimentJournal:
                 raise ResearchExperimentConflict(
                     "stored candidate artifact bytes do not match the experiment digest"
                 )
+            try:
+                self.execution_receipt_store.get_successful_receipt(
+                    owner_id=owner, experiment_id=identifier,
+                    receipt_id=execution_receipt_id,
+                    candidate_id=experiment["candidate_id"],
+                    candidate_digest=experiment["candidate_digest"],
+                    benchmark_id=experiment["benchmark_id"],
+                    benchmark_version=experiment["benchmark_version"],
+                    benchmark_digest=experiment["benchmark_digest"],
+                    runner_id=self.trusted_runner_id,
+                    key_id=self.trusted_runner_key_id,
+                    runner_config_digest=self.runner_config_digest,
+                    manifest_digest=self.manifest_digest,
+                )
+            except (KeyError, ValueError, RuntimeError) as exc:
+                raise ResearchExperimentConflict(
+                    "execution receipt is absent, unsuccessful, or does not match the operator-pinned policy"
+                ) from exc
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -356,19 +409,21 @@ class ResearchExperimentJournal:
             event = {"sequence": seq, "from_status": current, "to_status": to_status,
                      "actor": actor, "note": note, "occurred_at": now,
                      "previous_digest": row["event_head_digest"]}
+            if execution_receipt_id is not None:
+                event["execution_receipt_id"] = execution_receipt_id
             event_digest = self._event_digest(event)
             db.execute("""
                 INSERT INTO research_experiment_events (
                     experiment_id, sequence, from_status, to_status, actor, note,
-                    occurred_at, previous_digest, event_digest
-                ) VALUES (?,?,?,?,?,?,?,?,?)
+                    occurred_at, previous_digest, event_digest, execution_receipt_id
+                ) VALUES (?,?,?,?,?,?,?,?,?,?)
             """, (identifier, seq, current, to_status, actor, note, now,
-                  row["event_head_digest"], event_digest))
+                  row["event_head_digest"], event_digest, execution_receipt_id))
             db.execute("""
                 UPDATE research_experiments SET status=?, updated_at=?, evaluation_run_id=COALESCE(?, evaluation_run_id),
-                    event_count=?, event_head_digest=?
+                    execution_receipt_id=COALESCE(?, execution_receipt_id), event_count=?, event_head_digest=?
                 WHERE experiment_id=? AND owner_id=? AND status=? AND event_count=?
-            """, (to_status, now, evaluation_run_id, seq, event_digest,
+            """, (to_status, now, evaluation_run_id, execution_receipt_id, seq, event_digest,
                   identifier, owner, current, row["event_count"]))
             if db.execute("SELECT changes()").fetchone()[0] != 1:
                 raise ResearchExperimentConflict("experiment changed concurrently")
@@ -425,6 +480,8 @@ class ResearchExperimentJournal:
                      "to_status": row["to_status"], "actor": row["actor"],
                      "note": row["note"], "occurred_at": row["occurred_at"],
                      "previous_digest": row["previous_digest"]}
+            if row["execution_receipt_id"] is not None:
+                event["execution_receipt_id"] = row["execution_receipt_id"]
             if row["sequence"] != expected or row["previous_digest"] != previous:
                 return False
             if row["to_status"] not in _STATUSES:
