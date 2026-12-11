@@ -16,10 +16,7 @@ from core.sandbox_attestation_challenges import (
     SandboxAttestationChallenge,
     SandboxAttestationChallengeStore,
 )
-from core.sandbox_docker_api import (
-    DockerAPIObservation,
-    observe_docker_api_over_authenticated_peer,
-)
+from core.sandbox_docker_api import observe_docker_api_over_authenticated_peer
 from core.sandbox_docker_signer import (
     SignedDockerObservation,
     sign_authenticated_docker_observation,
@@ -143,7 +140,10 @@ class TrustedDockerHostObserver:
         if not self._config.expected_image_reference.endswith("@sha256:" + identity.image_digest):
             raise RuntimeError("docker_observer_image_pin_lifecycle_mismatch")
         key_id = identity.supervisor.signing_key_id
-        key = self._key_provider.signing_key(key_id)
+        try:
+            key = self._key_provider.signing_key(key_id)
+        except Exception:
+            raise RuntimeError("docker_observer_key_unavailable") from None
         if not isinstance(key, Ed25519PrivateKey):
             raise RuntimeError("docker_observer_key_provider_returned_invalid_key")
         challenge = self._challenge_store.issue(
@@ -165,15 +165,18 @@ class TrustedDockerHostObserver:
             expected_image_id=self._config.expected_image_id,
             timeout_seconds=self._config.timeout_seconds,
         )
-        signed = sign_authenticated_docker_observation(
-            observation=observation,
-            challenge=challenge,
-            lifecycle_store=self._lifecycle_store,
-            owner_id=owner_id,
-            attempt_id=attempt_id,
-            signing_key=key,
-            validity_seconds=self._config.evidence_validity_seconds,
-        )
+        try:
+            signed = sign_authenticated_docker_observation(
+                observation=observation,
+                challenge=challenge,
+                lifecycle_store=self._lifecycle_store,
+                owner_id=owner_id,
+                attempt_id=attempt_id,
+                signing_key=key,
+                validity_seconds=self._config.evidence_validity_seconds,
+            )
+        except Exception:
+            raise RuntimeError("docker_observer_signing_failed") from None
         return DockerHostObservationEvidence(
             challenge=challenge,
             signed_observation=signed,
