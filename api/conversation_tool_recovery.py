@@ -120,7 +120,7 @@ class AuthenticatedConversationToolRecoveryAPI:
             code = str(exc)
             if code == "audit_integrity_check_failed":
                 return await self._respond(send, 503, {"error": "audit_integrity_unavailable"})
-            if code == "execution_fenced_but_audit_incomplete":
+            if code in {"execution_fenced_but_audit_incomplete", "recovery_audit_receipt_pending_reconciliation"}:
                 return await self._respond(send, 503, {"error": code})
             return await self._respond(send, 409, {"error": "recovery_conflict"})
         except Exception:
