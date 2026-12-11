@@ -1,0 +1,251 @@
+"""Durable one-time challenges for signed sandbox host attestations.
+
+This store prevents replay only when hosted in the trusted Yuki control plane
+and called after cryptographic verification. It does not authenticate a host
+verifier, collect evidence, or authorize workload execution.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+
+from core.sqlite_file_security import prepare_private_sqlite_path
+from core.sandbox_runtime import SandboxRuntimeError
+
+_DIGEST_RE = __import__("re").compile(r"^[a-f0-9]{64}$")
+_NONCE_RE = __import__("re").compile(r"^[a-f0-9]{64,128}$")
+_RUNTIME_ID_RE = __import__("re").compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxAttestationChallenge:
+    nonce: str
+    manifest_digest: str
+    runtime_instance_id: str
+    process_pid: int
+    process_start_time_ticks: int
+    host_boot_id: str
+    issued_at_unix: int
+    expires_at_unix: int
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxAttestationConsumption:
+    nonce_digest: str
+    consumed_at_unix: int
+    status: str = "consumed"
+
+
+class SandboxAttestationChallengeStore:
+    """Private SQLite challenge ledger with atomic single-use consumption."""
+
+    def __init__(self, database_path: str | Path):
+        self.database_path = prepare_private_sqlite_path(database_path)
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS sandbox_attestation_challenges (
+                    nonce_digest TEXT PRIMARY KEY,
+                    manifest_digest TEXT NOT NULL,
+                    runtime_instance_id TEXT NOT NULL,
+                    process_pid INTEGER NOT NULL CHECK(process_pid > 0),
+                    process_start_time_ticks INTEGER NOT NULL CHECK(process_start_time_ticks >= 0),
+                    host_boot_id TEXT NOT NULL,
+                    issued_at_unix INTEGER NOT NULL,
+                    expires_at_unix INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('issued', 'consumed', 'expired')),
+                    consumed_at_unix INTEGER,
+                    CHECK(expires_at_unix > issued_at_unix),
+                    CHECK((status = 'consumed' AND consumed_at_unix IS NOT NULL)
+                       OR (status != 'consumed' AND consumed_at_unix IS NULL))
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_sandbox_attestation_expiry
+                ON sandbox_attestation_challenges(status, expires_at_unix)
+            """)
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    @staticmethod
+    def _validate_binding(
+        manifest_digest: str,
+        runtime_instance_id: str,
+        process_pid: int,
+        process_start_time_ticks: int,
+        host_boot_id: str,
+    ) -> None:
+        if type(manifest_digest) is not str or not _DIGEST_RE.fullmatch(manifest_digest):
+            raise SandboxRuntimeError("challenge manifest digest is invalid")
+        if type(runtime_instance_id) is not str or not _RUNTIME_ID_RE.fullmatch(runtime_instance_id):
+            raise SandboxRuntimeError("challenge runtime identity is invalid")
+        if type(process_pid) is not int or process_pid <= 0:
+            raise SandboxRuntimeError("challenge process PID is invalid")
+        if type(process_start_time_ticks) is not int or process_start_time_ticks < 0:
+            raise SandboxRuntimeError("challenge process start time is invalid")
+        if type(host_boot_id) is not str or not __import__("re").fullmatch(r"[A-Fa-f0-9-]{16,64}", host_boot_id):
+            raise SandboxRuntimeError("challenge host boot identity is invalid")
+
+    @staticmethod
+    def _nonce_digest(nonce: str) -> str:
+        return hashlib.sha256(nonce.encode("ascii")).hexdigest()
+
+    def issue(
+        self,
+        *,
+        manifest_digest: str,
+        runtime_instance_id: str,
+        process_pid: int,
+        process_start_time_ticks: int,
+        host_boot_id: str,
+        ttl_seconds: int = 30,
+        now_unix: int | None = None,
+    ) -> SandboxAttestationChallenge:
+        self._validate_binding(
+            manifest_digest, runtime_instance_id, process_pid,
+            process_start_time_ticks, host_boot_id,
+        )
+        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 300:
+            raise SandboxRuntimeError("challenge TTL must be between 1 and 300 seconds")
+        now = int(time.time()) if now_unix is None else now_unix
+        if type(now) is not int or now < 0:
+            raise SandboxRuntimeError("challenge issuance time is invalid")
+
+        # Collision is cryptographically negligible; INSERT's primary key remains
+        # the final guard rather than silently replacing an existing challenge.
+        nonce = secrets.token_hex(32)
+        digest = self._nonce_digest(nonce)
+        expires = now + ttl_seconds
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""
+                    INSERT INTO sandbox_attestation_challenges (
+                        nonce_digest, manifest_digest, runtime_instance_id,
+                        process_pid, process_start_time_ticks, host_boot_id,
+                        issued_at_unix, expires_at_unix, status, consumed_at_unix
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'issued', NULL)
+                """, (
+                    digest, manifest_digest, runtime_instance_id, process_pid,
+                    process_start_time_ticks, host_boot_id, now, expires,
+                ))
+                db.commit()
+        except sqlite3.IntegrityError as exc:
+            raise SandboxRuntimeError("challenge nonce collision or ledger constraint failure") from exc
+        except sqlite3.Error as exc:
+            raise SandboxRuntimeError("challenge ledger could not persist issuance") from exc
+        return SandboxAttestationChallenge(
+            nonce=nonce,
+            manifest_digest=manifest_digest,
+            runtime_instance_id=runtime_instance_id,
+            process_pid=process_pid,
+            process_start_time_ticks=process_start_time_ticks,
+            host_boot_id=host_boot_id,
+            issued_at_unix=now,
+            expires_at_unix=expires,
+        )
+
+    def consume_verified(
+        self,
+        *,
+        nonce: str,
+        manifest_digest: str,
+        runtime_instance_id: str,
+        process_pid: int,
+        process_start_time_ticks: int,
+        host_boot_id: str,
+        now_unix: int | None = None,
+    ) -> SandboxAttestationConsumption:
+        """Atomically consume an exact challenge after signature verification."""
+        if type(nonce) is not str or not _NONCE_RE.fullmatch(nonce):
+            raise SandboxRuntimeError("challenge nonce is invalid")
+        self._validate_binding(
+            manifest_digest, runtime_instance_id, process_pid,
+            process_start_time_ticks, host_boot_id,
+        )
+        now = int(time.time()) if now_unix is None else now_unix
+        if type(now) is not int or now < 0:
+            raise SandboxRuntimeError("challenge consumption time is invalid")
+        digest = self._nonce_digest(nonce)
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("""
+                    SELECT * FROM sandbox_attestation_challenges
+                    WHERE nonce_digest = ?
+                """, (digest,)).fetchone()
+                if row is None:
+                    db.rollback()
+                    raise SandboxRuntimeError("challenge is unknown or already pruned")
+                if row["status"] != "issued":
+                    db.rollback()
+                    raise SandboxRuntimeError("challenge has already been consumed or expired")
+                if row["expires_at_unix"] <= now:
+                    db.execute("""
+                        UPDATE sandbox_attestation_challenges
+                        SET status = 'expired'
+                        WHERE nonce_digest = ? AND status = 'issued'
+                    """, (digest,))
+                    db.commit()
+                    raise SandboxRuntimeError("challenge has expired")
+                expected = (
+                    row["manifest_digest"], row["runtime_instance_id"],
+                    row["process_pid"], row["process_start_time_ticks"],
+                    row["host_boot_id"],
+                )
+                supplied = (
+                    manifest_digest, runtime_instance_id, process_pid,
+                    process_start_time_ticks, host_boot_id,
+                )
+                if expected != supplied:
+                    db.rollback()
+                    raise SandboxRuntimeError("challenge binding does not match verified attestation")
+                changed = db.execute("""
+                    UPDATE sandbox_attestation_challenges
+                    SET status = 'consumed', consumed_at_unix = ?
+                    WHERE nonce_digest = ? AND status = 'issued' AND expires_at_unix > ?
+                """, (now, digest, now)).rowcount
+                if changed != 1:
+                    db.rollback()
+                    raise SandboxRuntimeError("challenge could not be consumed exactly once")
+                db.commit()
+        except SandboxRuntimeError:
+            raise
+        except sqlite3.Error as exc:
+            raise SandboxRuntimeError("challenge ledger could not consume challenge") from exc
+        return SandboxAttestationConsumption(
+            nonce_digest=digest,
+            consumed_at_unix=now,
+        )
+
+    def prune(self, *, now_unix: int | None = None, retain_seconds: int = 86400) -> int:
+        """Delete expired/consumed challenge rows after a bounded retention period."""
+        now = int(time.time()) if now_unix is None else now_unix
+        if type(now) is not int or now < 0 or type(retain_seconds) is not int or not 3600 <= retain_seconds <= 31_536_000:
+            raise SandboxRuntimeError("challenge retention parameters are invalid")
+        cutoff = now - retain_seconds
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""
+                    UPDATE sandbox_attestation_challenges
+                    SET status = 'expired'
+                    WHERE status = 'issued' AND expires_at_unix <= ?
+                """, (now,))
+                deleted = db.execute("""
+                    DELETE FROM sandbox_attestation_challenges
+                    WHERE status IN ('consumed', 'expired') AND expires_at_unix < ?
+                """, (cutoff,)).rowcount
+                db.commit()
+                return int(deleted)
+        except sqlite3.Error as exc:
+            raise SandboxRuntimeError("challenge ledger pruning failed") from exc
