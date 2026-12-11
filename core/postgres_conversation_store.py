@@ -131,6 +131,12 @@ class PostgresConversationStore(ConversationStore):
         with self._connect() as db:
             for statement in statements:
                 db.execute(statement)
+            # A nullable metadata column is an additive, non-destructive upgrade.
+            # Existing conversation content and idempotency keys are untouched.
+            db.execute(
+                "ALTER TABLE conversation_messages "
+                "ADD COLUMN IF NOT EXISTS verification_json TEXT"
+            )
 
     def close(self) -> None:
         """Close the pool during application shutdown."""
