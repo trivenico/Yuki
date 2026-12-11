@@ -1450,22 +1450,25 @@ class ConversationService:
                             "Please retry after the evidence sources are checked."
                         )
                     elif self.semantic_verifier is not None and reconciled_claims:
+                        semantic_evidence = _build_semantic_verification_evidence(
+                            provider_results, reconciled_claims,
+                        )
                         try:
                             semantic_check = run_semantic_verifier(
                                 self.semantic_verifier, answer,
-                                _build_semantic_verification_evidence(provider_results, reconciled_claims),
+                            semantic_evidence,
                             )
                         except Exception:
                             self.semantic_verification_audit.record(
                                 owner_id=owner_id, conversation_id=conversation_id,
-                                answer=answer, evidence=reconciled_claims,
+                                answer=answer, evidence=semantic_evidence,
                                 verifier_identity=getattr(self.semantic_verifier, "identity", ()),
                                 report=None, reason_code="verifier_execution_or_report_error",
                             )
                             raise
                         self.semantic_verification_audit.record(
                             owner_id=owner_id, conversation_id=conversation_id,
-                            answer=answer, evidence=reconciled_claims,
+                            answer=answer, evidence=semantic_evidence,
                             verifier_identity=getattr(self.semantic_verifier, "identity", ()),
                             report=semantic_check,
                             reason_code="all_claims_supported" if semantic_check["valid"] else "unsupported_or_uncertain_claim",
