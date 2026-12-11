@@ -34,6 +34,18 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertTrue((Path(directory) / "yuki_agent_health.sqlite3").exists())
             self.assertIs(built.supervisor.agent_health_store, built.health)
             self.assertEqual(built.health.snapshot(), ())
+            self.assertEqual(built.controller.status()["status"], "stopped")
+            self.assertTrue(built.controller.start())
+            self.assertFalse(built.controller.start())
+            self.assertTrue(built.controller.stop(timeout_seconds=2.0))
+            self.assertEqual(built.controller.status()["status"], "stopped")
+
+    def test_controller_stop_is_idempotent_when_not_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            self.assertTrue(built.controller.stop())
+            with self.assertRaises(ValueError):
+                built.controller.stop(timeout_seconds=0)
 
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
