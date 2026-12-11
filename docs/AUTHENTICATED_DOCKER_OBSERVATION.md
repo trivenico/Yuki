@@ -102,3 +102,17 @@ Operational requirements before deployment:
 
 This is now a concrete server and registry implementation, but it has not been executed or integration-tested in this change set. The repository does not yet provide certificate issuance, CA/CRL rotation automation, production supervisor wiring, deployment firewall policy, or a production key-registry integration. Do not expose the endpoint or treat the overall Docker observation path as production-ready until those operational controls and independent security review are complete. Verification still does not authorize execution.
 
+## Durable idempotent evidence delivery receipts
+
+`core/sandbox_docker_delivery_receipts.py` adds a private SQLite receipt ledger. It is required by `AuthenticatedDockerEvidenceIngress` and must use the exact same database file as the verifier's challenge ledger. The ingress now requires one `X-Yuki-Delivery-ID` request header (16–128 safe ASCII characters) and keys receipts by the authenticated client certificate fingerprint plus that delivery ID. The exact envelope SHA-256 is stored before verification.
+
+Receipt states are deliberately conservative:
+
+- `started`: reservation committed before signature verification.
+- `accepted`: verifier succeeded and the minimal lifecycle/version/payload-digest receipt was durably committed.
+- `unknown`: an exception occurred after reservation; the challenge may or may not have been consumed.
+
+A retry with the same certificate, delivery ID and exact envelope returns the stored accepted receipt without re-running verification. Reusing the delivery ID with a different envelope is rejected. A retry while the original receipt is `started` or `unknown` is rejected for operator reconciliation; it is never automatically re-verified. The server returns the same minimal response shape for first acceptance and exact accepted retries. The signed payload bytes are unchanged and the underlying challenge remains one-time.
+
+The receipt reservation and accepted transition are separate transactions from the verifier's lifecycle/challenge transaction. Sharing one SQLite database provides a single durable local ledger and consistent backup/permission boundary, but it does not make the verifier and receipt transition one atomic transaction. A crash after challenge consumption and before receipt acceptance leaves an unresolved receipt; this is intentionally surfaced as unknown rather than risking duplicate side effects. A future implementation may combine receipt acceptance with challenge consumption in one database transaction only by extending the verifier's trusted transaction boundary. Do not manually edit or automatically expire unresolved rows. Retention, operator reconciliation tooling, and multi-host/PostgreSQL transaction semantics remain outstanding.
+
