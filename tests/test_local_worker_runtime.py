@@ -296,6 +296,46 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 ) if item["agent_id"] == "translator")["enabled"]
             )
 
+    def test_local_runtime_can_reactivate_a_deactivated_specialist(self):
+        from automation.agent_activation import TrustedHandlerBinding
+
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                directory, FakeProvider(),
+                trusted_specialist_handlers={
+                    "translator": TrustedHandlerBinding(
+                        lambda _: "trusted translation",
+                        frozenset({"translate"}), frozenset(),
+                    )
+                },
+            )
+            submitted = built.manifest_store.submit(
+                owner_id="manifest-owner",
+                manifest={
+                    "agent_id": "translator", "name": "Translation Specialist",
+                    "version": "1.0.0", "capabilities": ["translate"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = built.manifest_store.review(
+                reviewer_id="reviewer", agent_id="translator", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            kwargs = dict(
+                actor_id=LOCAL_OPERATOR_ACTOR, agent_id="translator",
+                version="1.0.0", expected_digest=approved["digest"],
+            )
+            built.activate_specialist(**kwargs)
+            built.deactivate_specialist(
+                actor_id=LOCAL_OPERATOR_ACTOR, agent_id="translator",
+            )
+            self.assertEqual(built.activate_specialist(**kwargs)["state"], "active")
+            self.assertTrue(next(
+                item for item in built.coordinator.list_agents(
+                    actor_id=LOCAL_OPERATOR_ACTOR,
+                ) if item["agent_id"] == "translator"
+            )["enabled"])
+
     def test_local_runtime_activation_rejects_untrusted_actor_and_unbound_manifest(self):
         from automation.agent_activation import TrustedHandlerBinding
 
