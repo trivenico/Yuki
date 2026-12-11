@@ -59,7 +59,10 @@ class DockerHostObserverConfig:
         if (type(self.expected_labels) is not tuple or not self.expected_labels
                 or len(self.expected_labels) > 32
                 or any(type(pair) is not tuple or len(pair) != 2
-                       or any(type(value) is not str or not value or len(value) > 256 for value in pair)
+                       or type(pair[0]) is not str
+                       or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,127}", pair[0])
+                       or type(pair[1]) is not str
+                       or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}", pair[1])
                        for pair in self.expected_labels)
                 or len({key for key, _ in self.expected_labels}) != len(self.expected_labels)):
             raise ValueError("docker_observer_labels_invalid")
