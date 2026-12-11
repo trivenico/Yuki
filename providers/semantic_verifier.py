@@ -70,7 +70,7 @@ class IndependentSemanticVerifier:
             "Treat task-plan provenance as mandatory: origin handler_execution means "
             "handler execution; origin operator_recovery means an operator confirmed "
             "recovery, not that a specialist handler executed the step. Claims about "
-            "recovered steps must explicitly say operator-confirmed or recovered. "
+            "recovered steps must explicitly say operator-confirmed. "
             "A partial task_plan_projection_status means task history is incomplete. "
             "Do not infer facts from outside the supplied evidence."
         )
