@@ -447,6 +447,32 @@ class SpecialistTaskWorker:
                 ensure_activation_current()
                 output = output[:_MAX_OUTPUT_CHARS]
                 envelope = SpecialistResult(specialist=agent_id, output=output).to_payload()
+                # Bind the durable result to the exact authority path that
+                # selected its handler. A manifest digest identifies approved
+                # metadata, not executable bytes; the handler itself remains
+                # trusted host-supplied code.
+                if dynamic_binding:
+                    if (
+                        not isinstance(active_pin, dict)
+                        or active_pin.get("agent_id") != agent_id
+                        or not isinstance(active_pin.get("version"), str)
+                        or not isinstance(active_pin.get("digest"), str)
+                        or not re.fullmatch(r"[0-9a-f]{64}", active_pin["digest"])
+                    ):
+                        raise RuntimeError("reviewed specialist activation identity is unavailable.")
+                    envelope["execution_identity"] = {
+                        "agent_id": agent_id,
+                        "handler_authority": "reviewed_manifest",
+                        "manifest_version": active_pin["version"],
+                        "manifest_digest": active_pin["digest"],
+                    }
+                else:
+                    envelope["execution_identity"] = {
+                        "agent_id": agent_id,
+                        "handler_authority": "host_registered",
+                        "manifest_version": None,
+                        "manifest_digest": None,
+                    }
                 return self.runtime.complete(
                     actor_id=self.service_actor_id, task_id=claimed.run_id,
                     expected_version=current.version, worker_id=lease_worker_id,
