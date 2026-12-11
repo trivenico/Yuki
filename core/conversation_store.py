@@ -928,6 +928,61 @@ class ConversationStore:
             "started_at": row["started_at"], "updated_at": row["updated_at"],
         } for row in rows]
 
+    def list_tool_recovery_status(
+        self, *, owner_id: str, conversation_id: str, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Return bounded, owner-scoped tool recovery summaries without replay controls."""
+        owner = self._owner(owner_id)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError("conversation_id must be non-empty text.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        with self._connect() as db:
+            owned = db.execute(
+                "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_id=?",
+                (conversation_id, owner),
+            ).fetchone()
+            if owned is None:
+                raise ConversationNotFound("conversation not found.")
+            rows = db.execute(
+                """SELECT request_id, status, checkpoint, started_at, updated_at
+                   FROM conversation_generation_runs
+                   WHERE owner_id=? AND conversation_id=?
+                     AND status IN ('interrupted', 'failed', 'cancelled')
+                   ORDER BY updated_at DESC, request_id ASC LIMIT ?""",
+                (owner, conversation_id, limit),
+            ).fetchall()
+        results = []
+        for row in rows:
+            try:
+                checkpoint = json.loads(row["checkpoint"])
+                recovery = checkpoint.get("tool_recovery") if isinstance(checkpoint, dict) else None
+            except (TypeError, ValueError, json.JSONDecodeError):
+                recovery = None
+            if not isinstance(recovery, dict):
+                continue
+            counts = {}
+            valid = True
+            for key in ("call_count", "completed_count", "recoverable_result_count",
+                        "prepared_count", "claimed_count", "started_count", "unknown_count"):
+                value = recovery.get(key)
+                if type(value) is not int or value < 0 or value > 1000:
+                    valid = False
+                    break
+                counts[key] = value
+            state = recovery.get("state")
+            if not isinstance(state, str) or len(state) > 80:
+                valid = False
+            results.append({
+                "request_id": row["request_id"],
+                "generation_status": row["status"],
+                "state": state if valid else "outcome_unknown",
+                "counts": counts if valid else {},
+                "automatic_replay": False,
+                "started_at": row["started_at"],
+                "updated_at": row["updated_at"],
+            })
+        return results
     def archive_conversation(self, *, owner_id: str, conversation_id: str) -> dict[str, Any]:
         owner = self._owner(owner_id)
         with self._connect() as db:
