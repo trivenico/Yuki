@@ -8,6 +8,7 @@ import weakref
 from api.conversations import YukiConversationAPI
 from api.approval_recovery import AuthenticatedApprovalRecoveryAPI
 from api.task_tool_recovery import AuthenticatedTaskToolRecoveryAPI
+from api.conversation_tool_recovery import AuthenticatedConversationToolRecoveryAPI
 from api.agent_tasks import AuthenticatedAgentTaskAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
@@ -62,6 +63,7 @@ from core.approval_recovery import ApprovalRecoveryScanner
 from core.structured_tool_approvals import StructuredToolApprovalService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.task_tool_recovery import TaskToolRecoveryService
+from core.conversation_tool_recovery import ConversationToolRecoveryService
 from core.task_plan_recovery import TaskPlanRecoveryService
 from core.task_execution_runtime import TaskExecutionRuntime
 from core.task_worker_deployment import TaskWorkerDeployment
@@ -310,6 +312,7 @@ def build_conversation_runtime(
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
     tool_execution_ledger: SQLiteToolExecutionLedger | None = None,
     task_tool_recovery_service: TaskToolRecoveryService | None = None,
+    conversation_tool_recovery_service: ConversationToolRecoveryService | None = None,
     task_execution_runtime: TaskExecutionRuntime | None = None,
     task_worker_deployment: TaskWorkerDeployment | None = None,
     task_plan_recovery_authorize: Callable[..., bool] | None = None,
@@ -349,6 +352,13 @@ def build_conversation_runtime(
         task_tool_recovery_service, TaskToolRecoveryService
     ):
         raise TypeError("task_tool_recovery_service must be a TaskToolRecoveryService.")
+    if conversation_tool_recovery_service is not None and not isinstance(
+        conversation_tool_recovery_service, ConversationToolRecoveryService
+    ):
+        raise TypeError("conversation_tool_recovery_service must be a ConversationToolRecoveryService.")
+    if conversation_tool_recovery_service is not None:
+        if tool_execution_ledger is None or conversation_tool_recovery_service._ledger is not tool_execution_ledger:
+            raise ValueError("conversation recovery must share the configured execution ledger.")
     if task_execution_runtime is not None and not isinstance(
         task_execution_runtime, TaskExecutionRuntime
     ):
@@ -693,6 +703,12 @@ def build_conversation_runtime(
             app = AuthenticatedApprovalRecoveryAPI(app, auth_service, approval_recovery_scanner)
         if task_tool_recovery_service is not None:
             app = AuthenticatedTaskToolRecoveryAPI(app, auth_service, task_tool_recovery_service)
+        if conversation_tool_recovery_service is not None:
+            if conversation_tool_recovery_service._store is not application.store:
+                raise ValueError("conversation recovery must use the exact configured conversation store.")
+            app = AuthenticatedConversationToolRecoveryAPI(
+                app, auth_service, conversation_tool_recovery_service,
+            )
         return ConversationRuntime(
             app, application, incident_scheduler_deployment,
             task_execution_runtime=task_execution_runtime,
