@@ -342,6 +342,8 @@ def main():
         print(f"Yuki > Durable task runtime unavailable ({type(exc).__name__}); legacy approval-gated tasks remain available.")
     # The conversation runtime already has an earlier fallback registration.
     atexit.register(_close_runtime_resources, task_runtime, None)
+    if local_workers is not None:
+        atexit.register(local_workers.controller.stop)
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
@@ -413,12 +415,16 @@ def main():
             command = input("\nYou > ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nYuki > Goodbye.")
+            if local_workers is not None and not local_workers.controller.stop(timeout_seconds=10.0):
+                print("Yuki > Worker shutdown is still waiting for an in-flight operation; process exit may terminate it.")
             _close_runtime_resources(task_runtime, conversation_runtime)
             return
         if not command:
             continue
         if command in {"/quit", "/exit"}:
             print("Yuki > Goodbye.")
+            if local_workers is not None and not local_workers.controller.stop(timeout_seconds=10.0):
+                print("Yuki > Worker shutdown is still waiting for an in-flight operation; process exit may terminate it.")
             _close_runtime_resources(task_runtime, conversation_runtime)
             return
         if command == "/help":
