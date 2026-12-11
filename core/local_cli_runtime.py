@@ -75,7 +75,16 @@ def build_local_conversation_runtime(
     if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
         raise ValueError("local owner identity is invalid.")
 
-    provider = provider_factory(config)
+    try:
+        provider = provider_factory(config)
+    except Exception:
+        close = getattr(semantic_verifier, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+        raise
     if require_semantic_verifier:
         verifier_provider = semantic_verifier.provider
         if (
