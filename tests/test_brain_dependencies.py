@@ -13,6 +13,7 @@ class BrainDependencyAuditTests(unittest.TestCase):
         report = build_brain_dependency_audit(object(), runtime, None)
         statuses = {item["key"]: item["status"] for item in report["checks"]}
         self.assertEqual(statuses["answer_evidence_validation"], "connected")
+        self.assertEqual(statuses["semantic_claim_verification"], "disabled")
 
         service.answer_evidence_validator = lambda answer, evidence: {"valid": True}
         report = build_brain_dependency_audit(object(), runtime, None)
