@@ -229,17 +229,15 @@ class AuthenticatedDockerEvidenceIngress:
         try:
             verified = self._verifier.verify(
                 evidence=evidence, owner_id=scope.owner_id, attempt_id=scope.attempt_id,
+                delivery_certificate_sha256=authenticated_peer.certificate_sha256,
+                delivery_id=delivery_id,
+                delivery_envelope_sha256=envelope_digest,
             )
             receipt = {
                 "lifecycle_attempt_id": verified.lifecycle_attempt_id,
                 "lifecycle_version": verified.lifecycle_version,
                 "payload_digest": verified.payload_digest,
             }
-            self._receipts.finish(
-                certificate_sha256=authenticated_peer.certificate_sha256,
-                delivery_id=delivery_id, envelope_sha256=envelope_digest,
-                receipt=receipt,
-            )
             return receipt
         except Exception:
             self._receipts.mark_unknown(
