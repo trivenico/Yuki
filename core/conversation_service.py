@@ -917,7 +917,7 @@ class ConversationService:
                     raise ConversationConflict("conversation version changed.")
                 return self._replay_or_conflict(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    user_message=duplicate["message"],
+                    user_message=duplicate["message"], request_id=request_id,
                 )
 
             if existing_messages and existing_messages[-1]["role"] == "user":
@@ -1809,7 +1809,7 @@ class ConversationService:
                 ],
             }
 
-    def _replay_or_conflict(self, *, owner_id: str, conversation_id: str, user_message: dict):
+    def _replay_or_conflict(self, *, owner_id: str, conversation_id: str, user_message: dict, request_id: str):
         following = self.store.list_messages(
             owner_id=owner_id, conversation_id=conversation_id,
             after_sequence=user_message["sequence"], limit=1,
@@ -1833,7 +1833,7 @@ class ConversationService:
             # conversation history without re-running the mutation.
             receipt = self.store.get_memory_operation(
                 owner_id=owner_id, conversation_id=conversation_id,
-                request_id=user_message.get("generation_request_id") or user_message.get("idempotency_key"),
+                request_id=request_id,
             )
             if receipt is not None:
                 if receipt["status"] == "completed":
