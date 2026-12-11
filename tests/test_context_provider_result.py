@@ -110,6 +110,33 @@ def test_reconciled_prompt_index_is_compact_and_excludes_claim_prose():
     assert "temporal_evidence" not in result[0]
 
 
+def test_reconciled_prompt_index_preserves_validated_temporal_provenance():
+    temporal = {
+        "contract": "yuki.temporal-evidence.v1",
+        "source": "owner_memory",
+        "source_event_at": None,
+        "record_created_at": None,
+        "record_updated_at": None,
+        "as_of": None,
+        "age_basis": "unknown",
+        "age_seconds": None,
+        "freshness": "not_inferred",
+        "interpretation": "timestamps_and_elapsed_age_describe_provenance_or_retention_not_truth",
+    }
+    provider = ContextProviderResult(
+        "owner_memory", "memory",
+        claims=[{
+            "claim_key": "deployment.region",
+            "claim_value": "east",
+            "text": "Owner supplied east.",
+            "temporal_evidence": temporal,
+        }],
+    )
+    result = reconcile_context_evidence([provider])
+    assert result[0]["temporal_evidence"] == temporal
+    assert result[0]["temporal_evidence"]["freshness"] == "not_inferred"
+
+
 def test_reconciled_prompt_index_fails_closed_when_output_budget_is_exceeded():
     provider = ContextProviderResult(
         "owner_memory", "memory",
