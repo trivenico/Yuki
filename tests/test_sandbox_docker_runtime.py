@@ -42,7 +42,7 @@ class DockerRuntimeAdapterTests(unittest.TestCase):
     @patch("core.sandbox_docker_runtime.run_bounded_command")
     def test_uses_explicit_endpoint_and_read_only_ps_then_inspect(self, run, _preflight):
         run.side_effect = [
-            BoundedCommandResult(0, (CONTAINER + "\\n").encode(), b"", 0.01),
+            BoundedCommandResult(0, (CONTAINER + "\n").encode(), b"", 0.01),
             BoundedCommandResult(0, inspect_json(), b"", 0.02),
         ]
         result = observe_expected_docker_containers(
@@ -67,7 +67,7 @@ class DockerRuntimeAdapterTests(unittest.TestCase):
     @patch("core.sandbox_docker_runtime._preflight_trusted_paths")
     @patch("core.sandbox_docker_runtime.run_bounded_command")
     def test_rejects_listing_that_does_not_match_expected_container(self, run, _preflight):
-        run.return_value = BoundedCommandResult(0, ("d" * 64 + "\\n").encode(), b"", 0.01)
+        run.return_value = BoundedCommandResult(0, ("d" * 64 + "\n").encode(), b"", 0.01)
         with self.assertRaisesRegex(DockerRuntimeAdapterError, "listing_identity_mismatch"):
             observe_expected_docker_containers(
                 endpoint=ENDPOINT,
