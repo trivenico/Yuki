@@ -154,6 +154,22 @@ class SandboxLifecycleStoreTests(unittest.TestCase):
             attempt_id="attempt-store-1", owner_id="owner-store-1",
         ))
 
+    def test_verified_read_fails_closed_when_projection_and_events_diverge(self):
+        self.store.create(self.record)
+        with sqlite3.connect(self.database) as db:
+            raw = db.execute(
+                "SELECT record_json FROM sandbox_lifecycle_attempts WHERE attempt_id=?",
+                ("attempt-store-1",),
+            ).fetchone()[0]
+            changed = raw.replace('"state":"requested"', '"state":"failed"')
+            digest = hashlib.sha256(changed.encode("utf-8")).hexdigest()
+            db.execute(
+                "UPDATE sandbox_lifecycle_attempts SET record_json=?, record_digest=? WHERE attempt_id=?",
+                (changed, digest, "attempt-store-1"),
+            )
+        with self.assertRaisesRegex(ValueError, "event_chain_invalid"):
+            self.store.get_verified(attempt_id="attempt-store-1", owner_id="owner-store-1")
+
 
 if __name__ == "__main__":
     unittest.main()
