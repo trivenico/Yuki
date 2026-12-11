@@ -19,6 +19,7 @@ from typing import Any, Sequence
 from core.agent_execution_loop import AgentExecutionLoop, validate_model_request_budget
 from core.answer_grounding import apply_grounding_policy
 from core.answer_evidence import validate_answer_evidence
+from core.semantic_verification import run_semantic_verifier
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
@@ -255,7 +256,7 @@ class ConversationService:
     lease additionally coordinates independent service instances sharing storage.
     """
 
-    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None, task_result_context_for_owner=None, tool_execution_ledger=None, executive_planner: ExecutivePlanner | None = None):
+    def __init__(self, store: ConversationStore, agent_loop: AgentExecutionLoop, *, agent_loop_for_owner=None, memory_for_owner=None, intent_router: IntentRouter | None = None, planner: Planner | None = None, persona: Persona = DEFAULT_PERSONA, role_engine: RoleEngine | None = None, lease_ttl_seconds: int = 180, lease_renew_interval_seconds: float = 60.0, working_memory: WorkingMemory | None = None, task_result_context_for_owner=None, tool_execution_ledger=None, executive_planner: ExecutivePlanner | None = None, semantic_verifier=None):
         if not isinstance(store, ConversationStore):
             raise TypeError("store must be a ConversationStore.")
         if not isinstance(agent_loop, AgentExecutionLoop):
@@ -273,6 +274,9 @@ class ConversationService:
             raise TypeError("role_engine must be a RoleEngine instance.")
         self.agent_loop = agent_loop
         self.answer_evidence_validator = validate_answer_evidence
+        if semantic_verifier is not None and not callable(semantic_verifier):
+            raise TypeError("semantic_verifier must be callable when configured.")
+        self.semantic_verifier = semantic_verifier
         # Optional application-composed provider for owner-scoped workspace documents.
         self.knowledge_context_for_owner = None
         self.knowledge_indexer = None
@@ -1384,6 +1388,16 @@ class ConversationService:
                             "evidence references were invalid or a conflict was not fully represented. "
                             "Please retry after the evidence sources are checked."
                         )
+                    elif self.semantic_verifier is not None and reconciled_claims:
+                        semantic_check = run_semantic_verifier(
+                            self.semantic_verifier, answer, reconciled_claims,
+                        )
+                        if not semantic_check["valid"]:
+                            status = "failed"
+                            answer = (
+                                "I couldn't safely present that answer because independent "
+                                "evidence verification found unsupported or uncertain claims."
+                            )
             except _GenerationLeaseLost:
                 raise
             except Exception:
