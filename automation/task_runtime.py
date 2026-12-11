@@ -15,6 +15,7 @@ from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRun
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_MAX_RETRY_GENERATIONS = 3
 
 
 @dataclass(frozen=True)
@@ -386,6 +387,28 @@ class TaskRuntime:
 
 
 
+    def _retry_generation(self, run: WorkflowRun) -> int:
+        """Count retry ancestry from durable creation events; reject corrupt cycles."""
+        depth = 0
+        current = run
+        visited = {run.run_id}
+        while depth <= _MAX_RETRY_GENERATIONS:
+            events = self.store.list_task_events(current.run_id, limit=100)
+            creation = next((event for event in events if event.kind == "task.created"), None)
+            parent_id = creation.payload.get("retry_of") if creation else None
+            if parent_id is None:
+                return depth
+            if (not isinstance(parent_id, str) or not parent_id.strip()
+                    or parent_id in visited):
+                raise WorkflowTransitionError("retry lineage is invalid; manual review is required.")
+            parent = self.store.get(parent_id)
+            if parent is None:
+                raise WorkflowTransitionError("retry lineage is incomplete; manual review is required.")
+            visited.add(parent_id)
+            depth += 1
+            current = parent
+        return depth
+
     def retry_failed(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
         """Explicitly enqueue a fresh task from failed/interrupted work; never replay in place.
 
@@ -407,6 +430,14 @@ class TaskRuntime:
             raise WorkflowConflict("task version changed; reload before retrying.")
         if original.state not in {"failed", "interrupted"}:
             raise WorkflowTransitionError("only failed or interrupted tasks can be retried.")
+        # Specialist dispatches must be recreated through the coordinator so a
+        # retry cannot silently bind old work to a newly activated manifest version.
+        if original.workflow_name.startswith("agent-"):
+            raise WorkflowTransitionError(
+                "specialist tasks must be redispatched through the coordinator."
+            )
+        if self._retry_generation(original) >= _MAX_RETRY_GENERATIONS:
+            raise WorkflowTransitionError("retry_limit_exceeded")
         # A stable key makes duplicate submissions for the same observed version idempotent.
         # New retries must always enter the owner-scoped namespace. Legacy
         # unowned tasks are assigned to the explicitly authorized retrying actor;
