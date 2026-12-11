@@ -189,6 +189,12 @@ After signature and claim verification, `verify_host_attestation_once` consumes 
 
 This is a replay-prevention primitive, not a complete verifier service. The SQLite file must be on storage shared by every control-plane process that may verify the same challenge; separate local databases do not provide cross-host replay protection. SQLite is not a substitute for a highly available transactional ledger in a multi-host deployment. Challenge issuance must occur only after the trusted launch supervisor has established the actual runtime/process binding. The store does not authenticate that supervisor, verify the host key, or authorize execution. The current sandbox runtime remains fail-closed.
 
+### Cgroup-v2 ancestor limit inspection
+
+`inspect_cgroup_v2_hierarchy_limits` supplements the leaf-only diagnostic reader by walking the canonical cgroup path from the cgroup-v2 root to the workload leaf. It records each ancestor's CPU quota/period, memory, swap, and PID limits; checks that the CPU, memory, and PID controllers are available at the root and enabled for every descendant subtree; and reports the most restrictive finite limits. CPU quota is compared as a quota/period ratio rather than comparing raw quota values. Missing controls, disabled controllers, malformed values, symlinked directories, and inaccessible ancestors fail closed.
+
+The result remains diagnostic-only. It does not independently establish the workload's cgroup membership, prevent migration, inspect writable delegation, prove kernel enforcement, or include I/O limits and pressure behavior. The existing `CgroupV2Limits` leaf-only type is unchanged; callers must explicitly request the hierarchy result when effective ancestor limits are relevant. Neither result authorizes execution.
+
 ### Acceptance test protocol
 
 The canary suite must run only on a dedicated disposable test host with no owner secrets and no production credentials. Each test records its exact policy/image/runtime digests and expected denial. At minimum, test host sentinel access, source write attempts, symlink traversal, host socket/device access, host/loopback/link-local/metadata egress, namespace entry, capability escalation, seccomp-denied syscalls, LSM denials, cgroup CPU/memory/PID limits, disk/output quotas, cancellation, daemon restart, and complete cleanup. A test that cannot run is inconclusive, not a pass.
