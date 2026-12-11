@@ -929,6 +929,38 @@ class TaskStore:
             record["session_id"] = session_id
             return record
 
+    def get_completion_event_for_owner(
+        self, task_id: str, *, owner_id: str, session_id: str,
+        task_type: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Return the latest task event only inside the exact owner/session scope."""
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
+            raise ValueError("task_id must be non-empty bounded text")
+        if task_type is not None and (
+            not isinstance(task_type, str) or not task_type.strip() or len(task_type) > 120
+        ):
+            raise ValueError("task_type must be bounded non-empty text")
+        owner_hash, session_hash = self._approval_identity(owner_id, session_id)
+        with self._session() as db:
+            row = db.execute(
+                """SELECT e.sequence,e.task_id,e.at,e.event,
+                          CASE WHEN length(CAST(e.details_json AS BLOB)) <= 4096
+                               THEN e.details_json ELSE NULL END AS bounded_details_json
+                   FROM agent_task_events e
+                   JOIN agent_tasks t ON t.id=e.task_id
+                   WHERE e.task_id=? AND t.owner_hash=? AND t.session_hash=?
+                     AND (? IS NULL OR t.task_type=?)
+                   ORDER BY e.sequence DESC LIMIT 1""",
+                (task_id, owner_hash, session_hash, task_type, task_type),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "sequence": row["sequence"], "task_id": row["task_id"],
+            "at": row["at"], "event": row["event"],
+            "details": self._project_owner_event_details(row["bounded_details_json"]),
+        }
+
     def list_tasks_for_owner(
         self, *, owner_id: str, session_id: str, status: str | None = None,
         limit: int = 50, max_result_bytes: int = 16_384,
