@@ -13,6 +13,7 @@ from typing import Any
 _MAX_RESPONSE_BYTES = 256 * 1024
 _CONTAINER_ID = re.compile(r"^[a-f0-9]{64}$")
 _IMAGE_ID = re.compile(r"^sha256:[a-f0-9]{64}$")
+_IMAGE_REFERENCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:+-]{0,200}@sha256:[a-f0-9]{64}$")
 _LABEL_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$")
 
 
@@ -89,6 +90,8 @@ def parse_container_id_listing(
         ids.append(value)
         if len(ids) > max_containers:
             raise DockerObservationError("docker_observation_container_limit_exceeded")
+    if not ids:
+        raise DockerObservationError("docker_observation_listing_empty")
     return tuple(sorted(ids))
 
 
@@ -120,7 +123,7 @@ def parse_exact_container_observations(
         if (type(key) is not str or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,127}", key)
                 or type(value) is not str or not _LABEL_VALUE.fullmatch(value)):
             raise DockerObservationError("docker_observation_expected_label_invalid")
-    if type(expected_image_reference) is not str or "@sha256:" not in expected_image_reference:
+    if type(expected_image_reference) is not str or not _IMAGE_REFERENCE.fullmatch(expected_image_reference):
         raise DockerObservationError("docker_observation_image_reference_invalid")
     if type(expected_image_id) is not str or not _IMAGE_ID.fullmatch(expected_image_id):
         raise DockerObservationError("docker_observation_image_id_invalid")
