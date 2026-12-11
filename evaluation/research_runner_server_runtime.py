@@ -49,10 +49,18 @@ class ResearchRunnerServerSupervisor:
             with self._lock:
                 self._failure = exc
                 self._state = "failed"
+            self._close_listener()
         else:
             with self._lock:
                 if self._state == "running":
                     self._state = "stopped"
+
+    def _close_listener(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        self._server.server_close()
 
     def start(self) -> None:
         with self._lock:
@@ -80,6 +88,7 @@ class ResearchRunnerServerSupervisor:
         with self._lock:
             if self._state == "failed":
                 failure = self._failure
+                self._close_listener()
                 raise RuntimeError("research_runner_server_start_failed") from failure
             if self._state != "starting":
                 raise RuntimeError("research_runner_server_state_changed_during_start")
@@ -104,9 +113,7 @@ class ResearchRunnerServerSupervisor:
             if thread.is_alive():
                 raise TimeoutError("research_runner_server_shutdown_timeout")
         with self._lock:
-            if not self._closed:
-                self._server.server_close()
-                self._closed = True
+            self._close_listener()
             if self._state != "failed":
                 self._state = "stopped"
 
