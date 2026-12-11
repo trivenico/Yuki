@@ -409,6 +409,12 @@ class ConversationStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
         with self._connect() as db:
+            owned = db.execute(
+                "SELECT 1 FROM conversations WHERE conversation_id=? AND owner_id=?",
+                (conversation_id, owner),
+            ).fetchone()
+            if owned is None:
+                raise ConversationNotFound("conversation not found.")
             rows = db.execute(
                 """SELECT mo.request_id, mo.operation, mo.status, mo.created_at, mo.updated_at
                    FROM conversation_memory_operations AS mo
