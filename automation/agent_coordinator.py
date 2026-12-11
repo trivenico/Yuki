@@ -881,6 +881,8 @@ class SpecialistAgentCoordinator:
             raise AgentPlanError("dispatch intent is malformed.") from exc
         if not valid(decoded):
             raise AgentPlanError("dispatch intent is malformed.")
+        if decoded["name"] != f"agent-{agent_id}-{subtask_id}":
+            raise AgentPlanError("proposed dispatch specialist identity does not match its task name.")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
