@@ -90,6 +90,32 @@ class ConversationAPITests(unittest.TestCase):
             owner_id=self.user.user_id, conversation_id=cid,
             lease_token=lease_token,
         )
+        unknown_request_id = "review-unknown-receipt"
+        store.append_message(
+            owner_id=self.user.user_id, conversation_id=cid,
+            role="user", content="Correct this detail",
+            idempotency_key=unknown_request_id, expected_version=1,
+            generation_request_id=unknown_request_id,
+        )
+        unknown_lease = "review-unknown-lease"
+        store.acquire_generation_lease(
+            owner_id=self.user.user_id, conversation_id=cid,
+            lease_token=unknown_lease, ttl_seconds=30,
+        )
+        store.begin_memory_operation(
+            owner_id=self.user.user_id, conversation_id=cid,
+            request_id=unknown_request_id, operation="correct",
+            fingerprint="f" * 64, lease_token=unknown_lease,
+        )
+        store.finish_memory_operation(
+            owner_id=self.user.user_id, conversation_id=cid,
+            request_id=unknown_request_id, status="unknown",
+            result=None, lease_token=unknown_lease,
+        )
+        store.release_generation_lease(
+            owner_id=self.user.user_id, conversation_id=cid,
+            lease_token=unknown_lease,
+        )
 
         status, data, _ = self.request(
             "GET", f"/v1/conversations/{cid}/memory-operations",
@@ -97,11 +123,18 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertTrue(data["review_only"])
-        self.assertEqual(data["operations"], [{
-            "request_id": request_id, "operation": "remember", "status": "started",
-            "created_at": data["operations"][0]["created_at"],
-            "updated_at": data["operations"][0]["updated_at"],
-        }])
+        self.assertEqual(
+            {(item["request_id"], item["operation"], item["status"])
+             for item in data["operations"]},
+            {
+                (request_id, "remember", "started"),
+                (unknown_request_id, "correct", "unknown"),
+            },
+        )
+        self.assertTrue(all(
+            set(item) == {"request_id", "operation", "status", "created_at", "updated_at"}
+            for item in data["operations"]
+        ))
 
         other = store.create_conversation(owner_id="another-owner")
         status, data, _ = self.request(
