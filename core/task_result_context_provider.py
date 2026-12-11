@@ -233,6 +233,61 @@ class TaskResultContextProvider:
                 raise TaskResultContextError(
                     "Selected task contains invalid task-plan result provenance; no model request should be sent."
                 ) from exc
+        # Operator-recovered step results must also reconcile to the
+        # owner/session-scoped recovery journal. The result envelope alone is
+        # not enough: it could otherwise be presented as though a handler ran.
+        plan_records = (
+            result_payload.get("task_plan_step_results", {})
+            if isinstance(result_payload, Mapping) else {}
+        )
+        recovered_records = [
+            record for record in plan_records.values()
+            if isinstance(record, Mapping)
+            and isinstance(record.get("provenance"), Mapping)
+            and record["provenance"].get("origin") == "operator_recovery"
+        ] if isinstance(plan_records, Mapping) else []
+        if recovered_records:
+            events_getter = getattr(self._task_store, "events_for_owner", None)
+            if not callable(events_getter):
+                raise TaskResultContextError(
+                    "Task store cannot verify operator-recovery journal provenance; no model request should be sent."
+                )
+            try:
+                recovery_events = events_getter(
+                    task_id, owner_id=owner_id, session_id=session_id,
+                    after_sequence=0, limit=200,
+                )
+            except Exception as exc:
+                raise TaskResultContextError(
+                    "Operator-recovery journal could not be safely resolved; no model request should be sent."
+                ) from exc
+            if not isinstance(recovery_events, list) or len(recovery_events) > 200:
+                raise TaskResultContextError(
+                    "Operator-recovery journal projection is invalid; no model request should be sent."
+                )
+            for record in recovered_records:
+                provenance = record["provenance"]
+                matching = []
+                for event_record in recovery_events:
+                    if not isinstance(event_record, Mapping):
+                        continue
+                    details = event_record.get("details")
+                    if (
+                        event_record.get("task_id") == task_id
+                        and event_record.get("event") == "task_plan_step_recovery_completed"
+                        and isinstance(details, Mapping)
+                        and details.get("step_id") == record.get("step_id")
+                        and details.get("plan_digest") == record.get("plan_digest")
+                        and details.get("result_sha256") == record.get("result_sha256")
+                        and details.get("recovery_resolution") == "confirmed_completed"
+                        and details.get("actor_id") == provenance.get("actor_id")
+                        and details.get("resolution_reference") == provenance.get("resolution_reference")
+                    ):
+                        matching.append(event_record)
+                if len(matching) != 1 or type(matching[0].get("sequence")) is not int:
+                    raise TaskResultContextError(
+                        "Operator-recovered task step does not match exactly one recovery journal event; no model request should be sent."
+                    )
         # A successful status field alone is not sufficient provenance.
         # Require the owner-scoped latest journal event to bind this exact result.
         event_getter = getattr(self._task_store, "get_completion_event_for_owner", None)
