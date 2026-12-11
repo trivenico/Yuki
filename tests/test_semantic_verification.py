@@ -121,3 +121,37 @@ def test_rejects_malformed_omitted_claim_entries():
             [{"source": "workspace_knowledge"}],
             report,
         )
+
+
+
+def test_deterministic_coverage_rejects_an_unreviewed_second_fact():
+    answer = "The service has 3 replicas. The database has 2 replicas."
+    report = _report(claim="The service has 3 replicas.")
+    with pytest.raises(SemanticVerificationError, match="coverage"):
+        validate_semantic_verification(answer, [{}], report)
+
+
+@pytest.mark.parametrize("answer", [
+    "The service has 3 replicas.\n- The database has 2 replicas.",
+    "| Component | Replicas |\n|---|---|\n| API | 3 replicas |\n| DB | 2 replicas |",
+    "The service has 3 replicas; the database has 2 replicas.",
+    "The service launched in 2025. The current version is 4.2.",
+])
+def test_deterministic_coverage_requires_all_structured_factual_units(answer):
+    report = _report(claim="The service has 3 replicas.")
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification(answer, [{}], report)
+
+
+def test_deterministic_coverage_accepts_all_answer_facts_when_reported():
+    answer = "The service has 3 replicas. The database has 2 replicas."
+    report = {
+        "schema_version": 1,
+        "coverage_complete": True,
+        "omitted_claims": [],
+        "claims": [
+            {"claim": "The service has 3 replicas.", "verdict": "supported", "evidence_refs": [0]},
+            {"claim": "The database has 2 replicas.", "verdict": "supported", "evidence_refs": [0]},
+        ],
+    }
+    assert validate_semantic_verification(answer, [{}], report)["valid"] is True
