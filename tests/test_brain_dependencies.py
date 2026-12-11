@@ -109,6 +109,28 @@ class BrainDependencyAuditTests(unittest.TestCase):
         self.assertEqual(statuses["specialist_runtime_identity"], "connected")
         self.assertEqual(statuses["specialist_handler_registry"], "connected")
         self.assertEqual(statuses["specialist_owner_session_boundary"], "connected")
+        self.assertEqual(statuses["specialist_health_routing"], "disabled")
+
+        specialist.health_aware_routing = True
+        specialist.health = object()
+        specialist.provider_health = object()
+        specialist.provider_by_agent = {"research": "selected", "coding": "selected"}
+        report = build_brain_dependency_audit(
+            object(), None, None, specialist_runtime=specialist,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["specialist_health_routing"], "disconnected")
+
+        specialist.coordinator._health_router = SimpleNamespace(
+            coordinator=coordinator, agent_health=specialist.health,
+            provider_health=specialist.provider_health,
+            provider_by_agent=specialist.provider_by_agent,
+        )
+        report = build_brain_dependency_audit(
+            object(), None, None, specialist_runtime=specialist,
+        )
+        statuses = {item["key"]: item["status"] for item in report["checks"]}
+        self.assertEqual(statuses["specialist_health_routing"], "connected")
 
         worker.runtime = object()
         report = build_brain_dependency_audit(
