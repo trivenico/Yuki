@@ -130,6 +130,18 @@ def build_brain_dependency_audit(
     specialist_store = getattr(specialist_task_runtime, "store", None)
     specialist_handlers = getattr(specialist_worker, "handlers", {})
     specialist_agents = getattr(specialist_coordinator, "agents", {})
+    specialist_activation = getattr(specialist_worker, "activation_registry", None)
+    specialist_manifest_store = getattr(specialist_runtime, "manifest_store", None)
+    specialist_activation_bindings = getattr(specialist_activation, "handler_bindings", {})
+    specialist_activation_ok = (
+        specialist_activation is not None
+        and specialist_activation is getattr(specialist_runtime, "activation_registry", None)
+        and specialist_manifest_store is not None
+        and getattr(specialist_activation, "catalog", None) is specialist_manifest_store
+        and isinstance(specialist_activation_bindings, Mapping)
+        and callable(getattr(specialist_activation, "resolve", None))
+        and callable(getattr(specialist_activation, "get_active", None))
+    )
     specialist_runtime_ok = (
         specialist_task_runtime is not None
         and specialist_coordinator is not None
@@ -144,12 +156,26 @@ def build_brain_dependency_audit(
     )
     specialist_registry_ok = (
         specialist_runtime_ok
+        and specialist_activation_ok
         and isinstance(specialist_handlers, Mapping)
         and isinstance(specialist_agents, Mapping)
         and bool(specialist_agents)
-        and set(specialist_handlers) == set(specialist_agents)
-        and all(getattr(agent, "enabled", False) is True
-                for agent in specialist_agents.values())
+        and set(specialist_agents) == (set(specialist_handlers) | set(specialist_activation_bindings))
+        and all(
+            (
+                getattr(agent, "enabled", False) is False
+                and (agent_id not in specialist_activation_bindings
+                     or specialist_activation.resolve(agent_id=agent_id) is None)
+            ) or (
+                getattr(agent, "enabled", False) is True
+                and (
+                    specialist_activation.resolve(agent_id=agent_id) is not None
+                    if agent_id in specialist_activation_bindings
+                    else agent_id in specialist_handlers
+                )
+            )
+            for agent_id, agent in specialist_agents.items()
+        )
     )
     specialist_isolation_ok = (
         specialist_runtime_ok
@@ -234,8 +260,10 @@ def build_brain_dependency_audit(
          "CLI recovery audit sink exposes durable record and read operations; it is recorded by the host after recovery."),
         ("specialist_runtime_identity", specialist_runtime_ok,
          "Specialist coordinator, supervisor, worker, and task runtime share the same runtime; operator and worker principals are distinct."),
+        ("specialist_activation_registry", specialist_activation_ok,
+         "Local worker and Brain composition share the versioned manifest store and the host-owned activation registry."),
         ("specialist_handler_registry", specialist_registry_ok,
-         "Worker handlers exactly match the coordinator's enabled specialist registry."),
+         "Coordinator entries resolve only to built-in handlers or currently active reviewed manifests with trusted host bindings; disabled dynamic entries have no active pin."),
         ("specialist_owner_session_boundary", specialist_isolation_ok,
          "Specialist task and plan APIs expose owner-scoped persistence checks and the local approval session boundary."),
         ("specialist_health_routing", specialist_health_routing_ok,
