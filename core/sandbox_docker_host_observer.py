@@ -10,14 +10,13 @@ from pathlib import Path
 import re
 from typing import Protocol
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
 from core.sandbox_attestation_challenges import (
     SandboxAttestationChallenge,
     SandboxAttestationChallengeStore,
 )
 from core.sandbox_docker_api import observe_docker_api_over_authenticated_peer
 from core.sandbox_docker_signer import (
+    Ed25519SigningHandle,
     SignedDockerObservation,
     sign_authenticated_docker_observation,
 )
@@ -27,8 +26,8 @@ from core.sandbox_lifecycle_store import SandboxLifecycleStore
 class DockerObserverKeyProvider(Protocol):
     """Protected host/HSM adapter; implementations must not export key bytes."""
 
-    def signing_key(self, key_id: str) -> Ed25519PrivateKey:
-        """Return the provisioned Ed25519 signing handle for this key ID."""
+    def signing_key(self, key_id: str) -> Ed25519SigningHandle:
+        """Return a non-exporting signer handle for this provisioned key ID."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,8 +143,8 @@ class TrustedDockerHostObserver:
             key = self._key_provider.signing_key(key_id)
         except Exception:
             raise RuntimeError("docker_observer_key_unavailable") from None
-        if not isinstance(key, Ed25519PrivateKey):
-            raise RuntimeError("docker_observer_key_provider_returned_invalid_key")
+        if not callable(getattr(key, "sign", None)):
+            raise RuntimeError("docker_observer_key_provider_returned_invalid_signer")
         challenge = self._challenge_store.issue(
             manifest_digest=identity.manifest_digest,
             runtime_instance_id=record.container_id,
