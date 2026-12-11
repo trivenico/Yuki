@@ -6,6 +6,7 @@ grant the terminal an implicit ability to execute tools.
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Callable
 
 from core.agent_execution_loop import AgentExecutionLoop
@@ -20,6 +21,7 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 from core.token_usage import TokenUsageTracker
 from providers.factory import create_provider
+from providers.semantic_verifier import IndependentSemanticVerifier
 
 
 class _DenyAllLocalTools:
@@ -52,6 +54,15 @@ def build_local_conversation_runtime(
         raise TypeError("token_usage_tracker must be a TokenUsageTracker.")
     if semantic_verifier is not None and not callable(semantic_verifier):
         raise TypeError("semantic_verifier must be callable.")
+    required_raw = os.environ.get("YUKI_REQUIRE_SEMANTIC_VERIFIER", "false").strip().lower()
+    if required_raw not in {"true", "false"}:
+        raise RuntimeError("YUKI_REQUIRE_SEMANTIC_VERIFIER must be exactly 'true' or 'false'.")
+    require_semantic_verifier = required_raw == "true"
+    if require_semantic_verifier and not isinstance(semantic_verifier, IndependentSemanticVerifier):
+        raise RuntimeError(
+            "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but no independent semantic verifier "
+            "was supplied; refusing to compose the local Brain runtime."
+        )
     # Validate all caller-controlled runtime settings before constructing a
     # provider or touching persistent identity/storage resources.
     max_turns = config.get("max_agent_steps", 8)
@@ -65,6 +76,20 @@ def build_local_conversation_runtime(
         raise ValueError("local owner identity is invalid.")
 
     provider = provider_factory(config)
+    if require_semantic_verifier:
+        verifier_provider = semantic_verifier.provider
+        if (
+            verifier_provider is provider
+            or semantic_verifier.identity != IndependentSemanticVerifier.provider_identity(verifier_provider)
+            or semantic_verifier.identity == IndependentSemanticVerifier.provider_identity(provider)
+        ):
+            close = getattr(semantic_verifier, "close", None)
+            if callable(close):
+                close()
+            raise RuntimeError(
+                "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but verifier identity is not independent; "
+                "refusing to compose the local Brain runtime."
+            )
     if memory_for_owner is None and config.get("memory_enabled", False):
         memory_for_owner = OwnerMemoryFactory(
             config,
