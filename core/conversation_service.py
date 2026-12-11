@@ -212,8 +212,17 @@ def _build_semantic_verification_evidence(
                 separators=(",", ":"), allow_nan=False,
             )
             actual_digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-            if actual_digest != digest or len(content) > 12_000:
-                raise ValueError("task-result verification record failed digest or size validation")
+            lifecycle = record.get("lifecycle")
+            completion_event = lifecycle.get("completion_event") if isinstance(lifecycle, Mapping) else None
+            if (
+                actual_digest != digest or len(content) > 12_000
+                or not isinstance(completion_event, Mapping)
+                or type(completion_event.get("sequence")) is not int
+                or completion_event.get("sequence") < 1
+                or not isinstance(completion_event.get("at"), str)
+                or completion_event.get("result_sha256") != digest
+            ):
+                raise ValueError("task-result verification record failed digest, lifecycle, or size validation")
             evidence.append({
                 "kind": "source_excerpt",
                 "source": "task_result",
@@ -221,6 +230,7 @@ def _build_semantic_verification_evidence(
                 "step_id": step_id,
                 "trust": "untrusted_reference",
                 "content_sha256": digest,
+                "completion_event": dict(completion_event),
                 "content": content,
             })
     if len(evidence) + len(reconciled_claims) > 32:
