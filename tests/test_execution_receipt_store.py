@@ -28,6 +28,8 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
             owner_id="owner-1", experiment_id="experiment-1",
             candidate_digest="b" * 64, benchmark_digest="c" * 64,
             runner_config_digest="d" * 64, manifest_digest="e" * 64,
+            key_id="runner-key-1", candidate_id="candidate-1",
+            benchmark_id="benchmark-1", benchmark_version=1, runner_id="runner-1",
             ttl_seconds=60, now_unix=self.now - 5,
         )
         self.claims = {
