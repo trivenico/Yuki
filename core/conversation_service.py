@@ -821,6 +821,7 @@ class ConversationService:
                         owner_id=owner_id, conversation_id=conversation_id,
                         role="assistant",
                         content="This response was interrupted before completion. Please submit a new request; Yuki will not automatically repeat potentially side-effecting actions.",
+                        verification=_verification_provenance(reason="generation_failed"),
                         idempotency_key="assistant:" + generation["request_id"],
                         expected_version=conversation_now["version"],
                     )
