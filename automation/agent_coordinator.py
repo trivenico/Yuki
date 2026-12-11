@@ -1033,7 +1033,7 @@ class SpecialistAgentCoordinator:
                 cursor = db.execute(
                     "UPDATE agent_plan_subtasks SET agent_id=?, status=? "
                     "WHERE plan_id=? AND subtask_id=? AND task_id IS NULL "
-                    "AND status='pending'",
+                    "AND dispatch_intent_json IS NULL AND status='pending'",
                     (agent_id, status, plan_id, subtask_id),
                 )
             else:
