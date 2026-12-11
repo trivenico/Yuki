@@ -164,7 +164,7 @@ def verify_execution_receipt(
             raise SandboxRuntimeError(f"execution receipt {field} must be a lowercase SHA-256 digest")
     if type(parsed["benchmark_version"]) is not int or parsed["benchmark_version"] < 1:
         raise SandboxRuntimeError("execution receipt benchmark version is invalid")
-    if parsed["status"] not in {"succeeded", "failed", "cancelled", "timed_out"}:
+    if type(parsed["status"]) is not str or parsed["status"] not in {"succeeded", "failed", "cancelled", "timed_out"}:
         raise SandboxRuntimeError("execution receipt status is invalid")
 
     started, completed = parsed["started_at_unix"], parsed["completed_at_unix"]
