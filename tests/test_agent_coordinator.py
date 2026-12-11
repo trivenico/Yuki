@@ -625,7 +625,10 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         committed = self.coordinator._persist_dispatch_intent(
             plan_id=plan.plan_id, subtask_id="collect", proposed_intent=first,
         )
-        replayed = self.coordinator._persist_dispatch_intent(
+        restarted = SpecialistAgentCoordinator(
+            self.runtime, self.db_path, (), authorize=self.agent_auth,
+        )
+        replayed = restarted._persist_dispatch_intent(
             plan_id=plan.plan_id, subtask_id="collect", proposed_intent=competing,
         )
         self.assertEqual(committed, first)
@@ -651,6 +654,73 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             },
         )
         self.assertIsNone(intent)
+
+    def test_dispatch_intent_corruption_fails_closed(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="corrupt-dispatch-intent",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",),
+                                  requires_approval=False)],
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET dispatch_intent_json=? "
+                "WHERE plan_id=? AND subtask_id=?",
+                ('{"name":"broken","steps":[]}', plan.plan_id, "collect"),
+            )
+        with self.assertRaises(AgentPlanError):
+            self.coordinator._persist_dispatch_intent(
+                plan_id=plan.plan_id, subtask_id="collect",
+                proposed_intent={
+                    "name": "agent-research-collect",
+                    "steps": [{
+                        "name": "collect", "action": "emit",
+                        "argument": "safe", "requires_approval": False,
+                    }],
+                },
+            )
+
+    def test_legacy_coordinator_database_adds_dispatch_intent_column(self):
+        legacy_path = str(Path(self.tmp.name) / "legacy-coordinator.sqlite3")
+        db = sqlite3.connect(legacy_path)
+        try:
+            db.executescript("""
+                CREATE TABLE agent_plans (
+                    plan_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    request_digest TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE agent_plan_subtasks (
+                    plan_id TEXT NOT NULL,
+                    subtask_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    capabilities_json TEXT NOT NULL,
+                    permissions_json TEXT NOT NULL DEFAULT "[]",
+                    dependencies_json TEXT NOT NULL,
+                    requires_approval INTEGER NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 50,
+                    deadline_at TEXT,
+                    task_id TEXT,
+                    status TEXT NOT NULL,
+                    PRIMARY KEY(plan_id, subtask_id),
+                    FOREIGN KEY(plan_id) REFERENCES agent_plans(plan_id) ON DELETE CASCADE
+                );
+            """)
+            db.commit()
+        finally:
+            db.close()
+        SpecialistAgentCoordinator(
+            self.runtime, legacy_path, (), authorize=self.agent_auth,
+        )
+        migrated = sqlite3.connect(legacy_path)
+        try:
+            columns = {row[1] for row in migrated.execute(
+                "PRAGMA table_info(agent_plan_subtasks)"
+            )}
+        finally:
+            migrated.close()
+        self.assertIn("dispatch_intent_json", columns)
 
 if __name__ == "__main__":
     unittest.main()
