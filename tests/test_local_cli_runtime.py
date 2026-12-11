@@ -212,3 +212,20 @@ class LocalCliRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_runtime_wires_explicit_semantic_verifier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = FakeProvider()
+            verifier = lambda answer, evidence: {"schema_version": 1}
+            runtime = build_local_conversation_runtime(
+                {"max_agent_steps": 3, "workspace": directory},
+                provider_factory=lambda config: provider,
+                store_factory=lambda config: ConversationStore(Path(directory) / "chat.sqlite3"),
+                owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                semantic_verifier=verifier,
+            )
+            try:
+                self.assertIs(runtime.conversations.semantic_verifier, verifier)
+            finally:
+                runtime.close()
