@@ -846,10 +846,43 @@ class ConversationService:
                             request_id=generation["request_id"],
                             checkpoint=recovery_checkpoint, lease_token=lease_token,
                         )
+                    memory_recovery = self.store.get_memory_operation(
+                        owner_id=owner_id, conversation_id=conversation_id,
+                        request_id=generation["request_id"],
+                    )
+                    recovery_answer = (
+                        "This response was interrupted before completion. Please submit a new request; Yuki will not automatically repeat potentially side-effecting actions."
+                    )
+                    if memory_recovery is not None:
+                        memory_recovery_status = memory_recovery["status"]
+                        recovery_checkpoint["memory_operation_recovery"] = {
+                            "operation": memory_recovery["operation"],
+                            "status": memory_recovery_status,
+                            "automatic_replay": False,
+                        }
+                        self.store.update_generation_checkpoint(
+                            owner_id=owner_id, conversation_id=conversation_id,
+                            request_id=generation["request_id"],
+                            checkpoint=recovery_checkpoint, lease_token=lease_token,
+                        )
+                        if memory_recovery_status == "completed":
+                            changed = bool((memory_recovery.get("result") or {}).get("changed"))
+                            operation = memory_recovery["operation"]
+                            recovery_answer = (
+                                "Saved that detail to your memory." if operation == "remember" and changed
+                                else "Forgot that saved memory." if operation == "forget" and changed
+                                else "Updated that saved memory." if operation == "correct" and changed
+                                else "The memory operation completed, but the requested entry was not changed."
+                            )
+                        else:
+                            recovery_answer = (
+                                "The memory operation was interrupted after it started. Its final outcome is uncertain, "
+                                "so Yuki did not repeat it. Please check your saved memories before trying again."
+                            )
                     self.store.append_message(
                         owner_id=owner_id, conversation_id=conversation_id,
                         role="assistant",
-                        content="This response was interrupted before completion. Please submit a new request; Yuki will not automatically repeat potentially side-effecting actions.",
+                        content=recovery_answer,
                         verification=_verification_provenance(reason="generation_failed"),
                         idempotency_key="assistant:" + generation["request_id"],
                         expected_version=conversation_now["version"],
