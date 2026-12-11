@@ -22,7 +22,7 @@ def _digest(value: str) -> str:
 
 def _evaluation_store(tmp_path, *, owner="owner-a", candidate="candidate-v1",
                       benchmark="assistant-quality", version=1,
-                      benchmark_digest=None, suffix="one"):
+                      benchmark_digest=None, suffix="one", candidate_digest=None):
     store = EvaluationRunStore(tmp_path / f"evaluation-{suffix}.sqlite3")
     digest = benchmark_digest or _digest("benchmark-v1")
     report = ModelEvaluator().run(
@@ -33,7 +33,7 @@ def _evaluation_store(tmp_path, *, owner="owner-a", candidate="candidate-v1",
         owner_id=owner, idempotency_key="evaluation-1",
         benchmark_id=benchmark, benchmark_version=version,
         benchmark_digest=digest, candidate_id=candidate,
-        candidate_digest=_digest(candidate),
+        candidate_digest=candidate_digest or _digest(candidate),
         provider_id="local", model_id="test-model",
         environment={"platform": "test"}, report=report,
     )
@@ -165,6 +165,17 @@ def test_evaluation_run_owner_and_candidate_benchmark_must_match(tmp_path):
         journal.transition(
             owner_id="owner-a", experiment_id=created.experiment_id,
             to_status="evaluated", evaluation_run_id=wrong_candidate_run.run_id,
+        )
+
+    digest_store, wrong_digest_run = _evaluation_store(
+        tmp_path, candidate="candidate-v1", candidate_digest=_digest("different-bytes"),
+        suffix="digest",
+    )
+    journal.evaluation_run_store = digest_store
+    with pytest.raises(ResearchExperimentConflict, match="candidate"):
+        journal.transition(
+            owner_id="owner-a", experiment_id=created.experiment_id,
+            to_status="evaluated", evaluation_run_id=wrong_digest_run.run_id,
         )
 
 
