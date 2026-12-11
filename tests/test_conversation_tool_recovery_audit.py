@@ -71,6 +71,13 @@ class ConversationToolRecoveryAuditTests(unittest.TestCase):
         with self.assertRaises(ConversationToolRecoveryAuditError):
             self._append(expected=1)
 
+    def test_history_read_fails_closed_when_chain_is_tampered(self):
+        self._append()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE conversation_tool_recovery_events SET decision='executed' WHERE event_id=1")
+        with self.assertRaises(ConversationToolRecoveryAuditError):
+            self.audit.list_events(owner_id="owner-a", conversation_id="conversation-123456")
+
     def test_invalid_decision_and_short_reason_are_rejected(self):
         with self.assertRaises(ValueError):
             self._append(decision="replay")
