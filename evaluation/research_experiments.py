@@ -320,6 +320,7 @@ class ResearchExperimentJournal:
                 raise KeyError("research experiment not found")
             if (
                 run.candidate_id != experiment["candidate_id"]
+                or run.candidate_digest != experiment["candidate_digest"]
                 or run.benchmark_id != experiment["benchmark_id"]
                 or run.benchmark_version != experiment["benchmark_version"]
                 or run.benchmark_digest != experiment["benchmark_digest"]
