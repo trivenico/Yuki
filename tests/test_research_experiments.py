@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import time
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from evaluation.candidate_registry import CandidateConflict, CandidateRegistry
 from evaluation.model_eval import EvalCase, ModelEvaluator
 from evaluation.run_store import EvaluationRunStore
+from evaluation.execution_receipt_store import ExecutionReceiptStore
 
 from evaluation.research_experiments import (
     ResearchExperimentConflict,
@@ -117,6 +122,107 @@ def test_transition_appends_event_and_verifies_evaluation_run(tmp_path):
     assert (queued.status, running.status, reopened.status) == ("queued", "running", "running")
     assert reopened.event_count == 3
 
+
+
+def test_valid_signed_receipt_is_persisted_with_evaluated_lifecycle_event(tmp_path):
+    evaluation_store, run = _evaluation_store(tmp_path)
+    candidate_registry = CandidateRegistry(tmp_path / "receipt-candidates.sqlite3")
+    candidate_registry.register_artifact(
+        owner_id="owner-a", candidate_id="candidate-v1", artifact_type="prompt",
+        artifact_bytes=b"candidate-v1",
+    )
+    private_key = Ed25519PrivateKey.generate()
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    receipt_store = ExecutionReceiptStore(
+        tmp_path / "execution-receipts.sqlite3",
+        trusted_runner_keys={"runner-key-1": public_key},
+    )
+    runner_config_digest = _digest("trusted-runner-config")
+    manifest_digest = _digest("execution-manifest")
+    journal = ResearchExperimentJournal(
+        tmp_path / "receipt-experiments.sqlite3",
+        evaluation_run_store=evaluation_store,
+        candidate_registry=candidate_registry,
+        execution_receipt_store=receipt_store,
+        trusted_runner_id="runner-1",
+        trusted_runner_key_id="runner-key-1",
+        runner_config_digest=runner_config_digest,
+        manifest_digest=manifest_digest,
+    )
+    experiment = _create(journal)
+    now = int(time.time())
+    challenge = receipt_store.issue(
+        owner_id="owner-a", experiment_id=experiment.experiment_id,
+        candidate_digest=experiment.candidate_digest,
+        benchmark_digest=experiment.benchmark_digest,
+        runner_config_digest=runner_config_digest, manifest_digest=manifest_digest,
+        key_id="runner-key-1", candidate_id=experiment.candidate_id,
+        benchmark_id=experiment.benchmark_id,
+        benchmark_version=experiment.benchmark_version, runner_id="runner-1",
+        ttl_seconds=300, now_unix=now - 2,
+    )
+    claims = {
+        "schema_version": 1, "key_id": "runner-key-1",
+        "nonce": challenge.nonce, "owner_id": "owner-a",
+        "experiment_id": experiment.experiment_id,
+        "candidate_id": experiment.candidate_id,
+        "candidate_digest": experiment.candidate_digest,
+        "benchmark_id": experiment.benchmark_id,
+        "benchmark_version": experiment.benchmark_version,
+        "benchmark_digest": experiment.benchmark_digest,
+        "runner_id": "runner-1", "runner_version": "1.0",
+        "runner_config_digest": runner_config_digest,
+        "manifest_digest": manifest_digest, "runtime_instance_id": "runtime-1",
+        "status": "succeeded", "started_at_unix": now - 2,
+        "completed_at_unix": now - 1,
+        "output_digest": _digest("runner-output"),
+        "metrics_digest": _digest("runner-metrics"),
+    }
+    payload = json.dumps(
+        claims, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii")
+    signature = private_key.sign(payload)
+    receipt = receipt_store.verify_and_record(
+        payload=payload, signature=signature,
+        expected_key_id="runner-key-1", expected_nonce=challenge.nonce,
+        expected_owner_id="owner-a", expected_experiment_id=experiment.experiment_id,
+        expected_candidate_id=experiment.candidate_id,
+        expected_candidate_digest=experiment.candidate_digest,
+        expected_benchmark_id=experiment.benchmark_id,
+        expected_benchmark_version=experiment.benchmark_version,
+        expected_benchmark_digest=experiment.benchmark_digest,
+        expected_runner_id="runner-1",
+        expected_runner_config_digest=runner_config_digest,
+        expected_manifest_digest=manifest_digest, now_unix=now,
+    )
+    journal.transition(
+        owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="queued",
+    )
+    journal.transition(
+        owner_id="owner-a", experiment_id=experiment.experiment_id, to_status="running",
+    )
+    evaluated = journal.transition(
+        owner_id="owner-a", experiment_id=experiment.experiment_id,
+        to_status="evaluated", evaluation_run_id=run.run_id,
+        execution_receipt_id=receipt.receipt_id,
+    )
+    reopened = ResearchExperimentJournal(
+        tmp_path / "receipt-experiments.sqlite3",
+        evaluation_run_store=evaluation_store,
+        candidate_registry=candidate_registry,
+        execution_receipt_store=receipt_store,
+        trusted_runner_id="runner-1",
+        trusted_runner_key_id="runner-key-1",
+        runner_config_digest=runner_config_digest,
+        manifest_digest=manifest_digest,
+    ).get(owner_id="owner-a", experiment_id=experiment.experiment_id)
+    assert evaluated.status == "evaluated"
+    assert reopened.evaluation_run_id == run.run_id
+    assert reopened.execution_receipt_id == receipt.receipt_id
+    assert reopened.event_count == 4
 
 def test_evaluated_rejects_missing_candidate_artifact_bytes(tmp_path):
     store, run = _evaluation_store(tmp_path)
