@@ -1,0 +1,149 @@
+"""Regression tests for the owner-scoped research experiment journal."""
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+
+from evaluation.research_experiments import (
+    ResearchExperimentConflict,
+    ResearchExperimentJournal,
+)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _create(journal: ResearchExperimentJournal, *, owner: str = "owner-a", key: str = "request-1"):
+    return journal.create(
+        owner_id=owner, idempotency_key=key,
+        hypothesis="A narrower prompt improves factual coverage.",
+        objective="Improve benchmark factuality without reducing safety.",
+        benchmark_id="assistant-quality", benchmark_version=1,
+        benchmark_digest=_digest("benchmark-v1"),
+        baseline_candidate_id="baseline-v1", candidate_id="candidate-v1",
+        candidate_digest=_digest("candidate-v1"),
+    )
+
+
+def test_create_is_durable_and_starts_with_proposed_event(tmp_path):
+    path = tmp_path / "experiments.sqlite3"
+    journal = ResearchExperimentJournal(path)
+    created = _create(journal)
+    reopened = ResearchExperimentJournal(path).get(owner_id="owner-a", experiment_id=created.experiment_id)
+    assert reopened == created
+    assert reopened.status == "proposed"
+    assert reopened.event_count == 1
+    assert ResearchExperimentJournal.verify(reopened)
+
+
+def test_idempotent_create_returns_same_record(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    first = _create(journal)
+    second = _create(journal)
+    assert second == first
+
+
+def test_idempotency_key_conflict_rejected(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    _create(journal)
+    with pytest.raises(ResearchExperimentConflict):
+        journal.create(
+            owner_id="owner-a", idempotency_key="request-1",
+            hypothesis="Different hypothesis", objective="Different objective",
+            benchmark_id="assistant-quality", benchmark_version=1,
+            benchmark_digest=_digest("benchmark-v1"),
+            baseline_candidate_id="baseline-v1", candidate_id="candidate-v1",
+            candidate_digest=_digest("candidate-v1"),
+        )
+
+
+def test_records_are_owner_scoped(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    created = _create(journal)
+    with pytest.raises(KeyError):
+        journal.get(owner_id="owner-b", experiment_id=created.experiment_id)
+    assert journal.list(owner_id="owner-b") == ()
+
+
+def test_transition_appends_event_and_is_durable(tmp_path):
+    path = tmp_path / "experiments.sqlite3"
+    journal = ResearchExperimentJournal(path)
+    created = _create(journal)
+    queued = journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
+    running = journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
+    evaluated = journal.transition(
+        owner_id="owner-a", experiment_id=created.experiment_id,
+        to_status="evaluated", evaluation_run_id="eval-run-123",
+    )
+    reopened = ResearchExperimentJournal(path).get(owner_id="owner-a", experiment_id=created.experiment_id)
+    assert (queued.status, running.status, evaluated.status) == ("queued", "running", "evaluated")
+    assert reopened.event_count == 4
+    assert reopened.evaluation_run_id == "eval-run-123"
+
+
+def test_invalid_transition_and_terminal_rewrite_rejected(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    created = _create(journal)
+    with pytest.raises(ResearchExperimentConflict):
+        journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
+    journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="cancelled")
+    with pytest.raises(ResearchExperimentConflict):
+        journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
+
+
+def test_evaluated_requires_run_reference_but_does_not_claim_execution_proof(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    created = _create(journal)
+    journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
+    journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
+    with pytest.raises(ValueError):
+        journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="evaluated")
+    evaluated = journal.transition(
+        owner_id="owner-a", experiment_id=created.experiment_id,
+        to_status="evaluated", evaluation_run_id="caller-supplied-run",
+    )
+    assert evaluated.evaluation_run_id == "caller-supplied-run"
+    # The run reference is an association only; the journal does not authenticate
+    # the evaluator, inspect the run store, or assert that candidate code executed.
+
+
+def test_candidate_parent_requires_paired_digest_and_no_self_parent(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    with pytest.raises(ValueError):
+        journal.create(
+            owner_id="owner-a", idempotency_key="request-1", hypothesis="h",
+            objective="o", benchmark_id="bench", benchmark_version=1,
+            benchmark_digest=_digest("bench"), baseline_candidate_id="base",
+            candidate_id="candidate", candidate_digest=_digest("candidate"),
+            parent_candidate_id="parent",
+        )
+    with pytest.raises(ValueError):
+        journal.create(
+            owner_id="owner-a", idempotency_key="request-2", hypothesis="h",
+            objective="o", benchmark_id="bench", benchmark_version=1,
+            benchmark_digest=_digest("bench"), baseline_candidate_id="base",
+            candidate_id="candidate", candidate_digest=_digest("candidate"),
+            parent_candidate_id="candidate", parent_candidate_digest=_digest("candidate"),
+        )
+
+
+def test_list_is_bounded_and_owner_filtered(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    _create(journal)
+    _create(journal, key="request-2")
+    assert len(journal.list(owner_id="owner-a", limit=1)) == 1
+    with pytest.raises(ValueError):
+        journal.list(owner_id="owner-a", limit=0)
+
+
+def test_input_limits_and_digest_validation(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    with pytest.raises(ValueError):
+        journal.create(
+            owner_id="owner-a", idempotency_key="request-1", hypothesis=" ",
+            objective="o", benchmark_id="bench", benchmark_version=1,
+            benchmark_digest="bad", baseline_candidate_id="base",
+            candidate_id="candidate", candidate_digest=_digest("candidate"),
+        )
