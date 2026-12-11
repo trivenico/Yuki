@@ -1604,7 +1604,7 @@ class ConversationService:
                         verification = _verification_provenance(
                             citation_integrity="passed",
                             independent_verifier="accepted" if semantic_check["valid"] else "rejected",
-                            reason="verified" if semantic_check["valid"] else "independent_verifier_rejected",
+                            reason="independent_verifier_accepted" if semantic_check["valid"] else "independent_verifier_rejected",
                         )
                         try:
                             self.semantic_verification_audit.record(
