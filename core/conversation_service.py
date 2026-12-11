@@ -20,6 +20,7 @@ from core.agent_execution_loop import AgentExecutionLoop, validate_model_request
 from core.answer_grounding import apply_grounding_policy
 from core.answer_evidence import validate_answer_evidence
 from core.semantic_verification import run_semantic_verifier
+from core.semantic_verification_audit import SemanticVerificationAuditStore
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
@@ -277,6 +278,10 @@ class ConversationService:
         if semantic_verifier is not None and not callable(semantic_verifier):
             raise TypeError("semantic_verifier must be callable when configured.")
         self.semantic_verifier = semantic_verifier
+        self.semantic_verification_audit = (
+            SemanticVerificationAuditStore(store.database_path)
+            if semantic_verifier is not None else None
+        )
         # Optional application-composed provider for owner-scoped workspace documents.
         self.knowledge_context_for_owner = None
         self.knowledge_indexer = None
@@ -1389,8 +1394,24 @@ class ConversationService:
                             "Please retry after the evidence sources are checked."
                         )
                     elif self.semantic_verifier is not None and reconciled_claims:
-                        semantic_check = run_semantic_verifier(
-                            self.semantic_verifier, answer, reconciled_claims,
+                        try:
+                            semantic_check = run_semantic_verifier(
+                                self.semantic_verifier, answer, reconciled_claims,
+                            )
+                        except Exception:
+                            self.semantic_verification_audit.record(
+                                owner_id=owner_id, conversation_id=conversation_id,
+                                answer=answer, evidence=reconciled_claims,
+                                verifier_identity=getattr(self.semantic_verifier, "identity", ()),
+                                report=None, reason_code="verifier_execution_or_report_error",
+                            )
+                            raise
+                        self.semantic_verification_audit.record(
+                            owner_id=owner_id, conversation_id=conversation_id,
+                            answer=answer, evidence=reconciled_claims,
+                            verifier_identity=getattr(self.semantic_verifier, "identity", ()),
+                            report=semantic_check,
+                            reason_code="all_claims_supported" if semantic_check["valid"] else "unsupported_or_uncertain_claim",
                         )
                         if not semantic_check["valid"]:
                             status = "failed"
