@@ -14,7 +14,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
-        self.catalog = AgentManifestStore(str(root / "catalog.sqlite3"))
+        self.catalog = AgentManifestStore(str(root / "catalog.sqlite3"), reviewer_id="admin", reviewer_token="t" * 40)
         self.handler = lambda request: "handled:" + request
         self.registry = AgentActivationRegistry(
             str(root / "activation.sqlite3"), self.catalog,
@@ -33,7 +33,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
         }
         submitted = self.catalog.submit(owner_id="owner", manifest=manifest, now=self.now)
         return self.catalog.review(
-            reviewer_id="admin", agent_id="research", version=version,
+            reviewer_id="admin", reviewer_token="t" * 40, agent_id="research", version=version,
             expected_digest=submitted["digest"], approve=True, now=self.now,
         )
 
