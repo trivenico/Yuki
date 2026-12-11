@@ -68,7 +68,7 @@ def test_pdf_extraction_reports_pages_without_text(monkeypatch):
     fake = types.ModuleType("pypdf")
     fake.PdfReader = Reader
     monkeypatch.setitem(sys.modules, "pypdf", fake)
-    result = extract_document_bytes(b"%PDF-1.7\\n", suffix=".pdf")
+    result = extract_document_bytes(b"%PDF-1.7\n", suffix=".pdf")
     assert result.page_count == 2
     assert result.pages_without_text == (2,)
     assert result.pages[0].text == "visible text"
