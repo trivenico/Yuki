@@ -11,10 +11,10 @@ from dataclasses import dataclass
 import hashlib
 import json
 import re
+from pathlib import Path
 from typing import Protocol
 
 from core.sandbox_attestation_challenges import SandboxAttestationChallenge
-from core.sandbox_docker_attestation import VerifiedDockerObservationAttestation
 from core.sandbox_docker_host_observer import DockerHostObservationEvidence
 from core.sandbox_docker_signer import SignedDockerObservation
 from core.sandbox_docker_verifier_service import TrustedDockerObservationVerifier
@@ -170,6 +170,11 @@ class AuthenticatedDockerEvidenceIngress:
             raise TypeError("trusted_docker_observation_verifier_required")
         if not isinstance(receipts, SQLiteDockerEvidenceDeliveryReceipts):
             raise TypeError("durable_docker_delivery_receipts_required")
+        challenge_store = getattr(verifier, "_challenge_store", None)
+        challenge_path = getattr(challenge_store, "database_path", None)
+        if (challenge_path is None
+                or Path(challenge_path).resolve() != Path(receipts.database_path).resolve()):
+            raise ValueError("docker_delivery_receipts_must_share_challenge_database")
         self._identities = identities
         self._verifier = verifier
         self._receipts = receipts
