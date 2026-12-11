@@ -479,7 +479,6 @@ class KnowledgeIndexer:
                 "claim_key": "chunk_" + digest[:24],
                 "claim_value": digest,
                 "text": f"{source} pages {page_start}-{page_end}; indexed excerpt hash {digest}.",
-                "source_record_id": source_id,
             })
             if len(claims) >= 12:
                 break
