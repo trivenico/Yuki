@@ -33,6 +33,7 @@ from core.task_agent import ApprovedTaskAgent
 from core.readiness import build_readiness_report
 from core.brain_status import build_brain_status
 from core.brain_dependencies import build_brain_dependency_audit
+from core.integration_status import build_integration_report
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
@@ -238,6 +239,7 @@ def print_help():
   /ask PROMPT                    Send a stateless provider request
   /status                        Show capability status
   /readiness                     Detect runtime and local model readiness
+  /integrations                  Inventory composed, disabled, and missing integrations
   /health                        Run read-only core health checks
   /recovery actions               List approved recovery handlers
   /recovery run NAME | REASON     Request approval for a recovery handler
@@ -412,6 +414,36 @@ def main():
             return
         if command == "/help":
             print_help()
+        elif command == "/integrations":
+            report = build_integration_report(
+                {
+                    "provider": ai.provider,
+                    "conversation_runtime": conversation_runtime,
+                    "task_runtime": task_runtime,
+                    "specialist_runtime": local_workers,
+                    "memory": getattr(conversation_runtime, "memory_provider", None),
+                    "searchable_memory": searchable_memory,
+                    "planner": executive_planner,
+                    "knowledge_indexer": indexer,
+                    "recovery_engine": recovery,
+                    "stt": stt,
+                    "tts": tts,
+                    "wakeword": wakeword,
+                    "recon": recon,
+                    "sandbox": sandbox,
+                    "firewall": firewall,
+                    "sniffer": sniffer,
+                    "exploit_runner": exploit_runner,
+                    "skill_agent": agent,
+                    "task_agent": task_agent,
+                },
+                config,
+                registered_skill_count=len(agent.registry.names()),
+            )
+            print(f"Yuki integration inventory: {report['status']}")
+            print(report["semantics"])
+            for item in report["integrations"]:
+                print(f"- {item['name']}: {item['status']} — {item['detail']}")
         elif command == "/readiness":
             try:
                 report = build_readiness_report(knowledge_status=indexer.health_status(workspace=workspace)).to_dict()
