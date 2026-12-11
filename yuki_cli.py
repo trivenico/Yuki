@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import uuid
 from getpass import getpass
 from pathlib import Path
@@ -15,6 +16,7 @@ from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
 from core.readiness import build_readiness_report
 from providers.factory import create_provider
+from providers.semantic_verifier import IndependentSemanticVerifier
 from core.provider_setup import run_provider_setup
 
 
@@ -31,6 +33,52 @@ def _verification_summary(value) -> str:
         + "; semantic_entailment=" + str(entailment)
         + "; reason=" + str(reason)
     )
+
+def _build_cli_conversation_runtime(config, *, provider_factory=create_provider):
+    """Compose persistent CLI chat with the same optional independent verifier policy."""
+    answer_provider = provider_factory(config)
+    verifier_provider = None
+    verifier = None
+    env = dict(os.environ)
+    provider_name = env.get("YUKI_VERIFIER_PROVIDER", "").strip().lower()
+    verifier_model = env.get("YUKI_VERIFIER_MODEL", "").strip()
+    try:
+        if provider_name or verifier_model:
+            if not provider_name or not verifier_model:
+                raise ValueError("both YUKI_VERIFIER_PROVIDER and YUKI_VERIFIER_MODEL are required")
+            if provider_name not in {"openai", "ollama"}:
+                raise ValueError("YUKI_VERIFIER_PROVIDER must be openai or ollama")
+            verifier_env = dict(env)
+            verifier_env["YUKI_OPENAI_MODEL"] = verifier_model
+            verifier_env["YUKI_OLLAMA_MODEL"] = verifier_model
+            verifier_config = dict(config)
+            verifier_config["provider"] = provider_name
+            base_url = env.get("YUKI_VERIFIER_BASE_URL", "").strip()
+            if base_url:
+                if provider_name == "openai":
+                    verifier_env["YUKI_OPENAI_BASE_URL"] = base_url
+                else:
+                    verifier_config["ollama_base_url"] = base_url
+            verifier_provider = provider_factory(verifier_config, environ=verifier_env)
+            verifier = IndependentSemanticVerifier(
+                verifier_provider, answer_provider=answer_provider,
+            )
+        runtime = build_local_conversation_runtime(
+            config,
+            provider_factory=lambda _config: answer_provider,
+            semantic_verifier=verifier,
+        )
+        return runtime
+    except Exception:
+        for resource in (verifier, verifier_provider, answer_provider):
+            close = getattr(resource, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+        raise
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="yuki", description="Yuki AI assistant")
@@ -156,7 +204,7 @@ def run_cli(
     config_loader: Callable = load_config,
     provider_factory: Callable = create_provider,
     readiness_builder: Callable = build_readiness_report,
-    conversation_runtime_factory: Callable = build_local_conversation_runtime,
+    conversation_runtime_factory: Callable | None = None,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], object] = print,
     password_input: Callable[[str], str] | None = None,
@@ -193,7 +241,11 @@ def run_cli(
         runtime = None
         try:
             config = config_loader()
-            runtime = conversation_runtime_factory(config)
+            runtime = (
+                conversation_runtime_factory(config)
+                if conversation_runtime_factory is not None
+                else _build_cli_conversation_runtime(config, provider_factory=provider_factory)
+            )
             return _run_persistent_chat(runtime, input_fn=input_fn, output_fn=output_fn)
         except Exception as exc:
             output_fn(f"Yuki could not initialize persistent chat ({type(exc).__name__}).")
