@@ -171,6 +171,9 @@ class SandboxLifecycleStore:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=10000")
         db.execute("PRAGMA foreign_keys=ON")
+        # synchronous is connection-local in SQLite; configure every handle,
+        # not only the one used during schema initialization.
+        db.execute("PRAGMA synchronous=FULL")
         return db
 
     @staticmethod
