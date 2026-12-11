@@ -32,6 +32,7 @@ def validate_answer_evidence(
 
     available: dict[tuple[str, str, str], set[str]] = {}
     temporal_provenance = []
+    source_record_provenance = []
     for item in evidence:
         if not isinstance(item, Mapping):
             raise ValueError("evidence entries must be mappings")
@@ -46,6 +47,23 @@ def validate_answer_evidence(
         ):
             raise ValueError("evidence entry has an invalid source, key, or status")
         available.setdefault((source, key, value), set()).add(status)
+        record_id = item.get("source_record_id")
+        sequence = item.get("source_sequence")
+        if record_id is not None or sequence is not None:
+            if (
+                not isinstance(record_id, str) or not record_id.strip()
+                or len(record_id) > 128 or record_id != record_id.strip()
+                or any(ord(char) < 32 or ord(char) == 127 for char in record_id)
+                or (sequence is not None and (type(sequence) is not int or sequence < 1))
+                or ("source_sequence" in item and record_id is None)
+            ):
+                raise ValueError("evidence source-record provenance is invalid")
+            source_record_provenance.append({
+                "source": source,
+                "claim_key": key,
+                "source_record_id": record_id,
+                **({"source_sequence": sequence} if sequence is not None else {}),
+            })
         temporal = item.get("temporal_evidence")
         if temporal is not None:
             temporal = validate_temporal_evidence(temporal)
@@ -132,6 +150,7 @@ def validate_answer_evidence(
         ],
         "incomplete_conflict_keys": incomplete_conflicts,
         "temporal_provenance": temporal_provenance,
+        "source_record_provenance": source_record_provenance,
         "semantic_entailment_verified": False,
     }
 
