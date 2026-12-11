@@ -142,6 +142,7 @@ class ConversationStore:
                     started_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     finished_at TEXT,
+                    request_fingerprint TEXT,
                     UNIQUE(conversation_id, request_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_generation_runs_owner_status
@@ -150,6 +151,9 @@ class ConversationStore:
             message_columns = {row["name"] for row in db.execute("PRAGMA table_info(conversation_messages)")}
             if "verification_json" not in message_columns:
                 db.execute("ALTER TABLE conversation_messages ADD COLUMN verification_json TEXT")
+            generation_columns = {row["name"] for row in db.execute("PRAGMA table_info(conversation_generation_runs)")}
+            if "request_fingerprint" not in generation_columns:
+                db.execute("ALTER TABLE conversation_generation_runs ADD COLUMN request_fingerprint TEXT")
 
     @staticmethod
     def _now() -> str:
@@ -245,8 +249,8 @@ class ConversationStore:
     def append_message(
         self, *, owner_id: str, conversation_id: str, role: str, content: str,
         idempotency_key: str, expected_version: int | None = None,
-        generation_request_id: str | None = None, lease_token: str | None = None,
-        verification: dict[str, str] | None = None,
+        generation_request_id: str | None = None, request_fingerprint: str | None = None,
+        lease_token: str | None = None, verification: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         owner = self._owner(owner_id)
         if not isinstance(role, str) or role not in {"user", "assistant"}:
@@ -258,6 +262,12 @@ class ConversationStore:
             raise ValueError("idempotency_key must be non-empty text of at most 200 characters.")
         if generation_request_id is not None and (role != "user" or not isinstance(generation_request_id, str) or not generation_request_id.strip() or len(generation_request_id) > 160):
             raise ValueError("generation_request_id must be non-empty text for user messages.")
+        if request_fingerprint is not None and (
+            generation_request_id is None or role != "user"
+            or not isinstance(request_fingerprint, str) or len(request_fingerprint) != 64
+            or any(char not in "0123456789abcdef" for char in request_fingerprint)
+        ):
+            raise ValueError("request_fingerprint must be a lowercase SHA-256 digest bound to a generation request.")
         if lease_token is not None and (role != "assistant" or not isinstance(lease_token, str) or not lease_token.strip() or len(lease_token) > 200):
             raise ValueError("lease_token must be non-empty text for fenced assistant messages.")
         if expected_version is not None and (type(expected_version) is not int or expected_version < 0):
@@ -296,6 +306,13 @@ class ConversationStore:
                 if previous is not None:
                     if previous["role"] != role or previous["content"] != content:
                         raise ConversationConflict("idempotency key was reused with different message content.")
+                    if request_fingerprint is not None:
+                        prior_generation = db.execute(
+                            "SELECT request_fingerprint FROM conversation_generation_runs WHERE conversation_id=? AND request_id=?",
+                            (conversation_id, generation_request_id.strip()),
+                        ).fetchone()
+                        if prior_generation is None or prior_generation["request_fingerprint"] != request_fingerprint:
+                            raise ConversationConflict("request ID was reused with different execution context.")
                     db.commit()
                     return {
                         "message": self._message(previous),
@@ -325,10 +342,10 @@ class ConversationStore:
                     db.execute(
                         """INSERT INTO conversation_generation_runs
                            (generation_id, conversation_id, owner_id, request_id, user_message_id,
-                            status, checkpoint, started_at, updated_at)
-                           VALUES (?, ?, ?, ?, ?, 'running', '{}', ?, ?)""",
+                            status, checkpoint, started_at, updated_at, request_fingerprint)
+                           VALUES (?, ?, ?, ?, ?, 'running', '{}', ?, ?, ?)""",
                         (str(uuid.uuid4()), conversation_id, owner, generation_request_id.strip(),
-                         message_id, now, now),
+                         message_id, now, now, request_fingerprint),
                     )
                 row = db.execute(
                     "SELECT * FROM conversation_messages WHERE message_id=?", (message_id,)
