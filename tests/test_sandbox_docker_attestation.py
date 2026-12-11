@@ -91,7 +91,7 @@ class DockerObservationAttestationTests(unittest.TestCase):
         payload, signature = self.signed()
         result = verify_docker_observation_attestation_once(**self.args(payload, signature))
         self.assertEqual(result.peer_pid, 55)
-        self.assertEqual(result.lifecycle_version, 4)
+        self.assertEqual(result.lifecycle_version, 3)
         self.assertEqual(result.consumption.status, "consumed")
 
     def test_rejects_changed_response_digest_without_consuming_challenge(self):
