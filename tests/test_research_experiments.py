@@ -106,18 +106,16 @@ def test_transition_appends_event_and_verifies_evaluation_run(tmp_path):
     created = _create(journal)
     queued = journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
     running = journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
-    evaluated = journal.transition(
-        owner_id="owner-a", experiment_id=created.experiment_id,
-        to_status="evaluated", evaluation_run_id=run.run_id,
-    )
+    with pytest.raises(ValueError, match="execution_receipt_id"):
+        journal.transition(
+            owner_id="owner-a", experiment_id=created.experiment_id,
+            to_status="evaluated", evaluation_run_id=run.run_id,
+        )
     reopened = ResearchExperimentJournal(
         path, evaluation_run_store=evaluation_store, candidate_registry=candidate_registry,
-    ).get(
-        owner_id="owner-a", experiment_id=created.experiment_id,
-    )
-    assert (queued.status, running.status, evaluated.status) == ("queued", "running", "evaluated")
-    assert reopened.event_count == 4
-    assert reopened.evaluation_run_id == run.run_id
+    ).get(owner_id="owner-a", experiment_id=created.experiment_id)
+    assert (queued.status, running.status, reopened.status) == ("queued", "running", "running")
+    assert reopened.event_count == 3
 
 
 def test_evaluated_rejects_missing_candidate_artifact_bytes(tmp_path):
@@ -175,11 +173,12 @@ def test_evaluated_requires_verified_run_store_and_reference(tmp_path):
     verified_journal = ResearchExperimentJournal(
         path, evaluation_run_store=store, candidate_registry=candidate_registry,
     )
-    evaluated = verified_journal.transition(
-        owner_id="owner-a", experiment_id=created.experiment_id,
-        to_status="evaluated", evaluation_run_id=run.run_id,
-    )
-    assert evaluated.evaluation_run_id == run.run_id
+    with pytest.raises(ResearchExperimentConflict, match="receipt store"):
+        verified_journal.transition(
+            owner_id="owner-a", experiment_id=created.experiment_id,
+            to_status="evaluated", evaluation_run_id=run.run_id,
+            execution_receipt_id="unavailable-receipt",
+        )
 
 
 def test_evaluation_run_owner_and_candidate_benchmark_must_match(tmp_path):
@@ -269,16 +268,17 @@ def test_rejection_preserves_associated_evaluation_run(tmp_path):
     created = _create(journal)
     journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
     journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
-    evaluated = journal.transition(
-        owner_id="owner-a", experiment_id=created.experiment_id,
-        to_status="evaluated", evaluation_run_id=run.run_id,
-    )
+    with pytest.raises(ValueError, match="execution_receipt_id"):
+        journal.transition(
+            owner_id="owner-a", experiment_id=created.experiment_id,
+            to_status="evaluated", evaluation_run_id=run.run_id,
+        )
     rejected = journal.transition(
         owner_id="owner-a", experiment_id=created.experiment_id,
         to_status="rejected", actor="reviewer", note="insufficient evidence",
     )
-    assert evaluated.evaluation_run_id == run.run_id
-    assert rejected.evaluation_run_id == run.run_id
+    assert rejected.evaluation_run_id is None
+    assert rejected.execution_receipt_id is None
 
 
 def test_experiment_creation_requires_registered_candidate_identity_when_registry_configured(tmp_path):
