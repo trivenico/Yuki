@@ -258,7 +258,7 @@ def _run_durable_task(task_runtime, conversation_runtime, goal):
         print(f"Yuki > Durable task status: {status}")
         result = persisted.get("result") if persisted else None
         if isinstance(result, dict) and isinstance(result.get("text"), str):
-            print("Yuki > " + result["text"])
+            print("Yuki > Durable task output (execution-recorded, not independently semantically verified): " + result["text"])
         elif status == "failed":
             print("Yuki > The task failed. Inspect its durable status and recovery record before retrying.")
         elif status == "queued":
@@ -966,7 +966,7 @@ def main():
                 continue
             print("Yuki > Preparing a bounded plan. Every skill call requires fresh approval.")
             result = task_agent.run(goal)
-            print(f"Yuki > {result.message} [status={result.status}, steps={result.steps}]")
+            print(f"Yuki > Task execution output (not independently semantically verified): {result.message} [status={result.status}, steps={result.steps}]")
         elif command in {"/brain", "/brain status"}:
             report = build_brain_status(
                 brain_components,
@@ -1026,32 +1026,16 @@ def main():
             if not prompt:
                 print("Yuki > Provide a prompt: /ask explain a Python decorator")
                 continue
-            print("Yuki > " + ai.ask(prompt))
+            # Keep every user-facing AI answer on the persistent Brain path.
+            # Direct provider.generate()/YukiAgent.ask() bypasses evidence and
+            # semantic acceptance checks, so /ask is an alias for Brain chat.
+            _reply_to_brain(conversation_runtime, prompt)
         elif command.startswith("/ask-cloud "):
-            payload = command[len("/ask-cloud "):]
-            if "|" not in payload:
-                print("Yuki > Use /ask-cloud TASK | PROMPT")
-                continue
-            task, prompt = payload.split("|", 1)
-            task, prompt = task.strip(), prompt.strip()
-            provider = ai.provider
-            if not isinstance(provider, HybridProvider):
-                print("Yuki > Cloud task routing requires provider: hybrid.")
-                continue
-            if not task or not prompt:
-                print("Yuki > Provide both a task name and prompt.")
-                continue
-            if task.lower() not in provider.cloud_tasks:
-                print("Yuki > This task is not in YUKI_CLOUD_TASKS; no data was sent.")
-                continue
-            if not _confirm("ai:cloud_request", f"Send this prompt to the configured cloud provider for task {task!r}? Prompt length: {len(prompt)} characters.", "medium"):
-                print("Yuki > Cloud request cancelled; no data was sent.")
-                continue
-            try:
-                answer = provider.generate_for(task, prompt)
-                print("Yuki > " + answer)
-            except Exception as exc:
-                print(f"Yuki > Cloud request failed safely ({type(exc).__name__}).")
+            print(
+                "Yuki > Direct cloud answers are disabled because they bypass "
+                "Brain evidence and semantic checks. Use normal chat with the "
+                "configured provider; no cloud request was sent."
+            )
         elif command.startswith("/skill "):
             parts = command.split(maxsplit=2)
             name, argument = parts[1], parts[2] if len(parts) > 2 else ""
