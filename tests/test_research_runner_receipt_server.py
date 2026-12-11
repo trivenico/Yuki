@@ -47,7 +47,7 @@ def test_peer_identity_rejects_missing_client_auth_eku():
 
 def test_peer_identity_rejects_observer_spiffe_identity():
     _, cert = _certificate(uri="spiffe://yuki.internal/yuki/observer/host-1")
-    with pytest.raises(ValueError, match="spiffe_identity_invalid"):
+    with pytest.raises(PermissionError, match="identity_invalid"):
         _peer_identity(cert.public_bytes(serialization.Encoding.DER))
 
 
