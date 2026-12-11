@@ -4,6 +4,7 @@ import getpass
 import hmac
 import json
 import os
+import re
 from datetime import datetime, timezone
 import uuid
 from pathlib import Path
@@ -71,16 +72,25 @@ def _configured_specialist_handler_roles():
     if len(raw) > 8_000:
         print("Yuki > Specialist handler bindings ignored: configuration exceeds size limit.")
         return {}
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate specialist binding key")
+            result[key] = value
+        return result
+
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(raw, object_pairs_hook=unique_object)
     except (TypeError, ValueError):
-        print("Yuki > Specialist handler bindings ignored: invalid JSON.")
+        print("Yuki > Specialist handler bindings ignored: invalid or duplicate-key JSON.")
         return {}
     allowed_roles = {"research", "coding", "testing", "reporting"}
     if (not isinstance(parsed, dict) or len(parsed) > 32
             or any(
-                not isinstance(agent_id, str) or not agent_id.strip()
-                or len(agent_id) > 80 or not isinstance(role, str)
+                not isinstance(agent_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", agent_id)
+                or not isinstance(role, str)
                 or role not in allowed_roles
                 for agent_id, role in parsed.items()
             )):
