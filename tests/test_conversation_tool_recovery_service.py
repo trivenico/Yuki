@@ -65,6 +65,7 @@ def test_claimed_call_is_fenced_before_not_executed_receipt(tmp_path):
     )
     assert result["decision"] == "not_executed"
     assert ledger.mark_started(execution_id, "call-1") is None
+    assert ledger.get_recovery_fence(execution_id, "call-1")["audit_pending"] is False
     assert service.scan(owner_id="owner-1", conversation_id="conversation-123456") == ()
     assert audit.verify_chain()
 
@@ -131,6 +132,10 @@ def test_audit_failure_after_fence_is_explicit_and_never_unfences(tmp_path, monk
         )
     assert ledger.get(execution_id, "call-1")["state"] == "claimed"
     assert ledger.mark_started(execution_id, "call-1") is None
+    fence = ledger.get_recovery_fence(execution_id, "call-1")
+    assert fence is not None and fence["audit_pending"] is True
+    pending = _candidate(service)
+    assert pending["fence_audit_pending"] is True
 
 
 def test_audit_integrity_failure_blocks_all_resolutions(tmp_path, monkeypatch):
