@@ -118,6 +118,15 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         self.assertEqual(exact, stored)
         with self.assertRaises(KeyError):
             self.store.get_successful_receipt(
+                owner_id="owner-1", experiment_id="experiment-1", evaluation_run_id="different-run",
+                receipt_id=stored.receipt_id, candidate_id="candidate-1",
+                candidate_digest="b" * 64, benchmark_id="benchmark-1",
+                benchmark_version=1, benchmark_digest="c" * 64,
+                runner_id="runner-1", key_id="runner-key-1",
+                runner_config_digest="d" * 64, manifest_digest="e" * 64,
+            )
+        with self.assertRaises(KeyError):
+            self.store.get_successful_receipt(
                 owner_id="owner-1", experiment_id="experiment-1", evaluation_run_id="evaluation-run-1",
                 receipt_id=stored.receipt_id, candidate_id="candidate-1",
                 candidate_digest="b" * 64, benchmark_id="benchmark-1",
