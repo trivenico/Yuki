@@ -288,6 +288,38 @@ class ConversationStoreTests(unittest.TestCase):
         self.assertEqual(fetched["status"], "completed")
         self.assertEqual(fetched["result"], {"changed": True})
 
+    def test_tool_recovery_status_is_owner_scoped_and_malformed_checkpoint_fails_closed(self):
+        conversation_id = self.conversation["conversation_id"]
+        request_id = "tool-recovery-store-request"
+        user = self.store.append_message(
+            owner_id=self.owner, conversation_id=conversation_id,
+            role="user", content="run approved tool", idempotency_key=request_id,
+            expected_version=0, generation_request_id=request_id,
+        )
+        self.store.update_generation_checkpoint(
+            owner_id=self.owner, conversation_id=conversation_id, request_id=request_id,
+            checkpoint={"tool_recovery": {
+                "state": "operator_review_required", "call_count": 1,
+                "completed_count": 0, "recoverable_result_count": 0,
+                "prepared_count": 0, "claimed_count": 0,
+                "started_count": 1, "unknown_count": 0,
+                "automatic_replay": False,
+            }},
+        )
+        self.store.finish_generation(
+            owner_id=self.owner, conversation_id=conversation_id,
+            request_id=request_id, status="interrupted",
+        )
+        records = self.store.list_tool_recovery_status(
+            owner_id=self.owner, conversation_id=conversation_id,
+        )
+        self.assertEqual(records[0]["state"], "operator_review_required")
+        self.assertEqual(records[0]["counts"]["started_count"], 1)
+        self.assertFalse(records[0]["automatic_replay"])
+        with self.assertRaises(ConversationNotFound):
+            self.store.list_tool_recovery_status(
+                owner_id=self.other_owner, conversation_id=conversation_id,
+            )
     def test_expired_generation_lease_cannot_finalize_memory_receipt(self):
         conversation_id = self.conversation["conversation_id"]
         self.store.append_message(
