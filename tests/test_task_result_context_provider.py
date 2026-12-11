@@ -504,6 +504,26 @@ class TaskResultContextProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(TaskResultContextError, "does not match"):
             provider.get_context("task-123", owner_id="owner-a", session_id="conversation-a")
 
+    def test_real_task_store_rejects_result_changed_after_success_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = TaskStore(Path(directory) / "tasks.sqlite3")
+            task = store.submit(
+                "read_only", {"request": "summarize"}, approval_required=False,
+                owner_id="owner-a", session_id="conversation-a",
+            )
+            store.claim_next("worker-a")
+            store.complete(task["id"], "worker-a", {"summary": "Original result"})
+            with store._session() as db:
+                db.execute(
+                    "UPDATE agent_tasks SET result_json=? WHERE id=?",
+                    (json.dumps({"summary": "Replaced result"}, separators=(",", ":")), task["id"]),
+                )
+            provider = TaskResultContextProvider(store)
+            with self.assertRaisesRegex(TaskResultContextError, "does not match"):
+                provider.get_context(
+                    task["id"], owner_id="owner-a", session_id="conversation-a",
+                )
+
     def test_real_task_store_completion_event_binds_result_digest(self):
         with tempfile.TemporaryDirectory() as directory:
             store = TaskStore(Path(directory) / "tasks.sqlite3")
