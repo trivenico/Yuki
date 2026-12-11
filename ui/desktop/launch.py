@@ -1231,6 +1231,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             verifier_model = __import__("os").environ.get(
                 "YUKI_VERIFIER_MODEL", ""
             ).strip()
+            verifier_provider = None
             if verifier_provider_name or verifier_model:
                 try:
                     if not verifier_provider_name or not verifier_model:
@@ -1261,6 +1262,13 @@ MIGRATION COMPLETE — verified manifest written to destination."
                         verifier_provider, answer_provider=self.provider,
                     )
                 except Exception as exc:
+                    if verifier_provider is not None:
+                        close = getattr(verifier_provider, "close", None)
+                        if callable(close):
+                            try:
+                                close()
+                            except Exception:
+                                pass
                     self.chat_status.setText(
                         "Independent verification unavailable ("
                         + type(exc).__name__ + "); replies will use grounding checks only."
