@@ -206,6 +206,166 @@
     }
     return true;
   };
+  const recurringTimezone = () => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; }
+    catch (_) { return "UTC"; }
+  };
+  const localDate = () => {
+    const now = new Date();
+    return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0")].join("-");
+  };
+  const recurringNode = (tag, className, value) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (value !== undefined) node.textContent = value;
+    return node;
+  };
+  const loadRecurring = async () => {
+    const list = $("recurring-list");
+    if (!list || !state.user) return;
+    list.replaceChildren(recurringNode("p", "integration-empty", "Loading schedules…"));
+    try {
+      const data = await api("/v1/automation/recurring?limit=50");
+      list.replaceChildren();
+      const jobs = data.jobs || [];
+      if (!jobs.length) {
+        list.append(recurringNode("p", "integration-empty", "No recurring schedules yet. Create one to get started."));
+      }
+      jobs.forEach((job) => {
+        const card = recurringNode("article", "recurring-card");
+        const heading = recurringNode("div", "recurring-card-heading");
+        const name = recurringNode("strong", "", job.name || "Untitled schedule");
+        const status = recurringNode("span", "recurring-status", job.enabled ? "Active" : "Paused");
+        status.dataset.active = job.enabled ? "true" : "false";
+        heading.append(name, status);
+        const rule = job.rule || {};
+        const detail = recurringNode("p", "recurring-detail",
+          [rule.frequency, rule.local_time, rule.timezone_name].filter(Boolean).join(" · "));
+        const next = recurringNode("p", "recurring-detail",
+          job.next_run_at ? "Next run: " + new Date(job.next_run_at).toLocaleString() : "No upcoming run");
+        const actions = recurringNode("div", "recurring-actions");
+        const control = recurringNode("button", "integration-action", job.enabled ? "Pause" : "Resume");
+        control.type = "button";
+        control.addEventListener("click", async () => {
+          control.disabled = true;
+          try {
+            await api("/v1/automation/recurring/" + encodeURIComponent(job.job_id) +
+              (job.enabled ? "/pause" : "/resume"), {
+                method: "POST", body: JSON.stringify({ expected_version: job.version })
+              });
+            toast(job.enabled ? "Schedule paused." : "Schedule resumed.");
+            await loadRecurring();
+          } catch (error) { toast(error.message); control.disabled = false; }
+        });
+        const history = recurringNode("button", "integration-action", "History");
+        history.type = "button";
+        history.addEventListener("click", async () => {
+          history.disabled = true;
+          try {
+            const result = await api("/v1/automation/recurring/" + encodeURIComponent(job.job_id) + "/occurrences?limit=10");
+            const rows = (result.occurrences || []).map((item) =>
+              new Date(item.scheduled_for).toLocaleString() + " — " + item.state);
+            const detailText = rows.length ? rows.join("\\n") : "No occurrences recorded yet.";
+            const output = card.querySelector(".recurring-history");
+            if (output) output.remove();
+            card.append(recurringNode("pre", "recurring-history", detailText));
+          } catch (error) { toast(error.message); }
+          finally { history.disabled = false; }
+        });
+        const cancel = recurringNode("button", "integration-action danger-action", "Cancel");
+        cancel.type = "button";
+        cancel.addEventListener("click", async () => {
+          if (!window.confirm("Cancel this recurring schedule and its pending occurrences?")) return;
+          cancel.disabled = true;
+          try {
+            await api("/v1/automation/recurring/" + encodeURIComponent(job.job_id) + "/cancel", {
+              method: "POST", body: JSON.stringify({ expected_version: job.version })
+            });
+            toast("Schedule cancelled.");
+            await loadRecurring();
+          } catch (error) { toast(error.message); cancel.disabled = false; }
+        });
+        actions.append(control, history, cancel);
+        card.append(heading, detail, next, actions);
+        list.append(card);
+      });
+      const create = recurringNode("button", "recurring-create", "＋ Create schedule");
+      create.type = "button";
+      create.addEventListener("click", () => showRecurringForm(list));
+      list.append(create);
+    } catch (error) {
+      list.replaceChildren(recurringNode("p", "integration-empty", "Schedules unavailable: " + error.message));
+    }
+  };
+  const showRecurringForm = (list) => {
+    if (list.querySelector(".recurring-form")) return;
+    const form = recurringNode("form", "recurring-form");
+    const field = (labelText, name, type, value) => {
+      const label = recurringNode("label", "recurring-field", labelText);
+      const input = document.createElement("input");
+      input.name = name; input.type = type; input.required = true; input.value = value;
+      label.append(input); form.append(label); return input;
+    };
+    field("Schedule name", "name", "text", "Daily check-in");
+    field("What should Yuki prepare?", "instruction", "text", "Prepare a short daily summary for my review.");
+    const frequencyLabel = recurringNode("label", "recurring-field", "Frequency");
+    const frequency = document.createElement("select");
+    frequency.name = "frequency";
+    [["daily","Daily"],["weekly","Weekly"],["monthly","Monthly"]].forEach(([value,label]) => {
+      const option = document.createElement("option"); option.value = value; option.textContent = label; frequency.append(option);
+    });
+    frequencyLabel.append(frequency); form.append(frequencyLabel);
+    field("Start date", "start_date", "date", localDate());
+    field("Local time", "local_time", "time", "09:00");
+    field("IANA time zone", "timezone_name", "text", recurringTimezone());
+    const weekdaysLabel = recurringNode("label", "recurring-field", "Weekday (Monday = 0, Sunday = 6)");
+    const weekdays = document.createElement("select"); weekdays.name = "weekdays";
+    ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"].forEach((day,index) => {
+      const option = document.createElement("option"); option.value = String(index); option.textContent = day; weekdays.append(option);
+    });
+    weekdays.value = String((new Date().getDay() + 6) % 7);
+    weekdaysLabel.append(weekdays); form.append(weekdaysLabel);
+    const help = recurringNode("p", "recurring-help",
+      "Each schedule creates a queued workflow that still follows Yuki’s existing approval requirements.");
+    const submit = recurringNode("button", "integration-action recurring-submit", "Save schedule");
+    submit.type = "submit";
+    const cancel = recurringNode("button", "quiet-button", "Dismiss");
+    cancel.type = "button"; cancel.addEventListener("click", () => form.remove());
+    const buttons = recurringNode("div", "recurring-actions"); buttons.append(submit, cancel);
+    form.append(help, buttons);
+    frequency.addEventListener("change", () => { weekdaysLabel.hidden = frequency.value !== "weekly"; });
+    weekdaysLabel.hidden = true;
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault(); submit.disabled = true;
+      const values = new FormData(form);
+      const freq = String(values.get("frequency"));
+      const start = String(values.get("start_date"));
+      const rule = {
+        frequency: freq, start_date: start, local_time: String(values.get("local_time")),
+        timezone_name: String(values.get("timezone_name")).trim(), interval: 1
+      };
+      if (freq === "weekly") rule.weekdays = [Number(values.get("weekdays"))];
+      if (freq === "monthly") rule.day_of_month = Number(start.slice(-2));
+      try {
+        await api("/v1/automation/recurring", {
+          method: "POST", body: JSON.stringify({
+            name: String(values.get("name")).trim(), rule,
+            workflow_definition: [{
+              name: "Prepare scheduled task",
+              action: "note",
+              argument: String(values.get("instruction")).trim(),
+              requires_approval: true
+            }]
+          })
+        });
+        form.remove(); toast("Recurring schedule created. Its workflow will remain approval-gated.");
+        await loadRecurring();
+      } catch (error) { toast(error.message); submit.disabled = false; }
+    });
+    list.append(form);
+    form.querySelector('input[name="name"]').focus();
+  };
   const loadConversations = async () => {
     const data = await api("/v1/conversations");
     state.conversations = data.conversations || [];
@@ -286,7 +446,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -313,6 +473,7 @@
   });
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
+  $("refresh-recurring").addEventListener("click", () => loadRecurring());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
@@ -329,7 +490,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadRecurring(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };
