@@ -11,8 +11,8 @@ from core.conversation_tool_recovery import (
 )
 
 _PREFIX = "/v1/conversation-tool-recovery"
-_SCOPE = re.compile(r"^([A-Za-z0-9_-]{1,64})$")
-_CANDIDATE = re.compile(r"^([A-Za-z0-9_-]{1,64})/([a-f0-9]{64})/([A-Za-z0-9_-]{1,64})$")
+_SCOPE = re.compile(r"^([A-Za-z0-9_.@-]{1,200})/([A-Za-z0-9_-]{1,64})$")
+_CANDIDATE = re.compile(r"^([A-Za-z0-9_.@-]{1,200})/([A-Za-z0-9_-]{1,64})/([a-f0-9]{64})/([A-Za-z0-9_-]{1,64})$")
 
 
 def _reject_duplicate_keys(pairs):
@@ -52,16 +52,18 @@ class AuthenticatedConversationToolRecoveryAPI:
                 return await self._respond(send, 400, {"error": "invalid_query"})
             method = scope.get("method", "GET").upper()
             suffix = path[len(_PREFIX) + 1:] if path.startswith(_PREFIX + "/") else ""
-            if method == "GET" and _SCOPE.fullmatch(suffix):
+            scope_match = _SCOPE.fullmatch(suffix)
+            if method == "GET" and scope_match:
+                owner_id, conversation_id = scope_match.groups()
                 candidates = await asyncio.to_thread(
-                    self.recovery.scan, owner_id=user.user_id,
-                    conversation_id=suffix, limit=100,
+                    self.recovery.scan, owner_id=owner_id,
+                    conversation_id=conversation_id, limit=100,
                 )
                 # Only opaque execution metadata is returned to authenticated admins.
                 return await self._respond(send, 200, {"candidates": list(candidates)})
             match = _CANDIDATE.fullmatch(suffix)
             if method == "POST" and match:
-                conversation_id, execution_id, call_id = match.groups()
+                owner_id, conversation_id, execution_id, call_id = match.groups()
                 operator_id = getattr(user, "user_id", None)
                 if not isinstance(operator_id, str) or not operator_id.strip():
                     return await self._respond(send, 403, {"error": "operator_identity_required"})
@@ -86,7 +88,7 @@ class AuthenticatedConversationToolRecoveryAPI:
                         or not isinstance(payload["reason"], str)):
                     return await self._respond(send, 400, {"error": "invalid_payload"})
                 candidates = await asyncio.to_thread(
-                    self.recovery.scan, owner_id=operator_id,
+                    self.recovery.scan, owner_id=owner_id,
                     conversation_id=conversation_id, limit=100,
                 )
                 candidate = next((item for item in candidates
@@ -100,7 +102,7 @@ class AuthenticatedConversationToolRecoveryAPI:
                 )
                 # Never return tool arguments or result bodies.
                 return await self._respond(send, 200, result)
-            if not suffix or _SCOPE.fullmatch(suffix) or match:
+            if not suffix or scope_match or match:
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             return await self._respond(send, 404, {"error": "not_found"})
         except (ValueError, TypeError, UnicodeDecodeError):
