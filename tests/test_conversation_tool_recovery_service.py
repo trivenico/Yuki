@@ -111,3 +111,36 @@ def test_stale_candidate_rejected_after_prior_resolution(tmp_path):
             stale, operator_id="admin-2", decision="unresolved",
             reason="This candidate is now stale and must be rejected.",
         )
+
+def test_audit_failure_after_fence_is_explicit_and_never_unfences(tmp_path, monkeypatch):
+    service, ledger, audit, execution_id = _service(tmp_path)
+    ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    ledger.claim(execution_id, "call-1")
+    candidate = _candidate(service)
+
+    def fail_append(**kwargs):
+        raise OSError("simulated audit storage outage")
+
+    monkeypatch.setattr(audit, "append_resolution", fail_append)
+    with pytest.raises(ConversationToolRecoveryError, match="execution_fenced_but_audit_incomplete"):
+        service.resolve(
+            candidate, operator_id="admin-1", decision="not_executed",
+            reason="Ledger proves the call did not start; audit store unavailable.",
+        )
+    assert ledger.get(execution_id, "call-1")["state"] == "claimed"
+    assert ledger.mark_started(execution_id, "call-1") is None
+
+
+def test_audit_integrity_failure_blocks_all_resolutions(tmp_path, monkeypatch):
+    service, ledger, audit, execution_id = _service(tmp_path)
+    ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    ledger.claim(execution_id, "call-1")
+    candidate = _candidate(service)
+    monkeypatch.setattr(audit, "verify_chain", lambda: False)
+
+    with pytest.raises(ConversationToolRecoveryError, match="audit_integrity_check_failed"):
+        service.resolve(
+            candidate, operator_id="admin-1", decision="unresolved",
+            reason="Cannot safely resolve while audit integrity is invalid.",
+        )
+    assert ledger.get(execution_id, "call-1")["state"] == "claimed"
