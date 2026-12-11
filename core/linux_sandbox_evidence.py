@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from core.cgroup_evidence import CgroupV2Limits, inspect_cgroup_v2_limits
+from core.cgroup_evidence import CgroupV2HierarchyLimits, inspect_cgroup_v2_hierarchy_limits
 from core.linux_host_evidence import LinuxProcessSnapshot, collect_linux_process_snapshot
 from core.sandbox_runtime import SandboxRuntimeError
 
@@ -19,7 +19,7 @@ class LinuxSandboxEvidenceReport:
     observation_finished_unix_ns: int
     collection_duration_ns: int
     process: LinuxProcessSnapshot
-    cgroup: CgroupV2Limits
+    cgroup: CgroupV2HierarchyLimits
     unknown_controls: tuple[str, ...]
     attested: bool = False
     verified: bool = False
@@ -44,7 +44,7 @@ def collect_linux_sandbox_evidence(
         raise SandboxRuntimeError("process collector returned an unexpected attestation")
     if process.cgroup_v2_path is None:
         raise SandboxRuntimeError("process has no unambiguous cgroup v2 membership")
-    cgroup = inspect_cgroup_v2_limits(process.cgroup_v2_path, cgroup_root=cgroup_root)
+    cgroup = inspect_cgroup_v2_hierarchy_limits(process.cgroup_v2_path, cgroup_root=cgroup_root)
     finished_mono = time.monotonic_ns()
     finished_wall = time.time_ns()
 
@@ -60,7 +60,7 @@ def collect_linux_sandbox_evidence(
         "process membership may change between sequential observations",
         "observations are not an atomic snapshot and may be stale immediately",
         "namespace identities are not compared with a trusted host baseline",
-        "cgroup controller enablement and effective kernel enforcement are unverified",
+        "cgroup controller enablement is observed, but effective kernel enforcement remains unverified",
         "mount, network, LSM, runtime socket, and device exposure are not inspected",
     )))
     return LinuxSandboxEvidenceReport(
