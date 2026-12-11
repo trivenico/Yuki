@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -22,6 +23,21 @@ class FakeTaskStore:
         record.setdefault("owner_id", owner_id)
         record.setdefault("session_id", session_id)
         return record
+
+    def get_completion_event_for_owner(self, task_id, *, owner_id, session_id, task_type=None):
+        if not isinstance(self.task, dict) or self.task.get("status") != "succeeded":
+            return None
+        result = self.task.get("result")
+        encoded = json.dumps(
+            result, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+        return {
+            "sequence": 2, "task_id": task_id,
+            "at": self.task.get("updated_at"),
+            "event": "succeeded",
+            "details": {"result_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest()},
+        }
 
 
 class TaskResultContextProviderTests(unittest.TestCase):
