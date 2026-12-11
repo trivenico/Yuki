@@ -543,6 +543,10 @@ class ConversationService:
                 reconciled.append({**item, "state": "outcome_unknown", "counts": {},
                                    "reconciliation_source": "ledger_unavailable"})
                 continue
+            if not ledger_records and item.get("counts", {}).get("call_count", 0) > 0:
+                reconciled.append({**item, "state": "outcome_unknown", "counts": {},
+                                   "reconciliation_source": "ledger_records_missing"})
+                continue
             states = [entry.get("state") for entry in ledger_records]
             completed = [entry for entry in ledger_records if entry.get("state") == "completed"]
             recoverable = 0
