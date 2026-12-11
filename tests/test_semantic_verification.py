@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import pytest
+
+from core.semantic_verification import (
+    SemanticVerificationError,
+    run_semantic_verifier,
+    validate_semantic_verification,
+)
+
+
+def _report(claim="The service has 3 replicas.", verdict="supported", refs=(0,)):
+    return {
+        "schema_version": 1,
+        "claims": [{
+            "claim": claim,
+            "verdict": verdict,
+            "evidence_refs": list(refs),
+        }],
+    }
+
+
+def test_accepts_supported_claim_with_exact_answer_and_evidence_reference():
+    answer = "The service has 3 replicas."
+    evidence = [{"source": "workspace_knowledge", "claim_key": "replicas", "claim_value": "3"}]
+    result = validate_semantic_verification(answer, evidence, _report())
+    assert result["valid"] is True
+    assert result["semantic_entailment_verified"] is True
+    assert result["supported_count"] == 1
+
+
+@pytest.mark.parametrize("verdict", ["unsupported", "uncertain"])
+def test_rejects_unsupported_or_uncertain_claims(verdict):
+    result = validate_semantic_verification(
+        "The service has 3 replicas.",
+        [{"source": "workspace_knowledge", "claim_key": "replicas", "claim_value": "3"}],
+        _report(verdict=verdict),
+    )
+    assert result["valid"] is False
+    assert result["semantic_entailment_verified"] is False
+
+
+def test_rejects_claim_not_present_in_answer():
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification(
+            "The service has 3 replicas.", [{}],
+            _report(claim="The service has 4 replicas."),
+        )
+
+
+def test_rejects_out_of_range_evidence_reference():
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification(
+            "The service has 3 replicas.", [{}], _report(refs=(1,)),
+        )
+
+
+def test_rejects_missing_or_wrong_schema():
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification("Answer", [{}], {"schema_version": 2, "claims": []})
+
+
+def test_rejects_empty_claim_report_when_evidence_exists():
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification("Answer", [{}], {"schema_version": 1, "claims": []})
+
+
+def test_missing_verifier_fails_closed():
+    with pytest.raises(SemanticVerificationError):
+        run_semantic_verifier(None, "An answer", [{}])
+
+
+def test_no_structured_evidence_is_not_misreported_as_semantically_verified():
+    result = run_semantic_verifier(None, "An answer", [])
+    assert result["valid"] is True
+    assert result["semantic_entailment_verified"] is False
