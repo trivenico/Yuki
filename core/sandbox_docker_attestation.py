@@ -50,6 +50,24 @@ class VerifiedDockerObservationAttestation:
     consumption: object
 
 
+def docker_observation_digest(*, peer: dict[str, Any], api_version: str, response_sha256: tuple[tuple[str, str], ...]) -> str:
+    """Canonical digest over the authenticated peer and raw response hashes."""
+    if type(peer) is not dict or type(api_version) is not str or type(response_sha256) is not tuple:
+        raise SandboxRuntimeError("docker observation digest inputs invalid")
+    value = {
+        "peer": peer,
+        "api_version": api_version,
+        "response_sha256": [{"path": path, "sha256": digest} for path, digest in response_sha256],
+    }
+    try:
+        encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+    except (TypeError, ValueError):
+        raise SandboxRuntimeError("docker observation digest inputs not canonicalizable") from None
+    if len(encoded) > 64 * 1024:
+        raise SandboxRuntimeError("docker observation digest input too large")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _canonical(payload: bytes) -> dict[str, Any]:
     if type(payload) is not bytes or not payload or len(payload) > 64 * 1024:
         raise SandboxRuntimeError("docker observation attestation payload size invalid")
@@ -84,8 +102,10 @@ def verify_docker_observation_attestation_once(
     expected_host_boot_id: str,
     expected_lifecycle_attempt_id: str,
     expected_lifecycle_version: int,
+    expected_peer_pid: int,
     expected_peer_uid: int,
     expected_peer_gid: int | None,
+    expected_peer_start_time_ticks: int,
     expected_peer_executable_path: str,
     expected_peer_executable_sha256: str,
     expected_peer_host_boot_id: str,
@@ -112,7 +132,7 @@ def verify_docker_observation_attestation_once(
         raise SandboxRuntimeError("docker observation runtime ID invalid")
     if type(expected_lifecycle_attempt_id) is not str or not _ID.fullmatch(expected_lifecycle_attempt_id):
         raise SandboxRuntimeError("docker observation lifecycle attempt invalid")
-    for value in (expected_process_pid, expected_peer_uid, expected_peer_socket_device, expected_peer_socket_inode):
+    for value in (expected_process_pid, expected_peer_pid, expected_peer_uid, expected_peer_socket_device, expected_peer_socket_inode, expected_peer_start_time_ticks):
         if type(value) is not int or value < 0:
             raise SandboxRuntimeError("docker observation expected integer invalid")
     if expected_process_pid == 0:
@@ -177,7 +197,9 @@ def verify_docker_observation_attestation_once(
     if type(peer) is not dict or set(peer) != peer_fields:
         raise SandboxRuntimeError("docker observation peer claim schema invalid")
     peer_expected = {
+        "pid": expected_peer_pid,
         "uid": expected_peer_uid,
+        "start_time_ticks": expected_peer_start_time_ticks,
         "gid": expected_peer_gid,
         "host_boot_id": expected_peer_host_boot_id,
         "executable_path": expected_peer_executable_path,
@@ -203,6 +225,13 @@ def verify_docker_observation_attestation_once(
         normalized.append((item["path"], item["sha256"]))
     if tuple(normalized) != expected_response_sha256:
         raise SandboxRuntimeError("docker observation response digest mismatch")
+    digest_peer = {key: peer[key] for key in sorted(peer_fields)}
+    computed_observation_digest = docker_observation_digest(
+        peer=digest_peer, api_version=claims["api_version"],
+        response_sha256=tuple(normalized),
+    )
+    if computed_observation_digest != expected_observation_digest:
+        raise SandboxRuntimeError("docker observation aggregate digest mismatch")
 
     issued, expires = claims.get("issued_at_unix"), claims.get("expires_at_unix")
     if (type(issued) is not int or type(expires) is not int or issued < 0
