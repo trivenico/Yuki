@@ -104,3 +104,34 @@ def test_task_lifecycle_metadata_rejects_non_finite_or_non_json_values():
             "task-123", {"step": {"ok": True}},
             lifecycle_metadata={"confidence": math.nan},
         )
+
+
+def test_task_plan_presentation_distinguishes_operator_recovery_and_incomplete_projection():
+    recovery = {
+        "schema_version": 1,
+        "step_id": "publish",
+        "provenance": {"origin": "operator_recovery", "trust": "untrusted_data"},
+        "result": {"status": "confirmed"},
+    }
+    execution = {
+        "schema_version": 1,
+        "step_id": "research",
+        "provenance": {"origin": "handler_execution", "trust": "untrusted_data"},
+        "result": {"status": "done"},
+    }
+    rendered = build_task_result_context(
+        "task-123",
+        {"task_result": {
+            "task_plan_step_results": {"publish": recovery, "research": execution},
+            "task_plan_step_result_records_omitted": ["deploy"],
+        }},
+    )
+    assert rendered is not None
+    assert '"classification":"operator_confirmed_recovery"' in rendered
+    assert '"not_handler_execution":true' in rendered
+    assert "Do not claim that a specialist handler executed it" in rendered
+    assert '"classification":"handler_execution"' in rendered
+    assert '"projection_complete":false' in rendered
+    assert '"omitted_step_count":1' in rendered
+    assert '"omitted_step_ids":["deploy"]' in rendered
+    assert "Do not imply all plan steps are represented or completed" in rendered
