@@ -446,6 +446,52 @@ class KnowledgeIndexer:
             "history_events": len(registry["history"]),
         }
 
+    def retrieve_context_result(
+        self, query: str, *, workspace: str | Path, max_chars: int = 4_000,
+    ):
+        """Build bounded, page-cited conversation context from verified active sources."""
+        from core.context_provider_result import ContextProviderResult
+        if type(max_chars) is not int or not 256 <= max_chars <= 8_000:
+            raise ValueError("max_chars must be between 256 and 8000.")
+        evidence = self.retrieve_evidence(query, workspace=workspace)
+        rendered: list[str] = []
+        claims: list[dict[str, str]] = []
+        used = 0
+        for item in evidence:
+            source = item["source"]
+            content = item["content"]
+            source_id = item["source_id"]
+            digest = item["content_sha256"]
+            page_match = __import__("re").match(r"Pages: (\\d+)-(\\d+)\\n", content)
+            if page_match is None:
+                continue
+            page_start, page_end = int(page_match.group(1)), int(page_match.group(2))
+            excerpt = content[page_match.end():].strip()
+            block = (
+                f"Source: {source} | page(s): {page_start}-{page_end} "
+                f"| record: {source_id} | sha256: {digest}\\n{excerpt}"
+            )
+            if used + len(block) + 1 > max_chars:
+                continue
+            rendered.append(block)
+            used += len(block) + 1
+            claims.append({
+                "claim_key": "chunk_" + digest[:24],
+                "claim_value": digest,
+                "text": f"{source} pages {page_start}-{page_end}; indexed excerpt hash {digest}.",
+                "source_record_id": source_id,
+            })
+            if len(claims) >= 12:
+                break
+        if not rendered:
+            return None
+        return ContextProviderResult(
+            source="workspace_knowledge",
+            rendered_text="\\n\\n".join(rendered),
+            claims=claims,
+            metadata={"retrieved_chunks": len(claims), "trust": "unverified_workspace_reference"},
+        )
+
     def retrieve_evidence(self, goal: str, *, workspace: str | Path) -> list[dict[str, str]]:
         from core.local_task_plan_handlers import retrieve_indexed_evidence
         root, registry_path = self._paths(workspace)
