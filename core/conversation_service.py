@@ -128,6 +128,62 @@ def _rendered_record_has_identity(
     )
 
 
+
+def _build_semantic_verification_evidence(
+    provider_results: Sequence[ContextProviderResult],
+    reconciled_claims: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Give the independent verifier bounded source excerpts, not hashes alone.
+
+    Workspace chunks are already identity-bound to exact rendered records by
+    _validate_provider_claim_bindings. Preserve their source/page/hash metadata
+    so the verifier can compare answer claims with the actual retrieved passage.
+    """
+    evidence: list[dict[str, Any]] = []
+    for result in provider_results:
+        if result.source != "workspace_knowledge" or not result.rendered_text:
+            continue
+        try:
+            records = json.loads(result.rendered_text)
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError("workspace verification evidence is malformed") from exc
+        if not isinstance(records, list) or len(records) > 12:
+            raise ValueError("workspace verification evidence exceeds its record limit")
+        for record in records:
+            if not isinstance(record, Mapping):
+                raise ValueError("workspace verification record is malformed")
+            source = record.get("source")
+            record_id = record.get("source_record_id")
+            content = record.get("content")
+            digest = record.get("content_sha256")
+            page_start, page_end = record.get("page_start"), record.get("page_end")
+            if (
+                not isinstance(source, str) or not source.strip() or len(source) > 160
+                or not isinstance(record_id, str) or not record_id.strip() or len(record_id) > 128
+                or not isinstance(content, str) or not content.strip() or len(content) > 1200
+                or not isinstance(digest, str) or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)
+                or type(page_start) is not int or page_start < 1
+                or type(page_end) is not int or page_end < page_start
+            ):
+                raise ValueError("workspace verification record failed validation")
+            evidence.append({
+                "kind": "source_excerpt",
+                "source": source,
+                "source_record_id": record_id,
+                "page_start": page_start,
+                "page_end": page_end,
+                "content_sha256": digest,
+                "content": content,
+            })
+    if len(evidence) + len(reconciled_claims) > 32:
+        raise ValueError("combined semantic verification evidence exceeds 32 records")
+    # Claims remain available for source-key/conflict context, while actual
+    # document passages are included first so verifier references can point
+    # directly to the underlying text rather than a chunk digest.
+    evidence.extend(dict(item) for item in reconciled_claims)
+    return evidence
+
 def _validate_provider_claim_bindings(results: Sequence[ContextProviderResult]) -> None:
     """Fail closed unless every explicit claim is anchored in its rendered source."""
     for result in results:
@@ -1396,7 +1452,8 @@ class ConversationService:
                     elif self.semantic_verifier is not None and reconciled_claims:
                         try:
                             semantic_check = run_semantic_verifier(
-                                self.semantic_verifier, answer, reconciled_claims,
+                                self.semantic_verifier, answer,
+                                _build_semantic_verification_evidence(provider_results, reconciled_claims),
                             )
                         except Exception:
                             self.semantic_verification_audit.record(
