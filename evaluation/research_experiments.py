@@ -340,69 +340,76 @@ class ResearchExperimentJournal:
             raise ValueError("evaluated status requires an execution_receipt_id reference")
         if to_status != "evaluated" and execution_receipt_id is not None:
             raise ValueError("execution_receipt_id is only valid when transitioning to evaluated")
-        if to_status == "evaluated":
-            if self.evaluation_run_store is None:
-                raise ResearchExperimentConflict("verified evaluation-run store is not configured")
-            if self.candidate_registry is None:
-                raise ResearchExperimentConflict("immutable candidate artifact registry is not configured")
-            run = self.evaluation_run_store.get(owner_id=owner, run_id=evaluation_run_id)
-            with self._connect() as db:
-                experiment = db.execute(
-                    "SELECT * FROM research_experiments WHERE owner_id=? AND experiment_id=?",
-                    (owner, identifier),
-                ).fetchone()
-            if experiment is None:
-                raise KeyError("research experiment not found")
-            if (
-                run.candidate_id != experiment["candidate_id"]
-                or run.candidate_digest != experiment["candidate_digest"]
-                or run.benchmark_id != experiment["benchmark_id"]
-                or run.benchmark_version != experiment["benchmark_version"]
-                or run.benchmark_digest != experiment["benchmark_digest"]
-            ):
-                raise ResearchExperimentConflict(
-                    "evaluation run does not match experiment owner, candidate, and benchmark"
-                )
-            try:
-                artifact = self.candidate_registry.get_artifact(
-                    owner_id=owner, candidate_id=experiment["candidate_id"],
-                )
-            except (KeyError, RuntimeError, ValueError) as exc:
-                raise ResearchExperimentConflict(
-                    "experiment candidate artifact is missing or failed digest verification"
-                ) from exc
-            artifact_digest = hashlib.sha256(artifact).hexdigest()
-            if not hmac.compare_digest(artifact_digest, experiment["candidate_digest"]):
-                raise ResearchExperimentConflict(
-                    "stored candidate artifact bytes do not match the experiment digest"
-                )
-            if self.execution_receipt_store is None:
-                raise ResearchExperimentConflict("trusted execution receipt store and operator runner policy are not configured")
-            try:
-                self.execution_receipt_store.get_successful_receipt(
-                    owner_id=owner, experiment_id=identifier,
-                    receipt_id=execution_receipt_id,
-                    candidate_id=experiment["candidate_id"],
-                    candidate_digest=experiment["candidate_digest"],
-                    benchmark_id=experiment["benchmark_id"],
-                    benchmark_version=experiment["benchmark_version"],
-                    benchmark_digest=experiment["benchmark_digest"],
-                    runner_id=self.trusted_runner_id,
-                    key_id=self.trusted_runner_key_id,
-                    runner_config_digest=self.runner_config_digest,
-                    manifest_digest=self.manifest_digest,
-                )
-            except (KeyError, ValueError, RuntimeError) as exc:
-                raise ResearchExperimentConflict(
-                    "execution receipt is absent, unsuccessful, or does not match the operator-pinned policy"
-                ) from exc
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM research_experiments WHERE owner_id=? AND experiment_id=?", (owner, identifier)).fetchone()
             if row is None:
                 raise KeyError("research experiment not found")
-            current = row["status"]
+            existing_events = db.execute(
+                "SELECT * FROM research_experiment_events WHERE experiment_id=? ORDER BY sequence",
+                (identifier,),
+            ).fetchall()
+            current_record = self._from_row(row)
+            if not self.verify(current_record, existing_events):
+                raise ResearchExperimentConflict("stored experiment or event chain failed integrity verification")
+                    if to_status == "evaluated":
+                        if self.evaluation_run_store is None:
+                            raise ResearchExperimentConflict("verified evaluation-run store is not configured")
+                        if self.candidate_registry is None:
+                            raise ResearchExperimentConflict("immutable candidate artifact registry is not configured")
+                        run = self.evaluation_run_store.get(owner_id=owner, run_id=evaluation_run_id)
+                        with self._connect() as db:
+                            experiment = db.execute(
+                                "SELECT * FROM research_experiments WHERE owner_id=? AND experiment_id=?",
+                                (owner, identifier),
+                            ).fetchone()
+                        if experiment is None:
+                            raise KeyError("research experiment not found")
+                        if (
+                            run.candidate_id != experiment["candidate_id"]
+                            or run.candidate_digest != experiment["candidate_digest"]
+                            or run.benchmark_id != experiment["benchmark_id"]
+                            or run.benchmark_version != experiment["benchmark_version"]
+                            or run.benchmark_digest != experiment["benchmark_digest"]
+                        ):
+                            raise ResearchExperimentConflict(
+                                "evaluation run does not match experiment owner, candidate, and benchmark"
+                            )
+                        try:
+                            artifact = self.candidate_registry.get_artifact(
+                                owner_id=owner, candidate_id=experiment["candidate_id"],
+                            )
+                        except (KeyError, RuntimeError, ValueError) as exc:
+                            raise ResearchExperimentConflict(
+                                "experiment candidate artifact is missing or failed digest verification"
+                            ) from exc
+                        artifact_digest = hashlib.sha256(artifact).hexdigest()
+                        if not hmac.compare_digest(artifact_digest, experiment["candidate_digest"]):
+                            raise ResearchExperimentConflict(
+                                "stored candidate artifact bytes do not match the experiment digest"
+                            )
+                        if self.execution_receipt_store is None:
+                            raise ResearchExperimentConflict("trusted execution receipt store and operator runner policy are not configured")
+                        try:
+                            self.execution_receipt_store.get_successful_receipt(
+                                owner_id=owner, experiment_id=identifier,
+                                receipt_id=execution_receipt_id,
+                                candidate_id=experiment["candidate_id"],
+                                candidate_digest=experiment["candidate_digest"],
+                                benchmark_id=experiment["benchmark_id"],
+                                benchmark_version=experiment["benchmark_version"],
+                                benchmark_digest=experiment["benchmark_digest"],
+                                runner_id=self.trusted_runner_id,
+                                key_id=self.trusted_runner_key_id,
+                                runner_config_digest=self.runner_config_digest,
+                                manifest_digest=self.manifest_digest,
+                            )
+                        except (KeyError, ValueError, RuntimeError) as exc:
+                            raise ResearchExperimentConflict(
+                                "execution receipt is absent, unsuccessful, or does not match the operator-pinned policy"
+                            ) from exc
+                        current = row["status"]
             if to_status not in _TRANSITIONS.get(current, frozenset()):
                 raise ResearchExperimentConflict(f"invalid experiment transition: {current} -> {to_status}")
             seq = row["event_count"] + 1
