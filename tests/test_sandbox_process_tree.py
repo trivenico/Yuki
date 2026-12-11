@@ -24,7 +24,7 @@ class LinuxSandboxProcessTreeTests(unittest.TestCase):
         self.proc = Path(self.temp.name)
         boot = self.proc / "sys/kernel/random"
         boot.mkdir(parents=True)
-        (boot / "boot_id").write_text(BOOT_ID + "\\n", encoding="ascii")
+        (boot / "boot_id").write_text(BOOT_ID + "\n", encoding="ascii")
 
     def tearDown(self):
         self.temp.cleanup()
