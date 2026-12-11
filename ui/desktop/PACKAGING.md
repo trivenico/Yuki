@@ -23,6 +23,16 @@ python -m ui.desktop.launch
 
 Complete sign-in in the desktop window. The CLI bootstrap command creates the owner account only; it does not create a CLI session token. Desktop sessions are stored in the operating-system credential store.
 
+After signing in, open **Settings** and enable **Start Yuki automatically when I sign in**.
+Yuki registers a per-user startup entry using the native Windows Run key, macOS
+LaunchAgent, or Linux XDG autostart directory. It does not request administrator
+privileges, store credentials in the startup entry, or enable microphone capture.
+You can turn the setting off from the same screen. The setting is opt-in and
+applies only to the current operating-system user.
+
+For managed/headless setup, the current-user setting can also be managed with
+`python -m ui.desktop.autostart enable`, `disable`, or `status`.
+
 A supported operating-system credential store is required. The desktop does
 not fall back to plaintext session-token storage or plaintext saved-memory
 storage. Saved memory is encrypted with AES-256-GCM and its key is held in the
