@@ -1,0 +1,3 @@
+# Optional dependencies for page-aware document extraction.
+# Install only when PDF indexing is required.
+pypdf>=5.1,<7
