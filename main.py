@@ -324,22 +324,29 @@ def main():
     semantic_verifier = None
     verifier_provider_name = os.environ.get("YUKI_VERIFIER_PROVIDER", "").strip().lower()
     verifier_model = os.environ.get("YUKI_VERIFIER_MODEL", "").strip()
-    if verifier_provider_name and verifier_model:
-        if verifier_provider_name not in {"openai", "ollama"}:
-            raise ValueError("YUKI_VERIFIER_PROVIDER must be openai or ollama.")
-        verifier_env = dict(os.environ)
-        verifier_env["YUKI_OPENAI_MODEL"] = verifier_model
-        verifier_env["YUKI_OLLAMA_MODEL"] = verifier_model
-        if os.environ.get("YUKI_VERIFIER_BASE_URL"):
-            verifier_env["YUKI_OPENAI_BASE_URL"] = os.environ["YUKI_VERIFIER_BASE_URL"]
-        verifier_config = dict(config)
-        verifier_config["provider"] = verifier_provider_name
-        verifier_provider = create_provider(verifier_config, environ=verifier_env)
-        semantic_verifier = IndependentSemanticVerifier(
-            verifier_provider, answer_provider=ai.provider,
-        )
-    elif verifier_provider_name or verifier_model:
-        raise ValueError("Configure both YUKI_VERIFIER_PROVIDER and YUKI_VERIFIER_MODEL.")
+    if verifier_provider_name or verifier_model:
+        try:
+            if not verifier_provider_name or not verifier_model:
+                raise ValueError("both YUKI_VERIFIER_PROVIDER and YUKI_VERIFIER_MODEL are required")
+            if verifier_provider_name not in {"openai", "ollama"}:
+                raise ValueError("YUKI_VERIFIER_PROVIDER must be openai or ollama")
+            verifier_env = dict(os.environ)
+            verifier_env["YUKI_OPENAI_MODEL"] = verifier_model
+            verifier_env["YUKI_OLLAMA_MODEL"] = verifier_model
+            verifier_config = dict(config)
+            verifier_config["provider"] = verifier_provider_name
+            if os.environ.get("YUKI_VERIFIER_BASE_URL"):
+                if verifier_provider_name == "openai":
+                    verifier_env["YUKI_OPENAI_BASE_URL"] = os.environ["YUKI_VERIFIER_BASE_URL"]
+                else:
+                    verifier_config["ollama_base_url"] = os.environ["YUKI_VERIFIER_BASE_URL"]
+            verifier_provider = create_provider(verifier_config, environ=verifier_env)
+            semantic_verifier = IndependentSemanticVerifier(
+                verifier_provider, answer_provider=ai.provider,
+            )
+            print("Yuki > Independent semantic verifier configured.")
+        except Exception as exc:
+            print(f"Yuki > Independent semantic verifier unavailable ({type(exc).__name__}); verification remains disabled.")
     # Compose the durable Brain conversation loop around the same configured
     # answer provider. The local CLI tool policy remains deny-all.
     conversation_runtime = None
