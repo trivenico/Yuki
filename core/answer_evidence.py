@@ -54,7 +54,7 @@ def validate_answer_evidence(
                 not isinstance(record_id, str) or not record_id.strip()
                 or len(record_id) > 128 or record_id != record_id.strip()
                 or any(ord(char) < 32 or ord(char) == 127 for char in record_id)
-                or (sequence is not None and (type(sequence) is not int or sequence < 1))
+                or ("source_sequence" in item and (type(sequence) is not int or sequence < 1))
                 or ("source_sequence" in item and record_id is None)
             ):
                 raise ValueError("evidence source-record provenance is invalid")
