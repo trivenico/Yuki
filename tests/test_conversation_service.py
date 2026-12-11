@@ -388,6 +388,67 @@ class ConversationServiceTests(unittest.TestCase):
             tools=[],
         )
 
+    def test_replayed_memory_operation_exposes_durable_outcome_without_reexecution(self):
+        for request_id, operation, receipt_status, changed, expected in (
+            ("replay-memory-completed", "forget", "completed", True, "forget"),
+            ("replay-memory-not-found", "correct", "completed", False, "not_found"),
+            ("replay-memory-unknown", "remember", "unknown", None, "outcome_unknown"),
+            ("replay-memory-started", "remember", "started", None, "outcome_unknown"),
+        ):
+            with self.subTest(request_id=request_id):
+                conversation = self.service.create(owner_id="owner-a")
+                conversation_id = conversation["conversation_id"]
+                user = self.store.append_message(
+                    owner_id="owner-a", conversation_id=conversation_id,
+                    role="user", content="Perform the memory operation",
+                    idempotency_key=request_id, expected_version=0,
+                    generation_request_id=request_id,
+                )
+                lease_token = "lease-" + request_id
+                self.store.acquire_generation_lease(
+                    owner_id="owner-a", conversation_id=conversation_id,
+                    lease_token=lease_token, ttl_seconds=30,
+                )
+                self.store.begin_memory_operation(
+                    owner_id="owner-a", conversation_id=conversation_id,
+                    request_id=request_id, operation=operation,
+                    fingerprint="a" * 64, lease_token=lease_token,
+                )
+                if receipt_status == "completed":
+                    self.store.finish_memory_operation(
+                        owner_id="owner-a", conversation_id=conversation_id,
+                        request_id=request_id, status="completed",
+                        result={"changed": changed}, lease_token=lease_token,
+                    )
+                elif receipt_status == "unknown":
+                    self.store.finish_memory_operation(
+                        owner_id="owner-a", conversation_id=conversation_id,
+                        request_id=request_id, status="unknown", result=None,
+                        lease_token=lease_token,
+                    )
+                assistant = self.store.append_message(
+                    owner_id="owner-a", conversation_id=conversation_id,
+                    role="assistant", content="Recovered memory operation.",
+                    idempotency_key="assistant:" + request_id,
+                    expected_version=1, lease_token=lease_token,
+                )
+                self.store.finish_generation(
+                    owner_id="owner-a", conversation_id=conversation_id,
+                    request_id=request_id, status="interrupted",
+                    lease_token=lease_token,
+                )
+                self.store.release_generation_lease(
+                    owner_id="owner-a", conversation_id=conversation_id,
+                    lease_token=lease_token,
+                )
+                replay = self.service._replay_or_conflict(
+                    owner_id="owner-a", conversation_id=conversation_id,
+                    user_message=user["message"], request_id=request_id,
+                )
+                self.assertTrue(replay["replayed"])
+                self.assertEqual(replay["answer"], assistant["message"]["content"])
+                self.assertEqual(replay["memory_status"], expected)
+
     def test_workspace_knowledge_provider_is_composed_into_ordinary_chat(self):
         self.service.knowledge_context_for_owner = lambda owner, query, *, max_chars: (
             ContextProviderResult(
