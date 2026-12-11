@@ -155,3 +155,10 @@ def test_deterministic_coverage_accepts_all_answer_facts_when_reported():
         ],
     }
     assert validate_semantic_verification(answer, [{}], report)["valid"] is True
+
+
+def test_deterministic_coverage_splits_compound_factual_clauses():
+    answer = "The service has 3 replicas and the database has 2 replicas."
+    report = _report(claim="The service has 3 replicas")
+    with pytest.raises(SemanticVerificationError, match="coverage"):
+        validate_semantic_verification(answer, [{}], report)
