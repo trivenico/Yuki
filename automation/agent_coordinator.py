@@ -840,6 +840,13 @@ class SpecialistAgentCoordinator:
         )
         if task is None:
             return None
+        # Re-enter the idempotent enqueue path using the persisted task payload.
+        # TaskRuntime also repairs the narrow create-before-task.created-event
+        # crash window without changing the original task definition.
+        task = self.runtime.enqueue(
+            actor_id=actor_id, idempotency_key=key,
+            name=task.name, steps=task.definition,
+        )
         if self._set_subtask(
             plan_id, subtask_id, task_id=task.task_id, status=task.state,
         ):
