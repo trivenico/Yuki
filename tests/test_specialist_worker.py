@@ -180,6 +180,22 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.completed")
 
+    def test_manifest_submitter_cannot_approve_own_submission(self):
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "self-review-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="same-actor", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        with self.assertRaisesRegex(PermissionError, "cannot_review_own_submission"):
+            catalog.review(
+                reviewer_id="same-actor", agent_id="code-review", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+        self.assertEqual(
+            catalog.get(agent_id="code-review", version="1.0.0")["state"],
+            "pending",
+        )
+
     def test_activation_registry_gates_execution_and_selects_trusted_host_handler(self):
         task_id = self.create_task()
         catalog = AgentManifestStore(str(Path(self.tmp.name) / "catalog.sqlite"))
