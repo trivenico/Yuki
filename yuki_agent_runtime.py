@@ -736,8 +736,14 @@ class TaskStore:
                     "retry_scheduled" if next_status == "queued" else next_status
                 )
             )
-            self._event(db, task_id, event_name,
-                        {"retryable": retryable} if status == "failed" else {})
+            event_details = {"retryable": retryable} if status == "failed" else {}
+            if next_status == "succeeded":
+                # Bind the terminal journal event to the exact canonical result
+                # committed in the same SQLite transaction.
+                event_details["result_sha256"] = hashlib.sha256(
+                    result_json.encode("utf-8")
+                ).hexdigest()
+            self._event(db, task_id, event_name, event_details)
             return self._decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
     def finish_cancelled(self, task_id: str, worker_id: str) -> dict[str, Any]:
@@ -1014,6 +1020,7 @@ class TaskStore:
             "resolution_reference": 160,
             "step_id": 120,
             "plan_digest": 64,
+            "result_sha256": 64,
             "integrity_status": 32,
             "next_task_status": 16,
             "status": 16,
