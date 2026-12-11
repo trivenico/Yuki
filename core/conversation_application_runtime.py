@@ -5,6 +5,7 @@ construction, owner scoping and shutdown semantics do not diverge.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -12,6 +13,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store_factory import create_conversation_store
 from core.approval_recovery import ApprovalRecoveryScanner, ApprovalRecoveryCandidate
+from providers.semantic_verifier import IndependentSemanticVerifier
 
 
 @dataclass
@@ -109,6 +111,30 @@ def build_conversation_application_runtime(
         raise TypeError("memory_for_owner must be callable.")
     if semantic_verifier is not None and not callable(semantic_verifier):
         raise TypeError("semantic_verifier must be callable.")
+    required_raw = os.environ.get("YUKI_REQUIRE_SEMANTIC_VERIFIER", "false").strip().lower()
+    if required_raw not in {"true", "false"}:
+        raise RuntimeError("YUKI_REQUIRE_SEMANTIC_VERIFIER must be exactly 'true' or 'false'.")
+    if required_raw == "true":
+        answer_provider = getattr(agent_loop.model, "provider", None)
+        if not isinstance(semantic_verifier, IndependentSemanticVerifier):
+            raise RuntimeError(
+                "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but no independent semantic verifier "
+                "was supplied; refusing to compose the conversation runtime."
+            )
+        verifier_provider = semantic_verifier.provider
+        if (
+            answer_provider is None
+            or verifier_provider is answer_provider
+            or semantic_verifier.identity != IndependentSemanticVerifier.provider_identity(verifier_provider)
+            or semantic_verifier.identity == IndependentSemanticVerifier.provider_identity(answer_provider)
+        ):
+            close = getattr(semantic_verifier, "close", None)
+            if callable(close):
+                close()
+            raise RuntimeError(
+                "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but verifier identity is not independent; "
+                "refusing to compose the conversation runtime."
+            )
     if task_result_context_for_owner is not None and not callable(task_result_context_for_owner):
         raise TypeError("task_result_context_for_owner must be callable.")
     if approval_recovery_scanner is not None and not isinstance(approval_recovery_scanner, ApprovalRecoveryScanner):
