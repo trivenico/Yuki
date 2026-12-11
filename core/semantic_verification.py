@@ -29,8 +29,9 @@ def validate_semantic_verification(
     """Validate a complete, bounded verifier report against supplied evidence.
 
     Evidence references are zero-based indices into the exact evidence sequence.
-    Every reported claim must quote text present in the answer and cite at least
-    one supplied evidence record. Unsupported or uncertain claims invalidate
+    The verifier must attest exhaustive factual-claim coverage and report no
+    omissions. Every reported claim must quote text present in the answer and cite
+    at least one supplied evidence record. Unsupported or uncertain claims invalidate
     the answer. This checks report integrity, not whether the verifier reasoned
     correctly; verifier independence and model quality remain deployment concerns.
     """
@@ -42,6 +43,11 @@ def validate_semantic_verification(
         raise SemanticVerificationError("verifier result must be a mapping")
     if verifier_result.get("schema_version") != 1:
         raise SemanticVerificationError("unsupported verifier schema version")
+    if verifier_result.get("coverage_complete") is not True:
+        raise SemanticVerificationError("verifier did not attest complete factual-claim coverage")
+    omitted = verifier_result.get("omitted_claims", [])
+    if not isinstance(omitted, (list, tuple)) or omitted:
+        raise SemanticVerificationError("verifier reported omitted factual claims")
     verdicts = verifier_result.get("claims")
     if not isinstance(verdicts, (list, tuple)) or not 1 <= len(verdicts) <= MAX_VERDICTS:
         raise SemanticVerificationError("verifier must report a bounded non-empty claim list")
