@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from core.sandbox_docker_delivery_receipts import SQLiteDockerEvidenceDeliveryReceipts
+from core.sandbox_attestation_challenges import SandboxAttestationChallengeStore
 from core.sandbox_docker_delivery_reconciliation import (
     SQLiteDockerDeliveryReconciliation,
 )
@@ -101,11 +102,11 @@ class DockerDeliveryReconciliationTests(unittest.TestCase):
             denied.verify_audit_chain(operator_id="operator-1")
 
     def test_verification_evidence_is_authorized_and_absent_without_atomic_acceptance(self):
-        with self.assertRaisesRegex(sqlite3.OperationalError, "no such table"):
-            self.service.get_verification_evidence(
-                operator_id="operator-1", certificate_sha256=self.cert,
-                delivery_id=self.delivery_id,
-            )
+        SandboxAttestationChallengeStore(self.path)
+        self.assertIsNone(self.service.get_verification_evidence(
+            operator_id="operator-1", certificate_sha256=self.cert,
+            delivery_id=self.delivery_id,
+        ))
         denied = SQLiteDockerDeliveryReconciliation(
             database_path=self.path, authorization=_Authorization(False),
         )
