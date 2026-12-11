@@ -76,3 +76,26 @@ def test_no_structured_evidence_is_not_misreported_as_semantically_verified():
     result = run_semantic_verifier(None, "An answer", [])
     assert result["valid"] is True
     assert result["semantic_entailment_verified"] is False
+
+
+
+def test_rejects_verifier_that_does_not_attest_complete_claim_coverage():
+    report = _report()
+    report["coverage_complete"] = False
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification(
+            "The service has 3 replicas.",
+            [{"source": "workspace_knowledge"}],
+            report,
+        )
+
+
+def test_rejects_reported_omitted_claims():
+    report = _report()
+    report["omitted_claims"] = ["A factual claim was not evaluated."]
+    with pytest.raises(SemanticVerificationError):
+        validate_semantic_verification(
+            "The service has 3 replicas.",
+            [{"source": "workspace_knowledge"}],
+            report,
+        )
