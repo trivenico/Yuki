@@ -224,6 +224,48 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(active.state, "succeeded")
         self.assertEqual(active.result["output"], "host-approved-handler")
 
+    def test_activation_registry_discovers_dynamic_handler_without_worker_override(self):
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "dynamic-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "translator", "name": "Translation Specialist", "version": "1.0.0",
+            "capabilities": ["translate"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="translator", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "dynamic-activations.sqlite"), catalog,
+            {"translator": TrustedHandlerBinding(
+                lambda _: "trusted translation", frozenset({"translate"}), frozenset(),
+            )},
+        )
+        activations.activate(
+            actor_id="admin", agent_id="translator", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        self.coordinator.register_agent(
+            actor_id="alice",
+            agent=SpecialistAgent("translator", "Translation Specialist",
+                                  frozenset({"translate"}), "emit"),
+        )
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dynamic-translator-task",
+            subtasks=[SubtaskSpec("translate", "Translate supplied text", ("translate",),
+                                  requires_approval=False)],
+        )
+        plan = self.coordinator.advance(actor_id="alice", plan_id=plan.plan_id)
+        task_id = plan.subtasks[0].task_id
+        # The worker's legacy handler map deliberately does not contain "translator".
+        result = self.worker(
+            {"code-review": lambda _: "must-not-run"},
+            activation_registry=activations,
+        ).run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.result["specialist"], "translator")
+        self.assertEqual(result.result["output"], "trusted translation")
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
