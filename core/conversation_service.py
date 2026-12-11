@@ -163,7 +163,7 @@ def _build_semantic_verification_evidence(
                 or not isinstance(content, str) or not content.strip() or len(content) > 1200
                 or not isinstance(digest, str) or len(digest) != 64
                 or any(char not in "0123456789abcdef" for char in digest)
-                or hashlib.sha256(f"Pages: {page_start}-{page_end}\\n{content}".encode("utf-8")).hexdigest() != digest
+                or hashlib.sha256(f"Pages: {page_start}-{page_end}\n{content}".encode("utf-8")).hexdigest() != digest
                 or type(page_start) is not int or page_start < 1
                 or type(page_end) is not int or page_end < page_start
             ):
