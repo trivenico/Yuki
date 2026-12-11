@@ -147,3 +147,20 @@ def test_input_limits_and_digest_validation(tmp_path):
             benchmark_digest="bad", baseline_candidate_id="base",
             candidate_id="candidate", candidate_digest=_digest("candidate"),
         )
+
+
+def test_rejection_preserves_associated_evaluation_run(tmp_path):
+    journal = ResearchExperimentJournal(tmp_path / "experiments.sqlite3")
+    created = _create(journal)
+    journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="queued")
+    journal.transition(owner_id="owner-a", experiment_id=created.experiment_id, to_status="running")
+    evaluated = journal.transition(
+        owner_id="owner-a", experiment_id=created.experiment_id,
+        to_status="evaluated", evaluation_run_id="eval-run-456",
+    )
+    rejected = journal.transition(
+        owner_id="owner-a", experiment_id=created.experiment_id,
+        to_status="rejected", actor="reviewer", note="insufficient evidence",
+    )
+    assert evaluated.evaluation_run_id == "eval-run-456"
+    assert rejected.evaluation_run_id == "eval-run-456"
