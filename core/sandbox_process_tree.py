@@ -1,0 +1,133 @@
+"""Bounded, read-only Linux process-table snapshots for sandbox reconciliation.
+
+A snapshot is diagnostic observation only. Incomplete scans are explicitly
+marked and must never be treated as proof that a process tree is absent.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+
+from core.sandbox_host_identity import read_linux_host_boot_id
+
+_MAX_STAT_BYTES = 4096
+_PID_NAME = re.compile(r"^[1-9][0-9]{0,9}$")
+
+
+@dataclass(frozen=True, slots=True)
+class LinuxProcessObservation:
+    pid: int
+    parent_pid: int
+    start_time_ticks: int
+
+
+@dataclass(frozen=True, slots=True)
+class LinuxProcessTreeSnapshot:
+    host_boot_id: str
+    processes: tuple[LinuxProcessObservation, ...]
+    complete: bool
+    unreadable_processes: int
+    scanned_processes: int
+
+    def descendants_of(self, pid: int) -> tuple[LinuxProcessObservation, ...]:
+        """Return observed descendants; never implies completeness or liveness."""
+        if type(pid) is not int or pid <= 0:
+            raise ValueError("sandbox_process_tree_pid_invalid")
+        by_parent: dict[int, list[LinuxProcessObservation]] = {}
+        for process in self.processes:
+            by_parent.setdefault(process.parent_pid, []).append(process)
+        found: dict[int, LinuxProcessObservation] = {}
+        pending = [pid]
+        visited = {pid}
+        while pending:
+            parent = pending.pop()
+            for child in by_parent.get(parent, ()):
+                if child.pid in visited:
+                    continue
+                visited.add(child.pid)
+                found[child.pid] = child
+                pending.append(child.pid)
+        return tuple(found[key] for key in sorted(found))
+
+
+def _parse_stat(pid: int, raw: bytes) -> LinuxProcessObservation:
+    if not raw or len(raw) > _MAX_STAT_BYTES or b"\\x00" in raw:
+        raise ValueError("sandbox_process_tree_stat_invalid")
+    try:
+        text = raw.decode("ascii").strip()
+        parsed_pid, separator, remainder = text.partition(" (")
+        closing = remainder.rfind(")")
+        if not separator or closing < 1 or int(parsed_pid) != pid:
+            raise ValueError
+        # remainder starts at field 3 (state): PPID is offset 1,
+        # starttime (field 22) is offset 19.
+        fields = remainder[closing + 1:].split()
+        if len(fields) < 20:
+            raise ValueError
+        parent_pid = int(fields[1], 10)
+        start_ticks = int(fields[19], 10)
+    except (UnicodeError, ValueError, TypeError):
+        raise ValueError("sandbox_process_tree_stat_invalid") from None
+    if parent_pid < 0 or start_ticks < 0:
+        raise ValueError("sandbox_process_tree_identity_invalid")
+    return LinuxProcessObservation(pid, parent_pid, start_ticks)
+
+
+def observe_linux_process_tree(
+    *, proc_root: str | Path = "/proc", max_processes: int = 4096,
+    max_total_stat_bytes: int = 4 * 1024 * 1024,
+) -> LinuxProcessTreeSnapshot:
+    """Collect a bounded process snapshot, marking races and omissions incomplete."""
+    if type(max_processes) is not int or not 1 <= max_processes <= 16384:
+        raise ValueError("sandbox_process_tree_process_limit_invalid")
+    if type(max_total_stat_bytes) is not int or not 4096 <= max_total_stat_bytes <= 16 * 1024 * 1024:
+        raise ValueError("sandbox_process_tree_byte_limit_invalid")
+    root = Path(proc_root)
+    boot_before = read_linux_host_boot_id(proc_root=root)
+    processes: list[LinuxProcessObservation] = []
+    unreadable = 0
+    scanned = 0
+    consumed = 0
+    complete = True
+    try:
+        entries = sorted(
+            (entry for entry in root.iterdir() if _PID_NAME.fullmatch(entry.name)),
+            key=lambda entry: int(entry.name),
+        )
+    except OSError:
+        raise RuntimeError("sandbox_process_tree_procfs_unavailable") from None
+    if len(entries) > max_processes:
+        entries = entries[:max_processes]
+        complete = False
+        unreadable += 1
+    for entry in entries:
+        if scanned >= max_processes:
+            complete = False
+            unreadable += 1
+            break
+        scanned += 1
+        try:
+            with (entry / "stat").open("rb") as stream:
+                raw = stream.read(_MAX_STAT_BYTES + 1)
+            consumed += len(raw)
+            if consumed > max_total_stat_bytes:
+                complete = False
+                unreadable += 1
+                break
+            processes.append(_parse_stat(int(entry.name), raw))
+        except (OSError, ValueError):
+            # Processes can exit while /proc is being scanned. Preserve that
+            # uncertainty rather than silently claiming a complete process tree.
+            complete = False
+            unreadable += 1
+    boot_after = read_linux_host_boot_id(proc_root=root)
+    if boot_after != boot_before:
+        raise RuntimeError("sandbox_host_boot_changed_during_tree_observation")
+    return LinuxProcessTreeSnapshot(
+        host_boot_id=boot_before,
+        processes=tuple(sorted(processes, key=lambda item: item.pid)),
+        complete=complete,
+        unreadable_processes=unreadable,
+        scanned_processes=scanned,
+    )
