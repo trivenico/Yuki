@@ -927,6 +927,7 @@ class ConversationService:
                     "conversation_id": conversation_id,
                     "status": "completed",
                     "answer": assistant_result["message"]["content"],
+                    "verification": assistant_result["message"].get("verification"),
                     "version": assistant_result["version"],
                     "model_turns": 0,
                     "tool_calls": 0,
@@ -1617,11 +1618,14 @@ class ConversationService:
                 raise
             except Exception:
                 status = "failed"
-                answer = "I couldn't complete that request because the AI service or a guarded operation failed."
+                if verification["reason"] == "no_claims_requiring_check":
+                    verification = _verification_provenance(reason="generation_failed")
+                answer = "I could not complete that request because the AI service or a guarded operation failed."
 
             assistant_result = self.store.append_message(
                 owner_id=owner_id, conversation_id=conversation_id,
                 role="assistant", content=answer,
+                verification=verification,
                 idempotency_key=f"assistant:{request_id}",
                 expected_version=user_result["version"], lease_token=lease_token,
             )
@@ -1643,6 +1647,7 @@ class ConversationService:
                 "conversation_id": conversation_id,
                 "status": status,
                 "answer": assistant_result["message"]["content"],
+                "verification": assistant_result["message"].get("verification"),
                 "version": assistant_result["version"],
                 "model_turns": model_turns,
                 "tool_calls": tool_calls,
@@ -1677,6 +1682,7 @@ class ConversationService:
                 "conversation_id": conversation_id,
                 "status": "replayed",
                 "answer": following[0]["content"],
+                "verification": following[0].get("verification") or _verification_provenance(reason="legacy_metadata_missing"),
                 "version": self.store.get_conversation(
                     owner_id=owner_id, conversation_id=conversation_id
                 )["version"],
