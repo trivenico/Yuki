@@ -198,14 +198,16 @@ class LocalWorkerRuntime:
         active = self.activation_registry.get_active(agent_id=agent_id)
         deactivated = False
         if active is not None and active["version"] == version and active["digest"] == expected_digest:
-            self.coordinator.set_agent_enabled(
-                actor_id=actor_id, agent_id=agent_id, enabled=False,
-            )
+            # Remove the executable pin first: the catalog is already revoked,
+            # so dispatch must fail closed even if coordinator metadata cleanup fails.
             self.activation_registry.deactivate(
                 actor_id=actor_id, agent_id=agent_id,
                 expected_version=version, expected_digest=expected_digest,
             )
             deactivated = True
+            self.coordinator.set_agent_enabled(
+                actor_id=actor_id, agent_id=agent_id, enabled=False,
+            )
         return {**revoked, "routing_deactivated": deactivated}
     def probe_provider_health(self) -> bool:
         """Explicitly probe every configured provider identity; never infer health from worker liveness."""
