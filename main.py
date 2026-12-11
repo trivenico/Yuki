@@ -245,6 +245,8 @@ def print_help():
   /integrations                  Inventory composed, disabled, and missing integrations
   /agents [QUERY]                Discover specialist roles and registry status
   /agents health                 Show persisted supervised-worker heartbeats
+  /agents provider-health        Show provider probe and circuit-breaker state
+  /agents provider-probe         Explicitly probe the selected local provider
   /agents worker start|stop|status Manage the explicit local worker lifecycle
   /agents register ID CAPABILITY Register a metadata-only specialist role
   /agents enable ID              Enable a registered specialist for future routing
@@ -433,7 +435,7 @@ def main():
             try:
                 agent_args = shlex.split(command)
             except ValueError:
-                print("Yuki > Invalid quoting. Use /agents [QUERY] or /agents health.")
+                print("Yuki > Invalid quoting. Use /agents [QUERY], /agents health, or /agents provider-health.")
                 continue
             if len(agent_args) == 3 and agent_args[1] == "worker" and agent_args[2] in {"start", "stop", "status"}:
                 if local_workers is None:
@@ -455,6 +457,34 @@ def main():
                         print("Yuki > {}".format("Worker stopped." if stopped else "Stop requested; worker is still finishing an in-flight operation."))
                 else:
                     print("Yuki > Worker service: {}".format(local_workers.controller.status()))
+                continue
+            if len(agent_args) == 2 and agent_args[1] in {"provider-health", "provider-probe"}:
+                if local_workers is None:
+                    print("Yuki > Provider health is unavailable because the worker runtime did not initialize.")
+                elif agent_args[1] == "provider-probe":
+                    if not _confirm("provider:probe", "Probe the selected local provider now? This may contact the configured provider.", "medium"):
+                        print("Yuki > Provider probe cancelled.")
+                    else:
+                        try:
+                            available = local_workers.probe_provider_health()
+                            print("Yuki > Selected provider probe: {}.".format("available" if available else "unavailable"))
+                        except RuntimeError as exc:
+                            print("Yuki > Provider probe unavailable ({}).".format(type(exc).__name__))
+                        except Exception as exc:
+                            print("Yuki > Provider probe failed ({}).".format(type(exc).__name__))
+                else:
+                    try:
+                        provider_rows = local_workers.provider_health.snapshot()
+                        if not provider_rows:
+                            print("Yuki > No explicit provider probe has been recorded; execution remains health-gated.")
+                        for row in provider_rows:
+                            print("- {}: available={} circuit={} probe_fresh={} outcomes={} success_rate={} median_latency_ms={}".format(
+                                row["provider_id"], row["available"], row["circuit_state"],
+                                row["probe_fresh"], row["outcome_count"],
+                                row["success_rate"], row["median_latency_ms"],
+                            ))
+                    except Exception as exc:
+                        print("Yuki > Provider health unavailable ({}).".format(type(exc).__name__))
                 continue
             if len(agent_args) == 2 and agent_args[1] == "health":
                 if local_workers is None:
@@ -514,7 +544,7 @@ def main():
                         print("Yuki > Specialist lifecycle change rejected: {}".format(type(exc).__name__))
                 continue
             if len(agent_args) > 2:
-                print("Usage: /agents [QUERY] | /agents health | /agents worker start|stop|status | /agents register ID CAPABILITY | /agents enable ID | /agents disable ID")
+                print("Usage: /agents [QUERY] | /agents health | /agents provider-health|provider-probe | /agents worker start|stop|status | /agents register ID CAPABILITY | /agents enable ID | /agents disable ID")
                 continue
             query = agent_args[1] if len(agent_args) == 2 else ""
             registrations = ()
