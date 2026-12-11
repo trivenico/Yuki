@@ -134,6 +134,18 @@ A plugin must define a concrete subclass of `skills.base.Skill`, implement `run(
 - `skills/email_skill.py`: read-only Gmail search using user-owned OAuth credentials; sending email is not implemented.
 - `ui/dashboard.py`: optional Textual status/supervision interface; sensitive operations remain in the approval-gated terminal.
 
+## Independent semantic verification (optional)
+
+The unified `python main.py` launcher can run a second model after structured-evidence citation checks. Configure both environment variables to enable it:
+
+- `YUKI_VERIFIER_PROVIDER=openai` or `ollama`
+- `YUKI_VERIFIER_MODEL=<a model distinct from the answer model>`
+- Optional `YUKI_VERIFIER_BASE_URL=<trusted HTTPS endpoint for OpenAI-compatible providers, or local/HTTPS Ollama endpoint>`
+
+For OpenAI-compatible verification, provide the required API key through the provider's normal environment variable. For Ollama, the verifier model must already be installed. The verifier is disabled when these variables are absent or invalid; it never silently falls back to the answer model. Yuki rejects an identical configured provider/model/endpoint identity.
+
+This is an opt-in second-model check, not a proof of truth or complete claim extraction. The verifier's coverage declaration is self-reported, and independent durable verification audit records are not yet implemented. A distinct model can still share training data, provider infrastructure, or correlated failure modes. Do not treat this feature as a substitute for authoritative source review.
+
 ## Launch the integrated Yuki assistant
 
 The interactive guarded agent runtime starts from the repository root with:
