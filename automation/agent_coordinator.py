@@ -149,6 +149,8 @@ class SpecialistAgentCoordinator:
                 db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN deadline_at TEXT")
             if "dispatch_intent_json" not in columns:
                 db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN dispatch_intent_json TEXT")
+            if "dispatch_agent_id" not in columns:
+                db.execute("ALTER TABLE agent_plan_subtasks ADD COLUMN dispatch_agent_id TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_plan_subtasks_plan_status ON agent_plan_subtasks(plan_id, status)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agents (
@@ -678,10 +680,18 @@ class SpecialistAgentCoordinator:
             # never reroute or rebuild handoffs under the same idempotency key.
             intent = self._persist_dispatch_intent(
                 plan_id=plan_id, subtask_id=row["subtask_id"],
-                proposed_intent=proposed_intent,
+                agent_id=agent.agent_id, proposed_intent=proposed_intent,
             )
             if intent is None:
                 continue
+            # The persisted intent is authoritative even if provider health
+            # changed after a previous coordinator committed its routing.
+            agent = self.agents.get(intent["agent_id"])
+            if agent is None or not agent.enabled:
+                self._set_subtask(plan_id, row["subtask_id"], status="failed")
+                row["status"] = "failed"
+                continue
+            row["agent_id"] = intent["agent_id"]
             task = self.runtime.enqueue(
                 actor_id=actor_id,
                 idempotency_key=f"agent-plan:{plan_key}:{row['subtask_id']}",
@@ -839,7 +849,8 @@ class SpecialistAgentCoordinator:
         return self.get_plan(actor_id=actor_id, plan_id=plan_id)
 
     def _persist_dispatch_intent(
-        self, *, plan_id: str, subtask_id: str, proposed_intent: dict,
+        self, *, plan_id: str, subtask_id: str, agent_id: str,
+        proposed_intent: dict,
     ) -> dict | None:
         """Atomically establish one immutable payload for a subtask dispatch.
 
@@ -873,8 +884,9 @@ class SpecialistAgentCoordinator:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT status, task_id, dispatch_intent_json FROM agent_plan_subtasks "
-                "WHERE plan_id=? AND subtask_id=?", (plan_id, subtask_id),
+                "SELECT status, task_id, agent_id, dispatch_agent_id, dispatch_intent_json "
+                "FROM agent_plan_subtasks WHERE plan_id=? AND subtask_id=?",
+                (plan_id, subtask_id),
             ).fetchone()
             if row is None or row["status"] in {"succeeded", "failed", "cancelled", "blocked"}:
                 return None
@@ -882,20 +894,37 @@ class SpecialistAgentCoordinator:
                 return None
             if row["dispatch_intent_json"] is None:
                 cursor = db.execute(
-                    "UPDATE agent_plan_subtasks SET dispatch_intent_json=? "
+                    "UPDATE agent_plan_subtasks SET dispatch_intent_json=?, dispatch_agent_id=?, agent_id=? "
                     "WHERE plan_id=? AND subtask_id=? AND dispatch_intent_json IS NULL "
                     "AND task_id IS NULL AND status NOT IN "
                     "('succeeded','failed','cancelled','blocked')",
-                    (encoded, plan_id, subtask_id),
+                    (encoded, agent_id, agent_id, plan_id, subtask_id),
                 )
-                return decoded if cursor.rowcount == 1 else None
+                return (decoded | {"agent_id": agent_id}) if cursor.rowcount == 1 else None
             try:
                 existing = json.loads(row["dispatch_intent_json"])
             except (TypeError, json.JSONDecodeError) as exc:
                 raise AgentPlanError("persisted dispatch intent is corrupt.") from exc
             if not valid(existing):
                 raise AgentPlanError("persisted dispatch intent is invalid.")
-            return existing
+            persisted_agent_id = row["dispatch_agent_id"]
+            if persisted_agent_id is None:
+                # Backfill intents written by the immediately preceding schema
+                # using an exact task-name match; ambiguous identity fails closed.
+                matches = [
+                    candidate for candidate in self.agents
+                    if existing["name"] == f"agent-{candidate}-{subtask_id}"
+                ]
+                if len(matches) != 1:
+                    raise AgentPlanError("persisted dispatch intent has no unambiguous specialist identity.")
+                persisted_agent_id = matches[0]
+            db.execute(
+                "UPDATE agent_plan_subtasks SET dispatch_agent_id=?, agent_id=? "
+                "WHERE plan_id=? AND subtask_id=? AND task_id IS NULL "
+                "AND status NOT IN ('succeeded','failed','cancelled','blocked')",
+                (persisted_agent_id, persisted_agent_id, plan_id, subtask_id),
+            )
+            return existing | {"agent_id": persisted_agent_id}
 
     def _recover_existing_dispatch(
         self, *, actor_id: str, plan_id: str, plan_key: str, subtask_id: str,
