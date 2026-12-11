@@ -105,3 +105,26 @@ class AuthenticatedDockerEvidenceIngressTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "envelope_size_invalid"):
             self.ingress.receive(authenticated_peer=self.peer, envelope=b"x" * (96 * 1024 + 1), delivery_id=self.delivery_id)
         self.assertEqual(self.registry.calls, [])
+
+    def test_exact_retry_returns_receipt_without_reverifying(self):
+        envelope = encode_docker_evidence(self.evidence)
+        first = self.ingress.receive(
+            authenticated_peer=self.peer, envelope=envelope, delivery_id=self.delivery_id,
+        )
+        second = self.ingress.receive(
+            authenticated_peer=self.peer, envelope=envelope, delivery_id=self.delivery_id,
+        )
+        self.assertEqual(first, second)
+        self.verifier.verify.assert_called_once()
+
+    def test_delivery_id_reuse_with_different_payload_is_rejected(self):
+        envelope = encode_docker_evidence(self.evidence)
+        self.ingress.receive(
+            authenticated_peer=self.peer, envelope=envelope, delivery_id=self.delivery_id,
+        )
+        changed = envelope.replace(b'"lifecycle_version":3', b'"lifecycle_version":4')
+        with self.assertRaisesRegex(PermissionError, "delivery_conflict"):
+            self.ingress.receive(
+                authenticated_peer=self.peer, envelope=changed, delivery_id=self.delivery_id,
+            )
+        self.verifier.verify.assert_called_once()
