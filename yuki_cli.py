@@ -56,21 +56,6 @@ def _write_json(value, output_fn: Callable[[str], object] = print) -> None:
     output_fn(json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True))
 
 
-def _safe_ask(provider, prompt: str) -> tuple[str, int]:
-    """Return a sanitized response and non-zero status for provider failures."""
-    if not isinstance(prompt, str) or not prompt.strip():
-        return "Yuki: Please enter a message.", 2
-    try:
-        if not provider.is_available():
-            return "Yuki: The configured provider is unavailable.", 3
-        answer = provider.generate(prompt.strip())
-    except Exception as exc:
-        return f"Yuki: Provider request failed ({type(exc).__name__}).", 4
-    if not isinstance(answer, str) or not answer.strip():
-        return "Yuki: Provider returned an invalid response.", 4
-    return answer, 0
-
-
 def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
     """Run a durable chat session; commands never execute local tools."""
     conversations = runtime.conversations
