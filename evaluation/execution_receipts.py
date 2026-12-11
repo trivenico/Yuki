@@ -25,7 +25,7 @@ _DIGEST = re.compile(r"^[a-f0-9]{64}$")
 _NONCE = re.compile(r"^[a-f0-9]{64,128}$")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _REQUIRED_FIELDS = frozenset({
-    "schema_version", "key_id", "nonce", "owner_id", "experiment_id",
+    "schema_version", "key_id", "nonce", "owner_id", "experiment_id", "evaluation_run_id",
     "candidate_id", "candidate_digest", "benchmark_id", "benchmark_version",
     "benchmark_digest", "runner_id", "runner_version", "runner_config_digest",
     "manifest_digest", "runtime_instance_id", "status", "started_at_unix",
@@ -41,6 +41,7 @@ class VerifiedExecutionReceipt:
     nonce: str
     owner_id: str
     experiment_id: str
+    evaluation_run_id: str
     candidate_id: str
     candidate_digest: str
     benchmark_id: str
@@ -79,6 +80,7 @@ def verify_execution_receipt(
     expected_nonce: str,
     expected_owner_id: str,
     expected_experiment_id: str,
+    expected_evaluation_run_id: str,
     expected_candidate_id: str,
     expected_candidate_digest: str,
     expected_benchmark_id: str,
@@ -129,13 +131,14 @@ def verify_execution_receipt(
     except (InvalidSignature, ValueError) as exc:
         raise SandboxRuntimeError("execution receipt signature verification failed") from exc
 
-    if parsed["schema_version"] != 1 or type(parsed["schema_version"]) is not int:
+    if parsed["schema_version"] != 2 or type(parsed["schema_version"]) is not int:
         raise SandboxRuntimeError("unsupported execution receipt schema")
     expected = {
         "key_id": expected_key_id,
         "nonce": expected_nonce,
         "owner_id": expected_owner_id,
         "experiment_id": expected_experiment_id,
+        "evaluation_run_id": expected_evaluation_run_id,
         "candidate_id": expected_candidate_id,
         "candidate_digest": expected_candidate_digest,
         "benchmark_id": expected_benchmark_id,
@@ -150,7 +153,7 @@ def verify_execution_receipt(
             raise SandboxRuntimeError(f"execution receipt {field} does not match the trusted experiment contract")
 
     for field in ("owner_id", "experiment_id", "candidate_id", "benchmark_id",
-                  "runner_id", "runtime_instance_id"):
+                  "runner_id", "runtime_instance_id", "evaluation_run_id"):
         value = parsed[field]
         if type(value) is not str or not _IDENTIFIER.fullmatch(value):
             raise SandboxRuntimeError(f"execution receipt {field} is invalid")
@@ -177,7 +180,8 @@ def verify_execution_receipt(
 
     return VerifiedExecutionReceipt(
         key_id=parsed["key_id"], nonce=parsed["nonce"], owner_id=parsed["owner_id"],
-        experiment_id=parsed["experiment_id"], candidate_id=parsed["candidate_id"],
+        experiment_id=parsed["experiment_id"], evaluation_run_id=parsed["evaluation_run_id"],
+        candidate_id=parsed["candidate_id"],
         candidate_digest=parsed["candidate_digest"], benchmark_id=parsed["benchmark_id"],
         benchmark_version=parsed["benchmark_version"], benchmark_digest=parsed["benchmark_digest"],
         runner_id=parsed["runner_id"], runner_version=parsed["runner_version"],
