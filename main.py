@@ -1,5 +1,6 @@
 """Integrated guarded Yuki runtime. Optional capabilities require separate dependencies and opt-in."""
 import atexit
+import os
 from datetime import datetime, timezone
 import uuid
 from pathlib import Path
@@ -27,6 +28,7 @@ from voice.tts import LocalTTS, TTSError
 from voice.wakeword import WakeWordDetector, WakeWordError
 from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
 from providers.factory import create_provider
+from providers.semantic_verifier import IndependentSemanticVerifier
 from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
@@ -317,13 +319,34 @@ def main():
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
     ai = YukiAgent(create_provider(config))
+    # A semantic verifier is optional and disabled unless an operator
+    # explicitly configures a separate provider and model identity.
+    semantic_verifier = None
+    verifier_provider_name = os.environ.get("YUKI_VERIFIER_PROVIDER", "").strip().lower()
+    verifier_model = os.environ.get("YUKI_VERIFIER_MODEL", "").strip()
+    if verifier_provider_name and verifier_model:
+        if verifier_provider_name not in {"openai", "ollama"}:
+            raise ValueError("YUKI_VERIFIER_PROVIDER must be openai or ollama.")
+        verifier_env = dict(os.environ)
+        verifier_env["YUKI_OPENAI_MODEL"] = verifier_model
+        verifier_env["YUKI_OLLAMA_MODEL"] = verifier_model
+        if os.environ.get("YUKI_VERIFIER_BASE_URL"):
+            verifier_env["YUKI_OPENAI_BASE_URL"] = os.environ["YUKI_VERIFIER_BASE_URL"]
+        verifier_config = dict(config)
+        verifier_config["provider"] = verifier_provider_name
+        verifier_provider = create_provider(verifier_config, environ=verifier_env)
+        semantic_verifier = IndependentSemanticVerifier(
+            verifier_provider, answer_provider=ai.provider,
+        )
+    elif verifier_provider_name or verifier_model:
+        raise ValueError("Configure both YUKI_VERIFIER_PROVIDER and YUKI_VERIFIER_MODEL.")
     # Compose the durable Brain conversation loop around the same configured
-    # provider. The local CLI tool policy remains deny-all until a reviewed,
-    # owner-scoped tool registry is explicitly wired.
+    # answer provider. The local CLI tool policy remains deny-all.
     conversation_runtime = None
     try:
         conversation_runtime = build_local_conversation_runtime(
             config, provider_factory=lambda _config: ai.provider,
+            semantic_verifier=semantic_verifier,
         )
     except Exception as exc:
         print(f"Yuki > Durable Brain chat unavailable ({type(exc).__name__}); guarded legacy commands remain available.")
