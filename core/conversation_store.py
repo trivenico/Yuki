@@ -577,7 +577,7 @@ class ConversationStore:
 
     def update_generation_checkpoint(
         self, *, owner_id: str, conversation_id: str, request_id: str,
-        checkpoint: dict[str, Any],
+        checkpoint: dict[str, Any], lease_token: str | None = None,
     ) -> bool:
         """Persist a bounded, non-sensitive execution checkpoint for recovery."""
         owner = self._owner(owner_id)
@@ -589,30 +589,68 @@ class ConversationStore:
         encoded = json.dumps(checkpoint, ensure_ascii=True, separators=(",", ":"))
         if len(encoded) > 4096:
             raise ValueError("checkpoint exceeds 4096 characters.")
+        if lease_token is not None and (
+            not isinstance(lease_token, str) or not lease_token.strip() or len(lease_token) > 200
+        ):
+            raise ValueError("lease_token must be non-empty text of at most 200 characters.")
         with self._connect() as db:
-            cursor = db.execute(
-                """UPDATE conversation_generation_runs
-                   SET checkpoint=?, updated_at=?
-                   WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
-                (encoded, self._now(), owner, conversation_id, request_id.strip()),
-            )
+            if lease_token is None:
+                cursor = db.execute(
+                    """UPDATE conversation_generation_runs
+                       SET checkpoint=?, updated_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
+                    (encoded, self._now(), owner, conversation_id, request_id.strip()),
+                )
+            else:
+                cursor = db.execute(
+                    """UPDATE conversation_generation_runs
+                       SET checkpoint=?, updated_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'
+                         AND EXISTS (
+                           SELECT 1 FROM conversation_generation_leases
+                           WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?
+                         )""",
+                    (encoded, self._now(), owner, conversation_id, request_id.strip(),
+                     conversation_id, owner, lease_token.strip(), time.time()),
+                )
+            if lease_token is not None and cursor.rowcount != 1:
+                raise ConversationConflict("generation lease is no longer owned; checkpoint was not persisted.")
             return cursor.rowcount == 1
 
     def finish_generation(
         self, *, owner_id: str, conversation_id: str, request_id: str,
-        status: str,
+        status: str, lease_token: str | None = None,
     ) -> bool:
         owner = self._owner(owner_id)
         if status not in {"completed", "interrupted", "failed", "cancelled"}:
             raise ValueError("invalid generation terminal status.")
+        if lease_token is not None and (
+            not isinstance(lease_token, str) or not lease_token.strip() or len(lease_token) > 200
+        ):
+            raise ValueError("lease_token must be non-empty text of at most 200 characters.")
         now = self._now()
         with self._connect() as db:
-            cursor = db.execute(
-                """UPDATE conversation_generation_runs
-                   SET status=?, updated_at=?, finished_at=?
-                   WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
-                (status, now, now, owner, conversation_id, request_id.strip()),
-            )
+            if lease_token is None:
+                cursor = db.execute(
+                    """UPDATE conversation_generation_runs
+                       SET status=?, updated_at=?, finished_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'""",
+                    (status, now, now, owner, conversation_id, request_id.strip()),
+                )
+            else:
+                cursor = db.execute(
+                    """UPDATE conversation_generation_runs
+                       SET status=?, updated_at=?, finished_at=?
+                       WHERE owner_id=? AND conversation_id=? AND request_id=? AND status='running'
+                         AND EXISTS (
+                           SELECT 1 FROM conversation_generation_leases
+                           WHERE conversation_id=? AND owner_id=? AND lease_token=? AND expires_at>?
+                         )""",
+                    (status, now, now, owner, conversation_id, request_id.strip(),
+                     conversation_id, owner, lease_token.strip(), time.time()),
+                )
+            if lease_token is not None and cursor.rowcount != 1:
+                raise ConversationConflict("generation lease is no longer owned; generation state was not finalized.")
             return cursor.rowcount == 1
 
     def list_interrupted_generations(
