@@ -41,6 +41,14 @@ def _conversation_request_fingerprint(*, user_text, tools, task_result_id, worki
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _memory_operation_fingerprint(*, operation, memory_id, content):
+    payload = {"schema": "yuki.memory-operation.v1", "operation": operation,
+               "memory_id": memory_id, "content": content}
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _verification_provenance(*, citation_integrity='not_run', independent_verifier='not_run', reason='no_claims_requiring_check'):
     """Describe checks actually performed; semantic entailment is never asserted as proven."""
     return {
@@ -1356,13 +1364,40 @@ class ConversationService:
                 elif not getattr(memory, "enabled", False):
                     answer = "Memory writing is off. Enable memory writing in Yuki's memory controls, then ask me to save that detail. I have not stored it."
                 else:
-                    try:
-                        memory.remember(candidate, category="note")
-                    except Exception:
-                        answer = "I couldn't safely save that memory. Nothing was confirmed as saved."
+                    fingerprint = _memory_operation_fingerprint(
+                        operation="remember", memory_id=None, content=candidate,
+                    )
+                    receipt = self.store.begin_memory_operation(
+                        owner_id=owner_id, conversation_id=conversation_id,
+                        request_id=request_id, operation="remember",
+                        fingerprint=fingerprint, lease_token=lease_token,
+                    )
+                    if not receipt["created"]:
+                        if receipt["status"] == "completed":
+                            memory_status = "saved" if receipt["result"].get("changed") else "not_saved"
+                            answer = "Saved that detail to your memory." if memory_status == "saved" else "The memory operation previously completed without saving."
+                        else:
+                            memory_status = "outcome_unknown"
+                            answer = "The memory operation was started, but its final outcome could not be confirmed. I will not repeat it automatically; please check your saved memories before trying again."
                     else:
-                        memory_status = "saved"
-                        answer = "Saved that detail to your memory."
+                        try:
+                            memory.remember(candidate, category="note")
+                        except Exception:
+                            self.store.finish_memory_operation(
+                                owner_id=owner_id, conversation_id=conversation_id,
+                                request_id=request_id, status="unknown", result=None,
+                                lease_token=lease_token,
+                            )
+                            memory_status = "outcome_unknown"
+                            answer = "The memory write may have completed, but confirmation failed. I will not repeat it automatically; please check your saved memories."
+                        else:
+                            self.store.finish_memory_operation(
+                                owner_id=owner_id, conversation_id=conversation_id,
+                                request_id=request_id, status="completed",
+                                result={"changed": True}, lease_token=lease_token,
+                            )
+                            memory_status = "saved"
+                            answer = "Saved that detail to your memory."
                 assistant_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
                     role="assistant", content=answer,
@@ -1462,21 +1497,48 @@ class ConversationService:
                 elif operation == "correct" and not getattr(memory, "enabled", False):
                     answer = "Memory writing is off. Enable memory writing before correcting a saved entry. Nothing was changed."
                 else:
-                    try:
-                        if operation == "forget":
-                            changed = memory.forget(memory_id)
+                    fingerprint = _memory_operation_fingerprint(
+                        operation=operation, memory_id=memory_id, content=replacement,
+                    )
+                    receipt = self.store.begin_memory_operation(
+                        owner_id=owner_id, conversation_id=conversation_id,
+                        request_id=request_id, operation=operation,
+                        fingerprint=fingerprint, lease_token=lease_token,
+                    )
+                    if not receipt["created"]:
+                        if receipt["status"] == "completed":
+                            changed = bool(receipt["result"].get("changed"))
+                            memory_status = operation if changed else "not_found"
+                            answer = ("Forgot that saved memory." if operation == "forget" else "Updated that saved memory.") if changed else "I couldn't find that exact saved memory ID, so nothing was changed."
                         else:
-                            changed = memory.correct(memory_id, replacement, category="note")
-                    except Exception:
-                        changed = False
-                        answer = "I couldn't safely update that memory. Nothing was confirmed as changed."
+                            memory_status = "outcome_unknown"
+                            answer = "The memory operation was started, but its final outcome could not be confirmed. I will not repeat it automatically; please check your saved memories before trying again."
                     else:
-                        memory_status = operation if changed else "not_found"
-                        answer = (
-                            "Forgot that saved memory." if operation == "forget" and changed
-                            else "Updated that saved memory." if operation == "correct" and changed
-                            else "I couldn't find that exact saved memory ID, so nothing was changed."
-                        )
+                        try:
+                            if operation == "forget":
+                                changed = memory.forget(memory_id)
+                            else:
+                                changed = memory.correct(memory_id, replacement, category="note")
+                        except Exception:
+                            self.store.finish_memory_operation(
+                                owner_id=owner_id, conversation_id=conversation_id,
+                                request_id=request_id, status="unknown", result=None,
+                                lease_token=lease_token,
+                            )
+                            memory_status = "outcome_unknown"
+                            answer = "The memory operation may have completed, but confirmation failed. I will not repeat it automatically; please check your saved memories."
+                        else:
+                            self.store.finish_memory_operation(
+                                owner_id=owner_id, conversation_id=conversation_id,
+                                request_id=request_id, status="completed",
+                                result={"changed": bool(changed)}, lease_token=lease_token,
+                            )
+                            memory_status = operation if changed else "not_found"
+                            answer = (
+                                "Forgot that saved memory." if operation == "forget" and changed
+                                else "Updated that saved memory." if operation == "correct" and changed
+                                else "I couldn't find that exact saved memory ID, so nothing was changed."
+                            )
                 assistant_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
                     role="assistant", content=answer,
