@@ -623,16 +623,61 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             }],
         }
         committed = self.coordinator._persist_dispatch_intent(
-            plan_id=plan.plan_id, subtask_id="collect", proposed_intent=first,
+            plan_id=plan.plan_id, subtask_id="collect", agent_id="research",
+            proposed_intent=first,
         )
         restarted = SpecialistAgentCoordinator(
             self.runtime, self.db_path, (), authorize=self.agent_auth,
         )
         replayed = restarted._persist_dispatch_intent(
-            plan_id=plan.plan_id, subtask_id="collect", proposed_intent=competing,
+            plan_id=plan.plan_id, subtask_id="collect", agent_id="general",
+            proposed_intent=competing,
         )
-        self.assertEqual(committed, first)
-        self.assertEqual(replayed, first)
+        self.assertEqual(committed, first | {"agent_id": "research"})
+        self.assertEqual(replayed, first | {"agent_id": "research"})
+
+    def test_dispatch_intent_restores_authoritative_agent_projection(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="intent-agent-projection",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",),
+                                  requires_approval=False)],
+        )
+        original = {
+            "name": "agent-research-collect",
+            "steps": [{
+                "name": "collect", "action": "emit",
+                "argument": "original payload", "requires_approval": False,
+            }],
+        }
+        self.coordinator._persist_dispatch_intent(
+            plan_id=plan.plan_id, subtask_id="collect",
+            agent_id="research", proposed_intent=original,
+        )
+        with self.coordinator._connect() as db:
+            db.execute(
+                "UPDATE agent_plan_subtasks SET agent_id=? WHERE plan_id=? AND subtask_id=?",
+                ("general", plan.plan_id, "collect"),
+            )
+        replayed = self.coordinator._persist_dispatch_intent(
+            plan_id=plan.plan_id, subtask_id="collect",
+            agent_id="general",
+            proposed_intent={
+                "name": "agent-general-collect",
+                "steps": [{
+                    "name": "collect", "action": "emit",
+                    "argument": "recomputed payload", "requires_approval": False,
+                }],
+            },
+        )
+        self.assertEqual(replayed["agent_id"], "research")
+        with self.coordinator._connect() as db:
+            row = db.execute(
+                "SELECT agent_id, dispatch_agent_id FROM agent_plan_subtasks "
+                "WHERE plan_id=? AND subtask_id=?",
+                (plan.plan_id, "collect"),
+            ).fetchone()
+        self.assertEqual(row["agent_id"], "research")
+        self.assertEqual(row["dispatch_agent_id"], "research")
 
     def test_dispatch_intent_cannot_be_created_after_subtask_cancellation(self):
         plan = self.coordinator.submit(
@@ -644,7 +689,7 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
             plan.plan_id, "collect", status="cancelled",
         ))
         intent = self.coordinator._persist_dispatch_intent(
-            plan_id=plan.plan_id, subtask_id="collect",
+            plan_id=plan.plan_id, subtask_id="collect", agent_id="research",
             proposed_intent={
                 "name": "agent-research-collect",
                 "steps": [{
