@@ -1067,7 +1067,9 @@ class TaskStore:
             value = details.get(key)
             if (isinstance(value, str) and value and len(value) <= maximum
                     and not any(ord(char) < 32 for char in value)):
-                if key in {"plan_digest", "result_sha256"} and not re.fullmatch(r"[0-9a-f]{64}", value):
+                if key in {"plan_digest", "result_sha256", "checkpoint_digest"} and not re.fullmatch(r"[0-9a-f]{64}", value):
+                    continue
+                if key == "recovery_resolution" and value not in {"confirmed_completed", "confirmed_not_executed"}:
                     continue
                 if key in {"status", "next_task_status"} and value not in STATUSES:
                     continue
