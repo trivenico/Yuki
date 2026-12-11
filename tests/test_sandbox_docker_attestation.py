@@ -24,8 +24,9 @@ class DockerObservationAttestationTests(unittest.TestCase):
         self.public = self.private.public_key().public_bytes(
             encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
         self.temp = tempfile.TemporaryDirectory()
-        self.store = SandboxAttestationChallengeStore(Path(self.temp.name) / "challenges.db")
-        self.lifecycle_store = SandboxLifecycleStore(Path(self.temp.name) / "lifecycle.db")
+        self.database = Path(self.temp.name) / "sandbox-trust.db"
+        self.store = SandboxAttestationChallengeStore(self.database)
+        self.lifecycle_store = SandboxLifecycleStore(self.database)
         self.expected = {
             "manifest_digest": "a" * 64, "runtime_instance_id": "d" * 64,
             "process_pid": 1234, "process_start_time_ticks": 987,
@@ -124,6 +125,35 @@ class DockerObservationAttestationTests(unittest.TestCase):
         )
         with self.assertRaises(SandboxRuntimeError):
             verify_docker_observation_attestation_once(**self.args(payload, signature))
+
+    def test_atomic_consume_rejects_stale_lifecycle_version_without_consuming_nonce(self):
+        with self.assertRaises(SandboxRuntimeError):
+            self.store.consume_verified_with_lifecycle(
+                lifecycle_store=self.lifecycle_store, owner_id="owner-1",
+                attempt_id="attempt-1", expected_lifecycle_version=2,
+                nonce=self.challenge.nonce,
+                manifest_digest=self.expected["manifest_digest"],
+                runtime_instance_id=self.expected["runtime_instance_id"],
+                process_pid=self.expected["process_pid"],
+                process_start_time_ticks=self.expected["process_start_time_ticks"],
+                host_boot_id=self.expected["host_boot_id"], now_unix=self.now,
+            )
+        payload, signature = self.signed()
+        verify_docker_observation_attestation_once(**self.args(payload, signature))
+
+    def test_atomic_consume_requires_shared_database_file(self):
+        separate = SandboxLifecycleStore(Path(self.temp.name) / "separate-lifecycle.db")
+        with self.assertRaises(SandboxRuntimeError):
+            self.store.consume_verified_with_lifecycle(
+                lifecycle_store=separate, owner_id="owner-1",
+                attempt_id="attempt-1", expected_lifecycle_version=3,
+                nonce=self.challenge.nonce,
+                manifest_digest=self.expected["manifest_digest"],
+                runtime_instance_id=self.expected["runtime_instance_id"],
+                process_pid=self.expected["process_pid"],
+                process_start_time_ticks=self.expected["process_start_time_ticks"],
+                host_boot_id=self.expected["host_boot_id"], now_unix=self.now,
+            )
 
     def test_rejects_unknown_fields_and_replay(self):
         claims = dict(self.claims, untrusted_extra=True)
