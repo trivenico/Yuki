@@ -424,6 +424,8 @@ def main():
             if len(agent_args) == 3 and agent_args[1] in {"enable", "disable"}:
                 if local_workers is None:
                     print("Yuki > Specialist registry is unavailable.")
+                elif agent_args[1] == "enable" and agent_args[2] not in local_workers.supervisor.worker.handlers:
+                    print("Yuki > Cannot enable this specialist: no trusted worker handler is registered.")
                 else:
                     try:
                         updated = local_workers.coordinator.set_agent_enabled(
