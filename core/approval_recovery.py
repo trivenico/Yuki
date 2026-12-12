@@ -132,7 +132,7 @@ class ApprovalRecoveryScanner:
                 for item in ledger_records:
                     self._execution_ledger.fence_not_executed(execution_id, item["call_id"])
 
-        event_id = self._audit_log.append_recovery_resolution(
+        event_id = self._audit_log._append_recovery_resolution(
             candidate={
                 "pending_id_hash": candidate.pending_id_hash,
                 "actor_hash": candidate.actor_hash,
