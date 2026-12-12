@@ -165,6 +165,70 @@ class ProviderManagerCatalogTests(unittest.TestCase):
         self.assertTrue(second_entered.is_set())
         manager.close()
 
+    def test_waiting_exclusive_lease_prevents_shared_lease_starvation(self):
+        import threading
+        class ToggleProvider:
+            supports_concurrent_calls = True
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+
+        provider = ToggleProvider()
+        manager = ProviderManager(config={"provider": "toggle"})
+        manager.register(ProviderInfo("toggle", (), True), factory=lambda: provider)
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        exclusive_entered = threading.Event()
+        release_exclusive = threading.Event()
+        later_shared_entered = threading.Event()
+
+        def first_shared():
+            with manager.lease_selected_adapter():
+                first_entered.set()
+                release_first.wait(2)
+
+        def exclusive():
+            with manager.lease_selected_adapter():
+                exclusive_entered.set()
+                release_exclusive.wait(2)
+
+        def later_shared():
+            with manager.lease_selected_adapter():
+                later_shared_entered.set()
+
+        first = threading.Thread(target=first_shared)
+        first.start()
+        self.assertTrue(first_entered.wait(1))
+
+        provider.supports_concurrent_calls = False
+        exclusive_thread = threading.Thread(target=exclusive)
+        exclusive_thread.start()
+        with manager._condition:
+            self.assertTrue(manager._condition.wait_for(
+                lambda: manager._waiting_exclusive_selected_leases == 1,
+                timeout=1,
+            ))
+
+        provider.supports_concurrent_calls = True
+        later_thread = threading.Thread(target=later_shared)
+        later_thread.start()
+        self.assertFalse(later_shared_entered.wait(0.05))
+
+        release_first.set()
+        self.assertTrue(exclusive_entered.wait(1))
+        self.assertFalse(later_shared_entered.is_set())
+        release_exclusive.set()
+
+        first.join(1)
+        exclusive_thread.join(1)
+        later_thread.join(1)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(exclusive_thread.is_alive())
+        self.assertFalse(later_thread.is_alive())
+        self.assertTrue(later_shared_entered.is_set())
+        manager.close()
+
     def test_selected_adapter_leases_allow_declared_concurrent_providers(self):
         import threading
         class ConcurrentProvider:
