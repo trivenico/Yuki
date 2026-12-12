@@ -43,6 +43,7 @@ class ProviderRuntimeManager:
         self.provider_factory = provider_factory
         self.catalog_factory = catalog_factory
         self._lock = threading.RLock()
+        self._closed = False
         self._load_persisted_selection()
 
     def catalog(self) -> list[dict[str, Any]]:
@@ -54,6 +55,8 @@ class ProviderRuntimeManager:
             raise ValueError("invalid_provider")
         name = provider_name.strip().lower()
         with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_runtime_closed")
             entries = self.catalog_factory(config=self.config, environ=self.environ)
             selected = next((item for item in entries if item.get("name") == name), None)
             if selected is None or not selected.get("implemented"):
@@ -135,3 +138,14 @@ class ProviderRuntimeManager:
             except OSError:
                 pass
             raise
+
+
+    def close(self) -> None:
+        """Close the currently selected provider exactly once."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            close = getattr(self.adapter.provider, "close", None)
+            if callable(close):
+                close()
