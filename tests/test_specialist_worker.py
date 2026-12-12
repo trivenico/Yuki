@@ -502,6 +502,35 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(set(handlers), {"code-review", "qa-check"})
         self.assertEqual(handlers["code-review"]("Review this patch"), "provider result")
 
+    def test_provider_route_is_revalidated_for_each_specialist_invocation(self):
+        class MutableRouteManager:
+            def __init__(self):
+                self.enabled = True
+                self.route_calls = 0
+                self.selected = FakeProvider(output="must-not-fallback")
+                self.pinned = FakeProvider(output="pinned-route")
+            def create_selected_adapter(self):
+                return self.selected
+            def create_routed_adapter(self, *, required, preference, allow_cloud):
+                self.route_calls += 1
+                if not self.enabled:
+                    raise RuntimeError("pinned provider is disabled")
+                self.assertions = (required, preference, allow_cloud)
+                return self.pinned
+
+        manager = MutableRouteManager()
+        handlers = build_handlers_from_provider_manager(
+            manager, {"research-agent": "research"},
+            provider_preferences={"research-agent": ("openai",)},
+            allow_cloud=True,
+        )
+        self.assertEqual(handlers["research-agent"]("first request"), "pinned-route")
+        self.assertEqual(manager.route_calls, 1)
+        manager.enabled = False
+        with self.assertRaisesRegex(RuntimeError, "pinned provider is disabled"):
+            handlers["research-agent"]("second request")
+        self.assertEqual(manager.route_calls, 2)
+
     def test_provider_preferences_route_each_specialist_independently(self):
         class RoutedManager:
             def __init__(self):
