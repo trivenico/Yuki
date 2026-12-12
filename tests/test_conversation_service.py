@@ -1567,11 +1567,11 @@ class ConversationServiceTests(unittest.TestCase):
 
         with patch.object(ledger, "get_result", side_effect=truncated_result):
             result = service.reply(
-            owner_id="owner-a",
-            conversation_id=self.conversation["conversation_id"],
-            user_text="Look this up",
-            request_id="tool-evidence-bound",
-            expected_version=0,
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Look this up",
+                request_id="tool-evidence-truncated",
+                expected_version=0,
                 tools=[{"type": "function", "function": {
                     "name": "lookup", "parameters": {"type": "object", "properties": {}},
                 }}],
@@ -1581,29 +1581,6 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertNotIn("tool output", result["answer"])
         self.assertEqual(verifier_calls, [])
         self.assertEqual(result["verification"]["reason"], "generation_failed")
-        self.assertEqual(len(invoked), 1)
-        self.assertEqual(len(verifier_calls), 1)
-        evidence = verifier_calls[0][1]
-        self.assertEqual(len(evidence), 1)
-        self.assertEqual(evidence[0]["kind"], "tool_result")
-        self.assertEqual(evidence[0]["source"], "guarded_tool")
-        self.assertEqual(evidence[0]["call_id"], "lookup-durable")
-        self.assertEqual(evidence[0]["content"], "tool output")
-        self.assertEqual(evidence[0]["trust"], "untrusted_tool_output")
-        execution_identity = json.dumps(
-            ["yuki-conversation-tool-execution:v1", "owner-a",
-             self.conversation["conversation_id"], "tool-evidence-bound"],
-            ensure_ascii=False, separators=(",", ":"),
-        )
-        expected_execution_id = hashlib.sha256(execution_identity.encode("utf-8")).hexdigest()
-        expected_batch_id = hashlib.sha256(
-            ("yuki-agent-tool-batch:v1:" + expected_execution_id + ":1").encode("utf-8")
-        ).hexdigest()
-        self.assertEqual(evidence[0]["conversation_execution_id"], expected_execution_id)
-        self.assertEqual(evidence[0]["execution_id"], expected_batch_id)
-        self.assertEqual(result["verification"]["independent_verifier"], "accepted")
-        self.assertEqual(result["verification"]["semantic_entailment"], "not_proven")
-
 
     def test_verification_provenance_is_persisted_and_replayed_without_reverification(self):
         first = self.send()
