@@ -476,5 +476,28 @@ class StructuredToolProtocolTests(unittest.TestCase):
             self.assertEqual(result[0].execution_state, "unknown")
             self.assertEqual(self.calls, [])
 
+    def test_corrupt_event_history_blocks_completed_result_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "3" * 64
+            envelope = self.envelope([self.call("history-corrupt")])
+            first = self.protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            self.assertEqual(first[0].status, "completed")
+            with ledger._connect() as db:
+                db.execute(
+                    "UPDATE tool_execution_events SET tool_name='forged.tool' "
+                    "WHERE execution_id=? AND call_id=? AND event_type='completed'",
+                    (execution_id, "history-corrupt"),
+                )
+            self.calls.clear()
+            recovered = self.protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            self.assertEqual(recovered[0].status, "ledger_conflict")
+            self.assertEqual(recovered[0].execution_state, "completed")
+            self.assertEqual(self.calls, [])
+
 if __name__ == "__main__":
     unittest.main()
