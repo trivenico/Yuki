@@ -298,10 +298,12 @@ class ConversationRuntime:
             self.task_execution_runtime.close(owner=self)
             self._task_execution_closed = True
 
-        # The application runtime may own the same provider/owner-loop resources
-        # used by task workers. Keep those dependencies alive until the worker
-        # has definitely stopped; a timed-out stop remains retryable.
-        if task_worker_stopped and not self._application_closed:
+        # The application runtime may own provider, owner-loop, and shared
+        # persistence resources used by both task workers and the incident
+        # scheduler. Neither consumer may outlive the application resources.
+        # A failed scheduler stop is retryable and must defer application close.
+        dependents_stopped = task_worker_stopped and self._incident_scheduler_stopped
+        if dependents_stopped and not self._application_closed:
             self.application.close()
             self._application_closed = True
 
