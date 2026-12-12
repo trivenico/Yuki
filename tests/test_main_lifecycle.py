@@ -187,6 +187,38 @@ def test_composition_root_shutdown_stops_workers_before_closing_runtime_and_prov
 
 
 
+def test_composition_root_does_not_close_runtime_when_stop_is_unconfirmed(capsys):
+    from main import _register_runtime_worker_guard, _shutdown_cli_resources
+
+    events = []
+
+    class Controller:
+        def stop(self, *, timeout_seconds):
+            return False
+        def status(self):
+            return {"thread_alive": False}
+
+    class Runtime:
+        def close(self):
+            events.append("runtime")
+
+    class Provider:
+        def close(self):
+            events.append("provider")
+
+    controller = Controller()
+    workers = type("Workers", (), {"controller": controller})()
+    runtime = Runtime()
+    provider = Provider()
+    _register_runtime_worker_guard(runtime, controller)
+
+    assert not _shutdown_cli_resources(workers, runtime, None, provider)
+    assert events == []
+    output = capsys.readouterr().out
+    assert "Runtime cleanup deferred" in output
+    assert "Provider cleanup deferred" in output
+
+
 def test_composition_root_does_not_close_provider_when_stop_reports_failure(capsys):
     from main import _register_provider_worker_guard, _shutdown_cli_resources
 
