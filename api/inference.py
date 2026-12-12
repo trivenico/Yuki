@@ -110,7 +110,7 @@ class AuthenticatedInferenceAPI:
                         return await self._respond(send, 404, {"error": "not_found"})
                     except ValueError:
                         return await self._respond(send, 409, {"error": "lease_rejected"})
-                    return await self._respond(send, 200, {"job": job.public_dict()})
+                    return await self._respond(send, 200, {"job": self._public_job(job)})
                 return await self._respond(send, 404, {"error": "not_found"})
 
             user = await self._user(scope)
@@ -158,7 +158,7 @@ class AuthenticatedInferenceAPI:
                     )
                 except PermissionError:
                     return await self._respond(send, 404, {"error": "device_not_found"})
-                return await self._respond(send, 201, {"job": job.public_dict()})
+                return await self._respond(send, 201, {"job": self._public_job(job)})
 
             if path == "/v1/inference/jobs" and method == "GET":
                 jobs = await asyncio.to_thread(self.jobs.list_jobs, user.user_id)
@@ -170,7 +170,7 @@ class AuthenticatedInferenceAPI:
             if match and method == "GET" and not match.group(2):
                 job = await asyncio.to_thread(self.jobs.get_job, user.user_id, match.group(1))
                 return await self._respond(send, 200 if job else 404,
-                                           {"job": job.public_dict()} if job else {"error": "not_found"})
+                                           {"job": self._public_job(job)} if job else {"error": "not_found"})
             if match and method == "POST" and match.group(2) == "/cancel":
                 cancelled = await asyncio.to_thread(
                     self.jobs.cancel_job, user.user_id, match.group(1)
@@ -199,6 +199,18 @@ class AuthenticatedInferenceAPI:
         if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
         return token
+
+    @staticmethod
+    def _public_job(job):
+        value = self._public_job(job)
+        if job.result_text is not None:
+            value["result_assurance"] = {
+                "execution": "worker_result_recorded",
+                "evidence_validation": "not_performed",
+                "semantic_verification": "not_performed",
+                "claim": "A paired worker submitted this result; Yuki has not independently established its correctness.",
+            }
+        return value
 
     @staticmethod
     def _job_summary(job):
