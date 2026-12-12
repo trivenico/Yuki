@@ -7,6 +7,10 @@ from pathlib import Path
 import tempfile
 
 from core.task_event_checkpoint_archive import TaskEventCheckpointArchiver
+from core.task_event_signing import (
+    OSKeyringEd25519Signer, OSKeyringTaskEventKeyProvider,
+    PinnedEd25519Verifier, TaskEventKeyStoreError,
+)
 from yuki_agent_runtime import TaskStore
 
 
@@ -60,6 +64,60 @@ class MemoryImmutableTaskArchive:
         if item["version_id"] != version_id:
             raise KeyError("version not found")
         return item["content"]
+
+
+class MemoryKeyringBackend:
+    def __init__(self):
+        self.values = {}
+
+    def get_password(self, service, username):
+        return self.values.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.values[(service, username)] = password
+
+
+class TaskEventSigningTests(unittest.TestCase):
+    def test_os_keyring_signer_and_independently_pinned_verifier(self):
+        backend = MemoryKeyringBackend()
+        provider = OSKeyringTaskEventKeyProvider(
+            service_name="test-yuki", key_id="test-event-key", backend=backend,
+        )
+        with self.assertRaisesRegex(TaskEventKeyStoreError, "not_initialized"):
+            provider.load_private_key()
+        public_key = provider.initialize()
+        signer = OSKeyringEd25519Signer(provider=provider)
+        verifier = PinnedEd25519Verifier(
+            trusted_public_keys={"test-event-key": public_key},
+        )
+        payload = b"canonical task event checkpoint"
+        signature = signer.sign(payload)
+        self.assertTrue(verifier.verify(
+            key_id="test-event-key", payload=payload, signature=signature,
+        ))
+        self.assertFalse(verifier.verify(
+            key_id="untrusted-key", payload=payload, signature=signature,
+        ))
+        self.assertFalse(verifier.verify(
+            key_id="test-event-key", payload=payload + b"tampered", signature=signature,
+        ))
+        restarted = OSKeyringTaskEventKeyProvider(
+            service_name="test-yuki", key_id="test-event-key", backend=backend,
+        )
+        self.assertEqual(restarted.export_public_key(), public_key)
+        self.assertEqual(
+            OSKeyringEd25519Signer(provider=restarted).sign(payload) != signature,
+            False,
+        )
+
+    def test_key_provider_does_not_repair_interrupted_initialization(self):
+        backend = MemoryKeyringBackend()
+        provider = OSKeyringTaskEventKeyProvider(
+            service_name="test-yuki", key_id="interrupted-key", backend=backend,
+        )
+        backend.values[(provider._service, provider._state_name)] = "initializing"
+        with self.assertRaisesRegex(TaskEventKeyStoreError, "initialization_incomplete"):
+            provider.initialize()
 
 
 class TaskEventCheckpointArchiverTests(unittest.TestCase):
