@@ -479,3 +479,25 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_resolution_rejects_non_string_decision_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-invalid-decision",
+                         actor="owner-1", skill_id="email.send")
+            admin = lambda _: AuthenticatedPrincipal(
+                "admin-1", "session-admin",
+                frozenset({"approval:recovery:resolve"}), "admin",
+            )
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=admin)
+            candidate = scanner.scan()[0]
+            for decision in (None, [], {}, 1):
+                with self.subTest(decision=decision):
+                    with self.assertRaisesRegex(ValueError, "invalid_recovery_decision"):
+                        scanner.resolve(
+                            candidate, request_context="trusted",
+                            decision=decision,
+                            reason="The decision type must be validated safely.",
+                        )
+            self.assertEqual(scanner.scan(), (candidate,))
