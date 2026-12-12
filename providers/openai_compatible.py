@@ -49,6 +49,7 @@ def _trusted_https_endpoint(base_url: str, allowed_hosts=None) -> str:
     return normalized
 
 class OpenAICompatibleProvider:
+    supports_concurrent_calls = True
     """Chat Completions adapter. API keys come from environment variables only."""
 
     availability_scope = "api_key_present_only"
