@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from collections.abc import Mapping
@@ -177,6 +178,76 @@ class AuthenticatedAgentTaskAPI:
         return user, token
 
     @staticmethod
+    def _validate_proposal_binding(binding, payload):
+        """Verify persisted proposal metadata before exposing it to an API client."""
+        if not isinstance(binding, Mapping) or set(binding) != {
+            "schema_version", "goal", "request_digest", "proposal_digest",
+            "task_plan_digest", "proposal_tasks",
+        }:
+            raise RuntimeError("executive proposal binding schema is invalid")
+        if type(binding.get("schema_version")) is not int or binding["schema_version"] != 1:
+            raise RuntimeError("executive proposal binding version is invalid")
+        goal = binding.get("goal")
+        tasks = binding.get("proposal_tasks")
+        if not isinstance(goal, str) or not goal.strip() or goal != goal.strip() or len(goal) > 2000:
+            raise RuntimeError("executive proposal goal is invalid")
+        if not isinstance(tasks, list) or not 1 <= len(tasks) <= 5:
+            raise RuntimeError("executive proposal tasks are invalid")
+        for item in tasks:
+            if not isinstance(item, dict) or set(item) != {
+                "task_id", "description", "required_capabilities", "depends_on",
+                "requires_approval",
+            }:
+                raise RuntimeError("executive proposal task schema is invalid")
+            if (not isinstance(item["task_id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", item["task_id"])
+                    or not isinstance(item["description"], str) or not item["description"].strip()
+                    or len(item["description"]) > 1000
+                    or not isinstance(item["required_capabilities"], list)
+                    or any(not isinstance(x, str) or not x.strip() or len(x) > 100 for x in item["required_capabilities"])
+                    or len(set(item["required_capabilities"])) != len(item["required_capabilities"])
+                    or not isinstance(item["depends_on"], list)
+                    or any(not isinstance(x, str) or not x.strip() or len(x) > 64 for x in item["depends_on"])
+                    or len(set(item["depends_on"])) != len(item["depends_on"])
+                    or type(item["requires_approval"]) is not bool):
+                raise RuntimeError("executive proposal task fields are invalid")
+        ids = [item["task_id"] for item in tasks]
+        if len(set(ids)) != len(ids) or any(dep not in ids for item in tasks for dep in item["depends_on"]):
+            raise RuntimeError("executive proposal task graph is invalid")
+        request_digest = hashlib.sha256(goal.encode("utf-8")).hexdigest()
+        proposal_payload = {
+            "schema": "yuki.capability-plan-proposal.v1",
+            "goal": goal,
+            "tasks": [{
+                "task_id": item["task_id"],
+                "description": item["description"],
+                "required_capabilities": item["required_capabilities"],
+                "depends_on": item["depends_on"],
+                "requires_approval": item["requires_approval"],
+            } for item in tasks],
+        }
+        encoded = json.dumps(proposal_payload, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8")
+        proposal_digest = hashlib.sha256(encoded).hexdigest()
+        plan = payload.get("task_plan") if isinstance(payload, Mapping) else None
+        try:
+            from core.task_plan import validate_task_plan
+            canonical_plan = validate_task_plan(plan)
+            plan_encoded = json.dumps(canonical_plan, ensure_ascii=False, sort_keys=True,
+                                      separators=(",", ":"), allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("executive task plan is invalid") from exc
+        plan_digest = hashlib.sha256(plan_encoded).hexdigest()
+        if (binding.get("request_digest") != request_digest
+                or binding.get("proposal_digest") != proposal_digest
+                or binding.get("task_plan_digest") != plan_digest
+                or [step["id"] for step in canonical_plan["steps"]] != ids
+                or any(step["title"] != item["description"].strip()
+                       or step["depends_on"] != item["depends_on"]
+                       for step, item in zip(canonical_plan["steps"], tasks))):
+            raise RuntimeError("executive proposal digest or task-plan binding mismatch")
+        return {"goal": goal, "proposal_digest": proposal_digest, "tasks": tasks}
+
+    @staticmethod
     def _task(task):
         if task is None:
             return None
@@ -212,16 +283,13 @@ class AuthenticatedAgentTaskAPI:
             except (TypeError, ValueError) as exc:
                 raise RuntimeError("task-plan result integrity validation failed") from exc
             value["result"]["task_plan_step_results"] = records
-        if (isinstance(binding, dict)
-                and binding.get("schema_version") == 1
-                and isinstance(binding.get("proposal_digest"), str)
-                and isinstance(binding.get("goal"), str)
-                and isinstance(binding.get("proposal_tasks"), list)):
-            value["proposal"] = {
-                "goal": binding["goal"],
-                "proposal_digest": binding["proposal_digest"],
-                "tasks": binding["proposal_tasks"],
-            }
+        if binding is not None:
+            try:
+                value["proposal"] = AuthenticatedAgentTaskAPI._validate_proposal_binding(
+                    binding, payload,
+                )
+            except (TypeError, ValueError, RuntimeError) as exc:
+                raise RuntimeError("executive proposal integrity validation failed") from exc
             task_status = task.get("status")
             execution_state = {
                 "queued": "not_started",
