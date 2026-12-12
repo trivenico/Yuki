@@ -61,6 +61,24 @@ class MCPRuntimeServiceTests(unittest.TestCase):
             required_scopes=("profile:read",), version=1, enabled=enabled,
         )
 
+    def test_provider_receipt_verifier_is_bound_to_recovery_scanner(self):
+        verifier = lambda candidate, decision, receipt: {
+            "provider_id": "provider", "account_id": "account",
+            "receipt_id": "receipt-1", "outcome": decision,
+            "verified_at": "2026-12-12T10:00:00+00:00",
+        }
+        service = MCPRuntimeService(
+            connection_managers={"provider": self.manager},
+            provider_configs={"provider": MCPProviderConnectionConfig(
+                endpoint="https://mcp.example/mcp", allowed_hosts=("mcp.example",),
+                required_scopes=("profile:read",),
+            )},
+            policy_store=self.policy_store, audit_log=self.audit_log,
+            execution_ledger=self.default_ledger,
+            provider_receipt_verifier=verifier,
+        )
+        self.assertIs(service.recovery_scanner._provider_receipt_verifier, verifier)
+
     def test_rejects_mcp_stores_that_alias_one_sqlite_file(self):
         shared_path = str(Path(self.tmp.name) / "shared.sqlite3")
         policy_store = SQLiteMCPToolPolicyStore(shared_path)
