@@ -304,6 +304,48 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         ):
             runtime.get_task_plan_recovery_candidates()
 
+    def test_recovery_readers_wait_for_complete_refresh_snapshot(self):
+        import threading
+        from unittest.mock import patch
+
+        runtime = self._runtime()
+        self.assertEqual(runtime.refresh_recovery(), 0)
+        scan_entered = threading.Event()
+        release_scan = threading.Event()
+        reader_finished = threading.Event()
+        original_scan = runtime.recovery.scan
+
+        def blocked_scan(*args, **kwargs):
+            scan_entered.set()
+            if not release_scan.wait(timeout=2):
+                raise TimeoutError("test_scan_release_timeout")
+            return original_scan(*args, **kwargs)
+
+        with patch.object(runtime.recovery, "scan", side_effect=blocked_scan):
+            refresh_thread = threading.Thread(target=runtime.refresh_recovery)
+            refresh_thread.start()
+            self.assertTrue(scan_entered.wait(timeout=2))
+
+            observed = {}
+            def read_health():
+                observed.update(runtime.health["recovery"])
+                reader_finished.set()
+
+            reader_thread = threading.Thread(target=read_health)
+            reader_thread.start()
+            try:
+                self.assertFalse(reader_finished.wait(timeout=0.05))
+            finally:
+                release_scan.set()
+                refresh_thread.join(timeout=2)
+                reader_thread.join(timeout=2)
+
+        self.assertFalse(refresh_thread.is_alive())
+        self.assertFalse(reader_thread.is_alive())
+        self.assertEqual(observed["status"], "clear")
+        self.assertEqual(observed["candidate_count"], 0)
+        self.assertEqual(observed["task_plan_candidate_count"], 0)
+
     def test_recovery_health_counts_invalid_checkpoints_without_exposing_payload(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "publish", "title": "Publish", "depends_on": []},
