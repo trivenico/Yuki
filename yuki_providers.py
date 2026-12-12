@@ -311,6 +311,12 @@ class ProviderManager:
         except Exception:
             available = False
         if available is not True:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
             raise RuntimeError(
                 f"Routed provider '{selected.provider}' is not available; no fallback was attempted."
             )
