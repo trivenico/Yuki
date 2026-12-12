@@ -100,6 +100,7 @@ class MCPRuntimeService:
         execution_ledger=None,
         trusted_tool_definitions: Mapping[tuple[str, str], "MCPTrustedToolDefinition"] | None = None,
         provider_receipt_verifier=None,
+        provider_receipt_sink=None,
     ):
         if not isinstance(connection_managers, Mapping) or not isinstance(provider_configs, Mapping):
             raise TypeError("trusted_mcp_provider_mappings_required")
@@ -135,6 +136,9 @@ class MCPRuntimeService:
             store_paths["ledger"] = Path(execution_ledger.database_path).expanduser().resolve()
         if len(set(store_paths.values())) != len(store_paths):
             raise ValueError("mcp_durable_stores_require_distinct_database_paths")
+        if provider_receipt_sink is not None and not callable(provider_receipt_sink):
+            raise TypeError("provider_receipt_sink_must_be_callable")
+        self._provider_receipt_sink = provider_receipt_sink
         self._execution_ledger = execution_ledger
         self._recovery_scanner = None
         if execution_ledger is not None:
@@ -370,5 +374,10 @@ class MCPRuntimeService:
             current_revision=current_revision,
             execution_audit=execution_audit,
             execution_ledger=self._execution_ledger,
+            provider_receipt_sink=(
+                (lambda receipt, execution_id, call_id: self._provider_receipt_sink(
+                    provider_id, account_id, owner_id, receipt, execution_id, call_id
+                )) if self._provider_receipt_sink is not None else None
+            ),
             timeout=timeout,
         )
