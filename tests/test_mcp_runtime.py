@@ -359,7 +359,7 @@ class MCPRuntimeServiceTests(unittest.TestCase):
     def test_binding_transaction_blocks_client_creation_until_commit(self):
         import threading
 
-        state = self.service.begin_binding_transaction()
+        self.service.begin_binding_transaction()
         completed = threading.Event()
 
         def create_client():
