@@ -119,7 +119,11 @@ def _close_owned_provider(provider, output_fn=print):
     try:
         close()
     except Exception:
-        output_fn("Yuki: Provider cleanup failed.")
+        try:
+            output_fn("Yuki: Provider cleanup failed.")
+        except Exception:
+            # A broken output stream must not mask the original shutdown path.
+            pass
 
 def main():
     config = load_config()
