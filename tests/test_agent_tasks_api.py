@@ -154,6 +154,12 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
             })
             self.assertIn("result_sha256", record)
         self.assertLessEqual(body["task"]["result_bytes"], 16_384)
+        self.assertEqual(body["task"]["result_assurance"], {
+            "execution": "recorded",
+            "evidence_validation": "not_performed",
+            "semantic_verification": "not_performed",
+            "claim": "Task completion records execution; it does not establish factual correctness.",
+        })
         status, events = self.request(
             "GET", f"/v1/agent/tasks/{task_id}/events",
             token=self.one_session.token,
