@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable, Mapping
+from uuid import uuid4
+
+from core.agent_task_store import AgentTaskStore
 
 from core.permissions import PermissionGate
 from core.agent_results import validate_agent_result
@@ -166,6 +169,7 @@ class AgentOrchestrator:
         permission_gate: PermissionGate,
         *,
         max_tasks: int = 10,
+        task_store: AgentTaskStore | None = None,
     ) -> None:
         if not isinstance(registry, AgentRegistry):
             raise TypeError("registry must be an AgentRegistry.")
@@ -175,10 +179,47 @@ class AgentOrchestrator:
             raise ValueError("max_tasks must be between 1 and 10.")
         self._registry = registry
         self._permission_gate = permission_gate
+        if task_store is not None and not isinstance(task_store, AgentTaskStore):
+            raise TypeError("task_store must be an AgentTaskStore or None.")
         self._max_tasks = max_tasks
+        self._task_store = task_store
 
-    def execute(self, tasks: tuple[PlanTask, ...]) -> OrchestrationResult:
+    def execute(
+        self, tasks: tuple[PlanTask, ...], *, execution_id: str | None = None,
+        cancel_check: Callable[[], bool] | None = None, deadline: float | None = None,
+    ) -> OrchestrationResult:
         validated = Planner.validate_tasks(tasks, max_steps=self._max_tasks)
+        if cancel_check is not None and not callable(cancel_check):
+            raise TypeError("cancel_check must be callable or None.")
+        if deadline is not None and (type(deadline) not in (int, float) or deadline <= 0):
+            raise ValueError("deadline must be a positive time.monotonic() deadline.")
+        if self._task_store is not None:
+            execution_id = execution_id or str(uuid4())
+            if not self._task_store.create_execution(execution_id, validated):
+                prior = self._task_store.get_execution(execution_id)
+                return OrchestrationResult(tuple(TaskExecution(
+                    item["task_id"], item["agent"], item["status"],
+                    item["result"], item["reason"],
+                ) for item in prior))
+        elif execution_id is not None:
+            raise ValueError("execution_id requires a configured task_store.")
+
+        def persist(task_id: str, status: str, *, agent_name: str | None = None,
+                    result: object = None, reason: str = "") -> None:
+            if self._task_store is not None:
+                if not self._task_store.transition(
+                    execution_id, task_id, status, agent=agent_name, result=result, reason=reason
+                ):
+                    raise RuntimeError("Durable task state transition was rejected.")
+
+        def stopped() -> str | None:
+            if cancel_check is not None and cancel_check():
+                return "Execution cancelled at a task boundary."
+            if deadline is not None:
+                import time
+                if time.monotonic() >= deadline:
+                    return "Execution deadline reached at a task boundary."
+            return None
         completed: dict[str, object] = {}
         executions: list[TaskExecution] = []
         # Stable topological scheduling: preserve plan order whenever tasks are
@@ -187,14 +228,21 @@ class AgentOrchestrator:
         while pending:
             progressed = False
             for task in tuple(pending):
+                stop_reason = stopped()
+                if stop_reason is not None:
+                    persist(task.task_id, "cancelled", reason=stop_reason)
+                    executions.append(TaskExecution(task.task_id, None, "cancelled", reason=stop_reason))
+                    return OrchestrationResult(tuple(executions))
                 if not all(dependency in completed for dependency in task.depends_on):
                     continue
                 try:
                     agent = self._registry.resolve_all(task.required_capabilities)
                 except ValueError as exc:
+                    persist(task.task_id, "blocked", reason=str(exc))
                     executions.append(TaskExecution(task.task_id, None, "blocked", reason=str(exc)))
                     return OrchestrationResult(tuple(executions))
                 if agent is None:
+                    persist(task.task_id, "unavailable", reason="No single registered agent provides every required task capability.")
                     executions.append(TaskExecution(
                         task.task_id, None, "unavailable",
                         reason="No single registered agent provides every required task capability.",
@@ -207,6 +255,7 @@ class AgentOrchestrator:
                     task_id=task.task_id,
                     agent=agent.name,
                 ):
+                    persist(task.task_id, "denied", agent_name=agent.name, reason="Approval was not granted; no agent handler was invoked.")
                     executions.append(TaskExecution(
                         task.task_id, agent.name, "denied",
                         reason="Approval was not granted; no agent handler was invoked.",
@@ -215,9 +264,11 @@ class AgentOrchestrator:
                 dependency_results = {
                     dependency: completed[dependency] for dependency in task.depends_on
                 }
+                persist(task.task_id, "running", agent_name=agent.name)
                 try:
                     result = agent.handler(task, dependency_results)
                 except Exception as exc:
+                    persist(task.task_id, "failed", agent_name=agent.name, reason=f"Agent handler failed ({type(exc).__name__}).")
                     executions.append(TaskExecution(
                         task.task_id, agent.name, "failed",
                         reason=f"Agent handler failed ({type(exc).__name__}).",
@@ -226,11 +277,13 @@ class AgentOrchestrator:
                 try:
                     result = validate_agent_result(result)
                 except ValueError:
+                    persist(task.task_id, "failed", agent_name=agent.name, reason="Agent handler returned an invalid or oversized result.")
                     executions.append(TaskExecution(
                         task.task_id, agent.name, "failed",
                         reason="Agent handler returned an invalid or oversized result.",
                     ))
                     return OrchestrationResult(tuple(executions))
+                persist(task.task_id, "completed", agent_name=agent.name, result=result)
                 completed[task.task_id] = result
                 executions.append(TaskExecution(task.task_id, agent.name, "completed", result=result))
                 pending.remove(task)
@@ -239,6 +292,7 @@ class AgentOrchestrator:
                 # Planner validation should make this unreachable, but keep the
                 # executor fail-closed if plan validation changes in the future.
                 blocked = pending[0]
+                persist(blocked.task_id, "blocked", reason="Task dependencies could not be satisfied.")
                 executions.append(TaskExecution(
                     blocked.task_id, None, "blocked",
                     reason="Task dependencies could not be satisfied.",

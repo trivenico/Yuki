@@ -31,8 +31,9 @@ Before connecting this primitive to the runtime:
 1. Wire `agent_allowlist` into production registry construction and review capability ownership before startup.
 2. Connect the permission gate's structured audit sink to durable audit storage; audit write failure must continue to fail closed.
 3. Add result size/type limits and structured, schema-validated outputs.
-4. Add cancellation and execution deadlines for handlers that support cooperative cancellation.
-5. Add a durable task store only when restart recovery is required; do not introduce a queue service for an in-process MVP without measured need.
+4. Cancellation and monotonic deadlines are checked at task boundaries only; they cannot interrupt a handler already running.
+5. The optional SQLite `AgentTaskStore` persists bounded lifecycle metadata and validated JSON results. Supply a caller-stable `execution_id` to deduplicate retries; generated IDs are unique but cannot deduplicate a caller retry. Reusing an ID with a different task-ID set is rejected.
+6. Call `recover_interrupted()` during startup to mark stale running tasks failed with a manual-retry-required reason. The store never automatically replays handlers because external side effects may already have occurred. SQLite is a single-host journal, not a distributed queue or multi-worker lease system; protect the database file with OS permissions and backups.
 6. Test the complete runtime path, CLI/desktop parity, denial behavior, audit persistence, and clean installation.
 
 The intended scaling model is a catalogue of many lightweight specialist definitions with a small number of active executions—not 100 permanently running heavyweight model processes.
