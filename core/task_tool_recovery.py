@@ -101,6 +101,13 @@ class TaskToolRecoveryService:
                             or not self._ledger.verify_call_history(execution_id, call_id)
                         ):
                             raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
+                        ledger_record = self._ledger.get(execution_id, call_id)
+                        if (
+                            not isinstance(ledger_record, dict)
+                            or ledger_record.get("tool_name") != approval["tool_name"]
+                            or ledger_record.get("payload_hash") != approval["payload_hash"]
+                        ):
+                            raise TaskToolRecoveryError("recovery_audit_identity_mismatch")
                         fence = self._ledger.get_recovery_fence(execution_id, call_id)
                         if fence is None:
                             raise TaskToolRecoveryError("recovery_audit_without_execution_fence")
