@@ -74,12 +74,29 @@ class SharedDesktopChatController:
         answer = result.get("answer")
         if not isinstance(answer, str):
             raise RuntimeError("Yuki returned an invalid conversation response.")
+        if not answer.strip():
+            raise RuntimeError("Yuki returned an empty completed response.")
         verification = result.get("verification")
-        if verification is not None and not isinstance(verification, dict):
-            raise RuntimeError("Yuki returned invalid verification provenance.")
+        required_provenance = {
+            "schema", "citation_integrity", "independent_verifier",
+            "semantic_entailment", "reason",
+        }
+        if (
+            not isinstance(verification, dict)
+            or set(verification) != required_provenance
+            or verification.get("schema") != "yuki.verification-provenance.v1"
+            or verification.get("citation_integrity") not in {"passed", "failed", "not_run"}
+            or verification.get("independent_verifier") not in {
+                "accepted", "rejected", "unavailable", "not_run",
+            }
+            or verification.get("semantic_entailment") != "not_proven"
+            or not isinstance(verification.get("reason"), str)
+            or not verification["reason"].strip()
+        ):
+            raise RuntimeError("Yuki returned without valid verification provenance.")
         return {
             "answer": answer,
-            "verification": dict(verification) if verification is not None else None,
+            "verification": dict(verification),
             "status": result.get("status"),
             "replayed": bool(result.get("replayed", False)),
         }
