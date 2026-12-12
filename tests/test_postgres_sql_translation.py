@@ -50,6 +50,28 @@ class PostgresSQLTranslationTests(unittest.TestCase):
         self.assertEqual(translated.count("%s"), 4)
         self.assertNotIn("?", translated)
 
+    def test_postgres_message_schema_and_upgrade_include_answer_digest(self):
+        from unittest.mock import MagicMock
+
+        instance = PostgresConversationStore.__new__(PostgresConversationStore)
+        connection = MagicMock()
+        context = MagicMock()
+        context.__enter__.return_value = connection
+        context.__exit__.return_value = False
+        instance._connect = MagicMock(return_value=context)
+        instance._initialize_schema()
+        statements = [call.args[0] for call in connection.execute.call_args_list]
+        create_messages = next(
+            sql for sql in statements
+            if "CREATE TABLE IF NOT EXISTS conversation_messages" in sql
+        )
+        self.assertIn("verification_json TEXT", create_messages)
+        self.assertIn("verification_answer_sha256 TEXT", create_messages)
+        self.assertTrue(any(
+            "ADD COLUMN IF NOT EXISTS verification_answer_sha256 TEXT" in sql
+            for sql in statements
+        ))
+
     def test_archive_query_is_translated(self):
         self.assertEqual(
             PostgresConversationStore._postgres_sql(
