@@ -111,13 +111,27 @@ class SQLiteResearchRunnerIdentityRegistry:
         if type(now_unix) is not int or now_unix < 0:
             raise ValueError("research_runner_registry_timestamp_invalid")
         with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """SELECT created_at_unix FROM research_runner_identities
+                WHERE certificate_sha256=? AND active=1""",
+                (certificate_sha256,),
+            ).fetchone()
+            if row is None:
+                db.rollback()
+                raise KeyError("active_research_runner_identity_not_found")
+            if now_unix < row["created_at_unix"]:
+                db.rollback()
+                raise ValueError("research_runner_revocation_precedes_registration")
             changed = db.execute(
                 """UPDATE research_runner_identities SET active=0,revoked_at_unix=?
                 WHERE certificate_sha256=? AND active=1""",
                 (now_unix, certificate_sha256),
             ).rowcount
-        if changed != 1:
-            raise KeyError("active_research_runner_identity_not_found")
+            if changed != 1:
+                db.rollback()
+                raise KeyError("active_research_runner_identity_not_found")
+            db.commit()
 
     def authorize(self, *, certificate_sha256: str, spiffe_id: str) -> AuthorizedResearchRunner:
         with closing(self._connect()) as db:
