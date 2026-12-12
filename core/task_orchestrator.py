@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from core.task_plan import ready_task_steps, validate_task_plan
 from core.task_plan_results import build_step_result_record, validate_step_result_record
+from core.task_worker_coordinator import RetryableTaskError
 from yuki_agent_runtime import TaskStore
 
 def _validate_resumed_plan_state(
@@ -274,6 +275,15 @@ class TaskOrchestrator:
                 outcome = handler(step=safe_step, context=json.loads(json.dumps(safe_context)),
                                   prior_results=safe_prior_results, cancel_check=cancel_check,
                                   task_id=task_id, idempotency_key=task_id + ":" + step["id"])
+            except RetryableTaskError:
+                # This explicit trusted-handler signal promises replay safety via
+                # the stable idempotency key. Release only this exact pending
+                # intent, with its nonce and checkpoint CAS, before task retry.
+                self._store.release_task_plan_step_for_retry(
+                    task_id, worker_id, step["id"],
+                    expected_version=version, dispatch_nonce=dispatch_nonce,
+                )
+                raise
             except Exception as exc:
                 return {"status": "recovery_required", "step_id": step["id"],
                         "reason": "step_handler_outcome_unknown",
