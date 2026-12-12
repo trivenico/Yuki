@@ -58,9 +58,12 @@ class SharedDesktopChatController:
                 return True
 
         try:
+            # Keep the desktop release atomic: a text-only callback would
+            # expose answer content before the matching provenance record.
+            # The UI receives the answer and verification together below.
             result = self._conversation.send(
                 message, request_id=request_id,
-                cancellation_requested=should_cancel, on_text_delta=on_text_delta,
+                cancellation_requested=should_cancel,
             )
             self._ensure_open()
         finally:
