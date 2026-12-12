@@ -1482,7 +1482,7 @@ def main():
             print(f"Language behavior: {config['language_behavior']}; STT uses automatic detection by default.")
             print(f"Voice style preference: {config['voice_style']} (actual voice depends on installed TTS model).")
             print(f"Spoken reply policy: {config['spoken_reply_policy']} (text replies use the durable Brain loop; automatic TTS playback of conversation replies is not yet wired).")
-            print(f"TTS backend: {config['tts_backend']}; Piper model configured: {bool(config['piper_model_path'])}")
+            print(f"TTS backend: {tts.backend}; enabled: {tts.enabled}; Piper model configured: {bool(config['piper_model_path'])}")
             print(f"Wake word configured: {wakeword is not None}; continuous listening is not implemented.")
         elif command.startswith("/voice record "):
             try:
