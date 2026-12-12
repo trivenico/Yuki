@@ -65,5 +65,34 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(opened, [])
 
 
+    def test_shared_lifecycle_closes_store_then_owned_resources_and_retries(self):
+        from core.conversation_application_runtime import ConversationApplicationRuntime
+
+        events = []
+
+        class Resource:
+            def __init__(self, name, fail_once=False):
+                self.name = name
+                self.fail_once = fail_once
+
+            def close(self):
+                events.append(self.name)
+                if self.fail_once:
+                    self.fail_once = False
+                    raise OSError("temporary failure")
+
+        store = Resource("store")
+        dependency = Resource("dependency", fail_once=True)
+        runtime = ConversationApplicationRuntime(
+            conversations=object(), store=store, owned_resources=(dependency,),
+        )
+        with self.assertRaisesRegex(RuntimeError, "shutdown failed"):
+            runtime.close()
+        self.assertFalse(runtime.closed)
+        runtime.close()
+        self.assertTrue(runtime.closed)
+        self.assertEqual(events, ["store", "dependency", "dependency"])
+
+
 if __name__ == "__main__":
     unittest.main()
