@@ -275,6 +275,28 @@ class LocalCliRuntimeTests(unittest.TestCase):
                 runtime.close()
 
 
+
+    def test_runtime_closes_owned_answer_provider_after_shutdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+
+            class ClosableProvider(FakeProvider):
+                def close(self):
+                    events.append("provider")
+
+            provider = ClosableProvider()
+            runtime = build_local_conversation_runtime(
+                {"max_agent_steps": 3, "workspace": directory},
+                provider_factory=lambda config: provider,
+                store_factory=lambda config: ConversationStore(Path(directory) / "chat.sqlite3"),
+                owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+            )
+
+            runtime.close()
+            runtime.close()
+
+            self.assertEqual(events, ["provider"])
+
 if __name__ == "__main__":
     unittest.main()
 
