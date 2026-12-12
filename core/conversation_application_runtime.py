@@ -72,8 +72,8 @@ class ConversationApplicationRuntime:
             ("conversations", self.conversations, "_conversations_closed"),
             ("memory_provider", self.memory_provider if self.owns_memory_provider else None, "_memory_closed"),
             ("semantic_verifier", self.semantic_verifier if self.owns_semantic_verifier else None, "_semantic_verifier_closed"),
-            ("provider_resource", self.provider_resource if self.owns_provider_resource else None, "_provider_resource_closed"),
             ("owner_loop_lifecycle", self.owner_loop_lifecycle if self.owns_owner_loop_lifecycle else None, "_owner_loop_closed"),
+            ("provider_resource", self.provider_resource if self.owns_provider_resource else None, "_provider_resource_closed"),
             ("store", self.store, "_store_closed"),
         )
         for _name, resource, flag in resources:
