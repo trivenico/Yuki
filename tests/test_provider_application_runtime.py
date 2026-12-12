@@ -1,7 +1,6 @@
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from core.provider_application_runtime import (
@@ -14,7 +13,7 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
     def test_factory_builds_bounded_tool_denied_loop_and_manager(self):
         provider = Mock()
         manager = Mock()
-        adapter = SimpleNamespace(provider=provider, stream_model=Mock())
+        adapter = Mock(provider=provider, stream_model=Mock())
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.provider_application_runtime.create_provider", return_value=provider
         ), patch(
