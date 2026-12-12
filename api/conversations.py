@@ -7,6 +7,7 @@ No request-supplied owner IDs or tool schemas are trusted.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import re
 import queue
@@ -329,8 +330,9 @@ class YukiConversationAPI:
                                  or len(payload["task_result_id"]) > 128))
                         or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int):
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                tools = self.tools_for_user(user)
-                if not isinstance(tools, list) or len(tools) > 32:
+                try:
+                    tools = self._snapshot_tools(user)
+                except Exception:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
                 return await self._stream_reply(
                     send, receive=receive, owner_id=user.user_id, conversation_id=conversation_id,
@@ -366,8 +368,9 @@ class YukiConversationAPI:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 if type(payload["expected_version"]) is not int:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                tools = self.tools_for_user(user)
-                if not isinstance(tools, list) or len(tools) > 32:
+                try:
+                    tools = self._snapshot_tools(user)
+                except Exception:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
                 result = await asyncio.to_thread(
                     self.conversations.reply,
@@ -397,6 +400,18 @@ class YukiConversationAPI:
         except Exception:
             # Never leak credentials, provider output, SQL, or internal traces.
             return await self._respond(send, 500, {"error": "internal_error"})
+
+    def _snapshot_tools(self, user):
+        """Freeze the authenticated user's tool definitions for this turn."""
+        configured = self.tools_for_user(user)
+        if not isinstance(configured, list) or len(configured) > 32:
+            raise ValueError("invalid tool configuration")
+        if any(not isinstance(item, dict) for item in configured):
+            raise ValueError("tool definitions must be objects")
+        # Tool schemas are nested mutable data. A deep snapshot prevents a
+        # concurrent policy/configuration update from changing the in-flight
+        # request after authorization and before provider dispatch.
+        return copy.deepcopy(configured)
 
     async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools):
         """Run synchronous generation off-loop and emit bounded SSE events."""
