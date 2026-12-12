@@ -80,7 +80,7 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
     def test_archives_and_verifies_signed_event_anchor(self):
         task = self.store.submit("checkpoint", {"input": "untrusted"}, approval_required=False)
         result = self.archiver.archive_pending(
-            now=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            now=datetime.now(timezone.utc),
         )
         self.assertEqual(result["processed"], 1)
         self.assertEqual(result["archived"], 1)
