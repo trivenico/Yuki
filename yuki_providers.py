@@ -1,8 +1,10 @@
 """Provider registry backed by the same factory used by the application runtime."""
 from __future__ import annotations
 import os
+from contextlib import contextmanager
 from itertools import islice
 from dataclasses import dataclass
+from threading import RLock
 from typing import Callable, Optional
 from providers import BaseProvider, create_provider
 from providers.gemini_cli import GeminiCLIProvider
@@ -19,6 +21,9 @@ class ProviderManager:
         self._config = dict(config or {})
         self._environ = os.environ if environ is None else environ
         self._providers: dict[str, ProviderInfo] = {}
+        self._lock = RLock()
+        self._retired_adapters: list[BaseProvider] = []
+        self._closed = False
         self._factories: dict[str, Callable] = {
             "openai": lambda: create_provider({**self._config, "provider": "openai"}, environ=self._environ),
             "gemini": lambda: create_provider({**self._config, "provider": "gemini"}, environ=self._environ),
@@ -48,6 +53,12 @@ class ProviderManager:
             self.register(item)
 
     def register(self, provider: ProviderInfo, factory=None) -> None:
+        with self._lock:
+            self._register_locked(provider, factory)
+
+    def _register_locked(self, provider: ProviderInfo, factory=None) -> None:
+        if self._closed:
+            raise RuntimeError("provider_manager_closed")
         if not isinstance(provider, ProviderInfo):
             raise TypeError("provider must be a ProviderInfo instance.")
         key = provider.name.strip().lower()
@@ -68,6 +79,10 @@ class ProviderManager:
             self._selected_adapter = None
 
     def list_providers(self):
+        with self._lock:
+            return self._list_providers_locked()
+
+    def _list_providers_locked(self):
         return [{
             "name": p.name, "auth_methods": list(p.auth_methods),
             "implemented": p.implemented and (p.name in self._factories or p.name in {"ollama", "hybrid"}),
@@ -87,10 +102,17 @@ class ProviderManager:
         return adapter
 
     def select(self, name: str) -> str:
+        with self._lock:
+            return self._select_locked(name)
+
+    def _select_locked(self, name: str) -> str:
+        if self._closed:
+            raise RuntimeError("provider_manager_closed")
         if not isinstance(name, str) or not name.strip():
             return "Provide a provider name."
         key = name.strip().lower()
         if key in {"none", "native", "native-only"}:
+            self._retire_selected_locked()
             self._selected = None
             self._selected_adapter = None
             return "Selected native-only mode; no external model provider is configured."
@@ -105,16 +127,80 @@ class ProviderManager:
             return f"Cannot select {key}: provider configuration or construction failed ({type(exc).__name__})."
         # Commit provider selection and its adapter together. A second factory call
         # could fail after the selected name changed, leaving status and runtime split.
+        self._retire_selected_locked()
         self._selected = key
         self._selected_adapter = adapter
         return f"Selected provider: {key}"
 
     def create_selected_adapter(self) -> Optional[BaseProvider]:
+        with self._lock:
+            return self._create_selected_adapter_locked()
+
+    def _create_selected_adapter_locked(self) -> Optional[BaseProvider]:
+        if self._closed:
+            raise RuntimeError("provider_manager_closed")
         if not self._selected:
             return None
         if self._selected_adapter is None:
             self._selected_adapter = self._build_adapter(self._selected)
         return self._selected_adapter
+
+
+    @contextmanager
+    def lease_selected_adapter(self):
+        """Hold provider selection stable until the active invocation exits."""
+        with self._lock:
+            adapter = self._create_selected_adapter_locked()
+            if adapter is None:
+                raise RuntimeError("No provider is selected.")
+            yield adapter
+
+    @contextmanager
+    def lease_routed_adapter(self, *, required=("text",), preference=(), allow_cloud=False):
+        """Own a short-lived routed adapter for exactly one invocation."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_manager_closed")
+            adapter = self.create_routed_adapter(
+                required=required, preference=preference, allow_cloud=allow_cloud,
+            )
+            try:
+                yield adapter
+            finally:
+                close = getattr(adapter, "close", None)
+                if callable(close):
+                    close()
+
+    def _retire_selected_locked(self) -> None:
+        previous = self._selected_adapter
+        if previous is not None and all(previous is not item for item in self._retired_adapters):
+            self._retired_adapters.append(previous)
+
+    def close(self) -> None:
+        """Close selected and retired providers after active leases have drained."""
+        with self._lock:
+            if self._closed:
+                return
+            resources = [self._selected_adapter, *self._retired_adapters]
+            remaining = []
+            seen = set()
+            for adapter in resources:
+                if adapter is None or id(adapter) in seen:
+                    continue
+                seen.add(id(adapter))
+                close = getattr(adapter, "close", None)
+                if not callable(close):
+                    continue
+                try:
+                    close()
+                except Exception:
+                    remaining.append(adapter)
+            self._retired_adapters = remaining
+            if remaining:
+                raise RuntimeError("provider_manager_shutdown_incomplete")
+            self._selected_adapter = None
+            self._selected = None
+            self._closed = True
 
     def probe_provider(self, name: str) -> bool:
         """Probe one configured provider without changing the active selection.
