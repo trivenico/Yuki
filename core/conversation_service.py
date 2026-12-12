@@ -1928,6 +1928,16 @@ class ConversationService:
                             )
                     elif semantic_check_required:
                         semantic_evidence = _build_semantic_verification_evidence(provider_results, reconciled_claims)
+                        if not semantic_evidence:
+                            # A configured verifier must never turn an empty source set
+                            # into a synthetic successful verdict. This can occur when
+                            # a provider returns an empty but otherwise valid projection.
+                            verification = _verification_provenance(
+                                citation_integrity="passed",
+                                independent_verifier="unavailable",
+                                reason="semantic_evidence_unavailable",
+                            )
+                            raise ValueError("semantic verification requires at least one evidence record")
                         if tool_calls > 0:
                             for item in (getattr(result, "tool_evidence", ()) or ()):
                                 if (
