@@ -532,6 +532,12 @@ class ConversationService:
         )
         if self.tool_execution_ledger is None:
             return records
+        verify_chain = getattr(self.tool_execution_ledger, "verify_event_chain", None)
+        if not callable(verify_chain) or not verify_chain():
+            return [{
+                **item, "state": "outcome_unknown", "counts": {},
+                "reconciliation_source": "ledger_integrity_failed",
+            } for item in records]
         reconciled = []
         for item in records:
             identity = json.dumps(
@@ -909,7 +915,27 @@ class ConversationService:
                     recovery_checkpoint = dict(generation.get("checkpoint") or {})
                     execution_id = recovery_checkpoint.get("tool_execution_id")
                     if self.tool_execution_ledger is not None and isinstance(execution_id, str):
-                        records = self.tool_execution_ledger.list_for_execution(execution_id)
+                        verify_chain = getattr(self.tool_execution_ledger, "verify_event_chain", None)
+                        if not callable(verify_chain) or not verify_chain():
+                            recovery_checkpoint["tool_recovery"] = {
+                                "state": "ledger_integrity_failed",
+                                "call_count": 0,
+                                "completed_count": 0,
+                                "recoverable_result_count": 0,
+                                "automatic_replay": False,
+                            }
+                            self.store.update_generation_checkpoint(
+                                owner_id=owner_id, conversation_id=conversation_id,
+                                request_id=generation["request_id"],
+                                checkpoint=recovery_checkpoint, lease_token=lease_token,
+                            )
+                            continue_recovery = False
+                        else:
+                            continue_recovery = True
+                        records = (
+                            self.tool_execution_ledger.list_for_execution(execution_id)
+                            if continue_recovery else []
+                        )
                         states = [item.get("state") for item in records]
                         completed_records = [item for item in records if item.get("state") == "completed"]
                         recoverable_results = 0
