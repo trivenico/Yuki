@@ -512,7 +512,7 @@ class WorkflowRunStore:
         self, session_hash: str, *, limit: int = 100,
         after: tuple[str, str] | None = None,
     ) -> list[WorkflowRun]:
-        """Page queued tasks approved by one exact session without exposing other tasks."""
+        """Page queued or running tasks approved by one exact session without exposing other tasks."""
         if not isinstance(session_hash, str) or len(session_hash) != 64 or any(
             char not in "0123456789abcdef" for char in session_hash
         ):
