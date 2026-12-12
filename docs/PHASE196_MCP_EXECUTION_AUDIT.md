@@ -38,3 +38,8 @@ MCP tool calls may now receive an optional structured execution_id and call_id p
 ### Durable MCP ledger integration
 
 The policy-bound MCP runtime can now receive the application's shared SQLite tool execution ledger. API runtime composition binds the same ledger before clients are created. A ledger-enabled MCP client requires caller-supplied structured execution and call identifiers, persists the prepared/claimed/started lifecycle before network dispatch, records uncertain outcomes as unknown, and commits bounded successful output before releasing it. The canonical argument digest is checked against both stores. Existing installations without an application ledger retain the compatibility path; this integration is active when the API runtime receives a configured ledger. Recovery candidates now expose the identifiers and digest from the original audited start event, and the trusted recovery resolver must agree with those values.
+
+
+### Local MCP skill dispatch boundary
+
+The local `MCPPluginSkill` now receives a private SQLite execution ledger and approval-audit log from `SkillRegistry.defaults` whenever MCP servers are configured. The stores live under the workspace's `.yuki_state` directory. The skill generates a fresh execution_id/call_id pair in trusted host code only after exact tool confirmation; these fields are never accepted from skill/model arguments. The resulting client requires the typed audit adapter and the durable ledger. If the host has not configured both stores, discovery remains available but tool invocation fails closed. This closes the previous direct-client bypass for the local skill path; the API policy-bound runtime remains a separate owner-scoped integration.
