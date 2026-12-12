@@ -1095,6 +1095,33 @@ class ConversationRuntimeTests(unittest.TestCase):
                     task_execution_runtime=task_runtime,
                 )
 
+    def test_api_composition_preserves_original_error_when_runtime_cleanup_fails(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000,
+            )
+            with patch(
+                "api.runtime.build_conversation_application_runtime",
+            ) as build_application:
+                application = build_application.return_value
+                application.conversations = object()
+                application.store = object()
+                application.close.side_effect = OSError("secondary close failure")
+                with patch(
+                    "api.runtime.YukiConversationAPI",
+                    side_effect=RuntimeError("original API composition failure"),
+                ):
+                    with self.assertRaisesRegex(
+                        RuntimeError, "original API composition failure",
+                    ):
+                        build_conversation_runtime(
+                            {"storage_backend": "sqlite", "workspace": directory},
+                            auth_service=auth, agent_loop=_loop(),
+                        )
+                application.close.assert_called_once_with()
+
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "auth_service"):
