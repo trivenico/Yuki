@@ -118,6 +118,19 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             self.assertEqual(memory.calls, 2)
             self.assertEqual(owner.calls, 1)
 
+    def test_failed_composition_retains_owner_lifecycle_when_close_fails(self):
+        class FailingOwner:
+            def close(self):
+                raise OSError("temporary close failure")
+
+        owner = FailingOwner()
+        with self.assertRaisesRegex(RuntimeError, "store failure") as raised:
+            build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), owner_loop_lifecycle=owner,
+                store_factory=lambda config: (_ for _ in ()).throw(RuntimeError("store failure")),
+            )
+        self.assertEqual(raised.exception.yuki_cleanup_failures, (owner,))
+
     def test_rejects_owner_loop_lifecycle_without_close_before_opening_store(self):
         opened = []
         with self.assertRaisesRegex(TypeError, "owner_loop_lifecycle"):
