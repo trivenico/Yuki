@@ -1910,6 +1910,11 @@ class ConversationService:
                         self.tool_execution_ledger is None
                         or tool_execution_id is None
                         or len(getattr(result, "tool_evidence", ()) or ()) != tool_calls
+                        or len({
+                            (item.get("batch_execution_id"), item.get("id"))
+                            for item in (getattr(result, "tool_evidence", ()) or ())
+                            if isinstance(item, Mapping)
+                        }) != tool_calls
                     ):
                         # Without a durable execution ledger and one exact
                         # validated record per dispatched call, the tool output
