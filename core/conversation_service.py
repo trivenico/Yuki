@@ -1084,7 +1084,7 @@ class ConversationService:
                 if not user_result["created"]:
                     return self._replay_or_conflict(
                         owner_id=owner_id, conversation_id=conversation_id,
-                        user_message=user_result["message"],
+                        user_message=user_result["message"], request_id=request_id,
                     )
                 assistant_result = self.store.append_message(
                     owner_id=owner_id, conversation_id=conversation_id,
@@ -1487,7 +1487,7 @@ class ConversationService:
             if not user_result["created"]:
                 return self._replay_or_conflict(
                     owner_id=owner_id, conversation_id=conversation_id,
-                    user_message=user_result["message"],
+                    user_message=user_result["message"], request_id=request_id,
                 )
 
             # Explicit "remember this" requests are handled by the consent
