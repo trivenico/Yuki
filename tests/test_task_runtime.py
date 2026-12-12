@@ -343,6 +343,36 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(stored.state, "running")
         self.assertEqual(stored.lease_owner, "expired-specialist")
 
+    def test_revoked_session_cannot_approve_or_claim_new_tasks(self):
+        session = "permanently-revoked-session"
+        protected = [{
+            "name": "review", "action": "emit", "argument": "bounded",
+            "requires_approval": True,
+        }]
+        first = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="revoke-before-approve",
+            name="protected-task", steps=protected,
+        )
+        self.runtime.revoke_session_approvals(session)
+        with self.assertRaisesRegex(WorkflowTransitionError, "revoked session"):
+            self.runtime.approve(
+                actor_id="alice", task_id=first.task_id, session_id=session,
+                expected_version=first.version,
+            )
+        second = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="revoke-prevents-claim",
+            name="protected-task", steps=protected,
+        )
+        # A task approved before revocation is cancelled by the revocation scan;
+        # a fresh task cannot be approved by reusing the revoked session.
+        with self.assertRaisesRegex(WorkflowTransitionError, "revoked session"):
+            self.runtime.approve(
+                actor_id="alice", task_id=second.task_id, session_id=session,
+                expected_version=second.version,
+            )
+        self.assertIsNone(self.store.claim_next(worker_id="revoked-session-worker"))
+        self.assertEqual(self.store.get(second.task_id).state, "queued")
+
     def test_approval_and_audit_event_roll_back_together(self):
         definition = [{"name": "protected", "action": "emit", "argument": "work",
                        "requires_approval": True}]
