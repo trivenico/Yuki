@@ -241,7 +241,8 @@ def test_verifier_cleanup_is_registered_before_optional_provider_construction():
     registration = source.index("atexit.register(_close_verifier_resources)")
     provider_creation = source.index("verifier_provider = create_provider(verifier_config, environ=verifier_env)")
     assert registration < provider_creation
-    assert "elif verifier_provider is not None:" in source
+    assert "def _close_semantic_verifier_resources(semantic_verifier, verifier_provider):" in source
+    assert "_close_semantic_verifier_resources(semantic_verifier, verifier_provider)" in source
     assert "semantic_verifier.close()" in source
 
 
