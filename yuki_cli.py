@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import asdict
 import uuid
 from getpass import getpass
 from pathlib import Path
@@ -17,6 +18,7 @@ from core.readiness import build_readiness_report
 from providers.factory import create_provider
 from core.provider_application_runtime import build_provider_application_runtime
 from core.provider_setup import run_provider_setup
+from core.local_brain_application_runtime import build_local_brain_application_runtime
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,6 +36,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("chat", help="Start persistent local conversation chat")
     sub.add_parser("web", help="Start the authenticated local browser interface")
     sub.add_parser("desktop", help="Start the native Yuki desktop application")
+
+    brain = sub.add_parser("brain", help="Plan and inspect durable Yuki Brain tasks")
+    brain_commands = brain.add_subparsers(dest="brain_command", required=True)
+    brain_plan = brain_commands.add_parser("plan", help="Create a durable specialist plan")
+    brain_plan.add_argument("goal", help="Goal for Yuki Brain to decompose")
+    brain_plan.add_argument("--request-id", help="Stable retry key for this request")
+    brain_status = brain_commands.add_parser("status", help="Inspect a durable Brain plan")
+    brain_status.add_argument("plan_id", help="Persisted plan identifier")
 
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
@@ -158,6 +168,7 @@ def run_cli(
     provider_factory: Callable = create_provider,
     readiness_builder: Callable = build_readiness_report,
     conversation_runtime_factory: Callable = build_local_conversation_runtime,
+    brain_runtime_factory: Callable = build_local_brain_application_runtime,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], object] = print,
     password_input: Callable[[str], str] | None = None,
@@ -197,6 +208,29 @@ def run_cli(
         report = readiness_builder().to_dict()
         _write_json(report, output_fn)
         return 0
+
+    if args.command == "brain":
+        runtime = None
+        try:
+            config = config_loader()
+            runtime = brain_runtime_factory(config)
+            if args.brain_command == "plan":
+                result = runtime.brain.create_plan(
+                    args.goal, idempotency_key=args.request_id,
+                )
+            else:
+                result = runtime.brain.get_plan(args.plan_id)
+            _write_json(asdict(result), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki Brain request failed ({type(exc).__name__}).")
+            return 4
+        finally:
+            if runtime is not None:
+                try:
+                    runtime.close()
+                except Exception:
+                    output_fn("Yuki: Brain runtime cleanup failed.")
 
     if args.command == "chat":
         runtime = None
