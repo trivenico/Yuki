@@ -161,7 +161,6 @@ class SharedDesktopCompositionTests(unittest.TestCase):
 
         session = FailingSession()
         specialists = FailingSpecialists()
-        add_specialist_contract(specialists)
         build.return_value = session
 
         with self.assertRaises(TypeError) as raised:
