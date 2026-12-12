@@ -138,7 +138,8 @@ class SQLiteToolExecutionLedger:
                       tool_name: str, payload_hash: str, created_at: str,
                       result_sha256: str | None = None) -> int:
         previous = db.execute(
-            "SELECT event_hash FROM tool_execution_events ORDER BY event_id DESC LIMIT 1"
+            "SELECT event_hash FROM tool_execution_events WHERE execution_id=? ORDER BY event_id DESC LIMIT 1",
+            (execution_id,),
         ).fetchone()
         previous_hash = previous[0] if previous else "0" * 64
         event = {
@@ -155,14 +156,22 @@ class SQLiteToolExecutionLedger:
              created_at, previous_hash, event_hash))
         return int(cursor.lastrowid)
 
-    def verify_event_chain(self) -> bool:
-        """Verify the append-only execution event hash chain."""
+    def verify_event_chain(self, execution_id: str | None = None) -> bool:
+        """Verify one execution chain, or every independent chain when omitted."""
+        if execution_id is not None and not _EXECUTION_ID.fullmatch(execution_id):
+            raise ValueError("execution_id must be a lowercase SHA-256 identifier.")
         with self._connect() as db:
-            rows = db.execute("""SELECT execution_id,call_id,event_type,tool_name,
+            query = """SELECT execution_id,call_id,event_type,tool_name,
                 payload_hash,result_sha256,created_at,previous_hash,event_hash
-                FROM tool_execution_events ORDER BY event_id""").fetchall()
-        previous_hash = "0" * 64
+                FROM tool_execution_events"""
+            if execution_id is not None:
+                rows = db.execute(query + " WHERE execution_id=? ORDER BY event_id",
+                                  (execution_id,)).fetchall()
+            else:
+                rows = db.execute(query + " ORDER BY execution_id,event_id").fetchall()
+        previous_by_execution: dict[str, str] = {}
         for row in rows:
+            previous_hash = previous_by_execution.get(row[0], "0" * 64)
             event = {
                 "execution_id": row[0], "call_id": row[1], "event_type": row[2],
                 "tool_name": row[3], "payload_hash": row[4], "result_sha256": row[5],
@@ -172,7 +181,7 @@ class SQLiteToolExecutionLedger:
                 self._event_digest(event), row[8]
             ):
                 return False
-            previous_hash = row[8]
+            previous_by_execution[row[0]] = row[8]
         return True
 
     def list_events(self, execution_id: str, call_id: str) -> list[dict[str, Any]]:
