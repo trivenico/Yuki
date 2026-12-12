@@ -1083,6 +1083,7 @@ class TaskStore:
             raise TypeError("include_payload must be a boolean")
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
         with self._session() as db:
+            db.execute("BEGIN")
             row = db.execute(
                 """
                 SELECT id,idempotency_key,task_type,
@@ -1104,6 +1105,7 @@ class TaskStore:
                 (int(include_payload), max_result_bytes, task_id, owner_hash, session_hash, task_type, task_type),
             ).fetchone()
             if row is not None:
+                self._verify_event_chain(db, task_id)
                 row = dict(row)
                 record = dict(row)
                 # Only bounded JSON aliases are selected; the unbounded source
@@ -1486,6 +1488,11 @@ class TaskStore:
         hash is recomputed from the integrity-checked stored approval snapshot.
         """
         with self._session() as db:
+            db.execute("BEGIN")
+            task = db.execute("SELECT id FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
+            if task is None:
+                raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             row = db.execute(
                 "SELECT status,action_json,action_digest,claimed_at,completed_at FROM agent_task_tool_approvals WHERE task_id=?",
                 (task_id,),
@@ -1567,6 +1574,11 @@ class TaskStore:
             row = db.execute(
                 "SELECT status, worker_id, cancel_requested, lease_expires_at FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
+            if row is not None:
+                try:
+                    self._verify_event_chain(db, task_id)
+                except ValueError:
+                    return True
         return (
             row is None
             or row["status"] != "running"
