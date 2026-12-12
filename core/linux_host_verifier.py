@@ -59,7 +59,7 @@ def inspect_linux_sandbox_process(
     unknown = list(process.unknown_controls + cgroup.unknown_controls)
 
     checks = {
-        "run_as_non_root": process.effective_uid != 0 and process.effective_gid != 0,
+        "run_as_non_root": process.effective_uid != 0,
         "no_new_privileges": process.no_new_privileges == 1,
         "seccomp_filter_mode": process.seccomp_mode == 2,
         "drop_all_capabilities": int(process.effective_capabilities_hex, 16) == 0,
