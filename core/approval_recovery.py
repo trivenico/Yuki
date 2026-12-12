@@ -173,17 +173,18 @@ class ApprovalRecoveryScanner:
             ))
         return tuple(candidates)
 
-    def resolve(self, candidate: ApprovalRecoveryCandidate, *, request_context,
-                decision: str, reason: str) -> int:
+    def resolve(self, candidate: ApprovalRecoveryCandidate, *, request_context=None,
+                principal=None, decision: str, reason: str) -> int:
         """Record an admin-authorized decision; this never dispatches or retries."""
         if not isinstance(candidate, ApprovalRecoveryCandidate):
             raise TypeError("approval_recovery_candidate_required")
-        if self._principal_resolver is None:
-            raise PermissionError("Trusted recovery principal resolution is not configured.")
-        try:
-            principal = self._principal_resolver(request_context)
-        except Exception as exc:
-            raise PermissionError("Recovery authorization failed closed.") from exc
+        if principal is None:
+            if self._principal_resolver is None:
+                raise PermissionError("Trusted recovery principal resolution is not configured.")
+            try:
+                principal = self._principal_resolver(request_context)
+            except Exception as exc:
+                raise PermissionError("Recovery authorization failed closed.") from exc
         if (
             not isinstance(principal, AuthenticatedPrincipal)
             or not isinstance(principal.actor_id, str) or not principal.actor_id.strip()
