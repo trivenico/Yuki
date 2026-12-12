@@ -78,7 +78,10 @@ def build_task_event_archive_worker(
         raise TypeError("task_event_archive_start_flag_must_be_boolean")
     if start:
         worker.start()
-        atexit.register(worker.stop)
+        _register_runtime_worker_guard(task_runtime, worker)
+        # Registered after the composition-root cleanup hook, so LIFO shutdown
+        # stops this worker before any task-store cleanup hook can run.
+        atexit.register(worker.stop, timeout_seconds=30.0)
     return worker
 
 
@@ -552,12 +555,19 @@ def _register_runtime_worker_guard(runtime, controller):
         _RUNTIME_WORKER_GUARDS.setdefault(id(runtime), []).append(controller)
 
 
+def _controller_thread_alive(controller):
+    try:
+        return controller.status().get("thread_alive") is True
+    except Exception:
+        try:
+            return controller.health().thread_alive is True
+        except Exception:
+            return True
+
+
 def _worker_shutdown_confirmed(runtime):
     for controller in _RUNTIME_WORKER_GUARDS.get(id(runtime), ()):
-        try:
-            if controller.status().get("thread_alive"):
-                return False
-        except Exception:
+        if _controller_thread_alive(controller):
             return False
     return True
 
@@ -566,15 +576,27 @@ def _shutdown_cli_resources(
     local_workers, task_runtime, conversation_runtime, provider, *,
     semantic_verifier=None, verifier_provider=None, timeout_seconds=30.0,
 ):
-    """Stop dependent workers before closing their runtimes and shared provider."""
-    worker_stopped = True
+    """Stop all registered runtime workers before closing dependent resources."""
+    controllers = []
+    for runtime in (task_runtime, conversation_runtime):
+        if runtime is None:
+            continue
+        for controller in _RUNTIME_WORKER_GUARDS.get(id(runtime), ()):
+            if all(controller is not existing for existing in controllers):
+                controllers.append(controller)
     if local_workers is not None:
+        controller = local_workers.controller
+        if all(controller is not existing for existing in controllers):
+            controllers.append(controller)
+    worker_stopped = True
+    for controller in controllers:
         try:
-            worker_stopped = bool(
-                local_workers.controller.stop(timeout_seconds=timeout_seconds)
-            )
+            stopped = bool(controller.stop(timeout_seconds=timeout_seconds))
         except Exception:
+            stopped = False
+        if not stopped:
             worker_stopped = False
+            break
         if not worker_stopped:
             print(
                 "Yuki > Worker shutdown could not be confirmed; dependent runtime "
