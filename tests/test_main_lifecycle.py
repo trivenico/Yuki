@@ -895,6 +895,59 @@ def test_composition_shutdown_closes_semantic_verifier_before_answer_provider():
 
     assert events == ["verifier", "answer_provider"]
 
+def test_composition_shutdown_stops_registered_archive_worker_before_task_store():
+    from main import _register_runtime_worker_guard, _shutdown_cli_resources
+
+    events = []
+
+    class ArchiveWorker:
+        alive = True
+
+        def health(self):
+            return type("Health", (), {"thread_alive": self.alive})()
+
+        def stop(self, *, timeout_seconds):
+            events.append("archive_worker_stop")
+            self.alive = False
+            return True
+
+    class Runtime:
+        def close(self):
+            events.append("task_store_close")
+
+    worker = ArchiveWorker()
+    runtime = Runtime()
+    _register_runtime_worker_guard(runtime, worker)
+
+    assert _shutdown_cli_resources(None, runtime, None, None)
+    assert events == ["archive_worker_stop", "task_store_close"]
+
+
+def test_composition_shutdown_defers_task_store_when_archive_worker_stop_fails(capsys):
+    from main import _register_runtime_worker_guard, _shutdown_cli_resources
+
+    events = []
+
+    class ArchiveWorker:
+        def health(self):
+            return type("Health", (), {"thread_alive": True})()
+
+        def stop(self, *, timeout_seconds):
+            events.append("archive_worker_stop")
+            return False
+
+    class Runtime:
+        def close(self):
+            events.append("task_store_close")
+
+    runtime = Runtime()
+    _register_runtime_worker_guard(runtime, ArchiveWorker())
+
+    assert not _shutdown_cli_resources(None, runtime, None, None)
+    assert events == ["archive_worker_stop"]
+    assert "Runtime cleanup deferred" in capsys.readouterr().out
+
+
 def test_task_event_archive_worker_composition_is_explicit_and_uses_task_runtime_store(tmp_path):
     from main import build_task_event_archive_worker
     from yuki_agent_runtime import TaskStore
