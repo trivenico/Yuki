@@ -15,7 +15,8 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
         execution_id = __import__("hashlib").sha256(
             ("yuki-approved-execution:v1:" + candidate.pending_id_hash).encode()
         ).hexdigest()
-        return {"execution_id": execution_id, "calls": (("call_1", candidate.skill_id),)}
+        payload_hash = __import__("hashlib").sha256(b\'{"operation":"verified"}\').hexdigest()
+        return {"execution_id": execution_id, "calls": (("call_1", candidate.skill_id, payload_hash),)}
 
     def _ledger(self, tmp, pending_id, skill_id, state):
         ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
@@ -66,7 +67,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             ).hexdigest()
             audit.append(event_type="execution_started", pending_id=pending_id,
                          actor="owner", skill_id="mail.send")
-            ledger.prepare(execution_id, "call_1", "mail.send", {"to": "private@example.test"})
+            ledger.prepare(execution_id, "call_1", "mail.send", {"operation": "verified"})
             scanner = ApprovalRecoveryScanner(audit, ledger, ledger_binding_resolver=self._ledger_binding)
             candidate = scanner.scan()[0]
             self.assertEqual(candidate.ledger_status, "prepared")
