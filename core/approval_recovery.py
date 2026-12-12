@@ -19,6 +19,9 @@ class ApprovalRecoveryCandidate:
     started_event_id: int
     started_at: str
     status: str
+    execution_id: str | None = None
+    call_id: str | None = None
+    payload_hash: str | None = None
     ledger_status: str = "not_configured"
     ledger_records: tuple[dict[str, Any], ...] = ()
 
@@ -86,7 +89,16 @@ class ApprovalRecoveryScanner:
             or len({item[0] for item in calls}) != len(calls)
         ):
             raise PermissionError("Approval-to-ledger identity binding is invalid.")
-        return {"execution_id": execution_id, "calls": {item[0]: (item[1], item[2]) for item in calls}}
+        normalized_calls = {item[0]: (item[1], item[2]) for item in calls}
+        # When the audit event carries structured MCP correlation, the trusted
+        # resolver must agree with that exact execution/call/digest tuple.
+        if candidate.execution_id is not None:
+            if (execution_id != candidate.execution_id or candidate.call_id is None
+                    or candidate.payload_hash is None
+                    or normalized_calls.get(candidate.call_id) is None
+                    or normalized_calls[candidate.call_id][1] != candidate.payload_hash):
+                raise PermissionError("Approval audit and ledger identities do not match.")
+        return {"execution_id": execution_id, "calls": normalized_calls}
 
     def scan(self, *, limit: int = 1000) -> tuple[ApprovalRecoveryCandidate, ...]:
         # A broken audit chain invalidates recovery conclusions. Fail closed.
