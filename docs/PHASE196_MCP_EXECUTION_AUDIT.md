@@ -7,13 +7,13 @@
 - Do not persist arguments, credentials, remote results, or raw owner identifiers.
 - Make policy-bound OAuth MCP client construction require an execution-audit callback.
 - Emit execution_started durably before dispatch. If that audit write fails, do not send the remote call.
-- Emit executed only after a successful response; explicit JSON-RPC errors and MCP tool isError results are failures.
+- Emit executed only after a valid success response. Explicit JSON-RPC error envelopes are recorded as failures; MCP tool-level `isError` results are recorded as `outcome_unknown`, because a tool may report an error after a partial external side effect.
 - Classify transport/protocol ambiguity after dispatch as outcome_unknown; do not retry.
 - Bind all lifecycle events to a random per-invocation ID.
 
 ## Semantics
 
-Approval is an authorization decision, not execution success. execution_started means Yuki durably recorded intent immediately before dispatch. executed means a valid success response was received and the completion audit was persisted. A transport loss, malformed response, or other ambiguous post-dispatch exception is outcome_unknown. Yuki must not automatically retry unknown outcomes.
+Approval is an authorization decision, not execution success. execution_started means Yuki durably recorded intent immediately before dispatch. executed means a valid success response was received and the completion audit was persisted. A transport loss, malformed response, MCP tool-level `isError` result, or other ambiguous post-dispatch exception is outcome_unknown. Yuki must not automatically retry unknown outcomes; an operator must reconcile the provider state before deciding what to do next.
 
 A durable audit failure after a remote success response means the caller receives an error rather than a success claim; operators must reconcile the remote account before retrying.
 
