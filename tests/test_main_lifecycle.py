@@ -557,3 +557,29 @@ def test_optional_component_success_does_not_construct_fallback():
     assert result is primary
     assert fallback_calls == []
 
+
+
+def test_component_enabled_reports_effective_runtime_state():
+    from main import _component_is_enabled
+
+    class Component:
+        enabled = True
+
+    class DisabledFallback:
+        enabled = False
+
+    assert _component_is_enabled(Component()) is True
+    assert _component_is_enabled(DisabledFallback()) is False
+    assert _component_is_enabled(object()) is False
+
+
+def test_optional_component_does_not_mask_unexpected_programming_error():
+    import pytest
+    from main import _build_optional_component
+
+    with pytest.raises(TypeError, match="programming defect"):
+        _build_optional_component(
+            "test subsystem",
+            lambda: (_ for _ in ()).throw(TypeError("programming defect")),
+            lambda: object(),
+        )
