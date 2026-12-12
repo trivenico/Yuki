@@ -443,6 +443,7 @@ class TaskStore:
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if row["status"] != "queued":
                 raise ValueError("only queued tasks can be approved")
             db.execute("UPDATE agent_tasks SET approved=1,updated_at=? WHERE id=?", (_stamp(), task_id))
@@ -1702,6 +1703,7 @@ class TaskStore:
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             if _lease_expired(task["lease_expires_at"], now):
@@ -1769,6 +1771,7 @@ class TaskStore:
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             if _lease_expired(task["lease_expires_at"], now):
