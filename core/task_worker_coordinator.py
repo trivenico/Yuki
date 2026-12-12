@@ -251,4 +251,10 @@ class TaskWorkerCoordinator:
                         "reason": "worker_state_transition_failed"}
         finally:
             heartbeat_stop.set()
-            heartbeat_thread.join(timeout=max(1.0, heartbeat_interval * 2))
+            # SQLite operations may remain blocked for the configured busy
+            # timeout. Do not return while the heartbeat can still be running:
+            # a late renewal would outlive this task attempt's lifecycle.
+            heartbeat_join_timeout = max(
+                1.0, self._store.busy_timeout_ms / 1000.0 + 1.0,
+            )
+            heartbeat_thread.join(timeout=heartbeat_join_timeout)
