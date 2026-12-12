@@ -14,12 +14,17 @@ class ProviderAgentAdapter:
     execution exclusively in StructuredToolProtocol.
     """
 
-    def __init__(self, provider: Any, *, usage_tracker=None):
-        if provider is None or not callable(getattr(provider, "generate_chat", None)):
+    def __init__(self, provider: Any = None, *, usage_tracker=None, provider_lease=None):
+        if provider_lease is not None and not callable(provider_lease):
+            raise TypeError("provider_lease must be a callable context-manager factory.")
+        if provider is None and provider_lease is None:
+            raise TypeError("provider or provider_lease is required.")
+        if provider is not None and not callable(getattr(provider, "generate_chat", None)):
             raise TypeError("provider must implement generate_chat(messages, tools, tool_choice).")
         if usage_tracker is not None and not callable(getattr(usage_tracker, "record", None)):
             raise TypeError("usage_tracker must provide record().")
         self.provider = provider
+        self.provider_lease = provider_lease
         self.usage_tracker = usage_tracker
 
     def set_usage_tracker(self, usage_tracker) -> None:
@@ -30,7 +35,10 @@ class ProviderAgentAdapter:
 
     @property
     def supports_streaming(self) -> bool:
-        """Report native streaming support from the selected provider instance."""
+        """Report native streaming support from the currently selected provider."""
+        if self.provider_lease is not None:
+            with self.provider_lease() as provider:
+                return callable(getattr(provider, "generate_chat_stream", None))
         return callable(getattr(self.provider, "generate_chat_stream", None))
 
     def stream_model(
@@ -39,6 +47,16 @@ class ProviderAgentAdapter:
         cancellation_requested=None, timeout_seconds=None,
     ):
         """Expose provider streaming through the agent loop's normalized event contract."""
+        if self.provider_lease is not None:
+            def leased_events():
+                with self.provider_lease() as provider:
+                    adapter = ProviderAgentAdapter(provider, usage_tracker=self.usage_tracker)
+                    yield from adapter.stream_model(
+                        messages=messages, tools=tools, tool_choice=tool_choice,
+                        cancellation_requested=cancellation_requested,
+                        timeout_seconds=timeout_seconds,
+                    )
+            return leased_events()
         stream = getattr(self.provider, "generate_chat_stream", None)
         if not callable(stream):
             raise RuntimeError("configured provider does not support native streaming.")
@@ -138,6 +156,13 @@ class ProviderAgentAdapter:
         tools: Sequence[dict[str, Any]], tool_choice: str = "auto",
         timeout_seconds: float | None = None,
     ) -> Mapping[str, Any]:
+        if self.provider_lease is not None:
+            with self.provider_lease() as provider:
+                adapter = ProviderAgentAdapter(provider, usage_tracker=self.usage_tracker)
+                return adapter(
+                    messages=messages, tools=tools, tool_choice=tool_choice,
+                    timeout_seconds=timeout_seconds,
+                )
         normalized, normalized_tools = self._validate_inputs(messages, tools, tool_choice)
         kwargs = {"messages": normalized, "tools": normalized_tools, "tool_choice": tool_choice}
         if timeout_seconds is not None:
