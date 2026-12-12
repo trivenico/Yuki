@@ -112,7 +112,10 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             definition=[{"name": "publish", "action": "emit", "argument": "release", "requires_approval": True}],
             owner_hash=store.owner_digest(admin.user_id),
         )
-        service = WorkflowApprovalService(store, principal_resolver=workflow_principal_resolver(self.auth))
+        resolver = workflow_principal_resolver(self.auth)
+        self.assertEqual(resolver(session.token).role, "admin")
+        self.assertIn("approval:recovery:resolve", resolver(session.token).permissions)
+        service = WorkflowApprovalService(store, principal_resolver=resolver)
         approved = service.approve(run.run_id, request_context=session.token, expected_version=run.version)
         self.assertEqual(approved.approved_by, admin.user_id)
         with self.assertRaises(AuthenticationError):
