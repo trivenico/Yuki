@@ -67,6 +67,8 @@ class ApiLauncherTests(unittest.TestCase):
         from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 
         class Provider:
+            def generate_chat(self, **kwargs):
+                return {"text": "ready", "tool_calls": {"tool_calls": []}}
             def close(self):
                 pass
 
