@@ -81,15 +81,11 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             manager = ProviderRuntimeManager(
                 {"provider": "openai"}, adapter,
                 Path(directory) / "selection.json",
-                environ={}, provider_factory=lambda cfg, environ: next(created),
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: next(created),
                 catalog_factory=_catalog,
             )
 
-            manager.select("ollama") if False else None
-            # Use a ready provider without changing the catalog contract.
-            manager.catalog_factory = lambda *, config, environ: [
-                {"name": "ollama", "implemented": True, "ready": True}
-            ]
             manager.select("ollama")
             self.assertEqual(original.close_calls, 0)
 
