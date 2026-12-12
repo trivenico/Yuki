@@ -58,6 +58,40 @@ class TaskStoreTests(unittest.TestCase):
         events = self.store.events(task["id"])
         self.assertEqual([event["event"] for event in events], ["submitted"])
 
+    def test_task_event_anchor_outbox_is_atomic_with_verified_event_append(self):
+        task = self.store.submit(
+            "anchor-outbox", {"scope": "atomic"}, approval_required=False,
+        )
+        with self.store._session() as db:
+            row = db.execute(
+                "SELECT event_sequence,task_id,chain_version,previous_hash,event_hash,status "
+                "FROM agent_task_event_anchor_outbox WHERE task_id=?",
+                (task["id"],),
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["task_id"], task["id"])
+        self.assertEqual(row["chain_version"], 1)
+        self.assertEqual(row["previous_hash"], "0" * 64)
+        self.assertEqual(len(row["event_hash"]), 64)
+        self.assertEqual(row["status"], "pending")
+
+        with self.store._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.store._event(db, task["id"], "rolled_back_anchor_event", {})
+            db.rollback()
+        with self.store._session() as db:
+            event = db.execute(
+                "SELECT 1 FROM agent_task_events WHERE task_id=? AND event=?",
+                (task["id"], "rolled_back_anchor_event"),
+            ).fetchone()
+            outbox = db.execute(
+                "SELECT 1 FROM agent_task_event_anchor_outbox "
+                "WHERE task_id=? AND status='pending' ORDER BY event_sequence DESC LIMIT 1",
+                (task["id"],),
+            ).fetchone()
+        self.assertIsNone(event)
+        self.assertEqual(outbox["event_sequence"], row["event_sequence"])
+
     def test_task_event_hash_chain_detects_historical_mutation(self):
         task = self.store.submit("integrity", {"scope": "task-events"}, approval_required=False)
         status = self.store.event_chain_status(task["id"])
