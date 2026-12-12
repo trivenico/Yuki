@@ -4,11 +4,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import re
+import threading
+from functools import wraps
 from typing import Any
 
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from automation.workflow_approval import AuthenticatedPrincipal
+
+
+
+def _scanner_binding_synchronized(method):
+    @wraps(method)
+    def synchronized(self, *args, **kwargs):
+        with self._binding_lock:
+            return method(self, *args, **kwargs)
+    return synchronized
 
 
 @dataclass(frozen=True)
@@ -44,6 +55,7 @@ class ApprovalRecoveryScanner:
             raise TypeError("ledger_binding_resolver_must_be_callable")
         if provider_receipt_verifier is not None and not callable(provider_receipt_verifier):
             raise TypeError("provider_receipt_verifier_must_be_callable")
+        self._binding_lock = threading.RLock()
         self._audit_log = audit_log
         self._execution_ledger = execution_ledger
         self._principal_resolver = principal_resolver
@@ -56,9 +68,11 @@ class ApprovalRecoveryScanner:
         return self._audit_log
 
     @property
+    @_scanner_binding_synchronized
     def execution_ledger(self) -> SQLiteToolExecutionLedger | None:
         return self._execution_ledger
 
+    @_scanner_binding_synchronized
     def attach_execution_ledger(self, ledger: SQLiteToolExecutionLedger) -> None:
         if not isinstance(ledger, SQLiteToolExecutionLedger):
             raise TypeError("execution_ledger_must_be_durable_sqlite")
@@ -125,6 +139,7 @@ class ApprovalRecoveryScanner:
                 raise PermissionError("Approval audit and ledger identities do not match.")
         return {"execution_id": execution_id, "calls": normalized_calls}
 
+    @_scanner_binding_synchronized
     def scan(self, *, limit: int = 1000) -> tuple[ApprovalRecoveryCandidate, ...]:
         # A broken audit chain invalidates recovery conclusions. Fail closed.
         if not self._audit_log.verify_chain():
@@ -176,6 +191,7 @@ class ApprovalRecoveryScanner:
             ))
         return tuple(candidates)
 
+    @_scanner_binding_synchronized
     def verify_provider_receipt(self, candidate: ApprovalRecoveryCandidate, *, decision: str, receipt: str) -> str:
         """Verify provider-native evidence through a host-pinned verifier and return its digest."""
         if not isinstance(candidate, ApprovalRecoveryCandidate):
