@@ -677,18 +677,22 @@ def main():
     try:
         task_runtime = build_local_task_execution_runtime(config, ai.provider)
     except Exception as exc:
+        worker_stopped = True
         if local_workers is not None:
             try:
-                stopped = bool(local_workers.controller.stop(timeout_seconds=5.0))
+                worker_stopped = bool(local_workers.controller.stop(timeout_seconds=5.0))
             except Exception:
-                stopped = False
-            if not stopped:
+                worker_stopped = False
+            if not worker_stopped:
                 # Partial startup has no unified composition-root hook yet.
                 # Register the worker stop before the existing runtime fallback
                 # so LIFO shutdown retries the dependency first.
                 atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
         _close_runtime_resources(None, conversation_runtime)
-        _close_provider_safely(ai.provider)
+        if worker_stopped:
+            _close_provider_safely(ai.provider)
+        else:
+            print("Yuki > Provider cleanup deferred until dependent worker shutdown is confirmed.")
         raise RuntimeError(
             f"Required Yuki Brain task runtime could not be composed ({type(exc).__name__}); refusing degraded startup."
         ) from exc
@@ -830,13 +834,17 @@ def main():
             require_semantic_verifier=require_semantic_verifier,
         )
     except Exception:
+        worker_stopped = local_workers is None
         if local_workers is not None:
             try:
-                local_workers.controller.stop(timeout_seconds=5.0)
+                worker_stopped = bool(local_workers.controller.stop(timeout_seconds=5.0))
             except Exception:
-                pass
+                worker_stopped = False
         _close_runtime_resources(task_runtime, conversation_runtime)
-        _close_provider_safely(ai.provider)
+        if worker_stopped:
+            _close_provider_safely(ai.provider)
+        else:
+            print("Yuki > Provider cleanup deferred until dependent worker shutdown is confirmed.")
         raise
 
     def dashboard_command(command):
