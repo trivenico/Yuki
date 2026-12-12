@@ -144,6 +144,22 @@ def _close_provider_safely(provider):
     _CLOSED_PROVIDERS.append(provider)
 
 
+def _build_managed_yuki_agent(provider_factory):
+    """Acquire and register the provider before validating the agent adapter."""
+    provider = provider_factory()
+    try:
+        atexit.register(_close_provider_safely, provider)
+    except Exception:
+        _close_provider_safely(provider)
+        raise
+    try:
+        return YukiAgent(provider)
+    except Exception:
+        # Embedded hosts may continue running after composition fails.
+        _close_provider_safely(provider)
+        raise
+
+
 def _reply_to_brain(conversation_runtime, prompt):
     """Send a normal user message through the persistent, fail-closed Brain chat."""
     if conversation_runtime is None:
@@ -550,10 +566,8 @@ def main():
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
-    ai = YukiAgent(create_provider(config))
-    # Register the shared provider immediately so every later startup failure
-    # and normal CLI shutdown has a single idempotent cleanup path.
-    atexit.register(_close_provider_safely, ai.provider)
+    # Register immediately after acquisition, before adapter validation.
+    ai = _build_managed_yuki_agent(lambda: create_provider(config))
     # A semantic verifier is optional and disabled unless an operator
     # explicitly configures a separate provider and model identity.
     semantic_verifier = None
