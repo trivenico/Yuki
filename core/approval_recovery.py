@@ -7,6 +7,7 @@ from typing import Any
 
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from automation.workflow_approval import AuthenticatedPrincipal
 
 
 @dataclass(frozen=True)
@@ -26,13 +27,18 @@ class ApprovalRecoveryCandidate:
 class ApprovalRecoveryScanner:
     """Find interrupted or ambiguous executions after process restart."""
 
-    def __init__(self, audit_log: SQLiteApprovalAuditLog, execution_ledger: SQLiteToolExecutionLedger | None = None):
+    RESOLVE_PERMISSION = "approval:recovery:resolve"
+
+    def __init__(self, audit_log: SQLiteApprovalAuditLog, execution_ledger: SQLiteToolExecutionLedger | None = None, *, principal_resolver=None):
         if not isinstance(audit_log, SQLiteApprovalAuditLog):
             raise TypeError("trusted_sqlite_approval_audit_required")
         if execution_ledger is not None and not isinstance(execution_ledger, SQLiteToolExecutionLedger):
             raise TypeError("execution_ledger_must_be_durable_sqlite")
+        if principal_resolver is not None and not callable(principal_resolver):
+            raise TypeError("principal_resolver_must_be_callable")
         self._audit_log = audit_log
         self._execution_ledger = execution_ledger
+        self._principal_resolver = principal_resolver
 
     @property
     def audit_log(self):
@@ -80,11 +86,26 @@ class ApprovalRecoveryScanner:
             ))
         return tuple(candidates)
 
-    def resolve(self, candidate: ApprovalRecoveryCandidate, *, operator_id: str,
+    def resolve(self, candidate: ApprovalRecoveryCandidate, *, request_context,
                 decision: str, reason: str) -> int:
-        """Record an explicit operator decision; this never dispatches or retries."""
+        """Record an admin-authorized decision; this never dispatches or retries."""
         if not isinstance(candidate, ApprovalRecoveryCandidate):
             raise TypeError("approval_recovery_candidate_required")
+        if self._principal_resolver is None:
+            raise PermissionError("Trusted recovery principal resolution is not configured.")
+        try:
+            principal = self._principal_resolver(request_context)
+        except Exception as exc:
+            raise PermissionError("Recovery authorization failed closed.") from exc
+        if (
+            not isinstance(principal, AuthenticatedPrincipal)
+            or not isinstance(principal.actor_id, str) or not principal.actor_id.strip()
+            or not isinstance(principal.session_id, str) or not principal.session_id.strip()
+            or not isinstance(principal.permissions, frozenset)
+            or principal.role != "admin"
+            or self.RESOLVE_PERMISSION not in principal.permissions
+        ):
+            raise PermissionError("Administrator recovery permission is required.")
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
         event_id = self._audit_log.append_recovery_resolution(
@@ -94,7 +115,7 @@ class ApprovalRecoveryScanner:
                 "skill_id": candidate.skill_id,
                 "started_event_id": candidate.started_event_id,
             },
-            operator_id=operator_id, decision=decision, reason=reason,
+            operator_id=principal.actor_id, decision=decision, reason=reason,
         )
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
