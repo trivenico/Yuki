@@ -36,6 +36,32 @@ class FakeReport:
 
 class YukiCliTests(unittest.TestCase):
 
+    def test_doctor_includes_provider_setup_without_live_request(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai", "openai_model": "gpt-4.1-mini"},
+            readiness_builder=lambda: FakeReport(),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["provider"]["provider"], "openai")
+        self.assertEqual(report["provider"]["status"], "needs_setup")
+        self.assertFalse(report["provider"]["verified"])
+
+    def test_doctor_reports_configuration_error_without_exposing_details(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: (_ for _ in ()).throw(RuntimeError("private config details")),
+            readiness_builder=lambda: FakeReport(),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["provider"]["status"], "configuration_error")
+        self.assertNotIn("private config details", output[0])
+
     def test_chat_memory_context_requires_explicit_consent_and_can_be_disabled(self):
         class Conversations:
             def list(self, *, owner_id, limit):

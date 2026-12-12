@@ -11,7 +11,7 @@ import yaml
 from core.portable_paths import REPOSITORY_ROOT, config_path, ensure_private_directory, user_config_path
 
 
-PROVIDERS = {"openai", "ollama", "gemini"}
+PROVIDERS = {"openai", "ollama", "gemini", "hybrid"}
 
 
 def _contains_secret_field(value: object, _seen: set[int] | None = None) -> bool:
@@ -39,9 +39,9 @@ def save_provider_preferences(path: str | Path, provider: str, model: str = "") 
     """Atomically save non-secret provider preferences to a private user config."""
     provider = str(provider).strip().lower()
     if provider not in PROVIDERS:
-        raise ValueError("Choose openai, ollama, or gemini.")
+        raise ValueError("Choose openai, ollama, gemini, or hybrid.")
     model = str(model).strip()
-    if len(model) > 120 or (provider in {"openai", "ollama"} and not model):
+    if len(model) > 120 or (provider in {"openai", "ollama", "hybrid"} and not model):
         raise ValueError("Model must be non-empty and at most 120 characters.")
 
     requested = Path(path).expanduser()
@@ -76,7 +76,7 @@ def save_provider_preferences(path: str | Path, provider: str, model: str = "") 
     raw["provider"] = provider
     if provider == "openai":
         raw["openai_model"] = model
-    elif provider == "ollama":
+    elif provider in {"ollama", "hybrid"}:
         raw["ollama_model"] = model
 
     descriptor, temporary_name = tempfile.mkstemp(prefix=".yuki-config-", suffix=".tmp", dir=str(parent))
@@ -112,14 +112,14 @@ def run_provider_setup(
 ) -> int:
     """Prompt for provider/model only; credentials stay in the OS environment."""
     try:
-        provider = input_fn("Provider [openai/ollama/gemini] (default openai): ").strip().lower() or "openai"
+        provider = input_fn("Provider [openai/ollama/gemini/hybrid] (default openai): ").strip().lower() or "openai"
         if provider not in PROVIDERS:
             output_fn("Yuki setup: choose openai, ollama, or gemini.")
             return 2
         model = ""
         if provider == "openai":
             model = input_fn("OpenAI model [gpt-4.1-mini]: ").strip() or "gpt-4.1-mini"
-        elif provider == "ollama":
+        elif provider in {"ollama", "hybrid"}:
             model = input_fn("Installed Ollama model name: ").strip()
             if not model:
                 output_fn("Yuki setup: enter the name of an installed Ollama model.")
@@ -140,6 +140,9 @@ def run_provider_setup(
         output_fn("Set OPENAI_API_KEY in your shell or secret manager; setup never asks for it.")
     elif provider == "ollama":
         output_fn("Ensure Ollama is running and the selected model is installed.")
+    elif provider == "hybrid":
+        output_fn("Ensure Ollama is running and the selected local model is installed.")
+        output_fn("Cloud routing is disabled until YUKI_CLOUD_TASKS, YUKI_CLOUD_MODEL, and the configured API-key environment variable are set explicitly.")
     else:
         output_fn("Ensure the Gemini CLI is installed and authenticated for this user.")
     output_fn("Run: yuki provider-status, then yuki provider-test when you consent to a live request.")
