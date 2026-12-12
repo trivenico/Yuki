@@ -713,138 +713,146 @@ def main():
     # and provider release in the same exit sequence.
     if local_workers is not None:
         atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
-    # The Brain task agent is the handler owned by the durable task runtime;
-    # do not expose the legacy direct-provider task agent as a parallel path.
-    task_agent = getattr(task_runtime, "agent_handler", None)
-    memory_path = workspace / "yuki_memory.json"
-    memory = MemoryStore(memory_path)
-    searchable_memory = VectorMemory(memory_path)
-    indexer = KnowledgeIndexer(searchable_memory)
-    if conversation_runtime is not None:
-        # The local CLI has one authenticated local owner. Do not expose the
-        # workspace index to any other owner if this runtime is reused.
-        def retrieve_owner_knowledge(requested_owner, query, *, max_chars):
-            if requested_owner != conversation_runtime.owner_id:
-                raise PermissionError("Workspace knowledge is not available to this conversation owner.")
-            return indexer.retrieve_context_result(
-                query, workspace=workspace, max_chars=max_chars,
-            )
-
-        conversation_runtime.conversations.knowledge_context_for_owner = retrieve_owner_knowledge
-        conversation_runtime.conversations.knowledge_indexer = indexer
-    planner = Planner(max_steps=config["max_agent_steps"])
-    executive_planner = ExecutivePlanner(planner=planner)
-    recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
-    recovery = SelfHealingEngine(
-        approve=lambda proposal: _confirm(
-            "recovery:" + proposal.action, proposal.reason, proposal.risk
-        )
-    )
-    # This first registered handler is intentionally diagnostic-only: it proves
-    # the approval path end-to-end without mutating files, services, or settings.
-    recovery.register(
-        "readiness_refresh",
-        lambda: {"ok": isinstance(build_readiness_report().to_dict().get("capabilities"), dict)},
-        risk="low",
-    )
-    reminders = ReminderQueue(workspace / "yuki_reminders.json")
-    evolution = DailyEvolutionCycle(workspace)
-    tts = _build_optional_tts(config)
-    stt = _build_optional_component(
-        "speech recognition",
-        lambda: FasterWhisperSTT(enabled=config["voice_enabled"], model_size=config["stt_model"]),
-        lambda: FasterWhisperSTT(enabled=False, model_size="small"),
-    )
-    wakeword = (
-        _build_optional_component(
-            "wake-word detection",
-            lambda: WakeWordDetector(config["wakeword_model_path"], enabled=config["wakeword_enabled"]),
-            lambda: None,
-            expected_errors=(ImportError, OSError, ValueError, WakeWordError),
-        )
-        if config["wakeword_model_path"] else None
-    )
-    recon = _build_optional_component(
-        "network reconnaissance",
-        lambda: NmapRecon(
-            enabled=config["security_lab_enabled"],
-            allowlisted_targets=config["recon_allowlisted_targets"],
-            approver=lambda reason: _confirm("security:recon", reason, "high"),
-        ),
-        lambda: NmapRecon(enabled=False, allowlisted_targets=()),
-        expected_errors=(ImportError, OSError, ValueError, ReconError),
-    )
-    sandbox = _build_optional_component(
-        "Docker sandbox",
-        lambda: DockerSandbox(
-            workspace, allowed_images=config["sandbox_allowed_images"],
-            enabled=config["sandbox_enabled"],
-            approver=lambda reason: _confirm("sandbox:run", reason, "high"),
-        ),
-        lambda: DockerSandbox(workspace, enabled=False),
-        expected_errors=(ImportError, OSError, ValueError, SandboxError),
-    )
-    firewall = _build_optional_component(
-        "firewall integration",
-        lambda: FirewallManager(
-            enabled=config["firewall_enabled"], dry_run=config["firewall_dry_run"],
-            approver=lambda reason: _confirm("defense:firewall", reason, "high"),
-        ),
-        lambda: FirewallManager(enabled=False, dry_run=True),
-        expected_errors=(ImportError, OSError, ValueError, FirewallError),
-    )
-    detector = PortScanDetector()
-    sniffer = PacketSniffer(detector, enabled=config["security_lab_enabled"])
-    exploit_runner = ExploitRunner()
-    speaker_verifier = SpeakerVerifier(enabled=False)
-    # One shared composition snapshot feeds both /brain and /readiness so
-    # optional capabilities cannot be reported differently by separate paths.
-    brain_components = {
-        "provider": ai.provider,
-        "skill_agent": agent,
-        "task_agent": task_agent,
-        "conversation_runtime": conversation_runtime,
-        "task_runtime": task_runtime,
-        "specialist_runtime": local_workers,
-        "memory": getattr(conversation_runtime, "memory_provider", None),
-        "searchable_memory": searchable_memory,
-        "planner": executive_planner,
-        "knowledge_indexer": indexer,
-        "recovery_engine": recovery,
-        "stt": stt,
-        "tts": tts,
-        "wakeword": wakeword,
-    }
-
-    # Validate the real object graph before accepting user input. Optional
-    # specialist/voice/memory integrations may remain disabled, but every
-    # dependency required for persistent Brain chat and durable task planning
-    # must be connected to the exact composed instances.
     try:
-        brain_dependency_audit = build_brain_dependency_audit(
-            ai.provider, conversation_runtime, task_runtime,
-            executive_planner=executive_planner, planner=planner,
-            knowledge_indexer=indexer, searchable_memory=searchable_memory,
-            recovery_engine=recovery, recovery_audit=recovery_audit,
-            specialist_runtime=local_workers,
-            require_semantic_verifier=require_semantic_verifier,
+        # The Brain task agent is the handler owned by the durable task runtime;
+        # do not expose the legacy direct-provider task agent as a parallel path.
+        task_agent = getattr(task_runtime, "agent_handler", None)
+        memory_path = workspace / "yuki_memory.json"
+        memory = MemoryStore(memory_path)
+        searchable_memory = VectorMemory(memory_path)
+        indexer = KnowledgeIndexer(searchable_memory)
+        if conversation_runtime is not None:
+            # The local CLI has one authenticated local owner. Do not expose the
+            # workspace index to any other owner if this runtime is reused.
+            def retrieve_owner_knowledge(requested_owner, query, *, max_chars):
+                if requested_owner != conversation_runtime.owner_id:
+                    raise PermissionError("Workspace knowledge is not available to this conversation owner.")
+                return indexer.retrieve_context_result(
+                    query, workspace=workspace, max_chars=max_chars,
+                )
+
+            conversation_runtime.conversations.knowledge_context_for_owner = retrieve_owner_knowledge
+            conversation_runtime.conversations.knowledge_indexer = indexer
+        planner = Planner(max_steps=config["max_agent_steps"])
+        executive_planner = ExecutivePlanner(planner=planner)
+        recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
+        recovery = SelfHealingEngine(
+            approve=lambda proposal: _confirm(
+                "recovery:" + proposal.action, proposal.reason, proposal.risk
+            )
         )
-        _assert_brain_core_dependencies_connected(
-            brain_dependency_audit,
-            require_semantic_verifier=require_semantic_verifier,
+        # This first registered handler is intentionally diagnostic-only: it proves
+        # the approval path end-to-end without mutating files, services, or settings.
+        recovery.register(
+            "readiness_refresh",
+            lambda: {"ok": isinstance(build_readiness_report().to_dict().get("capabilities"), dict)},
+            risk="low",
         )
+        reminders = ReminderQueue(workspace / "yuki_reminders.json")
+        evolution = DailyEvolutionCycle(workspace)
+        tts = _build_optional_tts(config)
+        stt = _build_optional_component(
+            "speech recognition",
+            lambda: FasterWhisperSTT(enabled=config["voice_enabled"], model_size=config["stt_model"]),
+            lambda: FasterWhisperSTT(enabled=False, model_size="small"),
+        )
+        wakeword = (
+            _build_optional_component(
+                "wake-word detection",
+                lambda: WakeWordDetector(config["wakeword_model_path"], enabled=config["wakeword_enabled"]),
+                lambda: None,
+                expected_errors=(ImportError, OSError, ValueError, WakeWordError),
+            )
+            if config["wakeword_model_path"] else None
+        )
+        recon = _build_optional_component(
+            "network reconnaissance",
+            lambda: NmapRecon(
+                enabled=config["security_lab_enabled"],
+                allowlisted_targets=config["recon_allowlisted_targets"],
+                approver=lambda reason: _confirm("security:recon", reason, "high"),
+            ),
+            lambda: NmapRecon(enabled=False, allowlisted_targets=()),
+            expected_errors=(ImportError, OSError, ValueError, ReconError),
+        )
+        sandbox = _build_optional_component(
+            "Docker sandbox",
+            lambda: DockerSandbox(
+                workspace, allowed_images=config["sandbox_allowed_images"],
+                enabled=config["sandbox_enabled"],
+                approver=lambda reason: _confirm("sandbox:run", reason, "high"),
+            ),
+            lambda: DockerSandbox(workspace, enabled=False),
+            expected_errors=(ImportError, OSError, ValueError, SandboxError),
+        )
+        firewall = _build_optional_component(
+            "firewall integration",
+            lambda: FirewallManager(
+                enabled=config["firewall_enabled"], dry_run=config["firewall_dry_run"],
+                approver=lambda reason: _confirm("defense:firewall", reason, "high"),
+            ),
+            lambda: FirewallManager(enabled=False, dry_run=True),
+            expected_errors=(ImportError, OSError, ValueError, FirewallError),
+        )
+        detector = PortScanDetector()
+        sniffer = PacketSniffer(detector, enabled=config["security_lab_enabled"])
+        exploit_runner = ExploitRunner()
+        speaker_verifier = SpeakerVerifier(enabled=False)
+        # One shared composition snapshot feeds both /brain and /readiness so
+        # optional capabilities cannot be reported differently by separate paths.
+        brain_components = {
+            "provider": ai.provider,
+            "skill_agent": agent,
+            "task_agent": task_agent,
+            "conversation_runtime": conversation_runtime,
+            "task_runtime": task_runtime,
+            "specialist_runtime": local_workers,
+            "memory": getattr(conversation_runtime, "memory_provider", None),
+            "searchable_memory": searchable_memory,
+            "planner": executive_planner,
+            "knowledge_indexer": indexer,
+            "recovery_engine": recovery,
+            "stt": stt,
+            "tts": tts,
+            "wakeword": wakeword,
+        }
+
+        # Validate the real object graph before accepting user input. Optional
+        # specialist/voice/memory integrations may remain disabled, but every
+        # dependency required for persistent Brain chat and durable task planning
+        # must be connected to the exact composed instances.
+        try:
+            brain_dependency_audit = build_brain_dependency_audit(
+                ai.provider, conversation_runtime, task_runtime,
+                executive_planner=executive_planner, planner=planner,
+                knowledge_indexer=indexer, searchable_memory=searchable_memory,
+                recovery_engine=recovery, recovery_audit=recovery_audit,
+                specialist_runtime=local_workers,
+                require_semantic_verifier=require_semantic_verifier,
+            )
+            _assert_brain_core_dependencies_connected(
+                brain_dependency_audit,
+                require_semantic_verifier=require_semantic_verifier,
+            )
+        except Exception:
+            worker_stopped = local_workers is None
+            if local_workers is not None:
+                try:
+                    worker_stopped = bool(local_workers.controller.stop(timeout_seconds=5.0))
+                except Exception:
+                    worker_stopped = False
+            _close_runtime_resources(task_runtime, conversation_runtime)
+            if worker_stopped:
+                _close_provider_safely(ai.provider)
+            else:
+                print("Yuki > Provider cleanup deferred until dependent worker shutdown is confirmed.")
+            raise
+
     except Exception:
-        worker_stopped = local_workers is None
-        if local_workers is not None:
-            try:
-                worker_stopped = bool(local_workers.controller.stop(timeout_seconds=5.0))
-            except Exception:
-                worker_stopped = False
-        _close_runtime_resources(task_runtime, conversation_runtime)
-        if worker_stopped:
-            _close_provider_safely(ai.provider)
-        else:
-            print("Yuki > Provider cleanup deferred until dependent worker shutdown is confirmed.")
+        _shutdown_cli_resources(
+            local_workers, task_runtime, conversation_runtime, ai.provider,
+            timeout_seconds=5.0,
+        )
         raise
 
     def dashboard_command(command):
