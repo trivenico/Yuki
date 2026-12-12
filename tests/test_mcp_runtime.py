@@ -40,6 +40,9 @@ class MCPRuntimeServiceTests(unittest.TestCase):
             provider_id="provider", credential_vault=Vault(),
             refresh_service=Refresh(), client_factory=CapturingClient,
         )
+        self.default_ledger = SQLiteToolExecutionLedger(
+            str(Path(self.tmp.name) / "default-ledger.sqlite3")
+        )
         self.service = MCPRuntimeService(
             connection_managers={"provider": self.manager},
             provider_configs={"provider": MCPProviderConnectionConfig(
@@ -48,6 +51,7 @@ class MCPRuntimeServiceTests(unittest.TestCase):
                 required_scopes=("profile:read",),
             )},
             policy_store=self.policy_store, audit_log=self.audit_log,
+            execution_ledger=self.default_ledger,
         )
 
     def _policy(self, *, enabled=True):
@@ -94,11 +98,19 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         self.assertIs(client.kwargs["execution_ledger"], ledger)
 
     def test_application_ledger_binding_is_single_authority(self):
+        service = MCPRuntimeService(
+            connection_managers={"provider": self.manager},
+            provider_configs={"provider": MCPProviderConnectionConfig(
+                endpoint="https://mcp.example/mcp", allowed_hosts=("mcp.example",),
+                required_scopes=("profile:read",),
+            )},
+            policy_store=self.policy_store, audit_log=self.audit_log,
+        )
         ledger = SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "bound-ledger.sqlite3"))
-        self.service.bind_execution_ledger(ledger)
-        self.service.bind_execution_ledger(ledger)
+        service.bind_execution_ledger(ledger)
+        service.bind_execution_ledger(ledger)
         with self.assertRaisesRegex(ValueError, "already_bound"):
-            self.service.bind_execution_ledger(
+            service.bind_execution_ledger(
                 SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "other-ledger.sqlite3"))
             )
 
@@ -123,6 +135,25 @@ class MCPRuntimeServiceTests(unittest.TestCase):
             self.service.create_client(
                 owner_id="owner", provider_id="provider", account_id="account",
                 granted_scopes=(), owner_approval=lambda _request: True,
+            )
+
+    def test_policy_client_creation_requires_durable_execution_ledger(self):
+        service = MCPRuntimeService(
+            connection_managers={"provider": self.manager},
+            provider_configs={"provider": MCPProviderConnectionConfig(
+                endpoint="https://mcp.example/mcp", allowed_hosts=("mcp.example",),
+                required_scopes=("profile:read",),
+            )},
+            policy_store=self.policy_store, audit_log=self.audit_log,
+        )
+        self.policy_store.set_policy(
+            owner_id="owner", provider_id="provider", account_id="account",
+            policy=self._policy(), expected_revision=1,
+        )
+        with self.assertRaisesRegex(ValueError, "durable_mcp_execution_ledger_required"):
+            service.create_client(
+                owner_id="owner", provider_id="provider", account_id="account",
+                granted_scopes=("profile:read",), owner_approval=lambda _request: True,
             )
 
     def test_unconfigured_provider_fails_closed(self):
