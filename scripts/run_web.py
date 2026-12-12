@@ -70,6 +70,7 @@ def create_app():
     try:
         return build_conversation_runtime(
             config, auth_service=auth, agent_loop=agent_loop,
+            owner_loop_lifecycle=provider_manager,
             provider_catalog=provider_manager.catalog,
             provider_selector=provider_manager.select,
             device_pairing=device_pairing, inference_jobs=inference_jobs,
