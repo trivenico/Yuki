@@ -381,6 +381,48 @@ def _close_runtime_resources(task_runtime=None, conversation_runtime=None):
         except Exception:
             print(f"Yuki > {label} could not close cleanly.")
 
+_BRAIN_CORE_DEPENDENCY_KEYS = frozenset({
+    "answer_evidence_validation",
+    "conversation_provider",
+    "task_orchestrator",
+    "task_plan_registry",
+    "task_provider",
+    "task_tool_protocol",
+    "task_store",
+    "task_audit_recovery",
+    "executive_planner",
+    "knowledge_memory",
+    "workspace_knowledge_chat",
+    "recovery_approval_gate",
+    "recovery_audit_sink",
+})
+
+
+def _assert_brain_core_dependencies_connected(audit, *, require_semantic_verifier=False):
+    """Stop CLI startup when a required Brain edge is missing or disconnected.
+
+    Optional specialist workers, memory, voice, and semantic verification do
+    not block ordinary Brain chat unless the operator requires verification.
+    """
+    if not isinstance(audit, dict) or not isinstance(audit.get("checks"), list):
+        raise RuntimeError("Yuki Brain dependency audit is unavailable; refusing degraded startup.")
+    required = set(_BRAIN_CORE_DEPENDENCY_KEYS)
+    if require_semantic_verifier:
+        required.update({"semantic_claim_verification", "semantic_verification_audit"})
+    statuses = {
+        item.get("key"): item.get("status")
+        for item in audit["checks"] if isinstance(item, dict)
+    }
+    disconnected = sorted(
+        key for key in required if statuses.get(key) != "connected"
+    )
+    if disconnected:
+        raise RuntimeError(
+            "Yuki Brain core composition is incomplete; refusing startup. "
+            "Disconnected dependencies: " + ", ".join(disconnected)
+        )
+
+
 def main():
     require_semantic_verifier_raw = os.environ.get("YUKI_REQUIRE_SEMANTIC_VERIFIER", "false").strip().lower()
     if require_semantic_verifier_raw not in {"true", "false"}:
@@ -543,6 +585,38 @@ def main():
         "tts": tts,
         "wakeword": wakeword,
     }
+
+    # Validate the real object graph before accepting user input. Optional
+    # specialist/voice/memory integrations may remain disabled, but every
+    # dependency required for persistent Brain chat and durable task planning
+    # must be connected to the exact composed instances.
+    brain_dependency_audit = build_brain_dependency_audit(
+        ai.provider, conversation_runtime, task_runtime,
+        executive_planner=executive_planner, planner=planner,
+        knowledge_indexer=indexer, searchable_memory=searchable_memory,
+        recovery_engine=recovery, recovery_audit=recovery_audit,
+        specialist_runtime=local_workers,
+        require_semantic_verifier=require_semantic_verifier,
+    )
+    try:
+        _assert_brain_core_dependencies_connected(
+            brain_dependency_audit,
+            require_semantic_verifier=require_semantic_verifier,
+        )
+    except Exception:
+        if local_workers is not None:
+            try:
+                local_workers.controller.stop(timeout_seconds=5.0)
+            except Exception:
+                pass
+        _close_runtime_resources(task_runtime, conversation_runtime)
+        provider_close = getattr(ai.provider, "close", None)
+        if callable(provider_close):
+            try:
+                provider_close()
+            except Exception:
+                pass
+        raise
 
     def dashboard_command(command):
         if command == "/status":
@@ -1020,14 +1094,7 @@ def main():
                 print(f"- {component['name']}: {component['status']} — {component['detail']}")
             print(f"- Tool execution: {report['tool_execution']} — {report['tool_execution_detail']}")
         elif command == "/brain dependencies":
-            audit = build_brain_dependency_audit(
-                ai.provider, conversation_runtime, task_runtime,
-                executive_planner=executive_planner, planner=planner,
-                knowledge_indexer=indexer, searchable_memory=searchable_memory,
-                recovery_engine=recovery, recovery_audit=recovery_audit,
-                specialist_runtime=local_workers,
-                require_semantic_verifier=require_semantic_verifier,
-            )
+            audit = brain_dependency_audit
             print(f"Yuki Brain dependency graph: {audit['status']} (side effects: {audit['side_effects']})")
             for check in audit["checks"]:
                 print(f"- {check['key']}: {check['status']} — {check['detail']}")
