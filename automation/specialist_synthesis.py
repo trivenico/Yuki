@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from automation.agent_coordinator import SpecialistAgentCoordinator
-from automation.specialist_result import SpecialistResult, validate_specialist_result
+from automation.specialist_result import specialist_result_from_payload
 
 
 @dataclass(frozen=True)
@@ -64,17 +64,7 @@ def synthesize_plan_results(
         payload = task.result
         if not isinstance(payload, dict) or not isinstance(payload.get("provenance"), dict):
             raise ValueError(f"subtask {subtask.subtask_id} has no supported result envelope.")
-        provenance = payload["provenance"]
-        result = SpecialistResult(
-            specialist=payload.get("specialist"),
-            output=payload.get("output"),
-            schema_version=payload.get("schema_version"),
-            output_kind=payload.get("output_kind"),
-            evidence_basis=provenance.get("evidence_basis"),
-            verified_externally=provenance.get("verified_externally"),
-            limitations=tuple(payload.get("limitations", ())),
-        )
-        validate_specialist_result(result)
+        result = specialist_result_from_payload(payload)
         if result.specialist != subtask.agent_id:
             raise ValueError(f"subtask {subtask.subtask_id} result specialist does not match its assignment.")
         findings.append(SpecialistFinding(
