@@ -49,9 +49,18 @@ def create_app():
 
     provider = create_provider(config)
     adapter = ProviderAgentAdapter(provider)
-    provider_manager = ProviderRuntimeManager(
-        config, adapter, workspace / "provider-selection.json", environ=os.environ,
-    )
+    try:
+        provider_manager = ProviderRuntimeManager(
+            config, adapter, workspace / "provider-selection.json", environ=os.environ,
+        )
+    except Exception as composition_error:
+        close = getattr(provider, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                composition_error.yuki_cleanup_failures = (provider,)
+        raise
     protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
     agent_loop = AgentExecutionLoop(
         adapter,
