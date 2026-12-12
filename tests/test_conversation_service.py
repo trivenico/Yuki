@@ -111,6 +111,44 @@ class ConversationServiceTests(unittest.TestCase):
             lease_token="replacement-lease-token",
         )
 
+    def test_owner_scoped_memory_is_added_to_model_context_only_for_new_turn(self):
+        memory_calls = []
+        model_contexts = []
+
+        class Memory:
+            context_enabled = True
+            def context_entries(self, *, query, limit):
+                memory_calls.append((query, limit))
+                return [{"category": "preference", "text": "Use concise answers"}]
+
+        def model(*, messages, tools, tool_choice):
+            model_contexts.append(messages[0]["content"])
+            return {"text": "Memory-aware answer", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+        service = ConversationService(
+            self.store, loop,
+            memory_for_owner=lambda owner_id: (
+                self.assertEqual(owner_id, "owner-a") or Memory()
+            ),
+        )
+        first = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="How should I respond?", request_id="memory-turn",
+            expected_version=0, tools=[],
+        )
+        replay = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="How should I respond?", request_id="memory-turn",
+            expected_version=0, tools=[],
+        )
+        self.assertEqual(first["answer"], "Memory-aware answer")
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(memory_calls, [("How should I respond?", 10)])
+        self.assertTrue(any("Use concise answers" in str(item) for item in model_contexts[0]))
+
     def test_reply_persists_user_and_assistant_and_returns_version(self):
         result = self.send()
         self.assertEqual(result["status"], "completed")
