@@ -40,6 +40,8 @@ class SQLiteApprovalAuditLog:
             for column, definition in (("resolution_reason_hash", "TEXT"), ("subject_actor_hash", "TEXT"), ("resolution_started_event_id", "INTEGER")):
                 if column not in columns:
                     db.execute(f"ALTER TABLE approval_audit_events ADD COLUMN {column} {definition}")
+            if "payload_hash" not in columns:
+                db.execute("ALTER TABLE approval_audit_events ADD COLUMN payload_hash TEXT")
             if "pending_id_hash" not in columns:
                 db.execute("BEGIN IMMEDIATE")
                 try:
@@ -70,10 +72,13 @@ class SQLiteApprovalAuditLog:
 
     @classmethod
     def _event_hash(cls, event_type, pending_id_hash, actor_hash, skill_id, created_at, previous_hash,
-                    resolution_reason_hash=None, subject_actor_hash=None, resolution_started_event_id=None):
+                    resolution_reason_hash=None, subject_actor_hash=None, resolution_started_event_id=None,
+                    payload_hash=None):
         event = {"event_type": event_type, "pending_id_hash": pending_id_hash,
                  "actor_hash": actor_hash, "skill_id": skill_id, "created_at": created_at,
                  "previous_hash": previous_hash}
+        if payload_hash is not None:
+            event["payload_hash"] = payload_hash
         if resolution_reason_hash is not None or subject_actor_hash is not None or resolution_started_event_id is not None:
             event.update({"resolution_reason_hash": resolution_reason_hash,
                           "subject_actor_hash": subject_actor_hash,
@@ -84,26 +89,29 @@ class SQLiteApprovalAuditLog:
     def _rebuild_chain(cls, db):
         previous_hash = _ZERO_HASH
         rows = db.execute("""SELECT event_id,event_type,pending_id_hash,actor_hash,skill_id,created_at,
-            resolution_reason_hash,subject_actor_hash,resolution_started_event_id
+            resolution_reason_hash,subject_actor_hash,resolution_started_event_id,payload_hash
             FROM approval_audit_events ORDER BY event_id""").fetchall()
         for (event_id, event_type, pending_id_hash, actor_hash, skill_id, created_at,
-             reason_hash, subject_hash, started_id) in rows:
+             reason_hash, subject_hash, started_id, payload_hash) in rows:
             if not pending_id_hash:
                 pending_id_hash = cls._digest("[redacted]")
                 db.execute("UPDATE approval_audit_events SET pending_id_hash=? WHERE event_id=?", (pending_id_hash, event_id))
             event_hash = cls._event_hash(
                 event_type, pending_id_hash, actor_hash, skill_id, created_at, previous_hash,
-                reason_hash, subject_hash, started_id,
+                reason_hash, subject_hash, started_id, payload_hash,
             )
             db.execute("UPDATE approval_audit_events SET previous_hash=?,event_hash=? WHERE event_id=?", (previous_hash, event_hash, event_id))
             previous_hash = event_hash
 
-    def append(self, *, event_type: str, pending_id: str, actor: str, skill_id: str) -> int:
+    def append(self, *, event_type: str, pending_id: str, actor: str, skill_id: str,
+               payload_hash: str | None = None) -> int:
         if not isinstance(event_type, str) or event_type not in _ALLOWED_EVENTS:
             raise ValueError("Unsupported approval audit event type.")
         for name, value, limit in (("pending_id", pending_id, 128), ("actor", actor, 256), ("skill_id", skill_id, 120)):
             if not isinstance(value, str) or not value.strip() or len(value) > limit:
                 raise ValueError(f"{name} must be a non-empty bounded string.")
+        if payload_hash is not None and (not isinstance(payload_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", payload_hash)):
+            raise ValueError("payload_hash must be a lowercase SHA-256 digest.")
         created_at = datetime.now(timezone.utc).isoformat()
         pending_hash, actor_hash = self._digest(pending_id), self._digest(actor)
         with self._connect() as db:
@@ -111,11 +119,12 @@ class SQLiteApprovalAuditLog:
             try:
                 previous = db.execute("SELECT event_hash FROM approval_audit_events ORDER BY event_id DESC LIMIT 1").fetchone()
                 previous_hash = previous[0] if previous else _ZERO_HASH
-                event_hash = self._event_hash(event_type, pending_hash, actor_hash, skill_id, created_at, previous_hash)
+                event_hash = self._event_hash(event_type, pending_hash, actor_hash, skill_id, created_at, previous_hash,
+                                              payload_hash=payload_hash)
                 cursor = db.execute("""INSERT INTO approval_audit_events
-                    (event_type,pending_id,actor_hash,skill_id,created_at,previous_hash,event_hash,pending_id_hash)
-                    VALUES (?,'[redacted]',?,?,?,?,?,?)""",
-                    (event_type, actor_hash, skill_id, created_at, previous_hash, event_hash, pending_hash))
+                    (event_type,pending_id,actor_hash,skill_id,created_at,previous_hash,event_hash,pending_id_hash,payload_hash)
+                    VALUES (?,'[redacted]',?,?,?,?,?,?,?)""",
+                    (event_type, actor_hash, skill_id, created_at, previous_hash, event_hash, pending_hash, payload_hash))
                 db.execute("COMMIT")
                 return int(cursor.lastrowid)
             except Exception:
@@ -127,8 +136,8 @@ class SQLiteApprovalAuditLog:
             raise ValueError("limit must be between 1 and 10000.")
         with self._connect() as db:
             rows = db.execute("""SELECT event_id,event_type,pending_id_hash,actor_hash,skill_id,
-                created_at,previous_hash,event_hash FROM approval_audit_events ORDER BY event_id DESC LIMIT ?""", (limit,)).fetchall()
-        keys = ("event_id","event_type","pending_id_hash","actor_hash","skill_id","created_at","previous_hash","event_hash")
+                created_at,previous_hash,event_hash,payload_hash FROM approval_audit_events ORDER BY event_id DESC LIMIT ?""", (limit,)).fetchall()
+        keys = ("event_id","event_type","pending_id_hash","actor_hash","skill_id","created_at","previous_hash","event_hash","payload_hash")
         return [dict(zip(keys, row)) for row in rows]
 
     def list_recovery_candidates(self, *, limit: int = 1000) -> list[dict[str, Any]]:
@@ -220,10 +229,10 @@ class SQLiteApprovalAuditLog:
                 # a race in which the candidate can become stale before commit.
                 chain_rows = db.execute("""SELECT event_type,pending_id_hash,actor_hash,skill_id,created_at,
                     previous_hash,event_hash,resolution_reason_hash,subject_actor_hash,
-                    resolution_started_event_id FROM approval_audit_events ORDER BY event_id ASC""").fetchall()
+                    resolution_started_event_id,payload_hash FROM approval_audit_events ORDER BY event_id ASC""").fetchall()
                 previous_hash = _ZERO_HASH
                 for chain_row in chain_rows:
-                    event_type_value, pending_hash_value, actor_hash_value, skill_id_value, created_at_value, stored_previous, stored_hash, reason_hash_value, subject_hash_value, started_id_value = chain_row
+                    event_type_value, pending_hash_value, actor_hash_value, skill_id_value, created_at_value, stored_previous, stored_hash, reason_hash_value, subject_hash_value, started_id_value, payload_hash_value = chain_row
                     if not all(isinstance(value, str) for value in (
                         pending_hash_value, actor_hash_value, skill_id_value,
                         created_at_value, stored_previous, stored_hash,
@@ -234,7 +243,7 @@ class SQLiteApprovalAuditLog:
                     expected_hash = self._event_hash(
                         event_type_value, pending_hash_value, actor_hash_value,
                         skill_id_value, created_at_value, stored_previous,
-                        reason_hash_value, subject_hash_value, started_id_value,
+                        reason_hash_value, subject_hash_value, started_id_value, payload_hash_value,
                     )
                     if not hmac.compare_digest(expected_hash, stored_hash):
                         raise RuntimeError("approval_audit_integrity_check_failed")
@@ -274,14 +283,14 @@ class SQLiteApprovalAuditLog:
     def verify_chain(self) -> bool:
         with self._connect() as db:
             rows = db.execute("""SELECT event_type,pending_id_hash,actor_hash,skill_id,created_at,
-                previous_hash,event_hash,resolution_reason_hash,subject_actor_hash,resolution_started_event_id FROM approval_audit_events ORDER BY event_id ASC""").fetchall()
+                previous_hash,event_hash,resolution_reason_hash,subject_actor_hash,resolution_started_event_id,payload_hash FROM approval_audit_events ORDER BY event_id ASC""").fetchall()
         previous_hash = _ZERO_HASH
-        for event_type, pending_hash, actor_hash, skill_id, created_at, stored_previous, stored_hash, reason_hash, subject_hash, started_id in rows:
+        for event_type, pending_hash, actor_hash, skill_id, created_at, stored_previous, stored_hash, reason_hash, subject_hash, started_id, payload_hash in rows:
             if not all(isinstance(value, str) for value in (pending_hash, actor_hash, skill_id, created_at, stored_previous, stored_hash)):
                 return False
             if not hmac.compare_digest(stored_previous, previous_hash):
                 return False
-            expected = self._event_hash(event_type, pending_hash, actor_hash, skill_id, created_at, stored_previous, reason_hash, subject_hash, started_id)
+            expected = self._event_hash(event_type, pending_hash, actor_hash, skill_id, created_at, stored_previous, reason_hash, subject_hash, started_id, payload_hash)
             if not hmac.compare_digest(expected, stored_hash):
                 return False
             previous_hash = stored_hash
@@ -305,6 +314,10 @@ class MCPExecutionAudit:
         self._provider, self._account = provider_id, account_id
 
     def __call__(self, event: str, invocation_id: str, tool_name: str) -> int:
+        return self.record_execution(event, invocation_id, tool_name, None)
+
+    def record_execution(self, event: str, invocation_id: str, tool_name: str,
+                         payload_hash: str | None) -> int:
         if event not in self._EVENTS:
             raise ValueError("unsupported_mcp_execution_event")
         if not isinstance(invocation_id, str) or not re.fullmatch(r"[a-f0-9]{32}", invocation_id):
@@ -314,7 +327,8 @@ class MCPExecutionAudit:
         identity = json.dumps([self._provider, self._account, tool_name], separators=(",", ":"))
         skill_id = "mcp:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
         return self._log.append(event_type=event, pending_id=invocation_id,
-                                actor=self._owner, skill_id=skill_id)
+                                actor=self._owner, skill_id=skill_id,
+                                payload_hash=payload_hash)
 
 
 class MCPToolPolicyAudit:
