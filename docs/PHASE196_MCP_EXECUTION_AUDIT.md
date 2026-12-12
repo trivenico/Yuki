@@ -63,3 +63,8 @@ The policy registry, approval audit log, and tool execution ledger must use dist
 ### API startup recovery integration
 
 When an API host composes an MCP runtime with the shared tool execution ledger, it now passes that runtime's exact MCP recovery scanner into the conversation application lifecycle. ASGI startup refreshes both the primary approval recovery scanner and the MCP-specific scanner. MCP candidates are retained separately as metadata for operator reconciliation; startup never replays or retries an ambiguous remote call. The scanner is required to reference the exact same ledger object as the API runtime.
+
+
+### Owner-isolated MCP recovery API
+
+The authenticated endpoint `GET /v1/integrations/mcp/recovery` lists only MCP recovery candidates whose audit actor digest matches the authenticated administrator's own account. `POST /v1/integrations/mcp/recovery/{pending_id_hash}/{started_event_id}` accepts an explicit decision and reason. Cross-owner candidate identifiers return not-found, non-admin sessions are denied, duplicate JSON keys are rejected, and the body is bounded. Final `executed` and `not_executed` decisions remain constrained by the scanner's exact durable ledger checks; `unresolved` preserves the fence. These endpoints append audit resolution metadata only and never dispatch or retry remote work. Responses omit actor, execution, and call identifiers.
