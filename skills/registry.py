@@ -51,6 +51,7 @@ from skills.github_push import GitHubPushSkill
 from skills.mcp_plugin import MCPPluginSkill
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from core.approval_recovery import ApprovalRecoveryScanner
 from skills.github_lifecycle import GitHubLifecycleSkill
 from skills.connector_management import ConnectorManagementSkill
 from core.plugin_loader import PluginLoader
@@ -96,11 +97,15 @@ class SkillRegistry:
             configured_github_roots.extend(Path(item).expanduser().resolve() for item in github_allowed_roots)
         mcp_execution_ledger = None
         mcp_execution_audit_log = None
+        self_mcp_recovery_scanner = None
         if mcp_servers:
             state_root = root / ".yuki_state"
             state_root.mkdir(mode=0o700, parents=True, exist_ok=True)
             mcp_execution_ledger = SQLiteToolExecutionLedger(str(state_root / "mcp_tool_execution.sqlite3"))
             mcp_execution_audit_log = SQLiteApprovalAuditLog(str(state_root / "mcp_execution_audit.sqlite3"))
+            self_mcp_recovery_scanner = ApprovalRecoveryScanner(
+                mcp_execution_audit_log, mcp_execution_ledger
+            )
         registry = cls((
             TimeSkill(), SystemSkill(), FileSkill(root), InterviewSkill(), CourseCoachSkill(), WebSkill(allowed_hosts=web_allowed_hosts),
             GmailReadSkill(enabled=gmail_enabled, credentials_path=gmail_credentials, token_path=gmail_token),
@@ -123,6 +128,9 @@ class SkillRegistry:
         # approval runtime; importing a pack never imports or executes its code.
         installed_packs, load_errors = load_installed_skill_packs()
         registry.skill_pack_load_errors = load_errors
+        registry.mcp_execution_ledger = mcp_execution_ledger
+        registry.mcp_execution_audit_log = mcp_execution_audit_log
+        registry.mcp_recovery_scanner = self_mcp_recovery_scanner
         for skill in installed_packs:
             try:
                 registry.register(skill)
