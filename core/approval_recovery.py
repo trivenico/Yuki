@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import re
 from typing import Any
 
 from core.approval_audit import SQLiteApprovalAuditLog
@@ -64,26 +66,24 @@ class ApprovalRecoveryScanner:
     def _ledger_binding(self, candidate: ApprovalRecoveryCandidate) -> dict[str, Any]:
         """Resolve an explicit trusted link between audit and ledger identities."""
         if self._ledger_binding_resolver is None:
-            # MCP audit events bind exactly one remote call to the execution ID.
-            # Their structured identity and digest are already authenticated by
-            # the verified append-only audit chain; never infer generic workflow
-            # bindings from an untrusted caller or a model-supplied identifier.
-            if (isinstance(candidate.skill_id, str) and candidate.skill_id.startswith("mcp:")
+            # MCP audit events carry a digest of the exact remote tool name,
+            # plus the execution/call IDs and payload digest. This supports a
+            # safe one-call binding without trusting a model or caller resolver.
+            if (isinstance(candidate.skill_id, str)
+                    and re.fullmatch(r"mcp:[a-f0-9]{64}:[a-f0-9]{32}", candidate.skill_id)
                     and isinstance(candidate.execution_id, str)
                     and isinstance(candidate.call_id, str)
                     and isinstance(candidate.payload_hash, str)):
-                binding = {
-                    "execution_id": candidate.execution_id,
-                    "calls": ((candidate.call_id, candidate.skill_id[4:][:128], candidate.payload_hash),),
-                }
-                # The audited skill identifier is a stable provider/account/tool
-                # digest, not the literal MCP tool name; use the ledger's own
-                # recorded tool name only after validating its exact call digest.
                 records = self._execution_ledger.list_for_execution(candidate.execution_id)
                 match = [item for item in records if item.get("call_id") == candidate.call_id]
-                if len(match) != 1:
-                    raise PermissionError("MCP audit identity has no unique ledger call.")
-                binding["calls"] = ((candidate.call_id, match[0].get("tool_name"), candidate.payload_hash),)
+                if len(match) != 1 or hashlib.sha256(
+                    str(match[0].get("tool_name", "")).encode("utf-8")
+                ).hexdigest() != candidate.skill_id.split(":")[1]:
+                    raise PermissionError("MCP audit identity does not match its ledger tool.")
+                binding = {
+                    "execution_id": candidate.execution_id,
+                    "calls": ((candidate.call_id, match[0]["tool_name"], candidate.payload_hash),),
+                }
             else:
                 raise PermissionError("Approval-to-ledger execution identity is not configured.")
         else:
