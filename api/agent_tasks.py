@@ -249,11 +249,22 @@ class AuthenticatedAgentTaskAPI:
         if "payload_bytes" in task:
             value["payload_bytes"] = task["payload_bytes"]
         if value.get("result") is not None:
+            result_execution_state = {
+                "queued": "not_started",
+                "pending": "not_started",
+                "running": "in_progress",
+                "succeeded": "recorded",
+                "completed": "recorded",
+                "failed": "failed",
+                "cancelled": "cancelled",
+                "recovery_required": "recovery_required",
+            }.get(task.get("status"), "unknown")
             value["result_assurance"] = {
-                "execution": "recorded",
+                "execution": result_execution_state,
+                "task_status": task.get("status", "unknown"),
                 "evidence_validation": "not_performed",
                 "semantic_verification": "not_performed",
-                "claim": "Task completion records execution; it does not establish factual correctness.",
+                "claim": "Task output is execution data; it does not establish factual correctness.",
             }
         return value
 
