@@ -230,9 +230,7 @@ def run_cli(
                         "verified": False,
                     }, output_fn)
                     return 3
-                # This fixed, non-sensitive probe is sent only after the user
-                # explicitly invokes provider-test. The model response is not
-                # printed or persisted.
+                # Explicit, fixed probe; never display or persist model output.
                 answer = provider.generate("Reply with exactly: YUKI_CONNECTION_OK")
                 if not isinstance(answer, str) or not answer.strip():
                     raise RuntimeError("empty response")
@@ -250,7 +248,7 @@ def run_cli(
                 "verified": True,
             }, output_fn)
             return 0
-    
+
         if args.command == "provider-status":
             available = False
             try:
@@ -272,23 +270,21 @@ def run_cli(
                 "availability_scope": availability_scope,
                 "status": status,
             }, output_fn)
-            # Exit zero only when the provider's own check establishes readiness.
             return 0 if status == "ready" else 3
-    
+
         if args.command == "ask":
             answer, status = _safe_ask(provider, args.prompt)
             output_fn(answer)
             return status
-    
+
         return 2
-        finally:
+    finally:
         close = getattr(provider, "close", None)
         if callable(close):
             try:
                 close()
             except Exception:
                 output_fn("Yuki: Provider cleanup failed.")
-
 
 def main() -> int:
     try:
