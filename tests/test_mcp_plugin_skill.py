@@ -8,6 +8,7 @@ from core.approval_audit import SQLiteApprovalAuditLog
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 from skills.mcp_plugin import MCPPluginSkill
+from skills.registry import SkillRegistry
 
 SERVER = {"name": "docs", "endpoint": "https://mcp.example.com/mcp",
           "allowed_hosts": ["mcp.example.com"], "allowed_tools": ["search_docs"]}
@@ -90,6 +91,17 @@ class MCPPluginSkillTests(unittest.TestCase):
             self.assertFalse(result.ok)
             self.assertIn("durable audit and execution ledger", result.message)
             factory.assert_not_called()
+
+    def test_registry_composes_private_mcp_stores_and_recovery_scanner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = SkillRegistry.defaults(tmp, mcp_servers=[SERVER])
+            self.assertIsInstance(registry.mcp_execution_ledger, SQLiteToolExecutionLedger)
+            self.assertIsInstance(registry.mcp_execution_audit_log, SQLiteApprovalAuditLog)
+            self.assertIsNotNone(registry.mcp_recovery_scanner)
+            skill = registry.get("mcp_plugin")
+            self.assertIs(skill._execution_ledger, registry.mcp_execution_ledger)
+            self.assertIs(skill._execution_audit_log, registry.mcp_execution_audit_log)
+            self.assertTrue((Path(tmp) / ".yuki_state").is_dir())
 
     def test_unknown_action_fails_closed(self):
         result = MCPPluginSkill([SERVER]).run(json.dumps({"action": "exec", "server": "docs"}))
