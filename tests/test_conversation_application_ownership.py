@@ -1,0 +1,89 @@
+"""Ownership contract tests for the conversation application runtime."""
+from core.conversation_application_runtime import ConversationApplicationRuntime
+
+
+class _Resource:
+    def __init__(self):
+        self.close_calls = 0
+
+    def close(self):
+        self.close_calls += 1
+
+
+class _Conversations(_Resource):
+    pass
+
+
+def test_application_close_does_not_close_host_owned_dependencies():
+    conversations = _Conversations()
+    store = _Resource()
+    memory_factory = _Resource()
+    semantic_verifier = _Resource()
+    owner_lifecycle = _Resource()
+
+    runtime = ConversationApplicationRuntime(
+        conversations=conversations,
+        store=store,
+        memory_provider=memory_factory,
+        semantic_verifier=semantic_verifier,
+        owner_loop_lifecycle=owner_lifecycle,
+        owns_memory_provider=False,
+        owns_semantic_verifier=False,
+        owns_owner_loop_lifecycle=False,
+    )
+
+    runtime.close()
+
+    assert conversations.close_calls == 1
+    assert store.close_calls == 1
+    assert memory_factory.close_calls == 0
+    assert semantic_verifier.close_calls == 0
+    assert owner_lifecycle.close_calls == 0
+    assert runtime.closed is True
+
+
+def test_application_close_retries_only_owned_resource_that_failed():
+    conversations = _Conversations()
+    store = _Resource()
+    memory_factory = _Resource()
+    semantic_verifier = _Resource()
+    owner_lifecycle = _Resource()
+
+    runtime = ConversationApplicationRuntime(
+        conversations=conversations,
+        store=store,
+        memory_provider=memory_factory,
+        semantic_verifier=semantic_verifier,
+        owner_loop_lifecycle=owner_lifecycle,
+        owns_memory_provider=True,
+        owns_semantic_verifier=False,
+        owns_owner_loop_lifecycle=False,
+    )
+
+    original_close = memory_factory.close
+    attempts = {"count": 0}
+
+    def fail_once():
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise RuntimeError("temporary memory cleanup failure")
+        original_close()
+
+    memory_factory.close = fail_once
+
+    try:
+        runtime.close()
+    except RuntimeError as exc:
+        assert "shutdown was incomplete" in str(exc)
+    else:
+        raise AssertionError("owned cleanup failure must be reported")
+
+    assert conversations.close_calls == 1
+    assert store.close_calls == 1
+    assert semantic_verifier.close_calls == 0
+    assert owner_lifecycle.close_calls == 0
+    assert runtime.closed is False
+
+    runtime.close()
+    assert memory_factory.close_calls == 1
+    assert runtime.closed is True
