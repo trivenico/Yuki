@@ -745,3 +745,30 @@ def test_post_runtime_brain_composition_has_one_synchronous_rollback_boundary():
         if isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
     }
     assert "_shutdown_cli_resources" in rollback_calls
+
+
+def test_composition_shutdown_closes_semantic_verifier_before_answer_provider():
+    from main import _shutdown_cli_resources
+
+    events = []
+
+    class Verifier:
+        def close(self):
+            events.append("verifier")
+
+    class Provider:
+        def close(self):
+            events.append("answer_provider")
+
+    verifier = Verifier()
+    provider = Provider()
+    _shutdown_cli_resources(
+        None, None, None, provider,
+        semantic_verifier=verifier,
+    )
+    _shutdown_cli_resources(
+        None, None, None, provider,
+        semantic_verifier=verifier,
+    )
+
+    assert events == ["verifier", "answer_provider"]
