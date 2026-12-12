@@ -636,3 +636,24 @@ def test_provider_cleanup_when_agent_adapter_validation_fails(monkeypatch):
     assert registered[0][0] is main._close_provider_safely
     assert registered[0][1] == (provider,)
 
+
+
+def test_verifier_cleanup_retries_provider_when_adapter_close_fails(capsys):
+    from main import _close_semantic_verifier_resources
+
+    events = []
+
+    class Provider:
+        def close(self):
+            events.append("provider_closed")
+
+    class Verifier:
+        def close(self):
+            events.append("verifier_close")
+            raise RuntimeError("synthetic verifier cleanup failure")
+
+    provider = Provider()
+    assert _close_semantic_verifier_resources(Verifier(), provider) is True
+    assert events == ["verifier_close", "provider_closed"]
+    output = capsys.readouterr().out
+    assert "retrying provider cleanup" in output
