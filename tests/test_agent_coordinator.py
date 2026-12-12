@@ -446,6 +446,36 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(second_by_id["a-research"].task_id, first_by_id["a-research"].task_id)
         self.assertIsNotNone(second_by_id["b-write"].task_id)
 
+    def test_recovery_rejects_same_key_task_with_different_dispatch_intent(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="dispatch-recovery-payload-fence",
+            subtasks=[SubtaskSpec("collect", "Collect public sources", ("research",))],
+        )
+        self.coordinator._persist_dispatch_intent(
+            plan_id=plan.plan_id, subtask_id="collect", agent_id="research",
+            proposed_intent={
+                "name": "agent-research-collect",
+                "steps": [{
+                    "name": "collect", "action": "emit",
+                    "argument": "authoritative payload", "requires_approval": True,
+                }],
+            },
+        )
+        self.runtime.enqueue(
+            actor_id="alice",
+            idempotency_key=f"agent-plan:{plan.idempotency_key}:collect",
+            name="agent-research-collect",
+            steps=[{
+                "name": "collect", "action": "emit",
+                "argument": "different payload", "requires_approval": True,
+            }],
+        )
+        with self.assertRaisesRegex(AgentPlanError, "does not match"):
+            self.coordinator._recover_existing_dispatch(
+                actor_id="alice", plan_id=plan.plan_id,
+                plan_key=plan.idempotency_key, subtask_id="collect",
+            )
+
     def test_advance_recovers_task_created_before_plan_linkage(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="dispatch-crash-window",
