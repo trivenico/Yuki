@@ -93,9 +93,15 @@ class AuthenticatedTaskToolRecoveryAPI:
                 "execution_ledger_integrity_check_failed",
                 "execution_ledger_commit_verification_failed",
                 "recovery_audit_commit_verification_failed",
+                "recovery_audit_commit_mismatch",
+                "recovery_audit_identity_mismatch",
+                "recovery_audit_without_execution_fence",
                 "recovery_audit_receipt_pending_reconciliation",
                 "recovery_audit_receipt_mismatch",
+                "ledger_result_not_verified",
+                "ledger_result_identity_mismatch",
                 "execution_fenced_but_audit_incomplete",
+                "recovery_audit_write_failed",
             }:
                 return await self._respond(send, 503, {"error": "recovery_evidence_unavailable"})
             return await self._respond(send, 409, {"error": "recovery_conflict"})
