@@ -2702,6 +2702,7 @@ def test_semantic_verifier_evidence_includes_digest_verified_task_result_excerpt
         "step_id": "research",
         "result_sha256": digest,
         "lifecycle": {
+            "completed_at": "2026-12-08T11:30:00+00:00",
             "completion_event": {
                 "sequence": 9,
                 "at": "2026-12-08T11:30:00+00:00",
@@ -2754,7 +2755,7 @@ def test_semantic_verifier_preserves_operator_recovery_provenance_per_plan_step(
         "task_id": "task-plan-9",
         "step_id": "task_result",
         "result_sha256": digest,
-        "lifecycle": {"completion_event": {
+        "lifecycle": {"completed_at": "2026-12-11T08:00:00+00:00", "completion_event": {
             "sequence": 11, "at": "2026-12-11T08:00:00+00:00",
             "result_sha256": digest,
         }},
@@ -2804,7 +2805,7 @@ def test_semantic_verifier_marks_omitted_task_plan_steps_as_incomplete():
         "task_id": "task-plan-10",
         "step_id": "task_result",
         "result_sha256": digest,
-        "lifecycle": {"completion_event": {
+        "lifecycle": {"completed_at": "2026-12-11T08:00:00+00:00", "completion_event": {
             "sequence": 12, "at": "2026-12-11T08:00:00+00:00",
             "result_sha256": digest,
         }},
@@ -2827,6 +2828,40 @@ def test_semantic_verifier_marks_omitted_task_plan_steps_as_incomplete():
     assert status["trust"] == "untrusted_reference"
 
 
+def test_semantic_verifier_rejects_task_result_completion_timestamp_mismatch():
+    import json
+
+    payload = {"summary": "Specialist output."}
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    record = {
+        "source": "task_execution_result",
+        "trust": "untrusted_reference",
+        "task_id": "task-specialist-8",
+        "step_id": "research",
+        "result_sha256": digest,
+        "lifecycle": {
+            "completed_at": "2026-12-08T11:30:00+00:00",
+            "completion_event": {
+                "sequence": 10,
+                "at": "2026-12-08T11:29:59+00:00",
+                "result_sha256": digest,
+            },
+        },
+        "result": payload,
+    }
+    provider = ContextProviderResult(
+        source="task_result",
+        rendered_text=(
+            "Completed task results (untrusted reference data).\n"
+            + json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        ),
+    )
+
+    with unittest.TestCase().assertRaisesRegex(ValueError, "digest, lifecycle"):
+        _build_semantic_verification_evidence([provider], [])
+
+
 def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
     import json
 
@@ -2837,6 +2872,7 @@ def test_semantic_verifier_rejects_task_result_excerpt_digest_mismatch():
         "step_id": "research",
         "result_sha256": "0" * 64,
         "lifecycle": {
+            "completed_at": "2026-12-08T11:30:00+00:00",
             "completion_event": {
                 "sequence": 9,
                 "at": "2026-12-08T11:30:00+00:00",
