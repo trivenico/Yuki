@@ -116,6 +116,14 @@ class LocalWorkerController:
 
 @dataclass(frozen=True)
 class LocalWorkerRuntime:
+    """Specialist runtime borrowing its provider from the composition root.
+
+    The host must stop ``controller`` before closing the provider supplied to
+    ``build_local_worker_runtime``. This object intentionally does not close
+    that provider: the Brain composition root owns it and may share it with
+    conversation and durable-task runtimes.
+    """
+
     runtime: TaskRuntime
     supervisor: WorkerSupervisor
     coordinator: SpecialistAgentCoordinator
@@ -262,8 +270,11 @@ def build_local_worker_runtime(
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
-    This factory creates no threads, scheduler, daemon, or automatic work.
-    Provider calls happen only after the operator explicitly runs a cycle.
+    ``provider`` is a borrowed dependency, not transferred ownership. The
+    composition root must keep it alive while the worker can run and stop the
+    controller before closing it. This factory creates no threads, scheduler,
+    daemon, or automatic work; provider calls happen only after an explicit
+    worker cycle.
     """
     if provider is not None and provider_manager is not None:
         raise ValueError("Pass either provider or provider_manager, not both.")
