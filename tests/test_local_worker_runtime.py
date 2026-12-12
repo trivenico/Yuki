@@ -874,3 +874,24 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_local_worker_runtime_documents_borrowed_provider_lifecycle():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath(
+        "automation/local_worker_runtime.py"
+    ).read_text(encoding="utf-8")
+    module = ast.parse(source)
+    runtime = next(
+        node for node in module.body
+        if isinstance(node, ast.ClassDef) and node.name == "LocalWorkerRuntime"
+    )
+    builder = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_local_worker_runtime"
+    )
+    assert "borrowed dependency" in ast.get_docstring(builder)
+    assert "does not close" in ast.get_docstring(runtime)
+    assert "stop" in ast.get_docstring(runtime)
