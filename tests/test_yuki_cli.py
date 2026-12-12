@@ -236,6 +236,7 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 3)
         report = json.loads(output[0])
         self.assertEqual(report["status"], "unavailable")
+        self.assertTrue(provider.closed)
 
     def test_provider_status_does_not_claim_api_key_presence_proves_connection(self):
         class ConfiguredProvider(FakeProvider):
@@ -308,6 +309,21 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("unavailable", output[0].lower())
 
+    def test_provider_cleanup_failure_does_not_override_command_result(self):
+        class CleanupFailingProvider(FakeProvider):
+            def close(self):
+                raise OSError("private cleanup details")
+
+        provider = CleanupFailingProvider(answer="answer")
+        output = []
+        code = run_cli(
+            ["ask", "hello"],
+            config_loader=lambda: {},
+            provider_factory=lambda config: provider,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(output, ["answer", "Yuki: Provider cleanup failed."])
     def test_provider_initialization_failure_is_sanitized(self):
         output = []
         code = run_cli(
