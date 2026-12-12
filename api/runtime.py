@@ -694,13 +694,13 @@ def build_conversation_runtime(
                     provider_catalog=oauth_provider_catalog,
                 )
         if mcp_runtime is not None:
+            app = AuthenticatedMCPManagementAPI(
+                app, auth_service, oauth_connections, mcp_runtime,
+            )
             if mcp_recovery_scanner is not None:
                 app = AuthenticatedMCPRecoveryAPI(
                     app, auth_service, mcp_recovery_scanner,
                 )
-            app = AuthenticatedMCPManagementAPI(
-                app, auth_service, oauth_connections, mcp_runtime,
-            )
         if recurring_jobs is not None:
             app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_jobs)
         if workflow_runs is not None:
