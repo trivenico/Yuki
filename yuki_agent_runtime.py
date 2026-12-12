@@ -1935,7 +1935,7 @@ class TaskStore:
             db.execute("BEGIN IMMEDIATE")
             now = _stamp()
             task = db.execute(
-                "SELECT status,worker_id,lease_expires_at,cancel_requested,payload_json FROM agent_tasks WHERE id=?", (task_id,)
+                "SELECT status,worker_id,lease_expires_at,cancel_requested,deadline_at,payload_json FROM agent_tasks WHERE id=?", (task_id,)
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
@@ -2005,18 +2005,23 @@ class TaskStore:
             )
             if updated_row.rowcount != 1:
                 raise ValueError("checkpoint version conflict")
-            task_deadline = db.execute(
-                "SELECT deadline_at FROM agent_tasks WHERE id=?", (task_id,)
-            ).fetchone()["deadline_at"]
+            # Decide the post-recovery state at the lease-release boundary,
+            # not at transaction entry: reconciliation itself may consume the
+            # remaining task deadline.
+            release_checked_at = _stamp()
+            deadline = _parse_aware_timestamp(task["deadline_at"])
+            deadline_expired = (
+                task["deadline_at"] is not None
+                and (deadline is None or deadline <= datetime.fromisoformat(release_checked_at))
+            )
             next_status = (
                 "cancelled" if task["cancel_requested"] else
-                "failed" if task_deadline and task_deadline <= now else "queued"
+                "failed" if deadline_expired else "queued"
             )
             next_error = (
                 "cancelled by request" if next_status == "cancelled" else
                 "task deadline expired during recovery" if next_status == "failed" else None
             )
-            release_checked_at = _stamp()
             if _lease_expired(task["lease_expires_at"], release_checked_at):
                 raise ValueError("worker lease expired before recovery could be committed")
             released = db.execute(
