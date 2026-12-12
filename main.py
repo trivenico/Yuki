@@ -160,6 +160,17 @@ def _build_managed_yuki_agent(provider_factory):
         raise
 
 
+def _close_semantic_verifier_resources(semantic_verifier, verifier_provider):
+    """Close the verifier first, then retry its provider if adapter cleanup fails."""
+    if semantic_verifier is not None:
+        try:
+            semantic_verifier.close()
+            return True
+        except Exception:
+            print("Yuki > Independent verifier cleanup could not complete cleanly; retrying provider cleanup.")
+    return _close_provider_safely(verifier_provider)
+
+
 def _reply_to_brain(conversation_runtime, prompt):
     """Send a normal user message through the persistent, fail-closed Brain chat."""
     if conversation_runtime is None:
@@ -575,13 +586,7 @@ def main():
 
     def _close_verifier_resources():
         """Retry cleanup for the optional verifier or its partially built provider."""
-        if semantic_verifier is not None:
-            try:
-                semantic_verifier.close()
-            except Exception:
-                print("Yuki > Independent verifier cleanup could not complete cleanly.")
-        elif verifier_provider is not None:
-            _close_provider_safely(verifier_provider)
+        _close_semantic_verifier_resources(semantic_verifier, verifier_provider)
 
     atexit.register(_close_verifier_resources)
     verifier_provider_name = os.environ.get("YUKI_VERIFIER_PROVIDER", "").strip().lower()
