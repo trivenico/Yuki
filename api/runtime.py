@@ -403,14 +403,6 @@ def build_conversation_runtime(
         )
     if mcp_provider_receipt_store is not None and mcp_runtime is None:
         raise ValueError("MCP receipt evidence store requires an MCP runtime")
-    if mcp_runtime is not None and tool_execution_ledger is not None:
-        mcp_runtime.bind_execution_ledger(tool_execution_ledger)
-    if mcp_runtime is not None and mcp_provider_receipt_store is not None:
-        mcp_runtime.bind_provider_receipt_store(
-            mcp_provider_receipt_store,
-            key_references=config.get("mcp_provider_receipt_key_refs"),
-        )
-
     if approval_recovery_scanner is not None and not isinstance(
         approval_recovery_scanner, ApprovalRecoveryScanner
     ):
@@ -683,6 +675,16 @@ def build_conversation_runtime(
         ))
         if task_execution_runtime is not None else None
     )
+    # Bind caller-owned MCP state only after all static API configuration
+    # validation has succeeded. Earlier validation failures must not leave an
+    # otherwise reusable MCP runtime partially configured.
+    if mcp_runtime is not None and tool_execution_ledger is not None:
+        mcp_runtime.bind_execution_ledger(tool_execution_ledger)
+    if mcp_runtime is not None and mcp_provider_receipt_store is not None:
+        mcp_runtime.bind_provider_receipt_store(
+            mcp_provider_receipt_store,
+            key_references=config.get("mcp_provider_receipt_key_refs"),
+        )
     mcp_recovery_scanner = (
         mcp_runtime.recovery_scanner if mcp_runtime is not None else None
     )
