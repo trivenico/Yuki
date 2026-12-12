@@ -54,6 +54,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             candidates = scanner.scan()
             self.assertEqual(len(candidates), 1)
             self.assertEqual(candidates[0].ledger_status, "started")
+            self.assertRegex(candidates[0].skill_id, r"^mcp:[a-f0-9]{64}:[a-f0-9]{32}$")
 
     def test_recovery_binding_must_match_structured_audit_identity(self):
         candidate = ApprovalRecoveryCandidate(
