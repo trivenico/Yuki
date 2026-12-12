@@ -926,6 +926,34 @@ class ConversationRuntimeTests(unittest.TestCase):
             }])
             self.assertTrue(runtime._closed)
 
+    def test_asgi_startup_cleanup_failure_is_visible_and_retryable(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+            )
+            original_close = runtime.application.close
+            with patch.object(runtime.application, "refresh_approval_recovery", side_effect=RuntimeError("startup failed")), patch.object(
+                runtime.application, "close", side_effect=[OSError("temporary close failure"), original_close],
+            ):
+                events = [{"type": "lifespan.startup"}]
+                sent = []
+                async def receive():
+                    return events.pop(0)
+                async def send(message):
+                    sent.append(message)
+                import asyncio
+                asyncio.run(runtime({"type": "lifespan"}, receive, send))
+                self.assertEqual(sent, [{"type": "lifespan.startup.failed", "message": "runtime_startup_failed"}])
+                self.assertFalse(runtime._closed)
+                self.assertEqual(runtime.health["status"], "degraded")
+                self.assertEqual(runtime.health["startup_cleanup_error"], "RuntimeError")
+                runtime.close()
+                self.assertTrue(runtime._closed)
+                self.assertIsNone(runtime.health["startup_cleanup_error"])
+
     def test_asgi_lifespan_closes_storage_on_shutdown(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
