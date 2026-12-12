@@ -245,6 +245,8 @@ class TaskStore:
     @classmethod
     def _event(cls, db, task_id: str, event: str, details: dict[str, Any] | None = None):
         """Append a bounded event and its per-task integrity link atomically."""
+        if not db.in_transaction:
+            raise RuntimeError("task event append requires an active write transaction")
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
             raise ValueError("event task_id is invalid")
         if not isinstance(event, str) or not event.strip() or len(event) > 100:
