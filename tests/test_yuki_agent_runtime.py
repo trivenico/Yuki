@@ -405,6 +405,12 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "task event chain integrity status is invalid"):
             self.store.event_chain_status(task["id"])
 
+    def test_event_history_reads_reject_missing_task(self):
+        with self.assertRaisesRegex(KeyError, "task not found"):
+            self.store.events("missing-task-event-history")
+        with self.assertRaisesRegex(KeyError, "task not found"):
+            self.store.event_chain_status("missing-task-event-history")
+
     def test_event_chain_rejects_non_positive_global_sequence(self):
         task = self.store.submit("invalid-global-sequence", {}, approval_required=False)
         with self.store._session() as db:
