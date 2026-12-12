@@ -1431,6 +1431,7 @@ class TaskStore:
             task = db.execute('SELECT status,worker_id,cancel_requested,deadline_at,lease_expires_at FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
+            self._verify_event_chain(db, task_id)
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip() or task['cancel_requested']:
                 raise ValueError('task is not owned by this active worker')
             if _lease_expired(task['lease_expires_at'], now):
