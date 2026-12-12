@@ -86,3 +86,22 @@ def test_owner_loop_and_tracker_caches_are_published_after_binding_succeeds():
     assert source.index("wire_execution_ledger(loop)") < source.index("owner_loop_scopes[loop] = owner_id")
     assert source.index("adapter.set_usage_tracker(tracker)") < source.index("owner_usage_trackers[owner_id] = tracker")
     assert "new_tracker" in source
+
+
+def test_api_runtime_exposes_explicit_host_safe_provider_ownership():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("api/runtime.py").read_text(encoding="utf-8")
+    module = ast.parse(source)
+    builder = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_conversation_runtime"
+    )
+    defaults = dict(zip(
+        [arg.arg for arg in builder.args.args[-len(builder.args.defaults):]],
+        builder.args.defaults,
+    ))
+    assert ast.literal_eval(defaults["owns_provider_resource"]) is False
+    assert "provider_resource=provider_resource" in ast.unparse(builder)
+    assert "owns_provider_resource=owns_provider_resource" in ast.unparse(builder)
