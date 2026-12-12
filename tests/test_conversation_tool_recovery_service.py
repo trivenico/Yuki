@@ -42,6 +42,33 @@ def _candidate(service):
     )[0]
 
 
+def test_scan_rejects_tampered_execution_ledger_history(tmp_path):
+    service, ledger, _, execution_id = _service(tmp_path)
+    ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    with ledger._connect() as db:
+        db.execute(
+            "UPDATE tool_execution_events SET tool_name='safe.delete' "
+            "WHERE execution_id=? AND call_id=?",
+            (execution_id, "call-1"),
+        )
+    with pytest.raises(ConversationToolRecoveryError, match="execution_ledger_integrity_check_failed"):
+        service.scan(owner_id="owner-1", conversation_id="conversation-123456")
+
+
+def test_scan_rejects_audit_event_bound_to_different_action(tmp_path):
+    service, ledger, audit, execution_id = _service(tmp_path)
+    ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    audit.append_resolution(
+        owner_id="owner-1", conversation_id="conversation-123456",
+        request_id="request-1", execution_id=execution_id, call_id="call-1",
+        action_digest="f" * 64, tool_name="safe.lookup", actor_id="admin-1",
+        decision="unresolved", reason="Review cannot determine execution outcome.",
+        expected_last_event_id=0,
+    )
+    with pytest.raises(ConversationToolRecoveryError, match="recovery_audit_identity_mismatch"):
+        service.scan(owner_id="owner-1", conversation_id="conversation-123456")
+
+
 def test_completed_result_can_be_recorded_as_executed(tmp_path):
     service, ledger, audit, execution_id = _service(tmp_path)
     ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
