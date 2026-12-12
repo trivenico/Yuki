@@ -631,12 +631,21 @@ def build_conversation_runtime(
         ))
         if task_execution_runtime is not None else None
     )
+    mcp_recovery_scanner = (
+        mcp_runtime.recovery_scanner if mcp_runtime is not None else None
+    )
+    if mcp_runtime is not None and tool_execution_ledger is not None:
+        if mcp_recovery_scanner is None:
+            raise ValueError("MCP runtime must expose its shared durable recovery scanner.")
+        if mcp_recovery_scanner.execution_ledger is not tool_execution_ledger:
+            raise ValueError("MCP recovery scanner must share the API execution ledger.")
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
         memory_for_owner=memory_for_owner,
         task_result_context_for_owner=task_result_context_for_owner,
         owner_loop_lifecycle=owner_loop_lifecycle,
         approval_recovery_scanner=approval_recovery_scanner,
+        mcp_recovery_scanner=mcp_recovery_scanner,
         tool_execution_ledger=tool_execution_ledger,
         semantic_verifier=semantic_verifier,
     )
