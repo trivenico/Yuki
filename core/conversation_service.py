@@ -707,7 +707,8 @@ class ConversationService:
             # have drained and working-memory shutdown has succeeded. These
             # closures retain per-owner loop/tracker caches for the lifetime of
             # the service; the separately injected owner-loop lifecycle remains
-            # responsible for closing any loops it owns.
+            # responsible for closing any loops it owns. Resolver-returned loops
+            # are not closed here because their factory may retain host ownership.
             self.agent_loop_for_owner = None
             self.memory_for_owner = None
             self.task_result_context_for_owner = None
