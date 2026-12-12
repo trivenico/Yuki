@@ -161,11 +161,16 @@ class TaskEventCheckpointArchiver:
                     "event_hash": item["event_hash"],
                 },
             )
-            required = {"object_key", "version_id", "content_sha256", "retention_until", "archived_at"}
+            required = {
+                "object_key", "version_id", "content_sha256", "retention_until",
+                "archived_at", "write_mode", "retention_enforced",
+            }
             if not isinstance(raw, dict) or set(raw) != required:
                 raise ValueError("task_event_archive_receipt_invalid")
             if raw["object_key"] != object_key or raw["content_sha256"] != digest:
                 raise ValueError("task_event_archive_receipt_mismatch")
+            if raw["write_mode"] != "create_only" or raw["retention_enforced"] is not True:
+                raise ValueError("task_event_archive_immutability_not_attested")
             version_id = raw["version_id"]
             if not isinstance(version_id, str) or not version_id.strip() or len(version_id) > 512:
                 raise ValueError("task_event_archive_version_invalid")
@@ -205,6 +210,8 @@ class TaskEventCheckpointArchiver:
                 "signature": envelope["signature"],
                 "retention_until": returned_retention.astimezone(timezone.utc).isoformat(),
                 "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
+                "write_mode": raw["write_mode"],
+                "retention_enforced": raw["retention_enforced"],
             }
             persisted = self.store.mark_task_event_anchor_archived(
                 event_sequence=sequence,
@@ -239,11 +246,14 @@ class TaskEventCheckpointArchiver:
         required = {
             "object_key", "version_id", "content_sha256", "key_id",
             "signature", "retention_until", "archived_at",
+            "write_mode", "retention_enforced",
         }
         if not isinstance(receipt, dict) or set(receipt) != required:
             raise ValueError("task_event_archive_receipt_invalid")
         if receipt["key_id"] != self.key_id:
             raise ValueError("task_event_archive_key_id_untrusted")
+        if receipt["write_mode"] != "create_only" or receipt["retention_enforced"] is not True:
+            raise ValueError("task_event_archive_immutability_not_attested")
         object_key, version_id = receipt["object_key"], receipt["version_id"]
         digest = receipt["content_sha256"]
         if (not isinstance(object_key, str) or len(object_key) > 1024
