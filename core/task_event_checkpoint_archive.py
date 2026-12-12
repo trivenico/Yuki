@@ -47,6 +47,10 @@ class ImmutableTaskEventArchive(Protocol):
 
     def get(self, *, object_key: str, version_id: str) -> bytes: ...
 
+    def get_retention_metadata(
+        self, *, object_key: str, version_id: str,
+    ) -> dict[str, Any]: ...
+
 
 def _canonical(value: Any) -> bytes:
     return json.dumps(
@@ -76,9 +80,9 @@ class TaskEventCheckpointArchiver:
             raise TypeError("task_event_checkpoint_verifier_invalid")
         if getattr(archive, "supports_immutable_retention", False) is not True:
             raise ValueError("task_event_archive_must_enforce_immutable_retention")
-        if not callable(getattr(archive, "put_immutable", None)) or not callable(
-            getattr(archive, "get", None)
-        ):
+        if (not callable(getattr(archive, "put_immutable", None))
+                or not callable(getattr(archive, "get", None))
+                or not callable(getattr(archive, "get_retention_metadata", None))):
             raise TypeError("task_event_archive_adapter_invalid")
         if type(retention_days) is not int or not 1 <= retention_days <= 36500:
             raise ValueError("task_event_retention_days_out_of_range")
@@ -163,13 +167,14 @@ class TaskEventCheckpointArchiver:
             )
             required = {
                 "object_key", "version_id", "content_sha256", "retention_until",
-                "archived_at", "write_mode", "retention_enforced",
+                "archived_at", "write_mode", "retention_enforced", "retention_mode",
             }
             if not isinstance(raw, dict) or set(raw) != required:
                 raise ValueError("task_event_archive_receipt_invalid")
             if raw["object_key"] != object_key or raw["content_sha256"] != digest:
                 raise ValueError("task_event_archive_receipt_mismatch")
-            if raw["write_mode"] != "create_only" or raw["retention_enforced"] is not True:
+            if (raw["write_mode"] != "create_only" or raw["retention_enforced"] is not True
+                    or raw["retention_mode"] != "compliance"):
                 raise ValueError("task_event_archive_immutability_not_attested")
             version_id = raw["version_id"]
             if not isinstance(version_id, str) or not version_id.strip() or len(version_id) > 512:
@@ -187,6 +192,13 @@ class TaskEventCheckpointArchiver:
                     < archived_at.astimezone(timezone.utc) + timedelta(days=self.retention_days)):
                 raise ValueError("task_event_archive_retention_invalid")
 
+            retention_metadata = self.archive.get_retention_metadata(
+                object_key=object_key, version_id=version_id,
+            )
+            self._validate_provider_retention_metadata(
+                retention_metadata, object_key=object_key, version_id=version_id,
+                minimum_retention=retention_until,
+            )
             readback = self.archive.get(object_key=object_key, version_id=version_id)
             if not isinstance(readback, bytes) or hashlib.sha256(readback).hexdigest() != digest:
                 raise ValueError("task_event_archive_readback_digest_mismatch")
@@ -212,6 +224,7 @@ class TaskEventCheckpointArchiver:
                 "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
                 "write_mode": raw["write_mode"],
                 "retention_enforced": raw["retention_enforced"],
+                "retention_mode": raw["retention_mode"],
             }
             persisted = self.store.mark_task_event_anchor_archived(
                 event_sequence=sequence,
@@ -241,6 +254,31 @@ class TaskEventCheckpointArchiver:
                 "reason": str(exc)[:160],
             }
 
+    @staticmethod
+    def _validate_provider_retention_metadata(
+        metadata: dict[str, Any], *, object_key: str, version_id: str,
+        minimum_retention: datetime,
+    ) -> None:
+        """Require independent, version-specific provider retention readback."""
+        required = {
+            "object_key", "version_id", "retention_mode",
+            "retention_enforced", "retention_until",
+        }
+        if not isinstance(metadata, dict) or set(metadata) != required:
+            raise ValueError("task_event_archive_provider_retention_metadata_invalid")
+        if (metadata["object_key"] != object_key or metadata["version_id"] != version_id
+                or metadata["retention_mode"] != "compliance"
+                or metadata["retention_enforced"] is not True):
+            raise ValueError("task_event_archive_provider_retention_not_compliant")
+        try:
+            actual_until = datetime.fromisoformat(metadata["retention_until"])
+        except (TypeError, ValueError):
+            raise ValueError("task_event_archive_provider_retention_timestamp_invalid") from None
+        if (actual_until.tzinfo is None or minimum_retention.tzinfo is None
+                or actual_until.astimezone(timezone.utc)
+                < minimum_retention.astimezone(timezone.utc)):
+            raise ValueError("task_event_archive_provider_retention_too_short")
+
     def verify_receipt(self, receipt: dict[str, Any]) -> dict[str, Any]:
         """Verify an archived object using the external public-key trust adapter."""
         required = {
@@ -252,7 +290,9 @@ class TaskEventCheckpointArchiver:
             raise ValueError("task_event_archive_receipt_invalid")
         if receipt["key_id"] != self.key_id:
             raise ValueError("task_event_archive_key_id_untrusted")
-        if receipt["write_mode"] != "create_only" or receipt["retention_enforced"] is not True:
+        if (receipt["write_mode"] != "create_only"
+                or receipt["retention_enforced"] is not True
+                or receipt["retention_mode"] != "compliance"):
             raise ValueError("task_event_archive_immutability_not_attested")
         object_key, version_id = receipt["object_key"], receipt["version_id"]
         digest = receipt["content_sha256"]
@@ -265,6 +305,11 @@ class TaskEventCheckpointArchiver:
             raise ValueError("task_event_archive_version_invalid")
         if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
             raise ValueError("task_event_archive_digest_invalid")
+        self._validate_provider_retention_metadata(
+            self.archive.get_retention_metadata(object_key=object_key, version_id=version_id),
+            object_key=object_key, version_id=version_id,
+            minimum_retention=datetime.fromisoformat(receipt["retention_until"]),
+        )
         content = self.archive.get(object_key=object_key, version_id=version_id)
         if not isinstance(content, bytes) or hashlib.sha256(content).hexdigest() != digest:
             raise ValueError("task_event_archive_readback_digest_mismatch")
