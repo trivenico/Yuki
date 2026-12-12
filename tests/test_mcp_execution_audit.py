@@ -53,6 +53,14 @@ class MCPExecutionAuditTests(unittest.TestCase):
             self.assertNotIn(b"owner", raw)
             self.assertEqual(transport.calls, 1)
 
+    def test_typed_audit_rejects_missing_payload_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit = MCPExecutionAudit(log, owner_id="owner", provider_id="provider",
+                                      account_id="account")
+            with self.assertRaisesRegex(ValueError, "mcp_payload_hash_required"):
+                audit.record_execution("execution_started", "a" * 32, "publish", None)
+
     def test_payload_hash_tampering_breaks_audit_chain(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "audit.sqlite3")
