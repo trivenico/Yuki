@@ -60,10 +60,37 @@ class OrchestrationResult:
 class AgentRegistry:
     """Registry of explicitly trusted local handlers and their capabilities."""
 
-    def __init__(self, agents: tuple[Agent, ...] = ()) -> None:
+    def __init__(
+        self,
+        agents: tuple[Agent, ...] = (),
+        *,
+        allowed_agents: tuple[str, ...] | list[str] | None = None,
+    ) -> None:
+        if allowed_agents is not None and (
+            not isinstance(allowed_agents, (tuple, list))
+            or len(allowed_agents) > 100
+            or any(
+                not isinstance(name, str)
+                or not name
+                or len(name) > 80
+                or not name.replace("_", "").replace("-", "").isalnum()
+                for name in allowed_agents
+            )
+            or len(set(allowed_agents)) != len(allowed_agents)
+        ):
+            raise ValueError("allowed_agents must contain at most 100 unique simple agent names.")
+        self._allowed_agents = None if allowed_agents is None else frozenset(allowed_agents)
         self._agents: dict[str, Agent] = {}
         for agent in agents:
             self.register(agent)
+
+    @classmethod
+    def from_config(cls, agents: tuple[Agent, ...], config: Mapping[str, object]) -> "AgentRegistry":
+        """Build a production registry from the explicit config allow-list."""
+        allowed = config.get("agent_allowlist")
+        if not isinstance(allowed, list) or any(not isinstance(name, str) for name in allowed):
+            raise ValueError("Configuration must provide an agent_allowlist.")
+        return cls(agents, allowed_agents=allowed)
 
     def register(self, agent: Agent) -> None:
         if not isinstance(agent, Agent):
@@ -75,6 +102,8 @@ class AgentRegistry:
             or not agent.name.replace("_", "").replace("-", "").isalnum()
         ):
             raise ValueError("Agent name must be a bounded simple identifier.")
+        if self._allowed_agents is not None and agent.name not in self._allowed_agents:
+            raise ValueError("Agent is not present in the configured allow-list.")
         if agent.name in self._agents:
             raise ValueError(f"Duplicate agent name: {agent.name}")
         if (
@@ -175,6 +204,8 @@ class AgentOrchestrator:
                     f"agent:{agent.name}",
                     f"Approve task '{task.task_id}': {task.description}",
                     agent.risk,
+                    task_id=task.task_id,
+                    agent=agent.name,
                 ):
                     executions.append(TaskExecution(
                         task.task_id, agent.name, "denied",
