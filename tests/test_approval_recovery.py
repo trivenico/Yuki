@@ -253,6 +253,30 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
                     reason="Provider receipt confirms the operation completed",
                 )
 
+    def test_ledger_binding_rejects_payload_digest_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-wrong-payload",
+                         actor="owner-1", skill_id="email.send")
+            ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+            pending_hash = __import__("hashlib").sha256(b"pending-wrong-payload").hexdigest()
+            execution_id = __import__("hashlib").sha256(
+                ("yuki-approved-execution:v1:" + pending_hash).encode()
+            ).hexdigest()
+            ledger.prepare(execution_id, "call_1", "email.send", {"operation": "different"})
+            scanner = ApprovalRecoveryScanner(
+                audit, ledger, ledger_binding_resolver=self._ledger_binding,
+                principal_resolver=lambda _: AuthenticatedPrincipal(
+                    "admin-1", "session-admin",
+                    frozenset({"approval:recovery:resolve"}), "admin",
+                ),
+            )
+            with self.assertRaisesRegex(RuntimeError, "tool_identity_mismatch"):
+                scanner.resolve(
+                    scanner.scan()[0], request_context="trusted", decision="executed",
+                    reason="Provider evidence was reviewed",
+                )
+
     def test_final_resolution_requires_ledger_evidence_and_fences_non_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
