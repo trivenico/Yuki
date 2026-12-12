@@ -1178,6 +1178,10 @@ MIGRATION COMPLETE — verified manifest written to destination."
                     exc, "yuki_cleanup_failures", (),
                 )
                 self._startup_cleanup_failures = startup_cleanup_failures
+                if self.lifecycle is not None:
+                    for resource in startup_cleanup_failures:
+                        self.lifecycle.register(resource)
+                    self._startup_cleanup_failures = ()
                 cleanup_error = _cleanup_failed_desktop_initialization(
                     self.lifecycle, self.sessions, self.controller,
                 )
