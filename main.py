@@ -596,16 +596,20 @@ def main():
         # can fail while this optional supervisor has already started work.
         _register_provider_worker_guard(ai.provider, local_workers.controller)
         _register_runtime_worker_guard(conversation_runtime, local_workers.controller)
-        atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
     task_runtime = None
     try:
         task_runtime = build_local_task_execution_runtime(config, ai.provider)
     except Exception as exc:
         if local_workers is not None:
             try:
-                local_workers.controller.stop(timeout_seconds=5.0)
+                stopped = bool(local_workers.controller.stop(timeout_seconds=5.0))
             except Exception:
-                pass
+                stopped = False
+            if not stopped:
+                # Partial startup has no unified composition-root hook yet.
+                # Register the worker stop before the existing runtime fallback
+                # so LIFO shutdown retries the dependency first.
+                atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
         _close_runtime_resources(None, conversation_runtime)
         _close_provider_safely(ai.provider)
         raise RuntimeError(
@@ -619,6 +623,11 @@ def main():
         _shutdown_cli_resources, local_workers, task_runtime,
         conversation_runtime, ai.provider,
     )
+    # LIFO shutdown runs this worker retry immediately before the unified
+    # composition-root cleanup, so a successful retry is followed by runtime
+    # and provider release in the same exit sequence.
+    if local_workers is not None:
+        atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
     # The Brain task agent is the handler owned by the durable task runtime;
     # do not expose the legacy direct-provider task agent as a parallel path.
     task_agent = getattr(task_runtime, "agent_handler", None)
