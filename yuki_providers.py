@@ -214,7 +214,7 @@ class ProviderManager:
     def close(self) -> None:
         """Close selected and retired providers after active leases have drained."""
         with self._condition:
-            while self._switching:
+            while self._switching or self._closing:
                 self._condition.wait()
             if self._closed:
                 return
