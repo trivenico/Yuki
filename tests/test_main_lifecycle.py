@@ -502,6 +502,69 @@ def test_provider_cleanup_is_idempotent_across_explicit_shutdown_and_atexit(caps
     assert capsys.readouterr().out == ""
 
 
+def test_provider_cleanup_waits_for_dependent_conversation_runtime(capsys):
+    from main import (
+        _close_provider_safely, _register_provider_runtime_guard,
+        _close_runtime_resources,
+    )
+
+    events = []
+
+    class Runtime:
+        closed = False
+        def close(self):
+            events.append("runtime")
+            self.closed = True
+
+    class Provider:
+        def close(self):
+            events.append("provider")
+
+    runtime = Runtime()
+    provider = Provider()
+    _register_provider_runtime_guard(provider, runtime)
+    _close_provider_safely(provider)
+    assert events == []
+    assert "dependent runtime is not confirmed closed" in capsys.readouterr().out
+
+    _close_runtime_resources(None, runtime)
+    _close_provider_safely(provider)
+    assert events == ["runtime", "provider"]
+
+
+def test_composition_shutdown_defers_provider_when_conversation_close_fails(capsys):
+    from main import (
+        _register_provider_runtime_guard, _shutdown_cli_resources,
+    )
+
+    events = []
+
+    class Runtime:
+        closed = False
+        def __init__(self):
+            self.fail = True
+        def close(self):
+            events.append("runtime")
+            if self.fail:
+                raise RuntimeError("active reply")
+            self.closed = True
+
+    class Provider:
+        def close(self):
+            events.append("provider")
+
+    runtime = Runtime()
+    provider = Provider()
+    _register_provider_runtime_guard(provider, runtime)
+    assert _shutdown_cli_resources(None, None, runtime, provider)
+    assert events == ["runtime"]
+    assert "dependent runtime is not confirmed closed" in capsys.readouterr().out
+
+    runtime.fail = False
+    assert _shutdown_cli_resources(None, None, runtime, provider)
+    assert events == ["runtime", "runtime", "provider"]
+
+
 def test_provider_cleanup_failure_is_reported_without_escaping(capsys):
     from main import _close_provider_safely
 
