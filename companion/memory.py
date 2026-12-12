@@ -72,6 +72,8 @@ class MemoryStore:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
             raise ValueError("limit must be between 1 and 10.")
         tokens = set(re.findall(r"[a-z0-9_]{2,}", query.casefold()))
+        if not tokens:
+            return []
         with self._lock, file_lock(self.path):
             entries = [dict(item) for item in self._load()]
         ranked = []
