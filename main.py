@@ -114,7 +114,7 @@ def build_configured_task_event_archive_worker(
     if type(batch_size) is not int or not 1 <= batch_size <= 500:
         raise ValueError("task_event_archive_batch_size_invalid")
     if (isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float))
-            or not 0.1 <= poll_interval <= 3600):
+            or not 0.1 <= poll_interval <= 300):
         raise ValueError("task_event_archive_poll_interval_seconds_invalid")
     store = getattr(task_runtime, "task_store", None)
     if not isinstance(store, TaskStore):
