@@ -240,3 +240,27 @@ def test_runner_registry_records_immutable_lifecycle_events_atomically(tmp_path)
                 (fingerprint,),
             )
         db.rollback()
+
+def test_runner_identity_audit_hash_chain_detects_event_tampering(tmp_path):
+    fingerprint = _sha("runner-cert-chain")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-chain"
+    path = tmp_path / "runner-identities-chain.sqlite3"
+    registry = SQLiteResearchRunnerIdentityRegistry(path)
+    registry.register(
+        certificate_sha256=fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-chain", key_id="key-chain",
+        now_unix=400,
+    )
+    registry.revoke(certificate_sha256=fingerprint, now_unix=401)
+    assert registry.verify_identity_audit_chain() == {"valid": True, "event_count": 2}
+
+    import sqlite3
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "DROP TRIGGER research_runner_identity_events_no_update"
+        )
+        db.execute(
+            "UPDATE research_runner_identity_events SET owner_id='tampered' WHERE event_id=1"
+        )
+    with pytest.raises(RuntimeError, match="audit_event_digest_invalid"):
+        registry.verify_identity_audit_chain()
