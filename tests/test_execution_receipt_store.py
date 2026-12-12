@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -274,7 +275,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             status = db.execute(
                 "SELECT status FROM execution_receipt_challenges WHERE nonce_digest=?",
-                (self.store._nonce_digest(self.challenge.nonce),),
+                (hashlib.sha256(self.challenge.nonce.encode("ascii")).hexdigest(),),
             ).fetchone()[0]
         self.assertEqual(status, "consumed")
 
@@ -292,7 +293,7 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             status = db.execute(
                 "SELECT status FROM execution_receipt_challenges WHERE nonce_digest=?",
-                (reopened._nonce_digest(self.challenge.nonce),),
+                (hashlib.sha256(self.challenge.nonce.encode("ascii")).hexdigest(),),
             ).fetchone()[0]
         self.assertEqual(status, "expired")
 
