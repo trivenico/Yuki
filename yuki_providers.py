@@ -24,6 +24,8 @@ class ProviderManager:
         self._lock = RLock()
         self._condition = Condition(self._lock)
         self._active_leases = 0
+        self._switching = False
+        self._closing = False
         self._retired_adapters: list[BaseProvider] = []
         self._closed_adapters: list[BaseProvider] = []
         self._closed = False
@@ -60,7 +62,7 @@ class ProviderManager:
             self._register_locked(provider, factory)
 
     def _register_locked(self, provider: ProviderInfo, factory=None) -> None:
-        if self._closed:
+        if self._closed or self._closing:
             raise RuntimeError("provider_manager_closed")
         if not isinstance(provider, ProviderInfo):
             raise TypeError("provider must be a ProviderInfo instance.")
@@ -106,8 +108,17 @@ class ProviderManager:
         return adapter
 
     def select(self, name: str) -> str:
-        with self._lock:
-            return self._select_locked(name)
+        with self._condition:
+            while self._switching:
+                self._condition.wait()
+            if self._closed or self._closing:
+                raise RuntimeError("provider_manager_closed")
+            self._switching = True
+            try:
+                return self._select_locked(name)
+            finally:
+                self._switching = False
+                self._condition.notify_all()
 
     def _select_locked(self, name: str) -> str:
         if self._closed:
@@ -143,7 +154,7 @@ class ProviderManager:
             return self._create_selected_adapter_locked()
 
     def _create_selected_adapter_locked(self) -> Optional[BaseProvider]:
-        if self._closed:
+        if self._closed or self._closing:
             raise RuntimeError("provider_manager_closed")
         if not self._selected:
             return None
@@ -156,6 +167,10 @@ class ProviderManager:
     def lease_selected_adapter(self):
         """Lease the selected provider without serializing concurrent invocations."""
         with self._condition:
+            while self._switching:
+                self._condition.wait()
+            if self._closing or self._closed:
+                raise RuntimeError("provider_manager_closed")
             adapter = self._create_selected_adapter_locked()
             if adapter is None:
                 raise RuntimeError("No provider is selected.")
@@ -171,7 +186,9 @@ class ProviderManager:
     def lease_routed_adapter(self, *, required=("text",), preference=(), allow_cloud=False):
         """Own a short-lived routed adapter for exactly one invocation."""
         with self._condition:
-            if self._closed:
+            while self._switching:
+                self._condition.wait()
+            if self._closing or self._closed:
                 raise RuntimeError("provider_manager_closed")
             adapter = self.create_routed_adapter(
                 required=required, preference=preference, allow_cloud=allow_cloud,
@@ -197,8 +214,11 @@ class ProviderManager:
     def close(self) -> None:
         """Close selected and retired providers after active leases have drained."""
         with self._condition:
+            while self._switching:
+                self._condition.wait()
             if self._closed:
                 return
+            self._closing = True
             while self._active_leases:
                 self._condition.wait()
             resources = [self._selected_adapter, *self._retired_adapters]
@@ -218,10 +238,14 @@ class ProviderManager:
                     remaining.append(adapter)
             self._retired_adapters = remaining
             if remaining:
+                self._closing = False
+                self._condition.notify_all()
                 raise RuntimeError("provider_manager_shutdown_incomplete")
             self._selected_adapter = None
             self._selected = None
             self._closed = True
+            self._closing = False
+            self._condition.notify_all()
 
     def probe_provider(self, name: str) -> bool:
         with self._lock:
@@ -300,7 +324,7 @@ class ProviderManager:
 
     def create_routed_adapter(self, *, required=("text",), preference=(), allow_cloud=False):
         with self._lock:
-            if self._closed:
+            if self._closed or self._closing:
                 raise RuntimeError("provider_manager_closed")
             return self._create_routed_adapter_locked(
                 required=required, preference=preference, allow_cloud=allow_cloud,
