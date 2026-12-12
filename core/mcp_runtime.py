@@ -290,10 +290,12 @@ class MCPRuntimeService:
         self._provider_receipt_verifier = verifier
         self._provider_receipt_sink = sink
         self._provider_receipt_store = receipt_store
+    @_binding_synchronized
     def has_provider(self, provider_id: str) -> bool:
         """Report whether a provider exists in trusted host configuration."""
         return isinstance(provider_id, str) and provider_id in self._managers
 
+    @_binding_synchronized
     def discover_tools(self, *, owner_id: str, provider_id: str, account_id: str, granted_scopes):
         """Perform inert, owner-bound discovery using only host-configured endpoints."""
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
@@ -319,6 +321,7 @@ class MCPRuntimeService:
             required_scopes=config.required_scopes,
         )
 
+    @_binding_synchronized
     def list_policies(self, *, owner_id: str, provider_id: str, account_id: str):
         """Return an immutable owner/provider/account policy snapshot."""
         if not isinstance(provider_id, str) or provider_id not in self._managers:
@@ -328,6 +331,7 @@ class MCPRuntimeService:
         )
 
 
+    @_binding_synchronized
     def set_tool_enabled(
         self, *, owner_id: str, provider_id: str, account_id: str,
         tool_name: str, enabled: bool, expected_revision: int,
@@ -384,6 +388,7 @@ class MCPRuntimeService:
             policy=policy, expected_revision=expected_revision,
         )
 
+    @_binding_synchronized
     def remove_tool_policy(
         self, *, owner_id: str, provider_id: str, account_id: str,
         tool_name: str, expected_revision: int, owner_confirmed: bool,
