@@ -161,32 +161,93 @@ class SQLiteToolExecutionLedger:
         return int(cursor.lastrowid)
 
     def verify_event_chain(self, execution_id: str | None = None) -> bool:
-        """Verify one execution chain, or every independent chain when omitted."""
-        if execution_id is not None and not _EXECUTION_ID.fullmatch(execution_id):
+        """Verify hash links and completeness against every durable call record."""
+        if execution_id is not None and (
+            not isinstance(execution_id, str) or not _EXECUTION_ID.fullmatch(execution_id)
+        ):
             raise ValueError("execution_id must be a lowercase SHA-256 identifier.")
         with self._connect() as db:
-            query = """SELECT execution_id,call_id,event_type,tool_name,
+            event_query = """SELECT event_id,execution_id,call_id,event_type,tool_name,
                 payload_hash,result_sha256,created_at,previous_hash,event_hash
                 FROM tool_execution_events"""
-            if execution_id is not None:
-                rows = db.execute(query + " WHERE execution_id=? ORDER BY event_id",
-                                  (execution_id,)).fetchall()
+            record_query = """SELECT execution_id,call_id,tool_name,payload_hash,state,
+                result_output,result_sha256,result_status,result_version
+                FROM tool_execution_ledger"""
+            if execution_id is None:
+                event_rows = db.execute(event_query + " ORDER BY event_id").fetchall()
+                record_rows = db.execute(record_query + " ORDER BY execution_id,call_id").fetchall()
             else:
-                rows = db.execute(query + " ORDER BY execution_id,event_id").fetchall()
+                event_rows = db.execute(
+                    event_query + " WHERE execution_id=? ORDER BY event_id", (execution_id,)
+                ).fetchall()
+                record_rows = db.execute(
+                    record_query + " WHERE execution_id=? ORDER BY call_id", (execution_id,)
+                ).fetchall()
+
         previous_by_execution: dict[str, str] = {}
-        for row in rows:
-            previous_hash = previous_by_execution.get(row[0], "0" * 64)
+        events_by_call: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in event_rows:
+            previous_hash = previous_by_execution.get(row[1], "0" * 64)
             event = {
-                "execution_id": row[0], "call_id": row[1], "event_type": row[2],
-                "tool_name": row[3], "payload_hash": row[4], "result_sha256": row[5],
-                "created_at": row[6], "previous_hash": previous_hash,
+                "execution_id": row[1], "call_id": row[2], "event_type": row[3],
+                "tool_name": row[4], "payload_hash": row[5], "result_sha256": row[6],
+                "created_at": row[7], "previous_hash": previous_hash,
             }
-            if row[7] != previous_hash or not hmac.compare_digest(
-                self._event_digest(event), row[8]
+            if row[8] != previous_hash or not hmac.compare_digest(
+                self._event_digest(event), row[9]
             ):
                 return False
-            previous_by_execution[row[0]] = row[8]
-        return True
+            previous_by_execution[row[1]] = row[9]
+            events_by_call.setdefault((row[1], row[2]), []).append({
+                "event_id": row[0], "event_type": row[3], "tool_name": row[4],
+                "payload_hash": row[5], "result_sha256": row[6],
+            })
+
+        valid_prefixes = {
+            ("prepared",),
+            ("prepared", "claimed"),
+            ("prepared", "claimed", "started"),
+            ("prepared", "claimed", "started", "completed"),
+            ("prepared", "claimed", "started", "unknown"),
+            ("prepared", "fenced_not_executed"),
+            ("prepared", "claimed", "fenced_not_executed"),
+            ("prepared", "fenced_not_executed", "recovery_audited"),
+            ("prepared", "claimed", "fenced_not_executed", "recovery_audited"),
+        }
+        seen_calls: set[tuple[str, str]] = set()
+        for row in record_rows:
+            key = (row[0], row[1])
+            seen_calls.add(key)
+            events = events_by_call.get(key, [])
+            if not events or any(
+                (event["tool_name"], event["payload_hash"]) != (row[2], row[3])
+                for event in events
+            ):
+                return False
+            kinds = tuple(event["event_type"] for event in events)
+            if kinds not in valid_prefixes:
+                return False
+            terminal = "fenced_not_executed" if kinds[-1] == "recovery_audited" else kinds[-1]
+            if row[4] != terminal and not (
+                terminal == "fenced_not_executed" and row[4] in {"prepared", "claimed"}
+            ):
+                return False
+            if row[4] == "completed":
+                output, digest, status, version = row[5], row[6], row[7], row[8]
+                completed_events = [event for event in events if event["event_type"] == "completed"]
+                if (not isinstance(output, str) or not isinstance(digest, str)
+                        or status not in {"completed", "completed_output_truncated"}
+                        or version != 1 or not completed_events):
+                    return False
+                try:
+                    actual_digest = hashlib.sha256(output.encode("utf-8", errors="strict")).hexdigest()
+                except UnicodeEncodeError:
+                    return False
+                if (not hmac.compare_digest(actual_digest, digest)
+                        or completed_events[-1]["result_sha256"] != digest):
+                    return False
+
+        return seen_calls == set(events_by_call)
 
     def verify_call_history(self, execution_id: str, call_id: str) -> bool:
         """Ensure the event history fully explains the durable call state."""
