@@ -1877,6 +1877,10 @@ class ConversationService:
                                     or durable_result.get("call_id") != item["id"]
                                     or durable_result.get("tool_name") != item["name"]
                                     or durable_result.get("state") != "completed"
+                                    or durable_result.get("result_status") not in {
+                                        "completed", "completed_output_truncated"
+                                    }
+                                    or durable_result.get("result_version") != 1
                                     or not isinstance(durable_result.get("output"), str)
                                     or len(durable_result["output"].encode("utf-8")) > 3_600
                                     or hashlib.sha256(
