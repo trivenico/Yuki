@@ -10,6 +10,7 @@ from api.mcp_recovery import AuthenticatedMCPRecoveryAPI
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.approval_recovery import ApprovalRecoveryScanner
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
 
 
 class _Auth:
@@ -30,7 +31,8 @@ class MCPRecoveryAPITests(unittest.TestCase):
         self.audit = SQLiteApprovalAuditLog(str(root / "audit.sqlite3"))
         self.ledger = SQLiteToolExecutionLedger(str(root / "ledger.sqlite3"))
         self.scanner = ApprovalRecoveryScanner(self.audit, self.ledger)
-        self.app = AuthenticatedMCPRecoveryAPI(None, _Auth(), self.scanner)
+        self.receipts = SQLiteMCPProviderReceiptStore(str(root / "receipts.sqlite3"))
+        self.app = AuthenticatedMCPRecoveryAPI(None, _Auth(), self.scanner, self.receipts)
         self.candidate = self._add_candidate("owner-1", "a" * 64, "call_owner")
         self._add_candidate("owner-2", "b" * 64, "call_other")
 
@@ -100,11 +102,10 @@ class MCPRecoveryAPITests(unittest.TestCase):
             "POST", path,
             body=json.dumps({
                 "decision": "executed", "reason": "Remote provider receipt supplied",
-                "provider_receipt": "provider-signed-receipt",
             }).encode(),
         )
-        self.assertEqual(status, 403)
-        self.assertEqual(payload["error"], "recovery_not_authorized")
+        self.assertEqual(status, 503)
+        self.assertEqual(payload["error"], "provider_receipt_store_unavailable")
         self.assertTrue(self.audit.verify_chain())
         self.assertEqual(len(self.scanner.scan()), 2)
 
@@ -117,11 +118,15 @@ class MCPRecoveryAPITests(unittest.TestCase):
                 "verified_at": "2026-12-12T10:00:00Z",
             },
         )
-        app = AuthenticatedMCPRecoveryAPI(None, _Auth(), scanner)
+        self.receipts.store(
+            owner_id="owner-1", provider_id="provider", account_id="account",
+            receipt="signed-provider-receipt", execution_id=self.candidate.execution_id,
+            call_id=self.candidate.call_id,
+        )
+        app = AuthenticatedMCPRecoveryAPI(None, _Auth(), scanner, self.receipts)
         path = f"/v1/integrations/mcp/recovery/{self.candidate.pending_id_hash}/{self.candidate.started_event_id}"
         messages = [{"type": "http.request", "body": json.dumps({
             "decision": "not_executed", "reason": "Provider receipt confirms no side effect",
-            "provider_receipt": "signed-provider-receipt",
         }).encode(), "more_body": False}]
         sent = []
         async def receive():
