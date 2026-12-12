@@ -158,6 +158,47 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
         self.assertTrue(verified["signature_verified"])
         self.assertEqual(verified["task_id"], task["id"])
 
+    def _archive_one_and_load_receipt(self, task_name):
+        task = self.store.submit(task_name, {}, approval_required=False)
+        result = self.archiver.archive_pending()
+        self.assertEqual(result["archived"], 1)
+        with self.store._session() as db:
+            row = db.execute(
+                "SELECT receipt_json FROM agent_task_event_anchor_outbox WHERE task_id=?",
+                (task["id"],),
+            ).fetchone()
+        return task, json.loads(row["receipt_json"])
+
+    def test_receipt_verification_rejects_retention_shorter_than_policy(self):
+        _, receipt = self._archive_one_and_load_receipt("checkpoint-short-retention")
+        archived_at = datetime.fromisoformat(receipt["archived_at"])
+        receipt["retention_until"] = (
+            archived_at + timedelta(days=self.archiver.retention_days - 1)
+        ).isoformat()
+        with self.assertRaisesRegex(ValueError, "receipt_timestamp_invalid"):
+            self.archiver.verify_receipt(receipt)
+
+    def test_receipt_verification_rejects_future_archive_timestamp(self):
+        _, receipt = self._archive_one_and_load_receipt("checkpoint-future-archive")
+        future = datetime.now(timezone.utc) + timedelta(days=1)
+        receipt["archived_at"] = future.isoformat()
+        receipt["retention_until"] = (
+            future + timedelta(days=self.archiver.retention_days)
+        ).isoformat()
+        with self.assertRaisesRegex(ValueError, "receipt_timestamp_invalid"):
+            self.archiver.verify_receipt(receipt)
+
+    def test_receipt_verification_rejects_extra_signed_payload_fields(self):
+        _, receipt = self._archive_one_and_load_receipt("checkpoint-extra-payload")
+        stored = self.archive.objects[receipt["object_key"]]
+        envelope = json.loads(stored["content"].decode("utf-8"))
+        envelope["payload"]["unexpected"] = "untrusted"
+        tampered = json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        stored["content"] = tampered
+        receipt["content_sha256"] = hashlib.sha256(tampered).hexdigest()
+        with self.assertRaisesRegex(ValueError, "payload_invalid"):
+            self.archiver.verify_receipt(receipt)
+
     def test_claims_exclude_concurrent_workers_and_expire_for_recovery(self):
         task = self.store.submit("checkpoint-claim", {}, approval_required=False)
         now = datetime.now(timezone.utc)
