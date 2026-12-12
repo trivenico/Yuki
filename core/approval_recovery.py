@@ -99,8 +99,10 @@ class ApprovalRecoveryScanner:
                 try:
                     binding = self._ledger_binding(ApprovalRecoveryCandidate(**row))
                     records = self._execution_ledger.list_for_execution(binding["execution_id"])
-                    if any(binding["calls"].get(item.get("call_id")) != item.get("tool_name") for item in records)
-                            or records and {item.get("call_id") for item in records} != set(binding["calls"]):
+                    if (
+                        any(binding["calls"].get(item.get("call_id")) != item.get("tool_name") for item in records)
+                        or records and {item.get("call_id") for item in records} != set(binding["calls"])
+                    ):
                         raise RuntimeError("recovery_ledger_tool_identity_mismatch")
                     ledger_records = tuple({
                         "call_id": item["call_id"],
@@ -155,8 +157,10 @@ class ApprovalRecoveryScanner:
             ledger_records = tuple(self._execution_ledger.list_for_execution(execution_id))
             if not ledger_records:
                 raise PermissionError("Execution ledger contains no evidence for this recovery candidate.")
-            if any(binding["calls"].get(item.get("call_id")) != item.get("tool_name") for item in ledger_records)
-                    or {item.get("call_id") for item in ledger_records} != set(binding["calls"]):
+            if (
+                any(binding["calls"].get(item.get("call_id")) != item.get("tool_name") for item in ledger_records)
+                or {item.get("call_id") for item in ledger_records} != set(binding["calls"])
+            ):
                 raise RuntimeError("recovery_ledger_tool_identity_mismatch")
             if decision == "executed":
                 if any(item["state"] != "completed" for item in ledger_records):
