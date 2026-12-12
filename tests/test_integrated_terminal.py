@@ -29,6 +29,16 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         self.assertEqual(output, ["Yuki: Provider cleanup failed."])
         self.assertNotIn("private endpoint", output[0])
 
+    def test_broken_output_callback_does_not_escape_cleanup(self):
+        class Provider:
+            def close(self):
+                raise OSError("cleanup failed")
+
+        def broken_output(_message):
+            raise BrokenPipeError("terminal output closed")
+
+        _close_owned_provider(Provider(), broken_output)
+
 
 if __name__ == "__main__":
     unittest.main()
