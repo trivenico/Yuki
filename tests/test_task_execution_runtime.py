@@ -284,6 +284,26 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         })
         self.assertEqual(runtime.get_task_plan_recovery_candidates(), [])
 
+    def test_failed_recovery_refresh_invalidates_previous_inventory(self):
+        from unittest.mock import patch
+
+        runtime = self._runtime()
+        self.assertEqual(runtime.refresh_recovery(), 0)
+        with patch.object(
+            self.store, "list_task_plan_recovery_candidates",
+            side_effect=OSError("task_plan_recovery_store_unavailable"),
+        ):
+            with self.assertRaisesRegex(OSError, "store_unavailable"):
+                runtime.refresh_recovery()
+        self.assertEqual(runtime.health["recovery"], {
+            "status": "not_checked", "candidate_count": None,
+            "task_plan_candidate_count": None, "integrity_review_count": None,
+        })
+        with self.assertRaisesRegex(
+            RuntimeError, "inventory_not_refreshed",
+        ):
+            runtime.get_task_plan_recovery_candidates()
+
     def test_recovery_health_counts_invalid_checkpoints_without_exposing_payload(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "publish", "title": "Publish", "depends_on": []},
