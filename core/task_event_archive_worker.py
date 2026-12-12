@@ -66,6 +66,7 @@ class TaskEventArchiveWorker:
         self.on_health = on_health
         self._stop = threading.Event()
         self._lock = threading.RLock()
+        self._cycle_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._status = "idle"
         self._cycles = self._processed = self._archived = self._failed = 0
@@ -95,15 +96,24 @@ class TaskEventArchiveWorker:
 
     def run_once(self, *, now: datetime | None = None) -> dict:
         """Run one bounded archive batch; safe to call from a deployment job."""
-        result = self.archiver.archive_pending(limit=self.batch_size, now=now)
-        with self._lock:
-            self._cycles += 1
-            self._processed += result["processed"]
-            self._archived += result["archived"]
-            self._failed += result["failed"]
-            self._consecutive_errors = 0
-            self._last_error_code = None
-            self._last_cycle_at = datetime.now(timezone.utc).isoformat()
+        # Serialize scheduled and externally triggered drains through one gate.
+        with self._cycle_lock:
+            result = self.archiver.archive_pending(limit=self.batch_size, now=now)
+            if not isinstance(result, dict) or any(
+                type(result.get(key)) is not int or result[key] < 0
+                for key in ("processed", "archived", "failed")
+            ):
+                raise ValueError("task_event_archive_worker_result_invalid")
+            if result["archived"] + result["failed"] > result["processed"]:
+                raise ValueError("task_event_archive_worker_result_inconsistent")
+            with self._lock:
+                self._cycles += 1
+                self._processed += result["processed"]
+                self._archived += result["archived"]
+                self._failed += result["failed"]
+                self._consecutive_errors = 0
+                self._last_error_code = None
+                self._last_cycle_at = datetime.now(timezone.utc).isoformat()
         self._publish()
         return result
 
@@ -123,6 +133,7 @@ class TaskEventArchiveWorker:
         with self._lock:
             self._status = "running"
         self._publish()
+        terminal_failure = False
         while not self._stop.is_set():
             try:
                 result = self.run_once()
@@ -139,6 +150,7 @@ class TaskEventArchiveWorker:
                     consecutive = self._consecutive_errors
                 self._publish()
                 if isinstance(exc, PermissionError) or consecutive >= self.max_consecutive_errors:
+                    terminal_failure = True
                     break
                 delay = min(
                     self.error_backoff_max_seconds,
@@ -146,7 +158,7 @@ class TaskEventArchiveWorker:
                 )
                 self._stop.wait(delay)
         with self._lock:
-            self._status = "stopped"
+            self._status = "failed" if terminal_failure else "stopped"
         self._publish()
 
     def stop(self, *, timeout_seconds: float = 30.0) -> bool:
@@ -157,7 +169,8 @@ class TaskEventArchiveWorker:
         with self._lock:
             thread = self._thread
             if thread is None:
-                self._status = "stopped"
+                if self._status not in {"failed", "stopped"}:
+                    self._status = "stopped"
                 return True
             self._stop.set()
         if thread is threading.current_thread():
