@@ -222,13 +222,29 @@ class AuthenticatedAgentTaskAPI:
                 "proposal_digest": binding["proposal_digest"],
                 "tasks": binding["proposal_tasks"],
             }
+            task_status = task.get("status")
+            execution_state = {
+                "queued": "not_started",
+                "pending": "not_started",
+                "running": "in_progress",
+                "succeeded": "recorded",
+                "completed": "recorded",
+                "failed": "failed",
+                "cancelled": "cancelled",
+                "recovery_required": "recovery_required",
+            }.get(task_status, "unknown")
+            approval_state = (
+                "granted" if task.get("approved") is True else
+                "required" if task.get("approval_required") is True else
+                "not_required"
+            )
             value["proposal_assurance"] = {
                 "state": "proposal_only",
-                "execution": "not_started",
+                "execution": execution_state,
                 "evidence_validation": "not_performed",
                 "semantic_verification": "not_performed",
-                "approval": "required",
-                "claim": "This is a planner-generated proposal, not an executed or independently verified result.",
+                "approval": approval_state,
+                "claim": "This is a planner-generated proposal; execution state is reported separately and does not establish factual correctness.",
             }
         if "payload_bytes" in task:
             value["payload_bytes"] = task["payload_bytes"]
