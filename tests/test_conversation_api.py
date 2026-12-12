@@ -708,19 +708,22 @@ class ConversationAPITests(unittest.TestCase):
         self.assertNotIn((self.user.user_id, cid, "disconnect-request-1"),
                          self.app._active_generations)
 
-    def test_asgi_request_task_cancellation_signals_generation_worker(self):
+    def test_asgi_request_task_cancellation_waits_for_generation_worker_cleanup(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
-        observed = threading.Event()
+        cancellation_observed = threading.Event()
+        release_worker = threading.Event()
+        worker_finished = threading.Event()
         original_reply = self.app.conversations.reply
 
         def blocking_reply(*, owner_id, conversation_id, user_text, request_id,
                            expected_version, tools, task_result_id=None,
                            on_text_delta, cancellation_requested):
-            deadline = threading.Event()
             while not cancellation_requested():
-                deadline.wait(0.01)
-            observed.set()
+                threading.Event().wait(0.01)
+            cancellation_observed.set()
+            release_worker.wait(2.0)
+            worker_finished.set()
             return {"status": "cancelled", "version": 1}
 
         self.app.conversations.reply = blocking_reply
@@ -753,31 +756,23 @@ class ConversationAPITests(unittest.TestCase):
             while not sent:
                 await asyncio.sleep(0)
             request_task.cancel()
+            await asyncio.wait_for(asyncio.to_thread(cancellation_observed.wait), timeout=2.0)
+            self.assertFalse(request_task.done(), "request returned before its worker finished")
+            release_worker.set()
             try:
                 await request_task
             except asyncio.CancelledError:
                 pass
-            await asyncio.wait_for(asyncio.to_thread(observed.wait), timeout=2.0)
-
-            def wait_for_registry_cleanup():
-                import time
-                key = (self.user.user_id, cid, "asgi-task-cancel-1")
-                deadline = time.monotonic() + 2.0
-                while time.monotonic() < deadline:
-                    with self.app._active_lock:
-                        if key not in self.app._active_generations:
-                            return True
-                    time.sleep(0.01)
-                return False
-
-            self.assertTrue(await asyncio.to_thread(wait_for_registry_cleanup))
+            self.assertTrue(worker_finished.is_set())
 
         try:
             asyncio.run(run())
         finally:
+            release_worker.set()
             self.app.conversations.reply = original_reply
 
-        self.assertTrue(observed.is_set())
+        self.assertTrue(cancellation_observed.is_set())
+        self.assertTrue(worker_finished.is_set())
         self.assertNotIn((self.user.user_id, cid, "asgi-task-cancel-1"),
                          self.app._active_generations)
 
