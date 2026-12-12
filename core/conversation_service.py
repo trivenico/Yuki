@@ -279,7 +279,7 @@ class ConversationService:
                 memory_text = build_memory_context_system_text(memory, user_text)
                 if memory_text is not None:
                     system_text = (
-                        (system_text + "\\n\\n" if system_text else "")
+                        (system_text + "\n\n" if system_text else "")
                         + memory_text
                     )
 
