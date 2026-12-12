@@ -28,3 +28,8 @@ This phase adds lifecycle instrumentation at the MCP client boundary. It does no
 ## Validation
 
 CI is authoritative. No local test execution is claimed.
+
+
+### Structured execution correlation
+
+MCP tool calls may now receive an optional structured execution_id and call_id pair. When supplied, both identifiers are validated and persisted on every lifecycle event, alongside the canonical argument digest, as part of the tamper-evident audit hash. Supplying only one identifier is rejected before dispatch. This creates an auditable identity bridge point; callers must still pass the same identifiers to the structured execution ledger, and recovery must compare the ledger record against the audited pair before making a decision.
