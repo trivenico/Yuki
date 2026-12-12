@@ -287,6 +287,62 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(self.store.get(other.task_id).state, "queued")
         self.assertEqual(self.store.get(unapproved.task_id).state, "queued")
 
+    def test_session_revocation_cancels_running_task_with_lease_fence(self):
+        session = "revoked-running-session"
+        definition = [{
+            "name": "review", "action": "emit", "argument": "bounded",
+            "requires_approval": True,
+        }]
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="session-running-revoke",
+            name="approved-running-task", steps=definition,
+        )
+        self.runtime.approve(
+            actor_id="alice", task_id=task.task_id, session_id=session,
+            expected_version=task.version,
+        )
+        claimed = self.store.claim_next(worker_id="running-specialist")
+        self.assertEqual(claimed.run_id, task.task_id)
+        self.assertEqual(claimed.state, "running")
+
+        revoked = self.runtime.revoke_session_approvals(session)
+        self.assertEqual([item.task_id for item in revoked], [task.task_id])
+        self.assertEqual(revoked[0].state, "cancelled")
+        stored = self.store.get(task.task_id)
+        self.assertEqual(stored.state, "cancelled")
+        self.assertIsNone(stored.lease_owner)
+        events = self.runtime.events(actor_id="alice", task_id=task.task_id)
+        self.assertEqual(events[-1].kind, "task.cancelled")
+        self.assertEqual(events[-1].payload["reason"], "session_revoked")
+        self.assertEqual(events[-1].payload["prior_state"], "running")
+
+    def test_session_revocation_does_not_cancel_running_task_after_lease_expiry(self):
+        session = "expired-running-session"
+        definition = [{
+            "name": "review", "action": "emit", "argument": "bounded",
+            "requires_approval": True,
+        }]
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="session-running-expired",
+            name="approved-expired-task", steps=definition,
+        )
+        self.runtime.approve(
+            actor_id="alice", task_id=task.task_id, session_id=session,
+            expected_version=task.version,
+        )
+        self.store.claim_next(worker_id="expired-specialist")
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task.task_id,),
+            )
+
+        revoked = self.runtime.revoke_session_approvals(session)
+        self.assertEqual(revoked, [])
+        stored = self.store.get(task.task_id)
+        self.assertEqual(stored.state, "running")
+        self.assertEqual(stored.lease_owner, "expired-specialist")
+
     def test_approval_and_audit_event_roll_back_together(self):
         definition = [{"name": "protected", "action": "emit", "argument": "work",
                        "requires_approval": True}]
