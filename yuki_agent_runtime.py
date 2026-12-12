@@ -161,7 +161,53 @@ class TaskStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS agent_task_event_chain_state (
+                    task_id TEXT PRIMARY KEY REFERENCES agent_tasks(id),
+                    chain_version INTEGER NOT NULL,
+                    event_count INTEGER NOT NULL,
+                    head_hash TEXT NOT NULL,
+                    integrity_status TEXT NOT NULL CHECK(integrity_status IN ('verified','legacy_unverified'))
+                );
             """)
+            event_columns = {row[1] for row in db.execute("PRAGMA table_info(agent_task_events)")}
+            for column, declaration in (
+                ("chain_version", "INTEGER"),
+                ("previous_hash", "TEXT"),
+                ("event_hash", "TEXT"),
+            ):
+                if column not in event_columns:
+                    db.execute(f"ALTER TABLE agent_task_events ADD COLUMN {column} {declaration}")
+            # Legacy rows are deterministically chained for post-migration
+            # corruption detection, but remain explicitly untrusted: a local
+            # migration cannot prove their pre-migration authenticity.
+            legacy_tasks = db.execute(
+                "SELECT DISTINCT task_id FROM agent_task_events "
+                "WHERE task_id NOT IN (SELECT task_id FROM agent_task_event_chain_state)"
+            ).fetchall()
+            for legacy_task in legacy_tasks:
+                task_id = legacy_task["task_id"]
+                previous_hash = "0" * 64
+                event_rows = db.execute(
+                    "SELECT sequence,task_id,at,event,details_json FROM agent_task_events "
+                    "WHERE task_id=? ORDER BY sequence", (task_id,),
+                ).fetchall()
+                for event_row in event_rows:
+                    event_hash = self._calculate_event_hash(
+                        event_row["sequence"], task_id, event_row["at"],
+                        event_row["event"], event_row["details_json"], previous_hash,
+                    )
+                    db.execute(
+                        "UPDATE agent_task_events SET chain_version=1,previous_hash=?,event_hash=? "
+                        "WHERE sequence=?",
+                        (previous_hash, event_hash, event_row["sequence"]),
+                    )
+                    previous_hash = event_hash
+                db.execute(
+                    "INSERT INTO agent_task_event_chain_state"
+                    "(task_id,chain_version,event_count,head_hash,integrity_status) "
+                    "VALUES(?,1,?,?, 'legacy_unverified')",
+                    (task_id, len(event_rows), previous_hash),
+                )
             approval_columns = {row[1] for row in db.execute("PRAGMA table_info(agent_task_tool_approvals)")}
             if "claimed_by" not in approval_columns:
                 db.execute("ALTER TABLE agent_task_tool_approvals ADD COLUMN claimed_by TEXT")
@@ -180,8 +226,25 @@ class TaskStore:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN session_hash TEXT")
 
     @staticmethod
-    def _event(db, task_id: str, event: str, details: dict[str, Any] | None = None):
-        """Append one bounded, strict-JSON event inside the caller's state transaction."""
+    def _calculate_event_hash(sequence, task_id, at, event, details_json, previous_hash):
+        envelope = {
+            "chain_version": 1,
+            "sequence": sequence,
+            "task_id": task_id,
+            "at": at,
+            "event": event,
+            "details_json": details_json,
+            "previous_hash": previous_hash,
+        }
+        canonical = json.dumps(
+            envelope, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8", errors="strict")
+        return hashlib.sha256(b"YUKI_TASK_EVENT_V1\\0" + canonical).hexdigest()
+
+    @classmethod
+    def _event(cls, db, task_id: str, event: str, details: dict[str, Any] | None = None):
+        """Append a bounded event and its per-task integrity link atomically."""
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 160:
             raise ValueError("event task_id is invalid")
         if not isinstance(event, str) or not event.strip() or len(event) > 100:
@@ -200,10 +263,86 @@ class TaskStore:
             raise ValueError("event details must be finite strict UTF-8 JSON") from exc
         if len(encoded_bytes) > 4096:
             raise ValueError("event details exceed the durable event limit")
-        db.execute(
-            "INSERT INTO agent_task_events(task_id, at, event, details_json) VALUES(?,?,?,?)",
-            (task_id, _stamp(), event, encoded),
+        state = db.execute(
+            "SELECT chain_version,event_count,head_hash,integrity_status "
+            "FROM agent_task_event_chain_state WHERE task_id=?", (task_id,),
+        ).fetchone()
+        if state is None:
+            existing = db.execute(
+                "SELECT 1 FROM agent_task_events WHERE task_id=? LIMIT 1", (task_id,),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("task event chain state is missing")
+            previous_hash = "0" * 64
+            chain_status = "verified"
+            event_count = 0
+        else:
+            if state["chain_version"] != 1:
+                raise ValueError("unsupported task event chain version")
+            previous_hash = state["head_hash"]
+            chain_status = state["integrity_status"]
+            event_count = state["event_count"]
+        at = _stamp()
+        cursor = db.execute(
+            "INSERT INTO agent_task_events(task_id,at,event,details_json,chain_version,previous_hash,event_hash) "
+            "VALUES(?,?,?,?,1,?,?)",
+            (task_id, at, event, encoded, previous_hash, "0" * 64),
         )
+        sequence = cursor.lastrowid
+        event_hash = cls._calculate_event_hash(
+            sequence, task_id, at, event, encoded, previous_hash,
+        )
+        db.execute(
+            "UPDATE agent_task_events SET event_hash=? WHERE sequence=?",
+            (event_hash, sequence),
+        )
+        db.execute(
+            "INSERT INTO agent_task_event_chain_state"
+            "(task_id,chain_version,event_count,head_hash,integrity_status) VALUES(?,1,?,?,?) "
+            "ON CONFLICT(task_id) DO UPDATE SET event_count=excluded.event_count,"
+            "head_hash=excluded.head_hash,integrity_status=excluded.integrity_status",
+            (task_id, event_count + 1, event_hash, chain_status),
+        )
+
+    @classmethod
+    def _verify_event_chain(cls, db, task_id: str):
+        state = db.execute(
+            "SELECT chain_version,event_count,head_hash,integrity_status "
+            "FROM agent_task_event_chain_state WHERE task_id=?", (task_id,),
+        ).fetchone()
+        rows = db.execute(
+            "SELECT sequence,task_id,at,event,details_json,chain_version,previous_hash,event_hash "
+            "FROM agent_task_events WHERE task_id=? ORDER BY sequence", (task_id,),
+        ).fetchall()
+        if not rows:
+            if state is not None and state["event_count"] != 0:
+                raise ValueError("task event chain count mismatch")
+            return {"valid": True, "integrity_status": "verified", "event_count": 0}
+        if state is None or state["chain_version"] != 1:
+            raise ValueError("task event chain state is missing or unsupported")
+        previous_hash = "0" * 64
+        for row in rows:
+            if (row["chain_version"] != 1
+                    or row["previous_hash"] != previous_hash):
+                raise ValueError("task event chain link is invalid")
+            expected_hash = cls._calculate_event_hash(
+                row["sequence"], row["task_id"], row["at"],
+                row["event"], row["details_json"], previous_hash,
+            )
+            if not isinstance(row["event_hash"], str) or not hmac.compare_digest(
+                row["event_hash"], expected_hash
+            ):
+                raise ValueError("task event chain digest mismatch")
+            previous_hash = expected_hash
+        if (state["event_count"] != len(rows)
+                or not hmac.compare_digest(state["head_hash"], previous_hash)):
+            raise ValueError("task event chain head or count mismatch")
+        return {
+            "valid": True,
+            "integrity_status": state["integrity_status"],
+            "event_count": len(rows),
+            "head_hash": previous_hash,
+        }
 
     @staticmethod
     def _decode(row, *, include_memory_scope: bool = False):
@@ -2229,11 +2368,17 @@ class TaskStore:
 
     def events(self, task_id: str) -> list[dict[str, Any]]:
         with self._session() as db:
+            self._verify_event_chain(db, task_id)
             rows = db.execute(
-                "SELECT sequence,task_id,at,event,details_json FROM agent_task_events WHERE task_id=? ORDER BY sequence",
+                "SELECT sequence,task_id,at,event,details_json,chain_version,previous_hash,event_hash "
+                "FROM agent_task_events WHERE task_id=? ORDER BY sequence",
                 (task_id,),
             ).fetchall()
             return [
                 {**dict(row), "details": json.loads(row["details_json"])}
                 for row in rows
             ]
+
+    def event_chain_status(self, task_id: str) -> dict[str, Any]:
+        with self._session() as db:
+            return self._verify_event_chain(db, task_id)
