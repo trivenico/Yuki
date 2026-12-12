@@ -234,3 +234,43 @@ def test_cli_required_semantic_verifier_policy_is_fail_closed():
     assert 'must be exactly \'true\' or \'false\'' in source
     assert 'refusing to start without semantic verification' in source
     assert 'refusing to continue.' in source
+
+def test_provider_cleanup_is_idempotent_across_explicit_shutdown_and_atexit(capsys):
+    from main import _close_provider_safely
+
+    calls = []
+
+    class Provider:
+        def close(self):
+            calls.append("provider")
+
+    provider = Provider()
+    _close_provider_safely(provider)
+    _close_provider_safely(provider)
+
+    assert calls == ["provider"]
+    assert capsys.readouterr().out == ""
+
+
+def test_provider_cleanup_failure_is_reported_without_escaping(capsys):
+    from main import _close_provider_safely
+
+    class Provider:
+        def close(self):
+            raise RuntimeError("synthetic close failure")
+
+    provider = Provider()
+    _close_provider_safely(provider)
+    _close_provider_safely(provider)
+
+    assert "Provider cleanup could not complete cleanly" in capsys.readouterr().out
+
+
+def test_task_runtime_startup_failure_stops_already_composed_optional_workers():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    start = source.index("task_runtime = build_local_task_execution_runtime")
+    end = source.index("# The conversation runtime already has an earlier fallback registration", start)
+    failure_path = source[start:end]
+    assert "local_workers.controller.stop(timeout_seconds=5.0)" in failure_path
