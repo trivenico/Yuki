@@ -39,12 +39,18 @@ class ApiLauncherTests(unittest.TestCase):
             def close(self):
                 self.close_count += 1
 
+        managers = []
+        def make_manager(*args, **kwargs):
+            manager = Manager(*args, **kwargs)
+            managers.append(manager)
+            return manager
+
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(
                 launcher, "load_config", return_value={"workspace": directory}
             ), patch.object(launcher, "BuiltInAuthService", return_value=object()), patch.object(
                 launcher, "create_provider", return_value=Provider()
-            ), patch.object(launcher, "ProviderRuntimeManager", Manager), patch.object(
+            ), patch.object(launcher, "ProviderRuntimeManager", side_effect=make_manager), patch.object(
                 launcher, "DevicePairingService", return_value=object()
             ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
                 launcher, "SQLiteIncomeOpportunityStore", return_value=object()
@@ -53,6 +59,8 @@ class ApiLauncherTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "API failed"):
                     launcher.create_app()
+        self.assertEqual(len(managers), 1)
+        self.assertEqual(managers[0].close_count, 1)
 
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
