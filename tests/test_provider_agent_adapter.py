@@ -257,13 +257,60 @@ class ProviderAgentAdapterTests(unittest.TestCase):
         self.assertEqual(result["text"], "ok")
         self.assertEqual(provider.timeout, 2.5)
 
-    def test_stream_model_fails_closed_when_provider_has_no_streaming(self):
-        adapter = ProviderAgentAdapter(FakeChatProvider())
+    def test_stream_model_falls_back_when_provider_has_no_streaming(self):
+        provider = FakeChatProvider({
+            "text": "bounded fallback",
+            "tool_calls": {"tool_calls": []},
+        })
+        adapter = ProviderAgentAdapter(provider)
         self.assertFalse(adapter.supports_streaming)
-        with self.assertRaises(RuntimeError):
-            list(adapter.stream_model(
-                messages=[{"role": "user", "content": "Hello"}], tools=[]
-            ))
+        events = list(adapter.stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[]
+        ))
+        self.assertEqual(events, [{
+            "type": "response",
+            "response": {
+                "text": "bounded fallback",
+                "tool_calls": {"tool_calls": []},
+            },
+        }])
+
+    def test_provider_switch_from_streaming_to_non_streaming_preserves_brain_turn(self):
+        from contextlib import contextmanager
+
+        class StreamingProvider(FakeChatProvider):
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                yield {"type": "text_delta", "text": "old provider"}
+                yield {"type": "response", "response": {
+                    "text": "old provider",
+                    "tool_calls": {"tool_calls": []},
+                }}
+
+        streaming = StreamingProvider()
+        replacement = FakeChatProvider({
+            "text": "replacement provider response",
+            "tool_calls": {"tool_calls": []},
+        })
+        providers = [streaming, replacement]
+
+        @contextmanager
+        def provider_lease():
+            yield providers.pop(0)
+
+        adapter = ProviderAgentAdapter(provider_lease=provider_lease)
+        # The loop's construction-time capability check sees the first provider.
+        self.assertTrue(adapter.supports_streaming)
+        # A provider switch occurs before the actual stream request acquires its lease.
+        events = list(adapter.stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[]
+        ))
+        self.assertEqual(events, [{
+            "type": "response",
+            "response": {
+                "text": "replacement provider response",
+                "tool_calls": {"tool_calls": []},
+            },
+        }])
 
 
     def test_closing_or_rejecting_normalized_stream_closes_provider_iterator(self):
