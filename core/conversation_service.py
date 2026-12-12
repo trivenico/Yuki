@@ -533,15 +533,6 @@ class ConversationService:
         if self.tool_execution_ledger is None:
             return records
         verify_chain = getattr(self.tool_execution_ledger, "verify_event_chain", None)
-        try:
-            chain_valid = callable(verify_chain) and verify_chain()
-        except Exception:
-            chain_valid = False
-        if not chain_valid:
-            return [{
-                **item, "state": "outcome_unknown", "counts": {},
-                "reconciliation_source": "ledger_integrity_failed",
-            } for item in records]
         reconciled = []
         for item in records:
             identity = json.dumps(
@@ -549,6 +540,14 @@ class ConversationService:
                 ensure_ascii=False, separators=(",", ":"),
             )
             execution_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+            try:
+                chain_valid = callable(verify_chain) and verify_chain(execution_id)
+            except Exception:
+                chain_valid = False
+            if not chain_valid:
+                reconciled.append({**item, "state": "outcome_unknown", "counts": {},
+                                   "reconciliation_source": "ledger_integrity_failed"})
+                continue
             try:
                 ledger_records = self.tool_execution_ledger.list_for_execution(execution_id)
             except Exception:
@@ -921,7 +920,7 @@ class ConversationService:
                     if self.tool_execution_ledger is not None and isinstance(execution_id, str):
                         verify_chain = getattr(self.tool_execution_ledger, "verify_event_chain", None)
                         try:
-                            chain_valid = callable(verify_chain) and verify_chain()
+                            chain_valid = callable(verify_chain) and verify_chain(execution_id)
                         except Exception:
                             chain_valid = False
                         if not chain_valid:
