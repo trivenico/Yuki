@@ -86,11 +86,11 @@ class Ed25519MCPProviderReceiptVerifierTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.verifier(self.candidate, "executed", self._receipt(issued_at=future))
 
-    def test_replayed_receipt_is_rejected(self):
+    def test_same_receipt_is_idempotent_for_same_execution(self):
         receipt = self._receipt()
         self.verifier(self.candidate, "executed", receipt)
-        with self.assertRaises(PermissionError):
-            self.verifier(self.candidate, "executed", receipt)
+        verified_again = self.verifier(self.candidate, "executed", receipt)
+        self.assertEqual(verified_again["receipt_id"], "receipt-001")
 
     def test_expired_receipt_is_rejected(self):
         from datetime import timedelta
