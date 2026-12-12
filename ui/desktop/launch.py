@@ -11,6 +11,45 @@ from ui.desktop.autostart import AutoStartError, disable as disable_autostart, e
 from typing import Any
 
 
+def _respond_with_metadata(controller: Any, message: str) -> dict[str, Any]:
+    """Require a completed, versioned verification record at the desktop worker boundary."""
+    respond = getattr(controller, "respond_with_metadata", None)
+    if not callable(respond):
+        raise RuntimeError(
+            "Desktop chat requires the metadata-aware conversation interface."
+        )
+    result = respond(message)
+    required = {
+        "schema", "citation_integrity", "independent_verifier",
+        "semantic_entailment", "reason",
+    }
+    verification = result.get("verification") if isinstance(result, dict) else None
+    if (
+        not isinstance(result, dict)
+        or result.get("status") != "completed"
+        or not isinstance(result.get("answer"), str)
+        or not result["answer"].strip()
+        or not isinstance(verification, dict)
+        or set(verification) != required
+        or verification.get("schema") != "yuki.verification-provenance.v1"
+        or verification.get("citation_integrity") not in {"passed", "failed", "not_run"}
+        or verification.get("independent_verifier") not in {
+            "accepted", "rejected", "unavailable", "not_run",
+        }
+        or verification.get("semantic_entailment") != "not_proven"
+        or not isinstance(verification.get("reason"), str)
+        or not verification["reason"].strip()
+    ):
+        raise RuntimeError(
+            "Desktop chat returned an incomplete response or invalid verification provenance."
+        )
+    return {
+        "answer": result["answer"],
+        "verification": dict(verification),
+        "status": "completed",
+        "replayed": bool(result.get("replayed", False)),
+    }
+
 
 def _offer_first_run_autostart(settings, ask, enable, warn) -> None:
     """Ask once for consent to register per-user startup on first desktop launch."""
@@ -384,23 +423,9 @@ def run() -> int:
         @Slot()
         def run(self):
             try:
-                respond = getattr(self.controller, "respond_with_metadata", None)
-                if not callable(respond):
-                    raise RuntimeError(
-                        "Desktop chat requires the metadata-aware conversation interface."
-                    )
-                result = respond(self.message)
-                if (
-                    not isinstance(result, dict)
-                    or result.get("status") != "completed"
-                    or not isinstance(result.get("answer"), str)
-                    or not result["answer"].strip()
-                    or not isinstance(result.get("verification"), dict)
-                ):
-                    raise RuntimeError(
-                        "Desktop chat returned an incomplete response or missing provenance."
-                    )
-                self.signals.finished.emit(result, None)
+                self.signals.finished.emit(
+                    _respond_with_metadata(self.controller, self.message), None,
+                )
             except Exception as exc:
                 self.signals.finished.emit("", exc)
 
