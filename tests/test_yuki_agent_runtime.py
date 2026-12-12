@@ -414,6 +414,45 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIn('requires recovery', finished['error'])
         self.assertEqual(self.store.events(task['id'])[-1]['event'], 'tool_action_claimed_worker_lease_expired')
 
+    def test_completed_approved_action_is_not_hidden_by_cancellation_on_lease_expiry(self):
+        task = self.store.submit(
+            "agent", {}, approval_required=False, max_attempts=3,
+            owner_id="owner", session_id="session",
+        )
+        self.store.claim_next("worker-a", lease_seconds=30)
+        action = {
+            "kind": "structured_tool_call", "tool_name": "calendar.create",
+            "call_id": "completed-action-cancelled", "arguments": {"title": "Already done"},
+        }
+        pending = self.store.request_tool_approval(
+            task["id"], "worker-a", action, owner_id="owner", session_id="session",
+        )
+        self.store.approve_tool_action(
+            task["id"], owner_id="owner", session_id="session",
+            action_digest=pending["action_digest"], approved_by="owner",
+        )
+        self.store.claim_next("worker-b", lease_seconds=30)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_tool_approvals SET claimed_by=?,claimed_at=?,completed_at=? WHERE task_id=?",
+                ("worker-b", "2026-12-12T00:00:00+00:00", "2026-12-12T00:00:01+00:00", task["id"]),
+            )
+        self.store.cancel(task["id"], requested_by="owner")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",
+                (task["id"],),
+            )
+
+        self.assertIsNone(self.store.claim_next("worker-c"))
+        stored = self.store.get(task["id"])
+        self.assertEqual(stored["status"], "failed")
+        self.assertIn("requires recovery", stored["error"])
+        self.assertEqual(
+            self.store.events(task["id"])[-1]["event"],
+            "tool_action_completed_worker_lease_expired",
+        )
+
     def test_worker_cannot_ack_cancel_as_safe_after_claiming_tool_action(self):
         task = self.store.submit('agent', {}, approval_required=False, owner_id='owner', session_id='session')
         self.store.claim_next('worker-a')
