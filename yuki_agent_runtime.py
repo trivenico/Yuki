@@ -331,6 +331,8 @@ class TaskStore:
             }
         if state is None or state["chain_version"] != 1:
             raise ValueError("task event chain state is missing or unsupported")
+        if state["integrity_status"] not in {"verified", "legacy_unverified"}:
+            raise ValueError("task event chain integrity status is invalid")
         previous_hash = "0" * 64
         for row in rows:
             if (row["chain_version"] != 1
