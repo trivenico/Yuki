@@ -976,6 +976,96 @@ class ConversationRuntimeTests(unittest.TestCase):
             ])
             self.assertTrue(runtime._closed)
 
+    def test_runtime_drains_admitted_http_requests_before_closing_dependencies(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory,
+                 "api_request_drain_timeout_seconds": 2.0},
+                auth_service=auth, agent_loop=_loop(),
+            )
+            entered = asyncio.Event()
+            release = asyncio.Event()
+
+            async def blocking_web(scope, receive, send):
+                entered.set()
+                await release.wait()
+                await send({"type": "http.response.start", "status": 200, "headers": []})
+                await send({"type": "http.response.body", "body": b"ok"})
+
+            runtime.web = blocking_web
+
+            async def exercise():
+                async def receive():
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                async def send(message):
+                    return None
+
+                request = asyncio.create_task(runtime(
+                    {"type": "http", "method": "GET", "path": "/health",
+                     "headers": [], "query_string": b"", "http_version": "1.1"},
+                    receive, send,
+                ))
+                await asyncio.wait_for(entered.wait(), timeout=1.0)
+                self.assertEqual(runtime.health["active_http_requests"], 1)
+                shutdown = asyncio.create_task(asyncio.to_thread(runtime.close))
+                await asyncio.sleep(0.02)
+                self.assertFalse(shutdown.done())
+                self.assertFalse(runtime._application_closed)
+                release.set()
+                await request
+                await shutdown
+                self.assertEqual(runtime.health["active_http_requests"], 0)
+                self.assertTrue(runtime._closed)
+
+            asyncio.run(exercise())
+
+    def test_request_drain_timeout_keeps_dependencies_open_and_can_retry(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory,
+                 "api_request_drain_timeout_seconds": 0.01},
+                auth_service=auth, agent_loop=_loop(),
+            )
+            entered = asyncio.Event()
+            release = asyncio.Event()
+
+            async def blocking_web(scope, receive, send):
+                entered.set()
+                await release.wait()
+
+            runtime.web = blocking_web
+
+            async def exercise():
+                async def receive():
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                async def send(message):
+                    return None
+
+                request = asyncio.create_task(runtime(
+                    {"type": "http", "method": "GET", "path": "/health",
+                     "headers": [], "query_string": b"", "http_version": "1.1"},
+                    receive, send,
+                ))
+                await asyncio.wait_for(entered.wait(), timeout=1.0)
+                with self.assertRaisesRegex(RuntimeError, "timed out draining"):
+                    await asyncio.to_thread(runtime.close)
+                self.assertEqual(runtime.health["request_drain_error"], "http_request_drain_timeout")
+                self.assertFalse(runtime._application_closed)
+                release.set()
+                await request
+                await asyncio.to_thread(runtime.close)
+                self.assertTrue(runtime._closed)
+
+            asyncio.run(exercise())
+
     def test_runtime_rejects_http_requests_after_shutdown_begins(self):
         import asyncio
         with tempfile.TemporaryDirectory() as directory:
