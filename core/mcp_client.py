@@ -220,6 +220,11 @@ class MCPHTTPClient:
                 pass
             raise
         except Exception:
+            if self._execution_ledger is not None:
+                try:
+                    self._execution_ledger.mark_unknown(execution_id, call_id)
+                except Exception:
+                    pass
             try:
                 self._record_execution("outcome_unknown", invocation_id, name, payload_hash, execution_id, call_id)
             except Exception:
