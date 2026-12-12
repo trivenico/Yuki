@@ -62,7 +62,7 @@ class SQLiteResearchRunnerIdentityRegistry:
         self.database_path = prepare_private_sqlite_path(database_path)
         with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
-            db.execute("""
+            db.executescript("""
                 CREATE TABLE IF NOT EXISTS research_runner_identities (
                     certificate_sha256 TEXT PRIMARY KEY,
                     spiffe_id TEXT NOT NULL UNIQUE,
@@ -72,7 +72,25 @@ class SQLiteResearchRunnerIdentityRegistry:
                     active INTEGER NOT NULL CHECK(active IN (0,1)),
                     created_at_unix INTEGER NOT NULL,
                     revoked_at_unix INTEGER
-                )
+                );
+                CREATE TABLE IF NOT EXISTS research_runner_identity_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    certificate_sha256 TEXT NOT NULL,
+                    spiffe_id TEXT NOT NULL,
+                    owner_id TEXT NOT NULL,
+                    runner_id TEXT NOT NULL,
+                    key_id TEXT NOT NULL,
+                    action TEXT NOT NULL CHECK(action IN ('registered','revoked')),
+                    occurred_at_unix INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_research_runner_identity_events_fingerprint
+                    ON research_runner_identity_events(certificate_sha256,event_id);
+                CREATE TRIGGER IF NOT EXISTS research_runner_identity_events_no_update
+                    BEFORE UPDATE ON research_runner_identity_events
+                    BEGIN SELECT RAISE(ABORT, 'research_runner_identity_event_immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS research_runner_identity_events_no_delete
+                    BEFORE DELETE ON research_runner_identity_events
+                    BEGIN SELECT RAISE(ABORT, 'research_runner_identity_event_immutable'); END;
             """)
 
     def _connect(self):
@@ -96,14 +114,26 @@ class SQLiteResearchRunnerIdentityRegistry:
             raise ValueError("research_runner_registry_timestamp_invalid")
         with closing(self._connect()) as db:
             try:
+                db.execute("BEGIN IMMEDIATE")
                 db.execute(
                     """INSERT INTO research_runner_identities
                     (certificate_sha256,spiffe_id,owner_id,runner_id,key_id,active,created_at_unix)
                     VALUES (?,?,?,?,?,1,?)""",
                     (peer.certificate_sha256, peer.spiffe_id, owner_id, runner_id, key_id, now_unix),
                 )
+                db.execute(
+                    """INSERT INTO research_runner_identity_events
+                    (certificate_sha256,spiffe_id,owner_id,runner_id,key_id,action,occurred_at_unix)
+                    VALUES (?,?,?,?,?,'registered',?)""",
+                    (peer.certificate_sha256, peer.spiffe_id, owner_id, runner_id, key_id, now_unix),
+                )
+                db.commit()
             except sqlite3.IntegrityError as exc:
+                db.rollback()
                 raise ValueError("research_runner_identity_already_registered") from exc
+            except Exception:
+                db.rollback()
+                raise
 
     def revoke(self, *, certificate_sha256: str, now_unix: int) -> None:
         if type(certificate_sha256) is not str or not _HEX64.fullmatch(certificate_sha256):
@@ -113,8 +143,8 @@ class SQLiteResearchRunnerIdentityRegistry:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                """SELECT created_at_unix FROM research_runner_identities
-                WHERE certificate_sha256=? AND active=1""",
+                """SELECT certificate_sha256,spiffe_id,owner_id,runner_id,key_id,created_at_unix
+                FROM research_runner_identities WHERE certificate_sha256=? AND active=1""",
                 (certificate_sha256,),
             ).fetchone()
             if row is None:
@@ -131,6 +161,13 @@ class SQLiteResearchRunnerIdentityRegistry:
             if changed != 1:
                 db.rollback()
                 raise KeyError("active_research_runner_identity_not_found")
+            db.execute(
+                """INSERT INTO research_runner_identity_events
+                (certificate_sha256,spiffe_id,owner_id,runner_id,key_id,action,occurred_at_unix)
+                VALUES (?,?,?,?,?,'revoked',?)""",
+                (row["certificate_sha256"], row["spiffe_id"], row["owner_id"],
+                 row["runner_id"], row["key_id"], now_unix),
+            )
             db.commit()
 
     def authorize(self, *, certificate_sha256: str, spiffe_id: str) -> AuthorizedResearchRunner:
