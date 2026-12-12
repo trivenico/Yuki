@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import threading
 import time
 from dataclasses import dataclass
@@ -50,6 +51,29 @@ class SandboxEvidenceChallenge:
             raise SandboxEvidenceError("manifest digest is invalid")
         if type(self.expires_at_unix_ns) is not int or self.expires_at_unix_ns <= 0:
             raise SandboxEvidenceError("challenge expiry must be a positive integer")
+
+
+def create_sandbox_evidence_challenge(
+    manifest: SandboxExecutionManifest,
+    *,
+    execution_id: str,
+    ttl_seconds: int = 15,
+    now_unix_ns: int | None = None,
+) -> SandboxEvidenceChallenge:
+    """Create an unpredictable, short-lived challenge for one manifest."""
+    if not isinstance(manifest, SandboxExecutionManifest):
+        raise TypeError("manifest must be SandboxExecutionManifest")
+    if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 60:
+        raise SandboxEvidenceError("challenge TTL must be between 1 and 60 seconds")
+    now = time.time_ns() if now_unix_ns is None else now_unix_ns
+    if type(now) is not int or now <= 0:
+        raise SandboxEvidenceError("challenge clock value is invalid")
+    return SandboxEvidenceChallenge(
+        nonce=secrets.token_hex(32),
+        execution_id=execution_id,
+        manifest_digest=manifest.digest,
+        expires_at_unix_ns=now + ttl_seconds * 1_000_000_000,
+    )
 
 
 @dataclass(frozen=True)
