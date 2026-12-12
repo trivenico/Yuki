@@ -565,6 +565,7 @@ class TaskStore:
                 (now_text,),
             ).fetchall()
             for row in expired:
+                self._verify_event_chain(db, row["id"])
                 lease_invalid = _parse_aware_timestamp(row["lease_expires_at"]) is None
                 if not _lease_expired(row["lease_expires_at"], now):
                     continue
@@ -618,6 +619,7 @@ class TaskStore:
                 (now_text,),
             ).fetchall()
             for row in overdue:
+                self._verify_event_chain(db, row["id"])
                 db.execute(
                     "UPDATE agent_tasks SET status='failed',awaiting_tool_approval=0,updated_at=?,error=? WHERE id=?",
                     (now_text, "task deadline expired before execution", row["id"]),
@@ -635,6 +637,7 @@ class TaskStore:
             """, (now_text, owner_hash, owner_hash, session_hash, session_hash)).fetchone()
             if row is None:
                 return None
+            self._verify_event_chain(db, row["id"])
             db.execute("""
                 UPDATE agent_tasks SET status='running',attempts=attempts+1,worker_id=?,
                     lease_expires_at=?,updated_at=?,error=NULL WHERE id=?
@@ -657,6 +660,7 @@ class TaskStore:
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             if _lease_expired(row["lease_expires_at"], now):
@@ -976,6 +980,7 @@ class TaskStore:
             ).fetchone()
             if row is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if row["status"] in TERMINAL:
                 return self._decode(row)
             if row["status"] == "running":
