@@ -190,33 +190,45 @@ def build_handlers_from_provider_manager(
     if not callable(selected_factory):
         raise TypeError("provider_manager must expose create_selected_adapter().")
     routed_factory = getattr(provider_manager, "create_routed_adapter", None)
-    cache = {}
     handlers = {}
     for agent_id, role in agent_roles.items():
         preferences = normalized_preferences.get(agent_id)
-        cache_key = ("routed", preferences, allow_cloud) if preferences else ("selected",)
-        if cache_key not in cache:
-            if preferences:
-                if not callable(routed_factory):
-                    raise TypeError("provider_manager must expose create_routed_adapter() for routed agents.")
-                cache[cache_key] = routed_factory(
-                    required=("text",), preference=preferences, allow_cloud=allow_cloud,
+        if preferences:
+            if not callable(routed_factory):
+                raise TypeError("provider_manager must expose create_routed_adapter() for routed agents.")
+            # Resolve the route for every invocation. A provider disabled or
+            # removed after worker construction must not remain usable through
+            # a cached adapter. The preference is strict: no implicit fallback.
+            def adapter_factory(_preferences=preferences):
+                return routed_factory(
+                    required=("text",), preference=_preferences,
+                    allow_cloud=allow_cloud,
                 )
-            else:
-                current_factory = getattr(provider_manager, "current", None)
-                current_info = current_factory() if callable(current_factory) else None
-                selected_name = getattr(current_info, "name", None)
-                if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
-                    cache[cache_key] = routed_factory(
-                        required=("text",), preference=(selected_name,),
+        else:
+            current_factory = getattr(provider_manager, "current", None)
+            current_info = current_factory() if callable(current_factory) else None
+            selected_name = getattr(current_info, "name", None)
+            if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
+                def adapter_factory(_selected_name=selected_name):
+                    return routed_factory(
+                        required=("text",), preference=(_selected_name,),
                         allow_cloud=allow_cloud,
                     )
-                else:
-                    cache[cache_key] = selected_factory()
-            if cache[cache_key] is None:
+            else:
+                # Managers without an explicit route identity own the selected
+                # provider decision. Reacquire it per call rather than retaining
+                # a potentially disabled adapter from runtime construction.
+                def adapter_factory():
+                    return selected_factory()
+
+        def invoke(request: str, *, _factory=adapter_factory, _role=role):
+            adapter = _factory()
+            if adapter is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
-        role_handlers = build_provider_specialist_handlers(cache[cache_key])
-        handler = role_handlers[role]
+            role_handler = build_provider_specialist_handlers(adapter)[_role]
+            return role_handler(request)
+
+        handler = invoke
         if provider_health_store is not None:
             handler = observe_provider_handler(
                 handler, health_store=provider_health_store,
