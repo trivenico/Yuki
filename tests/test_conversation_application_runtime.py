@@ -8,6 +8,7 @@ from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.approval_recovery import ApprovalRecoveryScanner
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from core.structured_tool_protocol import StructuredToolProtocol
 
 
@@ -244,6 +245,34 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
                         semantic_verifier=shared,
                     )
             self.assertEqual(shared.close_calls, 1)
+
+    def test_startup_refresh_scans_mcp_recovery_authority(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteApprovalAuditLog(str(Path(directory) / "mcp-audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "mcp-ledger.sqlite3"))
+            scanner = ApprovalRecoveryScanner(audit, ledger)
+            runtime = build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(),
+                store_factory=lambda config: ConversationStore(Path(directory) / "conversation.sqlite3"),
+                mcp_recovery_scanner=scanner, tool_execution_ledger=ledger,
+            )
+            self.assertIs(runtime.mcp_recovery_scanner, scanner)
+            self.assertEqual(runtime.refresh_approval_recovery(), ())
+            self.assertEqual(runtime.mcp_recovery_candidates, ())
+            runtime.close()
+
+    def test_mcp_recovery_scanner_must_share_application_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit = SQLiteApprovalAuditLog(str(Path(directory) / "audit.sqlite3"))
+            scanner_ledger = SQLiteToolExecutionLedger(str(Path(directory) / "scanner-ledger.sqlite3"))
+            configured_ledger = SQLiteToolExecutionLedger(str(Path(directory) / "configured-ledger.sqlite3"))
+            scanner = ApprovalRecoveryScanner(audit, scanner_ledger)
+            with self.assertRaisesRegex(ValueError, "must share the configured execution ledger"):
+                build_conversation_application_runtime(
+                    {}, agent_loop=_agent_loop(), mcp_recovery_scanner=scanner,
+                    tool_execution_ledger=configured_ledger,
+                    store_factory=lambda config: self.fail("store must not open"),
+                )
 
     def test_api_runtime_can_leave_owner_resolution_to_authenticated_surface(self):
         with tempfile.TemporaryDirectory() as directory:
