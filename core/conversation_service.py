@@ -703,6 +703,16 @@ class ConversationService:
             if self._active_replies:
                 raise RuntimeError("conversation_service_has_active_replies")
             self.working_memory.close()
+            # Release owner-scoped resolver closures only after active replies
+            # have drained and working-memory shutdown has succeeded. These
+            # closures retain per-owner loop/tracker caches for the lifetime of
+            # the service; the separately injected owner-loop lifecycle remains
+            # responsible for closing any loops it owns.
+            self.agent_loop_for_owner = None
+            self.memory_for_owner = None
+            self.task_result_context_for_owner = None
+            self.knowledge_context_for_owner = None
+            self.knowledge_indexer = None
             self._closed = True
     def set_role(self, name: str) -> dict[str, Any]:
         """Select response guidance only; permissions are unchanged."""
@@ -741,6 +751,8 @@ class ConversationService:
         )
 
     def _approval_loop(self, *, owner_id: str, conversation_id: str):
+        if self._closed:
+            raise RuntimeError("conversation service is closed.")
         # Prove conversation ownership before resolving the owner's guarded loop.
         self.store.get_conversation(owner_id=owner_id, conversation_id=conversation_id)
         loop = self.agent_loop
