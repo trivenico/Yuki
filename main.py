@@ -124,11 +124,23 @@ def _register_provider_worker_guard(provider, controller):
         _PROVIDER_WORKER_GUARDS.setdefault(id(provider), []).append(controller)
 
 
+def _runtime_resource_is_closed(runtime):
+    """Read lifecycle state from the supported runtime contracts."""
+    closed = getattr(runtime, "closed", None)
+    if isinstance(closed, bool):
+        return closed
+    try:
+        health = runtime.health
+    except Exception:
+        return False
+    return isinstance(health, dict) and health.get("status") == "closed"
+
+
 def _register_provider_runtime_guard(provider, runtime):
     """Keep a shared provider alive until every dependent runtime closes."""
     if provider is not None and runtime is not None:
         _PROVIDER_RUNTIME_GUARDS.setdefault(id(provider), []).append(
-            lambda _runtime=runtime: getattr(_runtime, "closed", False) is True
+            lambda _runtime=runtime: _runtime_resource_is_closed(_runtime)
         )
 
 
@@ -727,6 +739,9 @@ def main():
         raise RuntimeError(
             f"Required Yuki Brain task runtime could not be composed ({type(exc).__name__}); refusing degraded startup."
         ) from exc
+    # Register provider ownership for the durable task runtime as well as
+    # conversation runtime; both embed adapters over the shared provider.
+    _register_provider_runtime_guard(ai.provider, task_runtime)
     # Register the worker dependency as soon as the task runtime is acquired.
     # Later startup/audit failures can then never close it under a live worker.
     if local_workers is not None:
