@@ -351,6 +351,24 @@ class TaskStoreTests(unittest.TestCase):
         self.assertIsNone(candidate["pending_step_id"])
         self.assertIsNone(candidate["plan_digest"])
 
+    def test_idempotent_submission_reuse_refuses_corrupted_event_history(self):
+        task = self.store.submit(
+            "idempotent-integrity", {"request": "same"},
+            idempotency_key="integrity-idempotency-key",
+            approval_required=False,
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=?",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.submit(
+                "idempotent-integrity", {"request": "same"},
+                idempotency_key="integrity-idempotency-key",
+                approval_required=False,
+            )
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
