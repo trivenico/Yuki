@@ -48,6 +48,23 @@ class SpecialistCatalogTests(unittest.TestCase):
         self.assertEqual(agent_by_capability["market_research"].agent_id, "yuki_market_research")
         self.assertEqual(agent_by_capability["backend_engineering"].agent_id, "yuki_backend_engineering")
 
+    def test_additional_specialist_intents_resolve_to_catalog_profiles(self):
+        planner = SpecialistIntentPlanner(Planner(max_steps=5))
+        cases = (
+            ("Analyze industry trends", "research", "industry_analysis"),
+            ("Research sustainability impacts", "research", "sustainability_research"),
+            ("Assess geopolitical risks", "research", "geopolitical_research"),
+            ("Map the process workflow", "research", "process_analysis"),
+            ("Define product requirements", "research", "requirements_analysis"),
+            ("Build an LLM integration", "implementation", "ai_engineering"),
+            ("Prepare workforce planning", "summary", "people_operations"),
+        )
+        for goal, task_id, capability in cases:
+            with self.subTest(goal=goal):
+                tasks = planner.decompose(goal)
+                task = next(item for item in tasks if item.task_id == task_id)
+                self.assertEqual(task.required_capabilities, (capability,))
+
     def test_coordinator_definitions_are_valid_and_unique(self):
         agents = build_specialist_agents()
         self.assertEqual(len(agents), 100)
