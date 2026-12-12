@@ -169,10 +169,17 @@ class TaskEventCheckpointArchiver:
             version_id = raw["version_id"]
             if not isinstance(version_id, str) or not version_id.strip() or len(version_id) > 512:
                 raise ValueError("task_event_archive_version_invalid")
-            returned_retention = datetime.fromisoformat(raw["retention_until"])
-            archived_at = datetime.fromisoformat(raw["archived_at"])
+            try:
+                returned_retention = datetime.fromisoformat(raw["retention_until"])
+                archived_at = datetime.fromisoformat(raw["archived_at"])
+            except (TypeError, ValueError):
+                raise ValueError("task_event_archive_receipt_timestamp_invalid") from None
+            observed_at = datetime.now(timezone.utc)
             if (returned_retention.tzinfo is None or archived_at.tzinfo is None
-                    or returned_retention.astimezone(timezone.utc) < retention_until):
+                    or returned_retention.astimezone(timezone.utc) < retention_until
+                    or archived_at.astimezone(timezone.utc) > observed_at + timedelta(minutes=5)
+                    or returned_retention.astimezone(timezone.utc)
+                    < archived_at.astimezone(timezone.utc) + timedelta(days=self.retention_days)):
                 raise ValueError("task_event_archive_retention_invalid")
 
             readback = self.archive.get(object_key=object_key, version_id=version_id)
@@ -239,9 +246,10 @@ class TaskEventCheckpointArchiver:
             raise ValueError("task_event_archive_key_id_untrusted")
         object_key, version_id = receipt["object_key"], receipt["version_id"]
         digest = receipt["content_sha256"]
-        if not isinstance(object_key, str) or not object_key.startswith(
-            f"yuki/task-event-checkpoints/{self.key_id}/"
-        ):
+        if (not isinstance(object_key, str) or len(object_key) > 1024
+                or not object_key.startswith(
+                    f"yuki/task-event-checkpoints/{self.key_id}/"
+                )):
             raise ValueError("task_event_archive_object_key_invalid")
         if not isinstance(version_id, str) or not version_id.strip() or len(version_id) > 512:
             raise ValueError("task_event_archive_version_invalid")
@@ -250,16 +258,43 @@ class TaskEventCheckpointArchiver:
         content = self.archive.get(object_key=object_key, version_id=version_id)
         if not isinstance(content, bytes) or hashlib.sha256(content).hexdigest() != digest:
             raise ValueError("task_event_archive_readback_digest_mismatch")
-        envelope = json.loads(content.decode("utf-8"))
+        try:
+            envelope = json.loads(content.decode("utf-8", errors="strict"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("task_event_checkpoint_envelope_invalid") from None
         if not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}:
             raise ValueError("task_event_checkpoint_envelope_invalid")
         payload = envelope["payload"]
-        signature = base64.b64decode(envelope["signature"], validate=True)
-        if not isinstance(payload, dict) or payload.get("schema_version") != 1:
-            raise ValueError("task_event_checkpoint_payload_invalid")
-        if payload.get("key_id") != self.key_id or envelope["signature"] != receipt["signature"]:
+        signature_text = envelope["signature"]
+        if (not isinstance(signature_text, str) or not signature_text
+                or len(signature_text) > 2048 or signature_text != receipt["signature"]):
             raise ValueError("task_event_checkpoint_receipt_identity_mismatch")
+        try:
+            signature = base64.b64decode(signature_text, validate=True)
+        except (ValueError, TypeError):
+            raise ValueError("task_event_checkpoint_signature_encoding_invalid") from None
+        required_payload = {
+            "schema_version", "key_id", "task_id", "event_sequence",
+            "chain_version", "previous_hash", "event_hash", "created_at", "event",
+        }
+        if (not isinstance(payload, dict) or set(payload) != required_payload
+                or type(payload.get("schema_version")) is not int
+                or payload["schema_version"] != 1):
+            raise ValueError("task_event_checkpoint_payload_invalid")
+        if payload.get("key_id") != self.key_id:
+            raise ValueError("task_event_checkpoint_receipt_identity_mismatch")
+        if (type(payload.get("chain_version")) is not int or payload["chain_version"] < 1
+                or not isinstance(payload.get("previous_hash"), str)
+                or re.fullmatch(r"[a-f0-9]{64}", payload["previous_hash"]) is None
+                or not isinstance(payload.get("created_at"), str)
+                or not isinstance(payload.get("event"), dict)
+                or set(payload["event"]) != {"at", "name", "details"}
+                or not isinstance(payload["event"]["at"], str)
+                or not isinstance(payload["event"]["name"], str)
+                or not isinstance(payload["event"]["details"], dict)):
+            raise ValueError("task_event_checkpoint_payload_identity_invalid")
         if (not isinstance(payload.get("task_id"), str) or not payload["task_id"]
+                or len(payload["task_id"]) > 256
                 or type(payload.get("event_sequence")) is not int or payload["event_sequence"] < 1
                 or not isinstance(payload.get("event_hash"), str)
                 or re.fullmatch(r"[a-f0-9]{64}", payload["event_hash"]) is None):
@@ -270,7 +305,10 @@ class TaskEventCheckpointArchiver:
         except (TypeError, ValueError):
             raise ValueError("task_event_archive_receipt_timestamp_invalid") from None
         if (retention_until.tzinfo is None or archived_at.tzinfo is None
-                or retention_until <= archived_at):
+                or retention_until.astimezone(timezone.utc)
+                < archived_at.astimezone(timezone.utc) + timedelta(days=self.retention_days)
+                or archived_at.astimezone(timezone.utc)
+                > datetime.now(timezone.utc) + timedelta(minutes=5)):
             raise ValueError("task_event_archive_receipt_timestamp_invalid")
         if not self.verifier.verify(
             key_id=self.key_id, payload=_canonical(payload), signature=signature,
