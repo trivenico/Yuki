@@ -435,7 +435,9 @@ class YukiConversationAPI:
                     expected_version=payload["expected_version"],
                     tools=tools,
                     task_result_id=payload.get("task_result_id"),
-                    on_text_delta=lambda text: publish({"type": "delta", "text": text}),
+                    # Release answer text only in the terminal result, alongside
+                    # the verification metadata bound to the persisted message.
+                    # Separate delta frames could be consumed without provenance.
                     cancellation_requested=cancellation.is_set,
                 )
                 publish({"type": "cancelled" if result.get("status") == "cancelled" else "completed", "result": result})
