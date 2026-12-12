@@ -240,6 +240,9 @@ class ApprovalRecoveryScanner:
             or self.RESOLVE_PERMISSION not in principal.permissions
         ):
             raise PermissionError("Administrator recovery permission is required.")
+        if (not isinstance(decision, str)
+                or decision not in {"executed", "not_executed", "unresolved"}):
+            raise ValueError("invalid_recovery_decision")
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
 
