@@ -14,6 +14,18 @@ class Chat:
         if self.fail_authorization:
             raise PermissionError("session expired")
         return "shared chat reply"
+    def respond_with_metadata(self, message, **kwargs):
+        answer = self.respond(message, **kwargs)
+        return {
+            "answer": answer,
+            "verification": {
+                "schema": "yuki.verification-provenance.v1",
+                "citation_integrity": "passed",
+                "independent_verifier": "accepted",
+                "semantic_entailment": "not_proven",
+                "reason": "verified",
+            },
+        }
     def list_conversations(self, *, limit=50):
         return []
     def select_conversation(self, conversation_id):
@@ -294,6 +306,20 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         self.assertEqual(logout_errors, [])
         self.assertTrue(logout_called.is_set())
         self.assertEqual(chat.close_count, 1)
+
+    def test_bridge_rejects_chat_without_verification_metadata_contract(self):
+        class LegacyChat(Chat):
+            respond_with_metadata = None
+        with self.assertRaisesRegex(TypeError, "shared chat contract"):
+            SharedDesktopControllerBridge(LegacyChat(), self.make()[2])
+
+    def test_metadata_response_fails_closed_without_verification_provenance(self):
+        bridge, chat, _ = self.make()
+        chat.respond_with_metadata = lambda message, **kwargs: {
+            "answer": "unverified answer", "verification": None,
+        }
+        with self.assertRaisesRegex(RuntimeError, "without verification provenance"):
+            bridge.respond_with_metadata("show provenance")
 
     def test_bridge_rejects_missing_specialist_contract(self):
         with self.assertRaises(TypeError):
