@@ -278,6 +278,50 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(heartbeat_threads), 1)
         self.assertFalse(heartbeat_threads[0].is_alive())
 
+    def test_run_once_waits_for_inflight_heartbeat_before_returning(self):
+        import threading
+
+        task = self._task()
+        heartbeat_entered = threading.Event()
+        release_heartbeat = threading.Event()
+        run_finished = threading.Event()
+        outcomes = []
+        original_heartbeat = self.store.heartbeat
+        self.store.busy_timeout_ms = 1
+
+        def blocked_heartbeat(*args, **kwargs):
+            heartbeat_entered.set()
+            if not release_heartbeat.wait(timeout=3):
+                raise TimeoutError("test_heartbeat_release_timeout")
+            return original_heartbeat(*args, **kwargs)
+
+        self.store.heartbeat = blocked_heartbeat
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-heartbeat-lifecycle",
+            handlers={"read_only": lambda *_args, **_kwargs: {"finished": True}},
+            lease_seconds=1,
+        )
+
+        def run():
+            try:
+                outcomes.append(worker.run_once())
+            finally:
+                run_finished.set()
+
+        thread = threading.Thread(target=run)
+        try:
+            thread.start()
+            self.assertTrue(heartbeat_entered.wait(timeout=2))
+            self.assertFalse(run_finished.wait(timeout=0.05))
+        finally:
+            release_heartbeat.set()
+            thread.join(timeout=3)
+            self.store.heartbeat = original_heartbeat
+
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(run_finished.is_set())
+        self.assertEqual(outcomes[0]["status"], "succeeded")
+
     def test_typed_agent_result_preserves_durable_approval_handoff(self):
         from types import SimpleNamespace
 
