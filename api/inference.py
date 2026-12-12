@@ -202,7 +202,7 @@ class AuthenticatedInferenceAPI:
 
     @staticmethod
     def _public_job(job):
-        value = self._public_job(job)
+        value = job.public_dict()
         if job.result_text is not None:
             value["result_assurance"] = {
                 "execution": "worker_result_recorded",
