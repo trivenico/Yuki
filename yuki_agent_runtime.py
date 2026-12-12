@@ -467,6 +467,7 @@ class TaskStore:
             ).fetchone()
             if row is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if row["status"] != "queued" or not row["approval_required"] or row["approved"]:
                 raise ValueError("task is not awaiting owner approval")
             updated = db.execute(
@@ -1350,6 +1351,7 @@ class TaskStore:
             task = db.execute('SELECT * FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
+            self._verify_event_chain(db, task_id)
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
                 raise ValueError('task is not owned by this running worker')
             if _lease_expired(task['lease_expires_at'], now):
@@ -1395,6 +1397,7 @@ class TaskStore:
             task = db.execute('SELECT * FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
+            self._verify_event_chain(db, task_id)
             pending = db.execute('SELECT * FROM agent_task_tool_approvals WHERE task_id=?', (task_id,)).fetchone()
             if pending is None or pending['status'] != 'pending':
                 raise ValueError('no pending tool approval exists')
@@ -1896,6 +1899,7 @@ class TaskStore:
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             if _lease_expired(task["lease_expires_at"], now):
