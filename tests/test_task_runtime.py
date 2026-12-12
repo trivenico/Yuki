@@ -484,8 +484,12 @@ class TaskRuntimeTests(unittest.TestCase):
         with self.assertRaises(WorkflowConflict):
             self.runtime.retry_failed(actor_id="alice", task_id=task.task_id,
                                       expected_version=task.version)
+        retry_record = self.store.get(retried.task_id)
+        self.assertIsNone(retry_record.approved_by)
+        self.assertIsNone(retry_record.approved_at)
+        self.assertIsNone(retry_record.approved_session_hash)
+        self.assertEqual(retry_record.state, "queued")
         self.assertIsNone(self.store.claim_next(worker_id="worker-b"))
-        self.assertEqual(self.store.get(retried.task_id).state, "queued")
 
     def test_invalid_progress_payload_is_rejected(self):
         task = self.create()
