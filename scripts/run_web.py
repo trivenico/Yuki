@@ -67,13 +67,28 @@ def create_app():
     income_opportunities = SQLiteIncomeOpportunityStore(
         str(workspace / "income-opportunities.sqlite3")
     )
-    return build_conversation_runtime(
-        config, auth_service=auth, agent_loop=agent_loop,
-        provider_catalog=provider_manager.catalog,
-        provider_selector=provider_manager.select,
-        device_pairing=device_pairing, inference_jobs=inference_jobs,
-        income_opportunities=income_opportunities,
-    )
+    try:
+        return build_conversation_runtime(
+            config, auth_service=auth, agent_loop=agent_loop,
+            provider_catalog=provider_manager.catalog,
+            provider_selector=provider_manager.select,
+            device_pairing=device_pairing, inference_jobs=inference_jobs,
+            income_opportunities=income_opportunities,
+        )
+    except Exception as composition_error:
+        # The API factory may have retained partially closed resources. Retry
+        # them at the launcher boundary and preserve any failures for the host.
+        remaining = []
+        for resource in getattr(composition_error, "yuki_cleanup_failures", ()):
+            try:
+                resource.close()
+            except Exception:
+                remaining.append(resource)
+        if remaining:
+            composition_error.yuki_cleanup_failures = tuple(remaining)
+        elif hasattr(composition_error, "yuki_cleanup_failures"):
+            del composition_error.yuki_cleanup_failures
+        raise
 
 
 def main():
