@@ -76,6 +76,14 @@ class AgentTaskStore:
                 (execution_id,),
             ).fetchone()
             if existing:
+                existing_ids = {
+                    row["task_id"] for row in db.execute(
+                        "SELECT task_id FROM agent_task_executions WHERE execution_id = ?",
+                        (execution_id,),
+                    ).fetchall()
+                }
+                if existing_ids != {row[1] for row in rows}:
+                    raise ValueError("execution_id is already bound to a different task set.")
                 return False
             db.executemany("""
                 INSERT INTO agent_task_executions
