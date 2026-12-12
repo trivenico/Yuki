@@ -58,6 +58,73 @@ class TaskStoreTests(unittest.TestCase):
         events = self.store.events(task["id"])
         self.assertEqual([event["event"] for event in events], ["submitted"])
 
+    def test_task_event_anchor_receipt_is_persisted_with_compare_and_swap(self):
+        import hashlib
+
+        task = self.store.submit(
+            "anchor-receipt", {"scope": "receipt"}, approval_required=False,
+        )
+        pending = self.store.pending_task_event_anchors(limit=10)
+        self.assertEqual(len(pending), 1)
+        item = pending[0]
+        receipt = {
+            "object_key": "yuki/task-events/test/1.json",
+            "version_id": "immutable-version-1",
+            "content_sha256": hashlib.sha256(b"signed-checkpoint").hexdigest(),
+            "key_id": "test-public-key",
+            "signature": "base64-signature",
+            "retention_until": "2030-01-01T00:00:00+00:00",
+            "archived_at": "2029-01-01T00:00:00+00:00",
+        }
+        archived = self.store.mark_task_event_anchor_archived(
+            event_sequence=item["event_sequence"],
+            expected_event_hash=item["event_hash"],
+            receipt=receipt,
+        )
+        self.assertEqual(archived["status"], "archived")
+        self.assertEqual(
+            self.store.task_event_anchor_status(task_id=task["id"])["counts"],
+            {"pending": 0, "blocked_legacy": 0, "archived": 1},
+        )
+        # Reconciliation is idempotent only for the exact same receipt.
+        self.store.mark_task_event_anchor_archived(
+            event_sequence=item["event_sequence"],
+            expected_event_hash=item["event_hash"],
+            receipt=receipt,
+        )
+        conflicting = dict(receipt, version_id="different-version")
+        with self.assertRaisesRegex(ValueError, "receipt_conflict"):
+            self.store.mark_task_event_anchor_archived(
+                event_sequence=item["event_sequence"],
+                expected_event_hash=item["event_hash"],
+                receipt=conflicting,
+            )
+
+    def test_task_event_anchor_receipt_rejects_stale_event_hash(self):
+        task = self.store.submit(
+            "anchor-stale-receipt", {}, approval_required=False,
+        )
+        item = self.store.pending_task_event_anchors(limit=1)[0]
+        receipt = {
+            "object_key": "yuki/task-events/test/2.json",
+            "version_id": "immutable-version-2",
+            "content_sha256": "a" * 64,
+            "key_id": "test-public-key",
+            "signature": "base64-signature",
+            "retention_until": "2030-01-01T00:00:00+00:00",
+            "archived_at": "2029-01-01T00:00:00+00:00",
+        }
+        with self.assertRaisesRegex(ValueError, "anchor_hash_conflict"):
+            self.store.mark_task_event_anchor_archived(
+                event_sequence=item["event_sequence"],
+                expected_event_hash="f" * 64,
+                receipt=receipt,
+            )
+        self.assertEqual(
+            self.store.task_event_anchor_status(task_id=task["id"])["counts"]["pending"],
+            1,
+        )
+
     def test_task_event_anchor_outbox_is_atomic_with_verified_event_append(self):
         task = self.store.submit(
             "anchor-outbox", {"scope": "atomic"}, approval_required=False,
