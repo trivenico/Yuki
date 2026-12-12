@@ -56,6 +56,30 @@ def test_repeated_shutdown_closes_each_runtime_only_once(capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_cli_help_does_not_advertise_disabled_cloud_answer_path():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    assert "Disabled: direct cloud answers bypass Brain verification" in source
+    assert "Explicitly send an allow-listed task prompt to cloud" not in source
+    assert source.count("/ask PROMPT") == 1
+
+
+def test_brain_status_exposes_core_gate_separately_from_optional_capabilities():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    assert source.count("Yuki Brain core readiness: ready (required startup dependency gate passed)") == 2
+
+
+def test_skill_command_errors_do_not_terminate_cli_loop():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    assert "Skill operation failed safely" in source
+    assert "Use /skill NAME [ARG]." in source
+
+
 def test_main_fails_closed_when_required_brain_runtime_cannot_compose():
     from pathlib import Path
 
