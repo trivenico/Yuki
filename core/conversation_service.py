@@ -1837,6 +1837,16 @@ class ConversationService:
                         )
                     elif semantic_check_required and self.semantic_verifier is None:
                         verification = _verification_provenance(citation_integrity="passed", independent_verifier="unavailable", reason="verifier_not_configured")
+                        if tool_calls > 0:
+                            # Tool-backed answers require the independent verifier
+                            # as well as durable ledger validation. Without it,
+                            # do not release model text that may depend on tools.
+                            status = "failed"
+                            answer = (
+                                "I could not safely present that answer because "
+                                "independent verification is not configured for "
+                                "guarded tool results."
+                            )
                     elif semantic_check_required:
                         semantic_evidence = _build_semantic_verification_evidence(provider_results, reconciled_claims)
                         if tool_calls > 0:
