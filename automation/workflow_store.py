@@ -265,10 +265,8 @@ class WorkflowRunStore:
                         (existing["run_id"],),
                     ).fetchone()
                     if prior_event is None:
-                        self._append_task_event_in_transaction(
-                            db, existing["run_id"], kind="task.created",
-                            actor_id=event_actor_id, payload=event_payload,
-                            expected_version=existing["version"], now=now,
+                        raise WorkflowTransitionError(
+                            "existing task has no creation evidence; manual review is required."
                         )
                 return self._row(db.execute(
                     "SELECT * FROM workflow_runs WHERE run_id=?", (existing["run_id"],)
