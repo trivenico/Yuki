@@ -146,6 +146,12 @@ class WorkflowRunStore:
                 "ON workflow_runs(state, lease_expires_at)"
             )
             db.execute("""
+                CREATE TABLE IF NOT EXISTS revoked_approval_sessions (
+                    session_hash TEXT PRIMARY KEY,
+                    revoked_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS task_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_id TEXT NOT NULL,
@@ -303,6 +309,12 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            revoked = db.execute(
+                "SELECT 1 FROM revoked_approval_sessions WHERE session_hash=?",
+                (session_hash,),
+            ).fetchone()
+            if revoked is not None:
+                raise WorkflowTransitionError("revoked session cannot approve tasks.")
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
@@ -322,6 +334,18 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
 
+    def revoke_approval_session(self, session_hash: str) -> None:
+        """Persist a session revocation before cancelling its queued/in-flight work."""
+        if (not isinstance(session_hash, str) or len(session_hash) != 64
+                or any(char not in "0123456789abcdef" for char in session_hash)):
+            raise ValueError("session_hash must be a lowercase SHA-256 digest.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT OR IGNORE INTO revoked_approval_sessions(session_hash, revoked_at) VALUES (?, ?)",
+                (session_hash, _now()),
+            )
+
     def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
@@ -337,6 +361,8 @@ class WorkflowRunStore:
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
                 "SELECT * FROM workflow_runs WHERE state='queued' "
+                "AND (approved_session_hash IS NULL OR approved_session_hash NOT IN "
+                "(SELECT session_hash FROM revoked_approval_sessions)) "
                 "ORDER BY created_at, run_id LIMIT 100"
             ).fetchall()
             row = next((
