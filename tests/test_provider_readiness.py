@@ -49,6 +49,16 @@ class ProviderReadinessTests(unittest.TestCase):
         self.assertEqual(result["provider"], "openai")
         self.assertEqual(result["status"], "configured")
 
+    def test_hybrid_requires_local_route_and_reports_cloud_route_separately(self):
+        result = build_provider_readiness(
+            {"provider": "hybrid", "ollama_model": "qwen-local"},
+            environ={"YUKI_CLOUD_TASKS": "research", "YUKI_CLOUD_MODEL": "gpt-4.1-mini"},
+            executable_finder=lambda name: "/usr/bin/ollama" if name == "ollama" else None,
+        )
+        self.assertEqual(result["status"], "configured")
+        self.assertIn("cloud tasks are not fully configured", result["detail"])
+        self.assertFalse(result["verified"])
+
     def test_unknown_provider_fails_closed(self):
         result = build_provider_readiness(
             {"provider": "unknown"},
