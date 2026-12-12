@@ -1491,7 +1491,6 @@ class ConversationRuntimeTests(unittest.TestCase):
         from cryptography.hazmat.primitives import serialization
         from core.mcp_runtime import MCPRuntimeService
         from core.mcp_tool_policy_store import SQLiteMCPToolPolicyStore
-        from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1507,7 +1506,6 @@ class ConversationRuntimeTests(unittest.TestCase):
                 execution_ledger=ledger,
             )
             original_scanner = mcp_runtime.recovery_scanner
-            receipt_store = SQLiteMCPProviderReceiptStore(str(root / "receipts.sqlite"))
             private_key = Ed25519PrivateKey.generate()
             public_key = private_key.public_key().public_bytes(
                 encoding=serialization.Encoding.Raw,
@@ -1530,6 +1528,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                             {
                                 "storage_backend": "sqlite",
                                 "workspace": directory,
+                                "mcp_provider_receipt_store_path": str(root / "receipts.sqlite"),
                                 "mcp_provider_receipt_key_refs": {
                                     ("provider", "account"):
                                         "YUKI_TEST_PROVIDER_RECEIPT_PUBLIC_KEY",
@@ -1539,7 +1538,6 @@ class ConversationRuntimeTests(unittest.TestCase):
                             agent_loop=_loop(),
                             mcp_runtime=mcp_runtime,
                             tool_execution_ledger=ledger,
-                            mcp_provider_receipt_store=receipt_store,
                         )
 
             self.assertIs(mcp_runtime.recovery_scanner, original_scanner)
