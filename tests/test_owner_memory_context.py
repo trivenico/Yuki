@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from companion.memory import MemoryContextAdapter, MemoryStore, OwnerMemoryContextFactory
+from companion.memory import (
+    MemoryConsentStore, MemoryContextAdapter, MemoryStore, OwnerMemoryContextFactory,
+)
 from core.memory_context import build_memory_context_system_text
 
 
@@ -61,6 +63,47 @@ class OwnerMemoryContextTests(unittest.TestCase):
             entries = store.context_entries(query="tea morning", limit=10)
             self.assertEqual(entries[0]["id"], first["id"])
             self.assertEqual(entries[0]["provenance"], "owner_explicit")
+
+    def test_consent_is_persisted_per_owner_and_defaults_to_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "consent.json"
+            first_instance = MemoryConsentStore(path)
+            self.assertFalse(first_instance.is_enabled("alice"))
+            first_instance.set_enabled("alice", True)
+            first_instance.set_enabled("bob", False)
+
+            restarted_instance = MemoryConsentStore(path)
+            self.assertTrue(restarted_instance.is_enabled("alice"))
+            self.assertFalse(restarted_instance.is_enabled("bob"))
+            restarted_instance.set_enabled("alice", False)
+            self.assertFalse(first_instance.is_enabled("alice"))
+
+    def test_consent_store_rejects_non_boolean_decisions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryConsentStore(Path(directory) / "consent.json")
+            with self.assertRaisesRegex(TypeError, "boolean"):
+                store.set_enabled("owner", 1)
+
+    def test_consent_store_corruption_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "consent.json"
+            path.write_text('{"owner": "enabled"}', encoding="utf-8")
+            store = MemoryConsentStore(path)
+            with self.assertRaisesRegex(RuntimeError, "invalid structure"):
+                store.is_enabled("owner")
+
+    def test_consent_store_drives_owner_memory_factory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            consent = MemoryConsentStore(root / "consent.json")
+            factory = OwnerMemoryContextFactory(
+                root / "owners", consent_for_owner=consent.is_enabled,
+            )
+            self.assertFalse(factory("owner").context_enabled)
+            consent.set_enabled("owner", True)
+            self.assertTrue(factory("owner").context_enabled)
+            consent.set_enabled("owner", False)
+            self.assertFalse(factory("owner").context_enabled)
 
     def test_adapter_rejects_ambiguous_consent_state(self):
         with tempfile.TemporaryDirectory() as directory:
