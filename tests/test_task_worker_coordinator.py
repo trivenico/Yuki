@@ -237,6 +237,47 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         names = [event["event"] for event in self.store.events(task["id"])]
         self.assertIn("heartbeat", names)
 
+    def test_heartbeat_thread_is_joined_through_store_busy_window(self):
+        import threading
+        from unittest.mock import patch
+
+        task = self._task()
+        heartbeat_entered = threading.Event()
+        heartbeat_threads = []
+        original_heartbeat = self.store.heartbeat
+        original_start = threading.Thread.start
+
+        def delayed_heartbeat(*args, **kwargs):
+            heartbeat_entered.set()
+            # Model a store operation blocked longer than the old one-second
+            # cleanup join, but shorter than the configured SQLite busy window.
+            time.sleep(1.5)
+            return original_heartbeat(*args, **kwargs)
+
+        def capture_start(thread, *args, **kwargs):
+            if thread.name.startswith("yuki-task-lease-"):
+                heartbeat_threads.append(thread)
+            return original_start(thread, *args, **kwargs)
+
+        self.store.heartbeat = delayed_heartbeat
+        try:
+            worker = TaskWorkerCoordinator(
+                task_store=self.store, worker_id="worker-heartbeat-cleanup",
+                handlers={"read_only": lambda *_args, **_kwargs: (
+                    time.sleep(0.45) or {"finished": True}
+                )},
+                lease_seconds=1,
+            )
+            with patch.object(threading.Thread, "start", new=capture_start):
+                result = worker.run_once()
+        finally:
+            self.store.heartbeat = original_heartbeat
+
+        self.assertEqual(result["status"], "succeeded")
+        self.assertTrue(heartbeat_entered.is_set())
+        self.assertEqual(len(heartbeat_threads), 1)
+        self.assertFalse(heartbeat_threads[0].is_alive())
+
     def test_typed_agent_result_preserves_durable_approval_handoff(self):
         from types import SimpleNamespace
 
