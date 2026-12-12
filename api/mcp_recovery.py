@@ -71,10 +71,17 @@ class AuthenticatedMCPRecoveryAPI:
             if method != "POST":
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             payload = await self._body(receive)
-            if not isinstance(payload, dict) or set(payload) != {"decision", "reason"}:
+            if (not isinstance(payload, dict)
+                    or set(payload) not in ({"decision", "reason"}, {"decision", "reason", "provider_receipt"})):
                 return await self._respond(send, 400, {"error": "invalid_payload"})
             if not isinstance(payload["decision"], str) or not isinstance(payload["reason"], str):
                 return await self._respond(send, 400, {"error": "invalid_payload"})
+            evidence_digest = None
+            if payload["decision"] in {"executed", "not_executed"}:
+                if not isinstance(payload.get("provider_receipt"), str):
+                    return await self._respond(send, 400, {"error": "provider_receipt_required"})
+            elif "provider_receipt" in payload:
+                return await self._respond(send, 400, {"error": "unexpected_provider_receipt"})
             pending_hash, started_text = match.groups()
             started_id = int(started_text)
             candidates = await asyncio.to_thread(self.scanner.scan)
@@ -90,9 +97,15 @@ class AuthenticatedMCPRecoveryAPI:
                 permissions=frozenset({ApprovalRecoveryScanner.RESOLVE_PERMISSION}),
                 role="admin",
             )
+            if payload["decision"] in {"executed", "not_executed"}:
+                evidence_digest = await asyncio.to_thread(
+                    self.scanner.verify_provider_receipt, candidate,
+                    decision=payload["decision"], receipt=payload["provider_receipt"],
+                )
             event_id = await asyncio.to_thread(
                 self.scanner.resolve, candidate, principal=principal,
                 decision=payload["decision"], reason=payload["reason"],
+                provider_receipt_digest=evidence_digest,
             )
             return await self._respond(send, 200, {
                 "resolved": True, "resolution_event_id": event_id,
