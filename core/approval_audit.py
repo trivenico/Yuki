@@ -314,10 +314,17 @@ class MCPExecutionAudit:
         self._provider, self._account = provider_id, account_id
 
     def __call__(self, event: str, invocation_id: str, tool_name: str) -> int:
-        return self.record_execution(event, invocation_id, tool_name, None)
+        # Compatibility path for existing three-argument callback consumers.
+        return self._record(event, invocation_id, tool_name, None)
 
     def record_execution(self, event: str, invocation_id: str, tool_name: str,
-                         payload_hash: str | None) -> int:
+                         payload_hash: str) -> int:
+        if not isinstance(payload_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", payload_hash):
+            raise ValueError("mcp_payload_hash_required")
+        return self._record(event, invocation_id, tool_name, payload_hash)
+
+    def _record(self, event: str, invocation_id: str, tool_name: str,
+                payload_hash: str | None) -> int:
         if event not in self._EVENTS:
             raise ValueError("unsupported_mcp_execution_event")
         if not isinstance(invocation_id, str) or not re.fullmatch(r"[a-f0-9]{32}", invocation_id):
