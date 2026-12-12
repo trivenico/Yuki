@@ -160,12 +160,17 @@ class SQLiteToolExecutionLedger:
              created_at, previous_hash, event_hash))
         return int(cursor.lastrowid)
 
-    def verify_event_chain(self, execution_id: str | None = None) -> bool:
+    def verify_event_chain(self, execution_id: str | None = None,
+                           call_id: str | None = None) -> bool:
         """Verify hash links and completeness against every durable call record."""
         if execution_id is not None and (
             not isinstance(execution_id, str) or not _EXECUTION_ID.fullmatch(execution_id)
         ):
             raise ValueError("execution_id must be a lowercase SHA-256 identifier.")
+        if call_id is not None and (
+            not isinstance(call_id, str) or not _CALL_ID.fullmatch(call_id)
+        ):
+            raise ValueError("call_id must be a bounded identifier.")
         with self._connect() as db:
             # Both tables must be read from one SQLite snapshot while writers may
             # continue to append lifecycle transitions on other connections.
@@ -251,55 +256,14 @@ class SQLiteToolExecutionLedger:
                         or completed_events[-1]["result_sha256"] != digest):
                     return False
 
-        return seen_calls == set(events_by_call)
+        return seen_calls == set(events_by_call) and (
+            call_id is None or (execution_id, call_id) in seen_calls
+        )
 
     def verify_call_history(self, execution_id: str, call_id: str) -> bool:
-        """Ensure the event history fully explains the durable call state."""
+        """Verify one call using the same SQLite snapshot as its durable state."""
         self._validate_identity(execution_id, call_id)
-        record = self.get(execution_id, call_id)
-        if record is None:
-            return False
-        events = self.list_events(execution_id, call_id)
-        if not events or not self.verify_event_chain(execution_id):
-            return False
-        expected_identity = (record["tool_name"], record["payload_hash"])
-        if any(
-            (event["tool_name"], event["payload_hash"]) != expected_identity
-            for event in events
-        ):
-            return False
-        kinds = [event["event_type"] for event in events]
-        valid_prefixes = {
-            ("prepared",),
-            ("prepared", "claimed"),
-            ("prepared", "claimed", "started"),
-            ("prepared", "claimed", "started", "completed"),
-            ("prepared", "claimed", "started", "unknown"),
-            ("prepared", "fenced_not_executed"),
-            ("prepared", "claimed", "fenced_not_executed"),
-            ("prepared", "fenced_not_executed", "recovery_audited"),
-            ("prepared", "claimed", "fenced_not_executed", "recovery_audited"),
-        }
-        if tuple(kinds) not in valid_prefixes:
-            return False
-        terminal = kinds[-1]
-        if terminal == "recovery_audited":
-            terminal = "fenced_not_executed"
-        if record["state"] != terminal and not (
-            terminal == "fenced_not_executed" and record["state"] in {"prepared", "claimed"}
-        ):
-            return False
-        if record["state"] == "completed":
-            try:
-                result = self.get_result(execution_id, call_id)
-            except Exception:
-                return False
-            completed_events = [event for event in events if event["event_type"] == "completed"]
-            return bool(
-                completed_events and result is not None
-                and completed_events[-1]["result_sha256"] == result["result_sha256"]
-            )
-        return True
+        return self.verify_event_chain(execution_id, call_id)
 
     def list_events(self, execution_id: str, call_id: str) -> list[dict[str, Any]]:
         self._validate_identity(execution_id, call_id)
