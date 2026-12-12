@@ -8,80 +8,47 @@ from api import launcher
 
 
 class ApiLauncherTests(unittest.TestCase):
-    def test_create_app_closes_provider_if_manager_construction_fails(self):
+    def test_create_app_closes_auth_if_provider_runtime_construction_fails(self):
         import tempfile
-        class Provider:
-            def __init__(self):
-                self.close_count = 0
-            def close(self):
-                self.close_count += 1
+        auth = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "load_config", return_value={"workspace": directory}
+        ), patch.object(launcher, "BuiltInAuthService", return_value=auth), patch.object(
+            launcher, "build_provider_application_runtime", side_effect=RuntimeError("provider failed")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "provider failed"):
+                launcher.create_app()
+        auth.close.assert_called_once_with()
 
-        provider = Provider()
+    def test_create_app_closes_provider_runtime_if_api_composition_fails(self):
+        import tempfile
+        provider_runtime = Mock()
+        provider_runtime.agent_loop = object()
+        provider_runtime.catalog = Mock(return_value=[])
+        provider_runtime.select = Mock(return_value={})
         with tempfile.TemporaryDirectory() as directory, patch.object(
             launcher, "load_config", return_value={"workspace": directory}
         ), patch.object(launcher, "BuiltInAuthService", return_value=object()), patch.object(
-            launcher, "create_provider", return_value=provider
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
-            launcher, "ProviderRuntimeManager", side_effect=RuntimeError("manager failed")
+            launcher, "DevicePairingService", return_value=object()
+        ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=RuntimeError("API failed")
         ):
-            with self.assertRaisesRegex(RuntimeError, "manager failed"):
+            with self.assertRaisesRegex(RuntimeError, "API failed"):
                 launcher.create_app()
-        self.assertEqual(provider.close_count, 1)
-
-    def test_create_app_closes_manager_if_api_composition_fails(self):
-        import tempfile
-        class Provider:
-            def close(self):
-                pass
-        class Manager:
-            def __init__(self, *args, **kwargs):
-                self.close_count = 0
-            def close(self):
-                self.close_count += 1
-
-        managers = []
-        def make_manager(*args, **kwargs):
-            manager = Manager(*args, **kwargs)
-            managers.append(manager)
-            return manager
-
-        with tempfile.TemporaryDirectory() as directory:
-            with patch.object(
-                launcher, "load_config", return_value={"workspace": directory}
-            ), patch.object(launcher, "BuiltInAuthService", return_value=object()), patch.object(
-                launcher, "create_provider", return_value=Provider()
-            ), patch.object(launcher, "ProviderRuntimeManager", side_effect=make_manager), patch.object(
-                launcher, "DevicePairingService", return_value=object()
-            ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
-                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
-            ), patch.object(
-                launcher, "build_conversation_runtime", side_effect=RuntimeError("API failed")
-            ):
-                with self.assertRaisesRegex(RuntimeError, "API failed"):
-                    launcher.create_app()
-        self.assertEqual(len(managers), 1)
-        self.assertEqual(managers[0].close_count, 1)
+        provider_runtime.close.assert_called_once_with()
 
     def test_create_app_wires_persistent_owner_memory_with_consent_off_by_default(self):
         import tempfile
         from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 
-        class Provider:
-            def generate_chat(self, **kwargs):
-                return {"text": "ready", "tool_calls": {"tool_calls": []}}
-            def close(self):
-                pass
-
-        class Manager:
-            def __init__(self, *args, **kwargs):
-                pass
-            def catalog(self):
-                return []
-            def select(self, name):
-                return {"name": name}
-            def close(self):
-                pass
-
+        provider_runtime = Mock()
+        provider_runtime.agent_loop = object()
+        provider_runtime.catalog = Mock(return_value=[])
+        provider_runtime.select = Mock(return_value={"name": "openai"})
         captured = {}
         def build_runtime(*args, **kwargs):
             captured.update(kwargs)
@@ -92,9 +59,7 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "BuiltInAuthService", return_value=object()
         ), patch.object(
-            launcher, "create_provider", return_value=Provider()
-        ), patch.object(
-            launcher, "ProviderRuntimeManager", side_effect=Manager
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
         ), patch.object(
             launcher, "DevicePairingService", return_value=object()
         ), patch.object(
@@ -112,7 +77,7 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertIsInstance(memory_factory, OwnerMemoryContextFactory)
         self.assertFalse(consent.is_enabled("first-owner"))
         self.assertFalse(consent.is_enabled("second-owner"))
-        self.assertTrue(memory_factory("first-owner").context_enabled is False)
+        self.assertFalse(memory_factory("first-owner").context_enabled)
 
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
