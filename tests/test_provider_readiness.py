@@ -40,13 +40,13 @@ class ProviderReadinessTests(unittest.TestCase):
         self.assertEqual(result["status"], "configured")
         self.assertIn("authentication", result["detail"])
 
-    def test_environment_provider_override_is_respected(self):
+    def test_provider_selection_comes_from_validated_config(self):
         result = build_provider_readiness(
-            {"provider": "openai"},
-            environ={"YUKI_PROVIDER": "ollama", "YUKI_OLLAMA_MODEL": "local"},
-            executable_finder=lambda name: "/usr/bin/ollama" if name == "ollama" else None,
+            {"provider": "openai", "openai_model": "gpt-4.1-mini"},
+            environ={"YUKI_PROVIDER": "ollama", "OPENAI_API_KEY": "present"},
+            executable_finder=lambda _name: None,
         )
-        self.assertEqual(result["provider"], "ollama")
+        self.assertEqual(result["provider"], "openai")
         self.assertEqual(result["status"], "configured")
 
     def test_unknown_provider_fails_closed(self):
