@@ -149,6 +149,18 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_event_chain(self.execution_id))
         self.assertTrue(self.ledger.verify_call_history(self.execution_id, "call_1"))
 
+    def test_call_history_verification_checks_the_execution_wide_chain(self):
+        self.prepare()
+        self.ledger.prepare(self.execution_id, "call_2", "calendar.read", {})
+        self.assertTrue(self.ledger.verify_call_history(self.execution_id, "call_1"))
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE tool_execution_events SET tool_name='calendar.delete' "
+                "WHERE execution_id=? AND call_id='call_2'",
+                (self.execution_id,),
+            )
+        self.assertFalse(self.ledger.verify_call_history(self.execution_id, "call_1"))
+
     def test_lifecycle_event_chain_detects_tampering(self):
         self.prepare()
         self.ledger.claim(self.execution_id, "call_1")
