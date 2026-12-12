@@ -355,5 +355,56 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         self.assertIsNone(service._provider_receipt_sink)
         self.assertIsNone(service._provider_receipt_store)
 
+
+    def test_binding_transaction_blocks_client_creation_until_commit(self):
+        import threading
+
+        state = self.service.begin_binding_transaction()
+        completed = threading.Event()
+
+        def create_client():
+            try:
+                self.service.create_client(
+                    owner_id="", provider_id="provider", account_id="account",
+                    granted_scopes=("profile:read",), owner_approval=lambda *_: True,
+                )
+            except ValueError:
+                pass
+            finally:
+                completed.set()
+
+        worker = threading.Thread(target=create_client)
+        worker.start()
+        self.assertFalse(completed.wait(0.05))
+        self.service.commit_binding_transaction()
+        self.assertTrue(completed.wait(1.0))
+        worker.join(timeout=1.0)
+        self.assertFalse(worker.is_alive())
+
+    def test_binding_transaction_rollback_releases_waiting_client_creation(self):
+        import threading
+
+        state = self.service.begin_binding_transaction()
+        completed = threading.Event()
+
+        def create_client():
+            try:
+                self.service.create_client(
+                    owner_id="", provider_id="provider", account_id="account",
+                    granted_scopes=("profile:read",), owner_approval=lambda *_: True,
+                )
+            except ValueError:
+                pass
+            finally:
+                completed.set()
+
+        worker = threading.Thread(target=create_client)
+        worker.start()
+        self.assertFalse(completed.wait(0.05))
+        self.service.rollback_binding_transaction(state)
+        self.assertTrue(completed.wait(1.0))
+        worker.join(timeout=1.0)
+        self.assertFalse(worker.is_alive())
+
 if __name__ == "__main__":
     unittest.main()
