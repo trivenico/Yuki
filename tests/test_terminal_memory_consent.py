@@ -23,6 +23,24 @@ class TerminalMemoryConsentTests(unittest.TestCase):
         self.assertEqual(result, [])
         self.assertEqual(search.calls, 0)
 
+    def test_planning_fails_closed_when_consent_state_is_corrupt(self):
+        class Search:
+            calls = 0
+
+            def search(self, *_args, **_kwargs):
+                self.calls += 1
+                return [{"text": "private note"}]
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "consent.json"
+            path.write_text("{corrupt", encoding="utf-8")
+            consent = MemoryConsentStore(path)
+            search = Search()
+            result = _planning_memory_context(search, consent, "local-terminal", "plan")
+
+        self.assertEqual(result, [])
+        self.assertEqual(search.calls, 0)
+
     def test_planning_searches_only_after_explicit_consent(self):
         class Search:
             calls = 0
