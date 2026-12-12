@@ -13,7 +13,7 @@
 
 ## Semantics
 
-Approval is an authorization decision, not execution success. execution_started means Yuki durably recorded intent immediately before dispatch. executed means a valid success response was received and the completion audit was persisted. A transport loss, malformed response, JSON-RPC error envelope, MCP tool-level `isError` result, or other ambiguous post-dispatch exception is outcome_unknown. Yuki must not automatically retry unknown outcomes; an operator must reconcile the provider state before deciding what to do next.
+Approval is an authorization decision, not execution success. execution_started means Yuki durably recorded intent immediately before dispatch. executed means a valid success response was received and the completion audit was persisted. A transport loss, malformed response, JSON-RPC error envelope, MCP tool-level `isError` result, or other ambiguous post-dispatch exception is outcome_unknown. Yuki must not automatically retry unknown outcomes; an operator must reconcile the provider state before deciding what to do next. An MCP tool-level `isError` result is not returned to the caller as an ordinary successful tool result: after the unknown outcome is durably recorded, the client raises a reconciliation-required error so dependent automation cannot mistake the provider's error payload for a completed operation.
 
 A durable audit failure after a remote success response means the caller receives an error rather than a success claim; operators must reconcile the remote account before retrying.
 
