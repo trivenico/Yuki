@@ -113,6 +113,7 @@ def _authenticate_specialist_reviewer():
 
 
 _CLOSED_PROVIDERS = []
+_CLOSED_SEMANTIC_VERIFIERS = []
 _PROVIDER_WORKER_GUARDS = {}
 
 
@@ -163,9 +164,14 @@ def _build_managed_yuki_agent(provider_factory):
 
 def _close_semantic_verifier_resources(semantic_verifier, verifier_provider):
     """Close the verifier first, then retry its provider if adapter cleanup fails."""
+    if semantic_verifier is not None and any(
+        closed is semantic_verifier for closed in _CLOSED_SEMANTIC_VERIFIERS
+    ):
+        return True
     if semantic_verifier is not None:
         try:
             semantic_verifier.close()
+            _CLOSED_SEMANTIC_VERIFIERS.append(semantic_verifier)
             return True
         except Exception:
             print("Yuki > Independent verifier cleanup could not complete cleanly; retrying provider cleanup.")
@@ -496,7 +502,10 @@ def _worker_shutdown_confirmed(runtime):
     return True
 
 
-def _shutdown_cli_resources(local_workers, task_runtime, conversation_runtime, provider, *, timeout_seconds=30.0):
+def _shutdown_cli_resources(
+    local_workers, task_runtime, conversation_runtime, provider, *,
+    semantic_verifier=None, verifier_provider=None, timeout_seconds=30.0,
+):
     """Stop dependent workers before closing their runtimes and shared provider."""
     worker_stopped = True
     if local_workers is not None:
@@ -512,6 +521,9 @@ def _shutdown_cli_resources(local_workers, task_runtime, conversation_runtime, p
                 "and provider cleanup will remain deferred."
             )
     _close_runtime_resources(task_runtime, conversation_runtime)
+    # The verifier owns an independent provider/client and must be released
+    # synchronously on rollback, before the shared answer provider.
+    _close_semantic_verifier_resources(semantic_verifier, verifier_provider)
     if worker_stopped:
         _close_provider_safely(provider)
     else:
@@ -644,12 +656,7 @@ def main():
             semantic_verifier=semantic_verifier,
         )
     except Exception as exc:
-        close = getattr(semantic_verifier, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                print("Yuki > Verifier cleanup remains registered for process shutdown retry.")
+        _close_semantic_verifier_resources(semantic_verifier, verifier_provider)
         _close_provider_safely(ai.provider)
         raise RuntimeError(
             f"Required Yuki Brain conversation runtime could not be composed ({type(exc).__name__}); refusing degraded startup."
@@ -707,6 +714,7 @@ def main():
     atexit.register(
         _shutdown_cli_resources, local_workers, task_runtime,
         conversation_runtime, ai.provider,
+        semantic_verifier=semantic_verifier, verifier_provider=verifier_provider,
     )
     # LIFO shutdown runs this worker retry immediately before the unified
     # composition-root cleanup, so a successful retry is followed by runtime
@@ -851,6 +859,7 @@ def main():
     except Exception:
         _shutdown_cli_resources(
             local_workers, task_runtime, conversation_runtime, ai.provider,
+            semantic_verifier=semantic_verifier, verifier_provider=verifier_provider,
             timeout_seconds=5.0,
         )
         raise
@@ -873,6 +882,7 @@ def main():
             print("\nYuki > Goodbye.")
             _shutdown_cli_resources(
                 local_workers, task_runtime, conversation_runtime, ai.provider,
+                semantic_verifier=semantic_verifier, verifier_provider=verifier_provider,
                 timeout_seconds=10.0,
             )
             return
@@ -882,6 +892,7 @@ def main():
             print("Yuki > Goodbye.")
             _shutdown_cli_resources(
                 local_workers, task_runtime, conversation_runtime, ai.provider,
+                semantic_verifier=semantic_verifier, verifier_provider=verifier_provider,
                 timeout_seconds=10.0,
             )
             return
