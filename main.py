@@ -80,8 +80,9 @@ def build_task_event_archive_worker(
     if type(start) is not bool:
         raise TypeError("task_event_archive_start_flag_must_be_boolean")
     if start:
-        worker.start()
+        # Install the runtime guard before the thread can begin using the store.
         _register_runtime_worker_guard(task_runtime, worker)
+        worker.start()
         # Registered after the composition-root cleanup hook, so LIFO shutdown
         # stops this worker before any task-store cleanup hook can run.
         atexit.register(worker.stop, timeout_seconds=30.0)
@@ -127,8 +128,9 @@ def build_configured_task_event_archive_worker(
     worker = TaskEventArchiveWorker(
         archiver, batch_size=batch_size, idle_interval_seconds=float(poll_interval),
     )
-    worker.start()
+    # Register shutdown ownership before the worker can touch the task store.
     _register_runtime_worker_guard(task_runtime, worker)
+    worker.start()
     atexit.register(worker.stop, timeout_seconds=30.0)
     return worker
 
