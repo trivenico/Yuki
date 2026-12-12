@@ -14,8 +14,8 @@ class TerminalOutputTests(unittest.TestCase):
     def test_removes_osc_hyperlink_and_clipboard_sequences(self):
         value = (
             "safe "
-            "\x1b]8;;https://attacker.invalid\x1b\click me"
-            "\x1b]8;;\x1b\ "
+            "\x1b]8;;https://attacker.invalid\x1b\\click me"
+            "\x1b]8;;\x1b\\ "
             "\x1b]52;c;ZXZpbA==\x07"
             "tail"
         )
@@ -27,7 +27,7 @@ class TerminalOutputTests(unittest.TestCase):
         self.assertTrue(cleaned.endswith("tail"))
 
     def test_removes_dcs_and_c0_c1_controls(self):
-        value = "a\x1bPpayload\x1b\b\x00c\x9bd"
+        value = "a\x1bPpayload\x1b\\b\x00c\x9bd"
         self.assertEqual(sanitize_terminal_text(value), "abcd")
 
     def test_rejects_non_text_values(self):
