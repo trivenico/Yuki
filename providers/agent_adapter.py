@@ -84,9 +84,11 @@ class ProviderAgentAdapter:
                 supports_cancellation = False
             if supports_cancellation:
                 kwargs["cancellation_requested"] = cancellation_requested
-        source = stream(**kwargs)
-
         def normalized_events():
+            # Acquire only when iteration begins. Closing a never-started
+            # generator does not execute its body/finally block, so eager
+            # acquisition here would strand an otherwise unobservable stream.
+            source = stream(**kwargs)
             try:
                 for event in source:
                     if not isinstance(event, Mapping) or event.get("type") != "response":
