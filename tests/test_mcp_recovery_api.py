@@ -108,6 +108,37 @@ class MCPRecoveryAPITests(unittest.TestCase):
         self.assertTrue(self.audit.verify_chain())
         self.assertEqual(len(self.scanner.scan()), 2)
 
+    def test_verified_provider_receipt_digest_is_audited_for_final_decision(self):
+        scanner = ApprovalRecoveryScanner(
+            self.audit, self.ledger,
+            provider_receipt_verifier=lambda candidate, decision, receipt: {
+                "provider_id": "provider", "account_id": "account",
+                "receipt_id": "receipt-verified-001", "outcome": decision,
+                "verified_at": "2026-12-12T10:00:00Z",
+            },
+        )
+        app = AuthenticatedMCPRecoveryAPI(None, _Auth(), scanner)
+        path = f"/v1/integrations/mcp/recovery/{self.candidate.pending_id_hash}/{self.candidate.started_event_id}"
+        messages = [{"type": "http.request", "body": json.dumps({
+            "decision": "not_executed", "reason": "Provider receipt confirms no side effect",
+            "provider_receipt": "signed-provider-receipt",
+        }).encode(), "more_body": False}]
+        sent = []
+        async def receive():
+            return messages.pop(0)
+        async def send(message):
+            sent.append(message)
+        asyncio.run(app({
+            "type": "http", "method": "POST", "path": path, "query_string": b"",
+            "headers": [(b"authorization", b"Bearer owner-admin-token-123456")],
+        }, receive, send))
+        self.assertEqual(sent[0]["status"], 200)
+        events = self.audit.list_events(limit=20)
+        resolution = next(item for item in events if item["event_type"] == "recovery_resolved_not_executed")
+        self.assertRegex(resolution["payload_hash"], r"^[a-f0-9]{64}$")
+        self.assertTrue(self.audit.verify_chain())
+        self.assertEqual(scanner.scan(), ())
+
     def test_non_admin_is_rejected(self):
         status, payload = self.request(
             "GET", "/v1/integrations/mcp/recovery", token="member-token-1234567890",
