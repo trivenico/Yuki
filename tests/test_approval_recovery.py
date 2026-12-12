@@ -11,6 +11,20 @@ from automation.workflow_approval import AuthenticatedPrincipal
 
 
 class ApprovalRecoveryScannerTests(unittest.TestCase):
+    def _ledger(self, tmp, pending_id, skill_id, state):
+        ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+        pending_hash = __import__("hashlib").sha256(pending_id.encode()).hexdigest()
+        execution_id = __import__("hashlib").sha256(
+            ("yuki-approved-execution:v1:" + pending_hash).encode()
+        ).hexdigest()
+        ledger.prepare(execution_id, "call_1", skill_id, {"operation": "verified"})
+        if state in {"claimed", "started", "completed"}:
+            ledger.claim(execution_id, "call_1")
+        if state in {"started", "completed"}:
+            ledger.mark_started(execution_id, "call_1")
+        if state == "completed":
+            ledger.complete(execution_id, "call_1", "Provider receipt verified")
+        return ledger
     def test_scan_classifies_interrupted_and_ambiguous_without_replaying(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "audit.sqlite3")
@@ -107,7 +121,8 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-1",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
+            ledger = self._ledger(tmp, "pending-1", "email.send", "completed")
+            scanner = ApprovalRecoveryScanner(audit, ledger, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             candidate = scanner.scan()[0]
             event_id = scanner.resolve(
                 candidate, request_context="trusted-admin", decision="executed",
@@ -128,7 +143,8 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-1",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
+            ledger = self._ledger(tmp, "pending-1", "email.send", "claimed")
+            scanner = ApprovalRecoveryScanner(audit, ledger, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             candidate = scanner.scan()[0]
             with self.assertRaisesRegex(ValueError, "recovery_reason_required"):
                 scanner.resolve(candidate, request_context="trusted-admin", decision="executed", reason="no")
@@ -145,7 +161,8 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-terminal",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
+            ledger = self._ledger(tmp, "pending-terminal", "email.send", "completed")
+            scanner = ApprovalRecoveryScanner(audit, ledger, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             stale_candidate = scanner.scan()[0]
             audit.append(event_type="executed", pending_id="pending-terminal",
                          actor="owner-1", skill_id="email.send")
@@ -160,7 +177,8 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-retry",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
+            ledger = self._ledger(tmp, "pending-retry", "email.send", "claimed")
+            scanner = ApprovalRecoveryScanner(audit, ledger, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             stale_candidate = scanner.scan()[0]
             audit.append(event_type="execution_started", pending_id="pending-retry",
                          actor="owner-1", skill_id="email.send")
@@ -175,7 +193,8 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-1",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
+            ledger = self._ledger(tmp, "pending-1", "email.send", "completed")
+            scanner = ApprovalRecoveryScanner(audit, ledger, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             candidate = scanner.scan()[0]
             scanner.resolve(candidate, request_context="trusted-admin", decision="unresolved",
                             reason="Current provider evidence is inconclusive")
