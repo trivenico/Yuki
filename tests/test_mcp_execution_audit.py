@@ -7,6 +7,7 @@ from pathlib import Path
 
 from core.approval_audit import MCPExecutionAudit, MCPToolPolicyAudit, SQLiteApprovalAuditLog
 from core.mcp_client import MCPError, MCPHTTPClient
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 
 class FakeTransport:
@@ -25,12 +26,12 @@ class FakeTransport:
 
 
 class MCPExecutionAuditTests(unittest.TestCase):
-    def _client(self, log, transport, approver=True):
+    def _client(self, log, transport, approver=True, ledger=None):
         events = MCPExecutionAudit(log, owner_id="owner", provider_id="provider",
                                    account_id="account")
         return MCPHTTPClient("https://mcp.example/mcp", allowed_hosts=("mcp.example",),
             allowed_tools=("publish",), approver=lambda _n, _a: approver,
-            execution_audit=events, http_transport=transport)
+            execution_audit=events, execution_ledger=ledger, http_transport=transport)
 
     def test_success_records_start_and_completion_without_payloads(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -71,6 +72,50 @@ class MCPExecutionAuditTests(unittest.TestCase):
             self.assertEqual([(e["execution_id"], e["call_id"]) for e in events],
                              [(execution_id, "call-1"), (execution_id, "call-1")])
             self.assertTrue(log.verify_chain())
+
+    def test_durable_ledger_and_mcp_audit_share_exact_call_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+            client = self._client(audit, FakeTransport(), ledger=ledger)
+            execution_id = "d" * 64
+            client.call_tool("publish", {"x": 1}, execution_id=execution_id, call_id="call-ledger")
+            record = ledger.get(execution_id, "call-ledger")
+            events = list(reversed(audit.list_events()))
+            self.assertEqual(record["state"], "completed")
+            self.assertEqual(record["payload_hash"], events[0]["payload_hash"])
+            self.assertEqual(record["payload_hash"], events[1]["payload_hash"])
+            self.assertEqual([(e["execution_id"], e["call_id"]) for e in events],
+                             [(execution_id, "call-ledger"), (execution_id, "call-ledger")])
+            self.assertTrue(ledger.verify_event_chain(execution_id))
+            self.assertTrue(audit.verify_chain())
+
+    def test_durable_ledger_requires_identity_and_never_replays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+            transport = FakeTransport()
+            client = self._client(audit, transport, ledger=ledger)
+            with self.assertRaisesRegex(MCPError, "requires structured"):
+                client.call_tool("publish", {"x": 1})
+            self.assertEqual(transport.calls, 0)
+            execution_id = "e" * 64
+            client.call_tool("publish", {"x": 1}, execution_id=execution_id, call_id="call-once")
+            with self.assertRaisesRegex(MCPError, "already exists"):
+                client.call_tool("publish", {"x": 1}, execution_id=execution_id, call_id="call-once")
+            self.assertEqual(transport.calls, 1)
+
+    def test_durable_ledger_marks_transport_failure_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+            client = self._client(audit, FakeTransport("transport"), ledger=ledger)
+            execution_id = "f" * 64
+            with self.assertRaises(Exception):
+                client.call_tool("publish", {"x": 1}, execution_id=execution_id, call_id="call-unknown")
+            self.assertEqual(ledger.get(execution_id, "call-unknown")["state"], "unknown")
+            self.assertEqual([e["event_type"] for e in reversed(audit.list_events())],
+                             ["execution_started", "outcome_unknown"])
 
     def test_execution_correlation_requires_both_identifiers(self):
         with tempfile.TemporaryDirectory() as tmp:
