@@ -112,12 +112,19 @@ class ConversationToolRecoveryService:
                     raise ConversationToolRecoveryError("recovery_audit_identity_mismatch")
                 fence = self._ledger.get_recovery_fence(execution_id, record["call_id"])
                 # Reconcile a crash after the audit append but before its ledger receipt.
-                if (fence is not None and fence["audit_pending"] and latest is not None
-                        and latest["decision"] == "not_executed"):
-                    self._ledger.mark_recovery_audited(
-                        execution_id, record["call_id"], latest["event_id"],
-                    )
-                    fence = self._ledger.get_recovery_fence(execution_id, record["call_id"])
+                if (latest is not None and latest["decision"] == "not_executed"):
+                    if fence is None:
+                        raise ConversationToolRecoveryError("recovery_audit_without_execution_fence")
+                    if fence["audit_pending"]:
+                        self._ledger.mark_recovery_audited(
+                            execution_id, record["call_id"], latest["event_id"],
+                        )
+                        fence = self._ledger.get_recovery_fence(execution_id, record["call_id"])
+                    if (fence is None or fence["audit_pending"]
+                            or fence["audit_event_id"] != latest["event_id"]):
+                        raise ConversationToolRecoveryError("recovery_audit_receipt_mismatch")
+                elif fence is not None and not fence["audit_pending"]:
+                    raise ConversationToolRecoveryError("orphaned_recovery_audit_receipt")
                 # Final decisions close a candidate; unresolved remains reviewable.
                 if latest is not None and latest["decision"] in {"executed", "not_executed"}:
                     continue
