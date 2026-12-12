@@ -229,8 +229,23 @@ class TaskEventCheckpointArchiver:
             raise ValueError("task_event_checkpoint_envelope_invalid")
         payload = envelope["payload"]
         signature = base64.b64decode(envelope["signature"], validate=True)
+        if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+            raise ValueError("task_event_checkpoint_payload_invalid")
         if payload.get("key_id") != self.key_id or envelope["signature"] != receipt["signature"]:
             raise ValueError("task_event_checkpoint_receipt_identity_mismatch")
+        if (not isinstance(payload.get("task_id"), str) or not payload["task_id"]
+                or type(payload.get("event_sequence")) is not int or payload["event_sequence"] < 1
+                or not isinstance(payload.get("event_hash"), str)
+                or re.fullmatch(r"[a-f0-9]{64}", payload["event_hash"]) is None):
+            raise ValueError("task_event_checkpoint_payload_identity_invalid")
+        try:
+            retention_until = datetime.fromisoformat(receipt["retention_until"])
+            archived_at = datetime.fromisoformat(receipt["archived_at"])
+        except (TypeError, ValueError):
+            raise ValueError("task_event_archive_receipt_timestamp_invalid") from None
+        if (retention_until.tzinfo is None or archived_at.tzinfo is None
+                or retention_until <= archived_at):
+            raise ValueError("task_event_archive_receipt_timestamp_invalid")
         if not self.verifier.verify(
             key_id=self.key_id, payload=_canonical(payload), signature=signature,
         ):
