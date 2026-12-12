@@ -563,6 +563,12 @@ def main():
         )
     except Exception as exc:
         print(f"Yuki > Specialist worker runtime unavailable ({type(exc).__name__}); chat and other guarded commands remain available.")
+    if local_workers is not None:
+        # Register worker ownership immediately: later required-runtime startup
+        # can fail while this optional supervisor has already started work.
+        _register_provider_worker_guard(ai.provider, local_workers.controller)
+        _register_runtime_worker_guard(conversation_runtime, local_workers.controller)
+        atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
     task_runtime = None
     try:
         task_runtime = build_local_task_execution_runtime(config, ai.provider)
@@ -583,10 +589,7 @@ def main():
     # do not expose the legacy direct-provider task agent as a parallel path.
     task_agent = getattr(task_runtime, "agent_handler", None)
     if local_workers is not None:
-        _register_provider_worker_guard(ai.provider, local_workers.controller)
         _register_runtime_worker_guard(task_runtime, local_workers.controller)
-        _register_runtime_worker_guard(conversation_runtime, local_workers.controller)
-        atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
