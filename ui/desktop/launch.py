@@ -384,8 +384,23 @@ def run() -> int:
         @Slot()
         def run(self):
             try:
-                respond = getattr(self.controller, "respond_with_metadata", self.controller.respond)
-                self.signals.finished.emit(respond(self.message), None)
+                respond = getattr(self.controller, "respond_with_metadata", None)
+                if not callable(respond):
+                    raise RuntimeError(
+                        "Desktop chat requires the metadata-aware conversation interface."
+                    )
+                result = respond(self.message)
+                if (
+                    not isinstance(result, dict)
+                    or result.get("status") != "completed"
+                    or not isinstance(result.get("answer"), str)
+                    or not result["answer"].strip()
+                    or not isinstance(result.get("verification"), dict)
+                ):
+                    raise RuntimeError(
+                        "Desktop chat returned an incomplete response or missing provenance."
+                    )
+                self.signals.finished.emit(result, None)
             except Exception as exc:
                 self.signals.finished.emit("", exc)
 
