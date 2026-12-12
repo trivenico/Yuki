@@ -286,9 +286,6 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         self.assertIs(self.service.recovery_scanner.execution_ledger, ledger)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
     def test_failed_ledger_binding_does_not_publish_partial_runtime_state(self):
         from core.approval_recovery import ApprovalRecoveryScanner
@@ -357,3 +354,6 @@ if __name__ == "__main__":
         self.assertIsNone(service.recovery_scanner._provider_receipt_verifier)
         self.assertIsNone(service._provider_receipt_sink)
         self.assertIsNone(service._provider_receipt_store)
+
+if __name__ == "__main__":
+    unittest.main()
