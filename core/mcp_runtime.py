@@ -163,6 +163,33 @@ class MCPRuntimeService:
         self._trusted_tool_definitions = MappingProxyType(normalized)
         self._audit = audit_log
 
+    def bind_provider_receipt_store(self, receipt_store) -> None:
+        """Bind durable evidence capture and replay claims before serving clients."""
+        from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
+        from core.mcp_provider_receipts import Ed25519MCPProviderReceiptVerifier
+        if not isinstance(receipt_store, SQLiteMCPProviderReceiptStore):
+            raise TypeError("durable_mcp_provider_receipt_store_required")
+        if self._recovery_scanner is None:
+            raise ValueError("mcp_execution_ledger_required_for_receipt_recovery")
+        verifier = self._recovery_scanner._provider_receipt_verifier
+        if not isinstance(verifier, Ed25519MCPProviderReceiptVerifier):
+            raise ValueError("ed25519_provider_receipt_verifier_required")
+        paths = {
+            Path(self._policies.database_path).expanduser().resolve(),
+            Path(self._audit.database_path).expanduser().resolve(),
+            Path(self._execution_ledger.database_path).expanduser().resolve(),
+            Path(receipt_store.database_path).expanduser().resolve(),
+        }
+        if len(paths) != 4:
+            raise ValueError("mcp_durable_stores_require_distinct_database_paths")
+        if self._provider_receipt_sink is not None:
+            raise ValueError("provider_receipt_sink_already_configured")
+        verifier._replay_guard = receipt_store.claim_replay
+        self._provider_receipt_sink = lambda provider_id, account_id, owner_id, receipt, execution_id, call_id: receipt_store.store(
+            owner_id=owner_id, provider_id=provider_id, account_id=account_id,
+            receipt=receipt, execution_id=execution_id, call_id=call_id,
+        )
+        self._provider_receipt_store = receipt_store
     def has_provider(self, provider_id: str) -> bool:
         """Report whether a provider exists in trusted host configuration."""
         return isinstance(provider_id, str) and provider_id in self._managers
