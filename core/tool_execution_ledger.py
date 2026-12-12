@@ -379,9 +379,10 @@ class SQLiteToolExecutionLedger:
                     WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
                 if ledger_row is None:
                     raise ExecutionLedgerConflict("recovery_ledger_record_not_found")
-                self._append_event(db, execution_id=execution_id, call_id=call_id,
-                                   event_type="recovery_audited", tool_name=ledger_row[0],
-                                   payload_hash=ledger_row[1], created_at=self._now())
+                if row[0]:
+                    self._append_event(db, execution_id=execution_id, call_id=call_id,
+                                       event_type="recovery_audited", tool_name=ledger_row[0],
+                                       payload_hash=ledger_row[1], created_at=self._now())
                 db.execute("COMMIT")
                 return {"audit_pending": False, "audit_event_id": audit_event_id}
             except Exception:
