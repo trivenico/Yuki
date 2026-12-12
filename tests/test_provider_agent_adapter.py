@@ -298,5 +298,22 @@ class ProviderAgentAdapterTests(unittest.TestCase):
             ))
         self.assertTrue(malformed_provider.closed)
 
+
+    def test_closing_unstarted_normalized_stream_does_not_acquire_provider_stream(self):
+        class StreamingProvider(FakeChatProvider):
+            def __init__(self):
+                super().__init__()
+                self.open_calls = 0
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                self.open_calls += 1
+                yield {"type": "text_delta", "text": "unused"}
+
+        provider = StreamingProvider()
+        events = ProviderAgentAdapter(provider).stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[]
+        )
+        events.close()
+        self.assertEqual(provider.open_calls, 0)
+
 if __name__ == "__main__":
     unittest.main()
