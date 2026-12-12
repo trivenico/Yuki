@@ -26,7 +26,7 @@ class MCPHTTPClient:
 
     def __init__(self, endpoint, *, allowed_hosts=(), allowed_tools=(), approver=None,
                  access_token_provider=None, timeout=10, http_transport=None,
-                 execution_audit=None):
+                 execution_audit=None, execution_ledger=None):
         self.allowed_hosts = frozenset(str(host).lower().rstrip(".") for host in allowed_hosts)
         self.endpoint = self._validate_endpoint(endpoint, self.allowed_hosts)
         self.allowed_tools = frozenset(allowed_tools)
@@ -37,6 +37,11 @@ class MCPHTTPClient:
         if execution_audit is not None and not callable(execution_audit):
             raise TypeError("MCP execution audit must be callable.")
         self._execution_audit = execution_audit
+        if execution_ledger is not None:
+            from core.tool_execution_ledger import SQLiteToolExecutionLedger
+            if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
+                raise TypeError("durable_sqlite_mcp_execution_ledger_required")
+        self._execution_ledger = execution_ledger
         self.timeout = timeout
         if http_transport is not None and not callable(getattr(http_transport, "post_json", None)):
             raise TypeError("MCP HTTP transport must provide post_json.")
@@ -161,6 +166,8 @@ class MCPHTTPClient:
         if self.approver is None or self.approver(name, arguments) is not True:
             raise MCPError("MCP tool call was not explicitly approved.")
 
+        if self._execution_ledger is not None and execution_id is None:
+            raise MCPError("Durable MCP execution requires structured execution and call identifiers.")
         if (execution_id is None) != (call_id is None):
             raise MCPError("Structured execution ID and call ID must be supplied together.")
         if execution_id is not None and (
@@ -172,9 +179,28 @@ class MCPHTTPClient:
         canonical_arguments = json.dumps(arguments, sort_keys=True, ensure_ascii=False,
                                          separators=(",", ":"), allow_nan=False)
         payload_hash = hashlib.sha256(canonical_arguments.encode("utf-8")).hexdigest()
+        if self._execution_ledger is not None:
+            try:
+                prepared = self._execution_ledger.prepare(execution_id, call_id, name, arguments)
+                if (prepared.get("execution_id") != execution_id or prepared.get("call_id") != call_id
+                        or prepared.get("tool_name") != name or prepared.get("payload_hash") != payload_hash):
+                    raise MCPError("MCP execution ledger identity does not match the approved call.")
+                if self._execution_ledger.claim(execution_id, call_id) is None:
+                    raise MCPError("MCP execution already exists and cannot be replayed.")
+                if self._execution_ledger.mark_started(execution_id, call_id) is None:
+                    raise MCPError("MCP execution could not acquire its durable start fence.")
+            except MCPError:
+                raise
+            except Exception:
+                raise MCPError("MCP execution ledger is unavailable; call was not dispatched.") from None
         try:
             self._record_execution("execution_started", invocation_id, name, payload_hash, execution_id, call_id)
         except Exception:
+            if self._execution_ledger is not None:
+                try:
+                    self._execution_ledger.mark_unknown(execution_id, call_id)
+                except Exception:
+                    pass
             raise MCPError("MCP execution audit is unavailable; call was not dispatched.") from None
 
         try:
@@ -183,6 +209,11 @@ class MCPHTTPClient:
             # A JSON-RPC error is an application-level response, but it does
             # not prove that the provider performed no partial side effect.
             # Preserve the invocation for reconciliation rather than retry.
+            if self._execution_ledger is not None:
+                try:
+                    self._execution_ledger.mark_unknown(execution_id, call_id)
+                except Exception:
+                    pass
             try:
                 self._record_execution("outcome_unknown", invocation_id, name, payload_hash, execution_id, call_id)
             except Exception:
@@ -200,6 +231,23 @@ class MCPHTTPClient:
         # Keep these outcomes in the reconciliation queue instead of closing
         # the approval lifecycle as a definitive failure.
         event = "outcome_unknown" if isinstance(result, dict) and result.get("isError") is True else "executed"
+        if self._execution_ledger is not None:
+            try:
+                if event == "outcome_unknown":
+                    self._execution_ledger.mark_unknown(execution_id, call_id)
+                else:
+                    durable_output = json.dumps(result, ensure_ascii=False, sort_keys=True,
+                                                separators=(",", ":"), allow_nan=False)
+                    if len(durable_output.encode("utf-8")) > 3600:
+                        raise ValueError("mcp_result_exceeds_durable_limit")
+                    if self._execution_ledger.complete(execution_id, call_id, durable_output) is None:
+                        raise RuntimeError("mcp_ledger_completion_not_committed")
+            except Exception:
+                try:
+                    self._execution_ledger.mark_unknown(execution_id, call_id)
+                except Exception:
+                    pass
+                raise MCPError("MCP result could not be durably committed; operator reconciliation is required.") from None
         try:
             self._record_execution(event, invocation_id, name, payload_hash, execution_id, call_id)
         except Exception:
