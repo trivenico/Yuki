@@ -128,6 +128,48 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(records[0]["tool_name"], recovered["tool_name"])
         self.assertEqual(records[0]["state"], "completed")
 
+    def test_lifecycle_events_are_append_only_hash_chained_and_call_bound(self):
+        self.prepare()
+        self.ledger.claim(self.execution_id, "call_1")
+        self.ledger.mark_started(self.execution_id, "call_1")
+        self.ledger.complete(self.execution_id, "call_1", "sent")
+        events = self.ledger.list_events(self.execution_id, "call_1")
+        self.assertEqual(
+            [event["event_type"] for event in events],
+            ["prepared", "claimed", "started", "completed"],
+        )
+        self.assertEqual(
+            {event["payload_hash"] for event in events},
+            {self.ledger.get(self.execution_id, "call_1")["payload_hash"]},
+        )
+        self.assertEqual(
+            events[-1]["result_sha256"],
+            self.ledger.get_result(self.execution_id, "call_1")["result_sha256"],
+        )
+        self.assertTrue(self.ledger.verify_event_chain())
+
+    def test_lifecycle_event_chain_detects_tampering(self):
+        self.prepare()
+        self.ledger.claim(self.execution_id, "call_1")
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE tool_execution_events SET tool_name='calendar.delete' WHERE event_id=1"
+            )
+        self.assertFalse(self.ledger.verify_event_chain())
+
+    def test_recovery_fence_and_audit_receipt_are_recorded_once(self):
+        self.prepare()
+        self.ledger.fence_not_executed(self.execution_id, "call_1")
+        self.ledger.fence_not_executed(self.execution_id, "call_1")
+        self.ledger.mark_recovery_audited(self.execution_id, "call_1", 17)
+        self.ledger.mark_recovery_audited(self.execution_id, "call_1", 17)
+        events = self.ledger.list_events(self.execution_id, "call_1")
+        self.assertEqual(
+            [event["event_type"] for event in events],
+            ["prepared", "fenced_not_executed", "recovery_audited"],
+        )
+        self.assertTrue(self.ledger.verify_event_chain())
+
     def test_corrupt_completed_result_fails_closed(self):
         self.prepare()
         self.ledger.claim(self.execution_id, "call_1")
