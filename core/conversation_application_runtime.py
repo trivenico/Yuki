@@ -25,6 +25,8 @@ class ConversationApplicationRuntime:
     owner_id: str | None = None
     memory_provider: Any = None
     semantic_verifier: Any = None
+    provider_resource: Any = None
+    owns_provider_resource: bool = True
     owner_loop_lifecycle: Any = None
     owns_memory_provider: bool = True
     owns_semantic_verifier: bool = True
@@ -37,6 +39,7 @@ class ConversationApplicationRuntime:
     _conversations_closed: bool = False
     _memory_closed: bool = False
     _semantic_verifier_closed: bool = False
+    _provider_resource_closed: bool = False
     _owner_loop_closed: bool = False
     _store_closed: bool = False
 
@@ -69,6 +72,7 @@ class ConversationApplicationRuntime:
             ("conversations", self.conversations, "_conversations_closed"),
             ("memory_provider", self.memory_provider if self.owns_memory_provider else None, "_memory_closed"),
             ("semantic_verifier", self.semantic_verifier if self.owns_semantic_verifier else None, "_semantic_verifier_closed"),
+            ("provider_resource", self.provider_resource if self.owns_provider_resource else None, "_provider_resource_closed"),
             ("owner_loop_lifecycle", self.owner_loop_lifecycle if self.owns_owner_loop_lifecycle else None, "_owner_loop_closed"),
             ("store", self.store, "_store_closed"),
         )
@@ -108,6 +112,8 @@ def build_conversation_application_runtime(
     owner_loop_lifecycle: Any = None,
     owns_memory_provider: bool = True,
     owns_semantic_verifier: bool = True,
+    provider_resource: Any = None,
+    owns_provider_resource: bool = True,
     owns_owner_loop_lifecycle: bool = True,
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
     mcp_recovery_scanner: ApprovalRecoveryScanner | None = None,
@@ -125,6 +131,7 @@ def build_conversation_application_runtime(
     for name, value in (
         ("owns_memory_provider", owns_memory_provider),
         ("owns_semantic_verifier", owns_semantic_verifier),
+        ("owns_provider_resource", owns_provider_resource),
         ("owns_owner_loop_lifecycle", owns_owner_loop_lifecycle),
     ):
         if type(value) is not bool:
@@ -195,6 +202,8 @@ def build_conversation_application_runtime(
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
             memory_provider=memory_for_owner, semantic_verifier=semantic_verifier,
+            provider_resource=provider_resource,
+            owns_provider_resource=owns_provider_resource,
             owner_loop_lifecycle=owner_loop_lifecycle,
             owns_memory_provider=owns_memory_provider,
             owns_semantic_verifier=owns_semantic_verifier,
