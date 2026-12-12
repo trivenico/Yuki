@@ -24,6 +24,7 @@ class ProviderManager:
         self._lock = RLock()
         self._condition = Condition(self._lock)
         self._active_leases = 0
+        self._exclusive_selected_lease = False
         self._switching = False
         self._closing = False
         self._retired_adapters: list[BaseProvider] = []
@@ -167,19 +168,28 @@ class ProviderManager:
     def lease_selected_adapter(self):
         """Lease the selected provider without serializing concurrent invocations."""
         with self._condition:
-            while self._switching:
+            while self._switching or self._exclusive_selected_lease:
                 self._condition.wait()
             if self._closing or self._closed:
                 raise RuntimeError("provider_manager_closed")
             adapter = self._create_selected_adapter_locked()
             if adapter is None:
                 raise RuntimeError("No provider is selected.")
+            concurrent_safe = getattr(adapter, "supports_concurrent_calls", False) is True
+            while self._active_leases and not concurrent_safe:
+                self._condition.wait()
+                if self._closing or self._closed:
+                    raise RuntimeError("provider_manager_closed")
+            if not concurrent_safe:
+                self._exclusive_selected_lease = True
             self._active_leases += 1
         try:
             yield adapter
         finally:
             with self._condition:
                 self._active_leases -= 1
+                if not concurrent_safe:
+                    self._exclusive_selected_lease = False
                 self._condition.notify_all()
 
     @contextmanager
