@@ -106,10 +106,10 @@ class MCPHTTPClient:
                     if not isinstance(receipt, str) or not receipt.strip() or len(receipt.encode("utf-8")) > 16384:
                         raise MCPError("MCP provider receipt header is invalid.")
                     try:
-                                            if (not isinstance(receipt_context, tuple) or len(receipt_context) != 2
-                            or any(not isinstance(value, str) or not value for value in receipt_context)):
-                        raise MCPError("MCP provider receipt correlation is unavailable.")
-                    self._provider_receipt_sink(receipt, receipt_context[0], receipt_context[1])
+                        if (not isinstance(receipt_context, tuple) or len(receipt_context) != 2
+                                or any(not isinstance(value, str) or not value for value in receipt_context)):
+                            raise MCPError("MCP provider receipt correlation is unavailable.")
+                        self._provider_receipt_sink(receipt, receipt_context[0], receipt_context[1])
                     except Exception:
                         raise MCPError("MCP provider receipt could not be securely retained.") from None
         except MCPPinnedTransportError:
