@@ -190,3 +190,22 @@ def test_operator_runner_registry_revocation_fails_closed(tmp_path):
         registry.authorize(certificate_sha256=fingerprint, spiffe_id=spiffe)
     with pytest.raises(KeyError):
         registry.revoke(certificate_sha256=fingerprint, now_unix=102)
+
+def test_runner_registry_rejects_revocation_before_registration_time(tmp_path):
+    fingerprint = _sha("runner-cert-monotonic")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-2"
+    registry = SQLiteResearchRunnerIdentityRegistry(tmp_path / "runner-identities.sqlite3")
+    registry.register(
+        certificate_sha256=fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-2", key_id="key-2",
+        now_unix=200,
+    )
+    with pytest.raises(ValueError, match="precedes_registration"):
+        registry.revoke(certificate_sha256=fingerprint, now_unix=199)
+    assert registry.authorize(
+        certificate_sha256=fingerprint, spiffe_id=spiffe,
+    ) == AuthorizedResearchRunner("owner-a", "runner-2", "key-2")
+    registry.revoke(certificate_sha256=fingerprint, now_unix=200)
+    with pytest.raises(PermissionError, match="not_active"):
+        registry.authorize(certificate_sha256=fingerprint, spiffe_id=spiffe)
+
