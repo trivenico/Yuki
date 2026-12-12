@@ -48,6 +48,7 @@ from automation.local_worker_runtime import build_local_worker_runtime
 from automation.agent_coordinator import SpecialistAgent
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.local_task_runtime import build_local_task_execution_runtime
+from core.terminal_output import sanitize_terminal_text
 
 
 def _ask_approval(request):
@@ -195,7 +196,7 @@ def _reply_to_brain(conversation_runtime, prompt):
             expected_version=current["version"],
             tools=[],
         )
-        print("Yuki > " + result.get("answer", ""))
+        print("Yuki > " + sanitize_terminal_text(result.get("answer", "")))
         verification = result.get("verification")
         if isinstance(verification, dict):
             print(
@@ -283,7 +284,9 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
                     value = record.get("result") if isinstance(record, dict) else None
                     output = value.get("output") if isinstance(value, dict) else None
                     if isinstance(output, str):
-                        print(f"Yuki > Executive plan step output (execution-recorded, not independently semantically verified) — {step_id}:\n{output}")
+                        print(sanitize_terminal_text(
+                            f"Yuki > Executive plan step output (execution-recorded, not independently semantically verified) — {step_id}:\n{output}"
+                        ))
     except Exception as exc:
         print(f"Yuki > Executive plan failed safely ({type(exc).__name__}).")
 
@@ -331,7 +334,10 @@ def _run_durable_task(task_runtime, conversation_runtime, goal):
         print(f"Yuki > Durable task status: {status}")
         result = persisted.get("result") if persisted else None
         if isinstance(result, dict) and isinstance(result.get("text"), str):
-            print("Yuki > Durable task output (execution-recorded, not independently semantically verified): " + result["text"])
+            print(
+                "Yuki > Durable task output (execution-recorded, not independently semantically verified): "
+                + sanitize_terminal_text(result["text"])
+            )
         elif status == "failed":
             print("Yuki > The task failed. Inspect its durable status and recovery record before retrying.")
         elif status == "queued":
