@@ -1118,7 +1118,11 @@ def main():
                     result = task_runtime.run_once(
                         owner_id=owner_id, session_id=current["conversation_id"],
                     )
-                    print("Yuki > No approved durable task was available in this conversation." if result is None else f"Yuki > Durable task processed: {result}")
+                    if result is None:
+                        print("Yuki > No approved durable task was available in this conversation.")
+                    else:
+                        print("Yuki > Durable task processing result (execution-recorded; not independently semantically verified):")
+                        print(result)
                 except Exception as exc:
                     print(f"Yuki > Durable task execution failed safely ({type(exc).__name__}).")
         elif command.startswith("/chat "):
