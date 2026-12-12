@@ -151,6 +151,70 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
         )
         self.assertEqual(result["ledger_state"], "claimed")
 
+    def test_not_executed_resolution_commits_matching_ledger_audit_receipt(self):
+        self._record("claimed")
+        candidate = self.service.scan()[0]
+        result = self.service.resolve(
+            candidate, operator_id="admin-1", decision="not_executed",
+            reason="Ledger remained claimed and never started.",
+        )
+        fence = self.ledger.get_recovery_fence(self.execution_id, self.call_id)
+        self.assertFalse(fence["audit_pending"])
+        self.assertEqual(fence["audit_event_id"], result["event_id"])
+        self.assertTrue(self.ledger.verify_call_history(self.execution_id, self.call_id))
+
+    def test_scan_reconciles_audit_commit_when_ledger_receipt_write_fails(self):
+        self._record("claimed")
+        candidate = self.service.scan()[0]
+        original = self.ledger.mark_recovery_audited
+        calls = {"count": 0}
+
+        def fail_once(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise OSError("simulated ledger receipt outage")
+            return original(*args, **kwargs)
+
+        self.ledger.mark_recovery_audited = fail_once
+        with self.assertRaisesRegex(
+            TaskToolRecoveryError, "recovery_audit_receipt_pending_reconciliation"
+        ):
+            self.service.resolve(
+                candidate, operator_id="admin-1", decision="not_executed",
+                reason="Ledger remained claimed and never started.",
+            )
+        pending = self.ledger.get_recovery_fence(self.execution_id, self.call_id)
+        self.assertTrue(pending["audit_pending"])
+        self.assertEqual(self.service.scan(), ())
+        committed = self.ledger.get_recovery_fence(self.execution_id, self.call_id)
+        self.assertFalse(committed["audit_pending"])
+        self.assertGreater(committed["audit_event_id"], 0)
+        self.assertTrue(self.ledger.verify_call_history(self.execution_id, self.call_id))
+
+    def test_scan_fails_closed_when_execution_ledger_history_is_tampered(self):
+        self._record("claimed")
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE tool_execution_events SET tool_name='unsafe.changed' "
+                "WHERE execution_id=? AND call_id=?",
+                (self.execution_id, self.call_id),
+            )
+        with self.assertRaisesRegex(
+            TaskToolRecoveryError, "execution_ledger_integrity_check_failed"
+        ):
+            self.service.scan()
+
+    def test_resolve_rejects_non_string_decision_values(self):
+        self._record("claimed")
+        candidate = self.service.scan()[0]
+        for decision in (None, [], {}, 1):
+            with self.subTest(decision=decision):
+                with self.assertRaisesRegex(ValueError, "invalid_recovery_decision"):
+                    self.service.resolve(
+                        candidate, operator_id="admin-1", decision=decision,
+                        reason="The decision type must be validated safely.",
+                    )
+
     def test_completed_audit_event_blocks_not_executed_when_ledger_disagrees(self):
         self._record("claimed")
         self.audit(
