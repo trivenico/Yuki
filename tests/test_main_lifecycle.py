@@ -495,3 +495,35 @@ def test_task_runtime_startup_failure_stops_already_composed_optional_workers():
     end = source.index("# The conversation runtime already has an earlier fallback registration", start)
     failure_path = source[start:end]
     assert "local_workers.controller.stop(timeout_seconds=5.0)" in failure_path
+
+def test_optional_unsupported_tts_backend_does_not_block_brain_startup(monkeypatch, capsys):
+    import main
+
+    constructed = []
+
+    class FakeTTS:
+        def __init__(self, *, enabled, rate, backend, model_path=None):
+            constructed.append((enabled, rate, backend, model_path))
+            if backend == "kokoro":
+                raise ValueError("backend is not implemented")
+            self.enabled = enabled
+            self.backend = backend
+
+    monkeypatch.setattr(main, "LocalTTS", FakeTTS)
+    result = main._build_optional_tts({
+        "voice_enabled": True,
+        "tts_rate": 170,
+        "tts_backend": "kokoro",
+        "piper_model_path": "",
+    })
+
+    assert result.enabled is False
+    assert result.backend == "piper"
+    assert constructed == [
+        (True, 170, "kokoro", None),
+        (False, 170, "piper", None),
+    ]
+    output = capsys.readouterr().out
+    assert "Optional TTS unavailable (ValueError)" in output
+    assert "Brain chat remains available" in output
+
