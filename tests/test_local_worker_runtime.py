@@ -8,6 +8,7 @@ from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 
 from automation.local_worker_runtime import (
+    LocalWorkerController,
     LOCAL_OPERATOR_ACTOR,
     WORKER_SERVICE_ACTOR,
     build_local_worker_runtime,
@@ -245,6 +246,54 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertTrue(built.controller.stop())
             with self.assertRaises(ValueError):
                 built.controller.stop(timeout_seconds=0)
+
+    def test_controller_reports_supervisor_authorization_failure(self):
+        class StoppedSupervisor:
+            def run_forever(self, *, stop_event):
+                return type("Health", (), {
+                    "stopped_reason": "authorization_failed",
+                    "last_error_code": "authorization_denied",
+                })()
+
+        controller = LocalWorkerController(StoppedSupervisor())
+        self.assertTrue(controller.start())
+        self.assertTrue(controller.stop(timeout_seconds=2.0))
+        status = controller.status()
+        self.assertEqual(status["status"], "failed")
+        self.assertFalse(status["thread_alive"])
+        self.assertEqual(status["last_error_code"], "worker_authorization_failed")
+        self.assertEqual(status["stopped_reason"], "authorization_failed")
+
+    def test_controller_reports_consecutive_worker_errors(self):
+        class StoppedSupervisor:
+            def run_forever(self, *, stop_event):
+                return type("Health", (), {
+                    "stopped_reason": "consecutive_error_limit",
+                    "last_error_code": "worker_cycle_failed",
+                })()
+
+        controller = LocalWorkerController(StoppedSupervisor())
+        self.assertTrue(controller.start())
+        self.assertTrue(controller.stop(timeout_seconds=2.0))
+        status = controller.status()
+        self.assertEqual(status["status"], "failed")
+        self.assertEqual(status["last_error_code"], "worker_error_limit_reached")
+        self.assertEqual(status["stopped_reason"], "consecutive_error_limit")
+
+    def test_controller_reports_clean_supervisor_stop(self):
+        class StoppedSupervisor:
+            def run_forever(self, *, stop_event):
+                return type("Health", (), {
+                    "stopped_reason": "stop_requested",
+                    "last_error_code": None,
+                })()
+
+        controller = LocalWorkerController(StoppedSupervisor())
+        self.assertTrue(controller.start())
+        self.assertTrue(controller.stop(timeout_seconds=2.0))
+        self.assertEqual(controller.status()["status"], "stopped")
+        self.assertIsNone(controller.status()["last_error_code"])
+        self.assertEqual(controller.status()["stopped_reason"], "stop_requested")
 
     def test_controller_reports_thread_start_failure(self):
         with tempfile.TemporaryDirectory() as directory:
