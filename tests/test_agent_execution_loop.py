@@ -154,6 +154,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(evidence["name"], "echo")
         self.assertEqual(evidence["output"], '{"value":"verified payload"}')
         self.assertEqual(evidence["trust"], "untrusted_tool_output")
+        self.assertEqual(evidence["batch_turn"], 1)
         self.assertRegex(evidence["batch_execution_id"], re.compile(r"^[0-9a-f]{64}$"))
         self.assertIn(evidence["output"], model_calls[1]["messages"][-1]["content"])
 
