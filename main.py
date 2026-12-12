@@ -326,11 +326,16 @@ def build_agent(config):
 
 
 
+def _component_is_enabled(component):
+    """Report runtime state, never merely the requested configuration value."""
+    return getattr(component, "enabled", False) is True
+
+
 def _build_optional_component(name, factory, fallback_factory):
-    """Degrade an optional subsystem independently when its setup is invalid."""
+    """Degrade expected optional setup failures without masking programming bugs."""
     try:
         return factory()
-    except Exception as exc:
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
         print(
             "Yuki > Optional {} unavailable ({}); the Brain core will continue."
             .format(name, type(exc).__name__)
@@ -347,7 +352,7 @@ def _build_optional_tts(config):
             backend=config["tts_backend"],
             model_path=config["piper_model_path"] or None,
         )
-    except Exception as exc:
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
         print(
             "Yuki > Optional TTS unavailable ({}) ; voice output is disabled while Brain chat remains available."
             .format(type(exc).__name__)
@@ -1211,8 +1216,8 @@ def main():
             print(f"Provider: {config['provider']} (configured adapter; availability depends on runtime/model credentials)")
             print(f"Voice: {config['voice_enabled']}; language behavior: {config['language_behavior']}; voice style preference: {config['voice_style']}")
             print(f"Spoken reply policy: {config['spoken_reply_policy']} (text replies use the durable Brain loop; automatic TTS playback is not yet wired)")
-            print(f"Security lab: {config['security_lab_enabled']}; sandbox: {config['sandbox_enabled']}")
-            print(f"Firewall: {config['firewall_enabled']} (dry-run={config['firewall_dry_run']}); Gmail: {config['gmail_enabled']}")
+            print(f"Security lab: recon={_component_is_enabled(recon)}; packet IDS={_component_is_enabled(sniffer)}; sandbox={_component_is_enabled(sandbox)}")
+            print(f"Firewall: enabled={_component_is_enabled(firewall)} (dry-run={getattr(firewall, 'dry_run', True)}); Gmail configured={config['gmail_enabled']}")
             print(f"Skills: {', '.join(agent.registry.names())}")
         elif command == "/skills":
             for skill in agent.available_skills():
@@ -1550,7 +1555,7 @@ def main():
             except SpeakerVerificationError as exc:
                 print(f"Yuki > {exc}")
         elif command == "/security status":
-            print(f"Security lab: {config['security_lab_enabled']}; allowed private lab IPs: {len(config['recon_allowlisted_targets'])}")
+            print(f"Security lab: recon={_component_is_enabled(recon)}; allowed private lab IPs: {len(config['recon_allowlisted_targets'])}")
         elif command.startswith("/security recon "):
             try:
                 result = recon.scan_common_tcp(command[len("/security recon "):].strip())
@@ -1560,7 +1565,7 @@ def main():
             except (ReconError, ValueError) as exc:
                 print(f"Yuki > Recon blocked/unavailable: {exc}")
         elif command == "/sandbox status":
-            print(f"Sandbox enabled: {config['sandbox_enabled']}; allow-listed images: {len(config['sandbox_allowed_images'])}")
+            print(f"Sandbox enabled: {_component_is_enabled(sandbox)}; allow-listed images: {len(config['sandbox_allowed_images'])}")
         elif command.startswith("/sandbox run "):
             payload = command[len("/sandbox run "):]
             if "|" not in payload:
@@ -1573,7 +1578,7 @@ def main():
             except (SandboxError, ValueError) as exc:
                 print(f"Yuki > Sandbox blocked/unavailable: {exc}")
         elif command == "/defense status":
-            print(f"Packet IDS enabled: {config['security_lab_enabled']}; firewall enabled: {config['firewall_enabled']}; dry-run: {config['firewall_dry_run']}")
+            print(f"Packet IDS enabled: {_component_is_enabled(sniffer)}; firewall enabled: {_component_is_enabled(firewall)}; dry-run: {getattr(firewall, 'dry_run', True)}")
             print("Packet IDS only raises alerts; it does not automatically block sources.")
         elif command == "/defense sniff":
             def alert_callback(alert):
