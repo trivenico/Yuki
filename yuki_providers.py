@@ -25,6 +25,7 @@ class ProviderManager:
         self._condition = Condition(self._lock)
         self._active_leases = 0
         self._exclusive_selected_lease = False
+        self._waiting_exclusive_selected_leases = 0
         self._switching = False
         self._closing = False
         self._retired_adapters: list[BaseProvider] = []
@@ -168,7 +169,8 @@ class ProviderManager:
     def lease_selected_adapter(self):
         """Lease the selected provider without serializing concurrent invocations."""
         with self._condition:
-            while self._switching or self._exclusive_selected_lease:
+            while (self._switching or self._exclusive_selected_lease
+                   or self._waiting_exclusive_selected_leases):
                 self._condition.wait()
             if self._closing or self._closed:
                 raise RuntimeError("provider_manager_closed")
@@ -176,12 +178,21 @@ class ProviderManager:
             if adapter is None:
                 raise RuntimeError("No provider is selected.")
             concurrent_safe = getattr(adapter, "supports_concurrent_calls", False) is True
-            while self._active_leases and not concurrent_safe:
-                self._condition.wait()
-                if self._closing or self._closed:
-                    raise RuntimeError("provider_manager_closed")
             if not concurrent_safe:
-                self._exclusive_selected_lease = True
+                # Once an exclusive caller queues, stop admitting new shared
+                # leases so a steady stream of safe calls cannot starve it.
+                self._waiting_exclusive_selected_leases += 1
+                try:
+                    while self._active_leases or self._switching:
+                        self._condition.wait()
+                        if self._closing or self._closed:
+                            raise RuntimeError("provider_manager_closed")
+                    if self._closing or self._closed:
+                        raise RuntimeError("provider_manager_closed")
+                    self._exclusive_selected_lease = True
+                finally:
+                    self._waiting_exclusive_selected_leases -= 1
+                    self._condition.notify_all()
             self._active_leases += 1
         try:
             yield adapter
