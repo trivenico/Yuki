@@ -229,6 +229,8 @@ def build_conversation_application_runtime(
             rollback_resources.append(semantic_verifier)
         if owns_memory_provider:
             rollback_resources.append(memory_for_owner)
+        if owns_provider_resource:
+            rollback_resources.append(provider_resource)
         for resource in rollback_resources:
             if resource is None or id(resource) in closed_ids:
                 continue
