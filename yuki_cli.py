@@ -18,6 +18,7 @@ from core.readiness import build_readiness_report
 from providers.factory import create_provider
 from providers.semantic_verifier import IndependentSemanticVerifier
 from core.provider_setup import run_provider_setup
+from core.terminal_output import sanitize_terminal_text
 
 
 def _verification_summary(value) -> str:
@@ -27,7 +28,7 @@ def _verification_summary(value) -> str:
     verifier = value.get("independent_verifier", "not_run")
     entailment = value.get("semantic_entailment", "not_proven")
     reason = value.get("reason", "unknown")
-    return (
+    return sanitize_terminal_text(
         "Verification provenance: citation_integrity=" + str(citation)
         + "; independent_verifier=" + str(verifier)
         + "; semantic_entailment=" + str(entailment)
@@ -152,7 +153,7 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
                 output_fn("Yuki: This conversation is empty.")
             for item in history:
                 speaker = "You" if item["role"] == "user" else "Yuki"
-                output_fn(f"{speaker}> {item['content']}")
+                output_fn(f"{speaker}> " + sanitize_terminal_text(item["content"]))
                 if item["role"] == "assistant":
                     output_fn("Yuki: " + _verification_summary(item.get("verification")))
             continue
@@ -184,7 +185,7 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
                 tools=[],
             )
             current["version"] = result["version"]
-            output_fn("Yuki> " + result["answer"])
+            output_fn("Yuki> " + sanitize_terminal_text(result["answer"]))
             output_fn("Yuki: " + _verification_summary(result.get("verification")))
             if result["status"] not in {"completed", "replayed"}:
                 output_fn(f"Yuki: Turn status: {result['status']}.")
