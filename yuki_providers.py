@@ -236,6 +236,10 @@ class ProviderManager:
                     close()
                 except Exception:
                     remaining.append(adapter)
+                else:
+                    # Successful closes must not be repeated if another adapter
+                    # fails and shutdown is retried.
+                    self._closed_adapters.append(adapter)
             self._retired_adapters = remaining
             if remaining:
                 self._closing = False
