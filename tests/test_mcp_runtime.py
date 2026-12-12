@@ -288,3 +288,32 @@ class MCPRuntimeServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_failed_ledger_binding_does_not_publish_partial_runtime_state(self):
+        from core.approval_recovery import ApprovalRecoveryScanner
+
+        service = MCPRuntimeService(
+            connection_managers={"provider": self.manager},
+            provider_configs={"provider": MCPProviderConnectionConfig(
+                endpoint="https://mcp.example/mcp",
+                allowed_hosts=("mcp.example",),
+                required_scopes=("profile:read",),
+            )},
+            policy_store=self.policy_store,
+            audit_log=self.audit_log,
+        )
+        already_bound = SQLiteToolExecutionLedger(
+            str(Path(self.tmp.name) / "already-bound.sqlite3")
+        )
+        rejected = SQLiteToolExecutionLedger(
+            str(Path(self.tmp.name) / "rejected.sqlite3")
+        )
+        scanner = ApprovalRecoveryScanner(self.audit_log, already_bound)
+        service._recovery_scanner = scanner
+
+        with self.assertRaisesRegex(ValueError, "different_execution_ledger"):
+            service.bind_execution_ledger(rejected)
+
+        self.assertIsNone(service._execution_ledger)
+        self.assertIs(scanner.execution_ledger, already_bound)
