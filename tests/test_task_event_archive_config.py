@@ -56,3 +56,19 @@ def test_task_event_archive_settings_reject_out_of_range_values(
 
     with pytest.raises(RuntimeError, match=message):
         load_config(config_path)
+
+@pytest.mark.parametrize(
+    "yaml_value",
+    ["task_event_archive_retention_days: true", "task_event_archive_retention_days: 1.5",
+     "task_event_archive_batch_size: false", "task_event_archive_batch_size: 2.5"],
+)
+def test_task_event_archive_integer_settings_reject_boolean_and_fractional_yaml(
+    tmp_path, monkeypatch, yaml_value,
+):
+    monkeypatch.delenv("YUKI_TASK_EVENT_ARCHIVE_RETENTION_DAYS", raising=False)
+    monkeypatch.delenv("YUKI_TASK_EVENT_ARCHIVE_BATCH_SIZE", raising=False)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml_value + "\\n", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="must be an integer"):
+        load_config(config_path)
