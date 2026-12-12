@@ -400,5 +400,53 @@ class StructuredToolProtocolTests(unittest.TestCase):
             self.assertEqual(self.calls, [])
 
 
+    def test_truncated_completed_ledger_result_requires_recovery_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "6" * 64
+            envelope = self.envelope([self.call("truncated")])
+            ledger.prepare(execution_id, "truncated", "echo", {"text": "hello"})
+            ledger.claim(execution_id, "truncated")
+            ledger.mark_started(execution_id, "truncated")
+            ledger.complete(
+                execution_id, "truncated", '{"text":"partial"}',
+                result_status="completed_output_truncated",
+            )
+            self.calls.clear()
+            result = self.protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            self.assertEqual(result[0].status, "ledger_conflict")
+            self.assertEqual(result[0].execution_state, "completed")
+            self.assertEqual(self.calls, [])
+
+    def test_completed_result_read_error_requires_recovery_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "5" * 64
+            envelope = self.envelope([self.call("read-error")])
+            self.protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            self.calls.clear()
+
+            class ReadFailureLedger:
+                prepare = ledger.prepare
+                claim = ledger.claim
+                mark_started = ledger.mark_started
+                complete = ledger.complete
+                mark_unknown = ledger.mark_unknown
+                get = ledger.get
+                def get_result(self, *_args):
+                    raise OSError("ledger storage temporarily unavailable")
+
+            result = self.protocol.dispatch(
+                envelope, execution_id=execution_id,
+                execution_ledger=ReadFailureLedger(),
+            )
+            self.assertEqual(result[0].status, "ledger_conflict")
+            self.assertEqual(result[0].execution_state, "completed")
+            self.assertEqual(self.calls, [])
+
 if __name__ == "__main__":
     unittest.main()
