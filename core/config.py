@@ -196,9 +196,42 @@ def load_config(path=None):
         raise RuntimeError("provider_timeout_seconds must be a number from 1 to 120.") from exc
     if isinstance(raw_timeout, bool) or not 1 <= provider_timeout <= 120:
         raise RuntimeError("provider_timeout_seconds must be a number from 1 to 120.")
+    archive_enabled = _bool_setting(
+        "YUKI_TASK_EVENT_ARCHIVE_ENABLED", raw, "task_event_archive_enabled", False,
+    )
+    archive_retention_raw = os.environ.get(
+        "YUKI_TASK_EVENT_ARCHIVE_RETENTION_DAYS", raw.get("task_event_archive_retention_days", 365),
+    )
+    try:
+        archive_retention_days = int(archive_retention_raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("task_event_archive_retention_days must be an integer from 1 to 36500.") from exc
+    archive_retention_days = _bounded_int(archive_retention_days, 1, 36500)
+    archive_batch_raw = os.environ.get(
+        "YUKI_TASK_EVENT_ARCHIVE_BATCH_SIZE", raw.get("task_event_archive_batch_size", 50),
+    )
+    try:
+        archive_batch_size = int(archive_batch_raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("task_event_archive_batch_size must be an integer from 1 to 500.") from exc
+    archive_batch_size = _bounded_int(archive_batch_size, 1, 500)
+    archive_poll_raw = os.environ.get(
+        "YUKI_TASK_EVENT_ARCHIVE_POLL_INTERVAL_SECONDS",
+        raw.get("task_event_archive_poll_interval_seconds", 2.0),
+    )
+    try:
+        archive_poll_interval = float(archive_poll_raw)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("task_event_archive_poll_interval_seconds must be from 0.1 to 3600.") from exc
+    if isinstance(archive_poll_raw, bool) or not 0.1 <= archive_poll_interval <= 3600:
+        raise RuntimeError("task_event_archive_poll_interval_seconds must be from 0.1 to 3600.")
     return {
         "name": "Yuki", "workspace": str(workspace.resolve()),
         "storage_backend": storage_backend, "database_url": database_url,
+        "task_event_archive_enabled": archive_enabled,
+        "task_event_archive_retention_days": archive_retention_days,
+        "task_event_archive_batch_size": archive_batch_size,
+        "task_event_archive_poll_interval_seconds": archive_poll_interval,
         "database_pool_min": database_pool_min, "database_pool_max": database_pool_max,
         "language_behavior": language_behavior, "voice_style": voice_style,
         "spoken_reply_policy": spoken_reply_policy,
