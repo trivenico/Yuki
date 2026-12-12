@@ -164,12 +164,12 @@ def build_conversation_application_runtime(
             owner_loop_lifecycle=owner_loop_lifecycle,
             approval_recovery_scanner=approval_recovery_scanner,
         )
-    except Exception:
+    except Exception as composition_error:
         # Composition owns every closeable dependency passed into the runtime,
         # even when a store factory fails before returning a store. Close the
-        # store first (when acquired), then the remaining supplied resources;
-        # de-duplicate shared instances and preserve the original exception.
+        # store first, retain failed handles, and preserve the original error.
         closed_ids = set()
+        cleanup_failures = list(getattr(composition_error, "yuki_cleanup_failures", ()))
         for resource in (store, owner_loop_lifecycle, semantic_verifier, memory_for_owner):
             if resource is None or id(resource) in closed_ids:
                 continue
@@ -179,7 +179,7 @@ def build_conversation_application_runtime(
                 try:
                     close()
                 except Exception:
-                    # Preserve the original composition failure. Cleanup
-                    # failures must not mask its actionable exception type.
-                    pass
+                    cleanup_failures.append(resource)
+        if cleanup_failures:
+            composition_error.yuki_cleanup_failures = tuple(cleanup_failures)
         raise
