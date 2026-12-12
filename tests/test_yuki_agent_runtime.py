@@ -93,6 +93,12 @@ class TaskStoreTests(unittest.TestCase):
         self.assertTrue(status["valid"])
         self.assertEqual(status["integrity_status"], "legacy_unverified")
         self.assertEqual(status["event_count"], 1)
+        with reopened._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            reopened._event(db, task["id"], "post_migration_event", {"safe": True})
+        status_after_append = reopened.event_chain_status(task["id"])
+        self.assertEqual(status_after_append["integrity_status"], "legacy_unverified")
+        self.assertEqual(status_after_append["event_count"], 2)
 
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
