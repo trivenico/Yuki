@@ -9,6 +9,7 @@ import hashlib
 import inspect
 import json
 import secrets
+import sys
 from contextlib import nullcontext
 import time
 from dataclasses import dataclass
@@ -439,13 +440,27 @@ class AgentExecutionLoop:
                 raise AgentExecutionError("model adapter request failed.") from exc
             finally:
                 # Release provider streams on every exit path, not only cancellation.
+                # A cleanup failure after an otherwise successful response is
+                # itself a failed model turn: do not let ConversationService
+                # persist an answer whose provider lease did not close cleanly.
                 close_stream = getattr(stream_events, "close", None)
                 if callable(close_stream):
                     try:
                         close_stream()
-                    except Exception:
-                        # Cleanup must not mask the original execution outcome.
-                        pass
+                    except Exception as cleanup_error:
+                        active_error = sys.exc_info()[1]
+                        if active_error is not None:
+                            failures = tuple(
+                                getattr(active_error, "yuki_cleanup_failures", ())
+                            )
+                            try:
+                                active_error.yuki_cleanup_failures = failures + (cleanup_error,)
+                            except Exception:
+                                pass
+                        else:
+                            raise AgentExecutionError(
+                                "provider stream cleanup failed; model turn was not accepted."
+                            ) from cleanup_error
             turns += 1
             # A synchronous provider may only return after its request timeout.
             # If cancellation arrived while it was blocked, discard the late
