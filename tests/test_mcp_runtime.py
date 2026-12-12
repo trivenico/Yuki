@@ -87,7 +87,7 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         self.assertIs(verifier._replay_guard.__self__, store)
         self.assertIsNotNone(service._provider_receipt_sink)
         service._provider_receipt_sink(
-            "signed-envelope", "provider", "account", "owner", "a" * 64, "call_1",
+            "provider", "account", "owner", "signed-envelope", "a" * 64, "call_1",
         )
         self.assertEqual(store.get_for_execution(
             owner_id="owner", execution_id="a" * 64, call_id="call_1",
