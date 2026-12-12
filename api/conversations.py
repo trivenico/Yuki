@@ -497,6 +497,16 @@ class YukiConversationAPI:
                 await send({"type": "http.response.body", "body": frame.encode("utf-8"), "more_body": True})
             await worker
             await send({"type": "http.response.body", "body": b"", "more_body": False})
+        except asyncio.CancelledError:
+            # ASGI servers may cancel the request task during shutdown. The
+            # asyncio.to_thread wrapper can be cancelled while its worker thread
+            # keeps running, so signal cooperative cancellation and retain the
+            # request until that thread has actually finished its cleanup.
+            cancellation.set()
+            try:
+                await asyncio.shield(worker)
+            finally:
+                raise
         except Exception:
             cancellation.set()
             # A disconnected client must not turn the worker into an unobserved task.
