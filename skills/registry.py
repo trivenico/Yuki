@@ -1,6 +1,7 @@
 """Validated registry for Yuki's explicitly enabled skills."""
 from __future__ import annotations
 from pathlib import Path
+import os
 from typing import Iterable
 from .base import Skill
 from .file_skill import FileSkill
@@ -90,7 +91,7 @@ class SkillRegistry:
 
     @classmethod
     def defaults(cls, workspace, *, gmail_enabled=False, gmail_credentials="credentials.json",
-                 gmail_token="token.json", web_allowed_hosts=(), plugin_discovery_enabled=False, trusted_plugin_modules=None, github_allowed_roots=None, mcp_servers=()):
+                 gmail_token="token.json", web_allowed_hosts=(), plugin_discovery_enabled=False, trusted_plugin_modules=None, github_allowed_roots=None, mcp_servers=(), mcp_state_dir=None):
         root = Path(workspace).expanduser().resolve()
         configured_github_roots = [root]
         if github_allowed_roots:
@@ -99,7 +100,14 @@ class SkillRegistry:
         mcp_execution_audit_log = None
         self_mcp_recovery_scanner = None
         if mcp_servers:
-            state_root = root / ".yuki_state"
+            configured_state_dir = mcp_state_dir
+            if configured_state_dir is None:
+                configured_state_dir = os.environ.get("YUKI_MCP_EXECUTION_STATE_DIR")
+            state_root = (
+                Path(configured_state_dir).expanduser().resolve()
+                if configured_state_dir
+                else root / ".yuki_state"
+            )
             state_root.mkdir(mode=0o700, parents=True, exist_ok=True)
             mcp_execution_ledger = SQLiteToolExecutionLedger(str(state_root / "mcp_tool_execution.sqlite3"))
             mcp_execution_audit_log = SQLiteApprovalAuditLog(str(state_root / "mcp_execution_audit.sqlite3"))
