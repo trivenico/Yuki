@@ -9,7 +9,8 @@ import json
 import sqlite3
 import time
 from pathlib import Path
-from typing import Iterable, Mapping
+from itertools import islice
+from typing import Iterable
 
 
 class AgentTaskStore:
@@ -63,7 +64,13 @@ class AgentTaskStore:
         self._validate_id(execution_id, "execution_id")
         rows = []
         now = time.time()
-        for task in tasks:
+        try:
+            bounded_tasks = tuple(islice(iter(tasks), 11))
+        except TypeError as exc:
+            raise ValueError("tasks must be iterable.") from exc
+        if len(bounded_tasks) > 10:
+            raise ValueError("An execution must contain at most 10 tasks.")
+        for task in bounded_tasks:
             task_id = getattr(task, "task_id", None)
             self._validate_id(task_id, "task_id")
             rows.append((execution_id, task_id, None, "pending", None, "", now, now))
@@ -98,7 +105,7 @@ class AgentTaskStore:
     ) -> bool:
         self._validate_id(execution_id, "execution_id")
         self._validate_id(task_id, "task_id")
-        if status not in self._STATUSES or not isinstance(reason, str) or len(reason) > 1000:
+        if not isinstance(status, str) or status not in self._STATUSES or not isinstance(reason, str) or len(reason) > 1000:
             raise ValueError("Invalid task transition data.")
         encoded = None
         if status == "completed":
