@@ -119,6 +119,7 @@ def build_local_conversation_runtime(
             **({"store_factory": store_factory} if store_factory is not None else {}),
             memory_for_owner=memory_for_owner,
             semantic_verifier=semantic_verifier,
+            provider_resource=provider,
         )
     except Exception as composition_error:
         # This factory owns the answer provider from the moment it is acquired.
