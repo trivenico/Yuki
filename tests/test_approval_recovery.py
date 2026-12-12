@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from core.approval_audit import SQLiteApprovalAuditLog
-from core.approval_recovery import ApprovalRecoveryScanner
+from core.approval_recovery import ApprovalRecoveryCandidate, ApprovalRecoveryScanner
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from automation.workflow_approval import AuthenticatedPrincipal
 
@@ -32,6 +32,23 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
         if state == "completed":
             ledger.complete(execution_id, "call_1", "Provider receipt verified")
         return ledger
+    def test_recovery_binding_must_match_structured_audit_identity(self):
+        candidate = ApprovalRecoveryCandidate(
+            pending_id_hash="a" * 64, actor_hash="b" * 64, skill_id="mcp:provider",
+            started_event_id=1, started_at="2026-01-01T00:00:00+00:00",
+            status="outcome_unknown", execution_id="c" * 64, call_id="call-1",
+            payload_hash="d" * 64,
+        )
+        scanner = ApprovalRecoveryScanner(
+            SQLiteApprovalAuditLog(":memory:"),
+            ledger_binding_resolver=lambda _candidate: {
+                "execution_id": "e" * 64,
+                "calls": (("call-1", "publish", "d" * 64),),
+            },
+        )
+        with self.assertRaisesRegex(PermissionError, "do not match"):
+            scanner._ledger_binding(candidate)
+
     def test_scan_classifies_interrupted_and_ambiguous_without_replaying(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "audit.sqlite3")
