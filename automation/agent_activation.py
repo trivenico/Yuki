@@ -102,9 +102,26 @@ class AgentActivationRegistry:
 
     @contextmanager
     def execution_guard(self):
-        """Serialize lifecycle mutations with specialist result commitment."""
+        """Fence activation and catalog lifecycle writes across processes.
+
+        The process-local lock avoids same-process lock-order races. The two
+        SQLite RESERVED write locks extend the fence to independent processes:
+        manifest review/revocation cannot change catalog state and activation
+        mutations cannot change the active pin until the worker commits.
+        """
         with self._execution_lock:
-            yield
+            with self.catalog._connect() as catalog_db:
+                catalog_db.execute("BEGIN IMMEDIATE")
+                activation_db = self._connect()
+                try:
+                    activation_db.execute("BEGIN IMMEDIATE")
+                    yield
+                    activation_db.commit()
+                except Exception:
+                    activation_db.rollback()
+                    raise
+                finally:
+                    activation_db.close()
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
