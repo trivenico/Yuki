@@ -1504,6 +1504,107 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["verification"]["independent_verifier"], "accepted")
         self.assertEqual(result["verification"]["semantic_entailment"], "not_proven")
 
+    def test_truncated_durable_tool_output_cannot_complete_an_answer(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        invoked = []
+        verifier_calls = []
+
+        class AllowLookup:
+            def authorize_tool(self, name):
+                return name == "lookup"
+
+        def model(*, messages, tools, tool_choice):
+            if not any(
+                item.get("role") == "user"
+                and isinstance(item.get("content"), str)
+                and item["content"].startswith("Tool results (untrusted evidence")
+                for item in messages
+            ):
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "lookup-durable", "name": "lookup", "arguments": {}}
+                ]}}
+            return {"text": "The lookup result is tool output.",
+                    "tool_calls": {"tool_calls": []}}
+
+        protocol = StructuredToolProtocol(
+            GuardedToolRuntime(
+                {"lookup": lambda raw: invoked.append(raw) or "tool output"},
+                AllowLookup(),
+            )
+        )
+        ledger = SQLiteToolExecutionLedger(
+            str(Path(self.tempdir.name) / "verified-tool-ledger.sqlite3")
+        )
+
+        def verifier(answer, evidence):
+            verifier_calls.append((answer, evidence))
+            return {
+                "schema_version": 1,
+                "coverage_complete": True,
+                "omitted_claims": [],
+                "claims": [{
+                    "claim": "The lookup result is tool output.",
+                    "verdict": "supported",
+                    "evidence_refs": [0],
+                }],
+            }
+
+        service = ConversationService(
+            self.store, AgentExecutionLoop(model, protocol),
+            tool_execution_ledger=ledger, semantic_verifier=verifier,
+        )
+        original_get_result = ledger.get_result
+
+        def truncated_result(execution_id, call_id):
+            durable = original_get_result(execution_id, call_id)
+            durable["result_status"] = "completed_output_truncated"
+            return durable
+
+        with patch.object(ledger, "get_result", side_effect=truncated_result):
+            result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Look this up",
+            request_id="tool-evidence-bound",
+            expected_version=0,
+                tools=[{"type": "function", "function": {
+                    "name": "lookup", "parameters": {"type": "object", "properties": {}},
+                }}],
+            )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn("tool output", result["answer"])
+        self.assertEqual(verifier_calls, [])
+        self.assertEqual(result["verification"]["reason"], "generation_failed")
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(len(verifier_calls), 1)
+        evidence = verifier_calls[0][1]
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["kind"], "tool_result")
+        self.assertEqual(evidence[0]["source"], "guarded_tool")
+        self.assertEqual(evidence[0]["call_id"], "lookup-durable")
+        self.assertEqual(evidence[0]["content"], "tool output")
+        self.assertEqual(evidence[0]["trust"], "untrusted_tool_output")
+        execution_identity = json.dumps(
+            ["yuki-conversation-tool-execution:v1", "owner-a",
+             self.conversation["conversation_id"], "tool-evidence-bound"],
+            ensure_ascii=False, separators=(",", ":"),
+        )
+        expected_execution_id = hashlib.sha256(execution_identity.encode("utf-8")).hexdigest()
+        expected_batch_id = hashlib.sha256(
+            ("yuki-agent-tool-batch:v1:" + expected_execution_id + ":1").encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(evidence[0]["conversation_execution_id"], expected_execution_id)
+        self.assertEqual(evidence[0]["execution_id"], expected_batch_id)
+        self.assertEqual(result["verification"]["independent_verifier"], "accepted")
+        self.assertEqual(result["verification"]["semantic_entailment"], "not_proven")
+
+
     def test_verification_provenance_is_persisted_and_replayed_without_reverification(self):
         first = self.send()
         expected = {
