@@ -128,11 +128,25 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(status["integrity_status"], "legacy_unverified")
         self.assertEqual(status["event_count"], 1)
         with reopened._session() as db:
+            row = db.execute(
+                "SELECT status FROM agent_task_event_anchor_outbox "
+                "WHERE task_id=? ORDER BY event_sequence LIMIT 1",
+                (task["id"],),
+            ).fetchone()
+        self.assertEqual(row["status"], "blocked_legacy")
+        with reopened._session() as db:
             db.execute("BEGIN IMMEDIATE")
             reopened._event(db, task["id"], "post_migration_event", {"safe": True})
         status_after_append = reopened.event_chain_status(task["id"])
         self.assertEqual(status_after_append["integrity_status"], "legacy_unverified")
         self.assertEqual(status_after_append["event_count"], 2)
+        with reopened._session() as db:
+            row = db.execute(
+                "SELECT status FROM agent_task_event_anchor_outbox "
+                "WHERE task_id=? ORDER BY event_sequence DESC LIMIT 1",
+                (task["id"],),
+            ).fetchone()
+        self.assertEqual(row["status"], "blocked_legacy")
 
     def test_task_lifecycle_refuses_corrupted_event_history(self):
         task = self.store.submit("integrity", {}, approval_required=False)
