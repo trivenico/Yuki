@@ -203,6 +203,25 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "payload_invalid"):
             self.archiver.verify_receipt(receipt)
 
+    def test_archive_rejects_provider_receipt_without_immutability_attestation(self):
+        original = self.archive.put_immutable
+
+        def untrusted_receipt(**kwargs):
+            receipt = original(**kwargs)
+            receipt.pop("write_mode")
+            return receipt
+
+        self.archive.put_immutable = untrusted_receipt
+        try:
+            task = self.store.submit("checkpoint-unattested-write", {}, approval_required=False)
+            result = self.archiver.archive_pending()
+            self.assertEqual(result["failed"], 1)
+            self.assertEqual(
+                self.store.task_event_anchor_status(task_id=task["id"])["counts"]["pending"], 1,
+            )
+        finally:
+            self.archive.put_immutable = original
+
     def test_claims_exclude_concurrent_workers_and_expire_for_recovery(self):
         task = self.store.submit("checkpoint-claim", {}, approval_required=False)
         now = datetime.now(timezone.utc)
