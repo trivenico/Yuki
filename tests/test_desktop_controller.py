@@ -104,6 +104,14 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.controller.list_specialists()
 
+    def test_plan_proposal_rejects_oversized_provider_response(self):
+        from companion.conversation import ConversationError
+
+        oversized = '{"tasks": []}' + (" " * (24 *  1024))
+        with patch.object(self.provider, "generate_chat", return_value=oversized):
+            with self.assertRaisesRegex(ConversationError, "could not validate"):
+                self.controller.propose_agent_plan("Research this topic")
+
     def test_plan_proposal_is_separate_from_dispatch(self):
         plan = self.controller.propose_agent_plan("Research this topic")
         self.assertEqual(len(plan.subtasks), 1)
