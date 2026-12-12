@@ -268,5 +268,63 @@ class ProviderManagerCatalogTests(unittest.TestCase):
         self.assertFalse(two.is_alive())
         manager.close()
 
+    def test_unavailable_routed_adapter_close_failure_is_retained(self):
+        from types import SimpleNamespace
+
+        class RoutedProvider:
+            def __init__(self):
+                self.close_calls = 0
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return False
+            def close(self):
+                self.close_calls += 1
+                if self.close_calls == 1:
+                    raise RuntimeError("temporary route cleanup failure")
+
+        provider = RoutedProvider()
+        manager = ProviderManager(config={"provider": "ollama"})
+        manager.routing_registry = lambda: SimpleNamespace(route=lambda **kwargs: SimpleNamespace(provider="test"))
+        manager._build_adapter = lambda name: provider
+
+        with self.assertRaisesRegex(RuntimeError, "not available") as raised:
+            manager.create_routed_adapter()
+
+        self.assertEqual(len(raised.exception.yuki_cleanup_failures), 1)
+        self.assertIs(raised.exception.yuki_cleanup_failures[0].__class__, RuntimeError)
+        self.assertTrue(any(item is provider for item in manager._retired_adapters))
+        manager.close()
+        self.assertEqual(provider.close_calls, 2)
+
+    def test_probe_close_failure_is_retained_without_changing_probe_result(self):
+        class ProbeProvider:
+            def __init__(self):
+                self.close_calls = 0
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+            def probe(self):
+                return True
+            def close(self):
+                self.close_calls += 1
+                if self.close_calls == 1:
+                    raise RuntimeError("temporary probe cleanup failure")
+
+        selected = ProbeProvider()
+        probe = ProbeProvider()
+        manager = ProviderManager(config={"provider": "test"})
+        manager.register(ProviderInfo("test", (), True), factory=lambda: probe)
+        manager._selected_adapter = selected
+
+        self.assertTrue(manager.probe_provider("test"))
+        self.assertEqual(probe.close_calls, 1)
+        self.assertTrue(any(item is probe for item in manager._retired_adapters))
+        manager.close()
+        self.assertEqual(probe.close_calls, 2)
+        self.assertEqual(selected.close_calls, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
