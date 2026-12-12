@@ -405,6 +405,12 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "task event chain integrity status is invalid"):
             self.store.event_chain_status(task["id"])
 
+    def test_event_append_requires_active_transaction(self):
+        task = self.store.submit("append-without-transaction", {}, approval_required=False)
+        with self.store._session() as db:
+            with self.assertRaisesRegex(RuntimeError, "requires an active write transaction"):
+                self.store._event(db, task["id"], "uncommitted_append", {})
+
     def test_event_append_refuses_corrupted_existing_chain(self):
         task = self.store.submit("append-corrupted-chain", {}, approval_required=False)
         with self.store._session() as db:
