@@ -165,7 +165,7 @@ _INTENT_RULES = {
         (("sustainability", "carbon footprint", "environmental impact"), "sustainability_research"),
         (("geopolitical", "geopolitics", "country risk"), "geopolitical_research"),
         (("trend", "emerging trends"), "trend_analysis"),
-        (("process map", "process mapping", "workflow analysis"), "process_analysis"),
+        (("process map", "process mapping", "process workflow", "workflow analysis"), "process_analysis"),
         (("requirements", "acceptance criteria"), "requirements_analysis"),
         (("regulatory", "regulation"), "regulatory_research"),
         (("process", "bottleneck", "operations"), "operations_research"),
