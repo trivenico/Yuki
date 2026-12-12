@@ -87,6 +87,21 @@ class SQLiteMCPProviderReceiptStore:
             raise RuntimeError("provider_receipt_store_integrity_failure")
         return row[0]
 
+    def get_for_execution(self, *, owner_id: str, execution_id: str, call_id: str) -> str | None:
+        for value, field in ((owner_id,"owner_id"),(execution_id,"execution_id"),(call_id,"call_id")):
+            self._validate_text(value, field)
+        with self._connect() as db:
+            rows = db.execute("""SELECT receipt,receipt_sha256 FROM mcp_provider_receipts
+                WHERE owner_id=? AND execution_id=? AND call_id=?""",
+                (owner_id,execution_id,call_id)).fetchall()
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise MCPProviderReceiptConflict("provider_receipt_execution_not_unique")
+        receipt, digest = rows[0]
+        if hashlib.sha256(receipt.encode("utf-8")).hexdigest() != digest:
+            raise RuntimeError("provider_receipt_store_integrity_failure")
+        return receipt
     def claim_replay(self, provider_id: str, account_id: str, receipt_id: str) -> bool:
         for value, field in ((provider_id,"provider_id"),(account_id,"account_id"),
                              (receipt_id,"receipt_id")):
