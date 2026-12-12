@@ -117,6 +117,28 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 claimed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
 
+    def test_expired_lease_with_non_utc_offset_cannot_be_renewed(self):
+        queued = self.create(key="expired-renew-offset")
+        queued = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued.version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=30)
+        expired_instant = datetime.now(timezone.utc) - timedelta(seconds=2)
+        non_utc_expiry = expired_instant.astimezone(
+            timezone(timedelta(hours=2))
+        ).isoformat()
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id=?",
+                (non_utc_expiry, claimed.run_id),
+            )
+        with self.assertRaisesRegex(WorkflowConflict, "expired or invalid"):
+            self.store.renew_lease(
+                claimed.run_id, worker_id="worker-a",
+                expected_version=claimed.version,
+            )
+
     def test_protected_workflow_cannot_be_claimed_without_approval(self):
         run = self.create(key="approval-required")
         self.assertIsNone(self.store.claim_next(worker_id="worker-a"))
