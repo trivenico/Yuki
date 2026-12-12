@@ -2,7 +2,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import shlex
-import uuid
 
 from companion import DEFAULT_PERSONA
 from companion.memory import MemoryStore
@@ -33,7 +32,7 @@ from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
 from automation.local_worker_runtime import build_local_worker_runtime
-from automation.agent_coordinator import SubtaskSpec
+from core.brain_runtime import BrainRuntime
 
 
 def _ask_approval(request):
@@ -124,6 +123,7 @@ def main():
     searchable_memory = VectorMemory(memory_path)
     indexer = KnowledgeIndexer(searchable_memory)
     planner = Planner(max_steps=config["max_agent_steps"])
+    brain = BrainRuntime(planner, local_workers)
     recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
     recovery = SelfHealingEngine(
         approve=lambda proposal: _confirm(
@@ -280,29 +280,7 @@ def main():
         elif command.startswith("/brain plan "):
             goal = command[len("/brain plan "):].strip()
             try:
-                # The deterministic planner creates a bounded DAG. The durable
-                # specialist coordinator routes each capability to a registered
-                # handler and persists tasks; workers still require their own
-                # approval and explicit dashboard dispatch.
-                tasks = planner.decompose(goal)
-                plan = local_workers.coordinator.submit(
-                    actor_id=local_workers.operator_actor_id,
-                    idempotency_key="main-brain:" + uuid.uuid4().hex,
-                    subtasks=[
-                        SubtaskSpec(
-                            subtask_id=task.task_id,
-                            description=task.description,
-                            required_capabilities=task.required_capabilities,
-                            depends_on=task.depends_on,
-                            requires_approval=task.requires_approval,
-                        )
-                        for task in tasks
-                    ],
-                )
-                plan = local_workers.coordinator.advance(
-                    actor_id=local_workers.operator_actor_id,
-                    plan_id=plan.plan_id,
-                )
+                plan = brain.create_plan(goal)
                 print(f"Yuki Brain plan: {plan.plan_id}")
                 for item in plan.subtasks:
                     print(
@@ -318,10 +296,7 @@ def main():
         elif command.startswith("/brain status "):
             plan_id = command[len("/brain status "):].strip()
             try:
-                plan = local_workers.coordinator.get_plan(
-                    actor_id=local_workers.operator_actor_id,
-                    plan_id=plan_id,
-                )
+                plan = brain.get_plan(plan_id)
                 print(f"Yuki Brain plan: {plan.plan_id}")
                 for item in plan.subtasks:
                     print(
