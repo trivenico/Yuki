@@ -741,5 +741,10 @@ def build_conversation_runtime(
             task_worker_deployment=task_worker_deployment,
         )
     except Exception:
-        application.close()
+        # Preserve the composition failure as the actionable error. A secondary
+        # close failure must not replace the original API wiring exception.
+        try:
+            application.close()
+        except Exception:
+            pass
         raise
