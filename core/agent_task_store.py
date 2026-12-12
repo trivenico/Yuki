@@ -166,15 +166,25 @@ class AgentTaskStore:
 
     def recover_interrupted(self) -> int:
         """Fail running tasks after restart; never replay potentially side-effecting handlers."""
+        now = time.time()
+        reason = "Execution interrupted before completion; manual retry required."
         with self._connect() as db:
-            cursor = db.execute("""
+            db.execute("BEGIN IMMEDIATE")
+            interrupted = db.execute("""
+                SELECT execution_id, task_id, agent FROM agent_task_executions WHERE status='running'
+            """).fetchall()
+            db.execute("""
                 UPDATE agent_task_executions
-                SET status='failed',
-                    reason='Execution interrupted before completion; manual retry required.',
-                    updated_at=?
+                SET status='failed', reason=?, updated_at=?
                 WHERE status='running'
-            """, (time.time(),))
-            return cursor.rowcount
+            """, (reason, now))
+            db.executemany("""
+                INSERT INTO agent_task_events
+                (event_id, execution_id, task_id, event, status, actor, details, created_at)
+                VALUES (?, ?, ?, 'restart_recovery', 'failed', ?, ?, ?)
+            """, [(str(uuid.uuid4()), row["execution_id"], row["task_id"], row["agent"], reason, now)
+                  for row in interrupted])
+            return len(interrupted)
 
 
     def list_executions(self, *, status: str | None = None, limit: int = 50, offset: int = 0) -> tuple[dict[str, object], ...]:
