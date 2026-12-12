@@ -151,6 +151,7 @@ _INTENT_RULES = {
     "research": (
         (("competitor", "competition"), "competitor_analysis"),
         (("customer", "persona", "user feedback"), "customer_research"),
+        (("industry", "sector analysis"), "industry_analysis"),
         (("market", "marketplace", "market size"), "market_research"),
         (("technology", "tech stack"), "technology_research"),
         (("threat", "security posture"), "security_research"),
@@ -161,6 +162,11 @@ _INTENT_RULES = {
         (("dataset", "data quality"), "data_research"),
         (("academic", "literature review", "paper"), "academic_research"),
         (("vendor", "supplier"), "vendor_research"),
+        (("sustainability", "carbon footprint", "environmental impact"), "sustainability_research"),
+        (("geopolitical", "geopolitics", "country risk"), "geopolitical_research"),
+        (("trend", "emerging trends"), "trend_analysis"),
+        (("process map", "process mapping", "workflow analysis"), "process_analysis"),
+        (("requirements", "acceptance criteria"), "requirements_analysis"),
         (("regulatory", "regulation"), "regulatory_research"),
         (("process", "bottleneck", "operations"), "operations_research"),
         (("risk", "threat model"), "risk_research"),
@@ -183,6 +189,7 @@ _INTENT_RULES = {
         (("performance", "latency", "throughput"), "performance_engineering"),
         (("reliability", "resilience", "fault tolerance"), "reliability_engineering"),
         (("machine learning", " ml ", "model inference"), "ml_engineering"),
+        (("llm", "generative ai", "ai model integration"), "ai_engineering"),
         (("data pipeline", "etl"), "data_engineering"),
         (("automation", "workflow automation"), "automation_engineering"),
         (("integration", "third-party"), "integration_engineering"),
@@ -247,6 +254,7 @@ _INTENT_RULES = {
         (("portfolio management",), "portfolio_management"),
         (("vendor management",), "vendor_management"),
         (("delivery coordination",), "delivery_coordination"),
+        (("people operations", "workforce planning", "team onboarding"), "people_operations"),
     ),
 }
 
