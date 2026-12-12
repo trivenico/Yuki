@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 from core.linux_host_verifier import inspect_linux_sandbox_process
-from core.sandbox_policy import SandboxPolicy
+from core.sandbox_policy import SandboxPolicy, SandboxPolicyError
+from core.sandbox_runtime import SandboxRuntimeError
 
 
 def make_host_fixture(root: Path, *, uid=1000, seccomp=2, nnp=1, caps="0000000000000000",
@@ -66,9 +67,17 @@ class LinuxHostVerifierTests(unittest.TestCase):
         self.assertFalse(result.signed_evidence)
 
     def test_detects_privilege_and_resource_policy_violations(self):
-        make_host_fixture(self.root, uid=0, seccomp=0, nnp=0,
-                          caps="0000000000000001", cpu="max 100000",
-                          memory="max", swap="max", pids="max")
+        status = self.proc / "4321" / "status"
+        status.write_text(
+            "Uid:\\t0\\t0\\t0\\t0\\nGid:\\t1001\\t1001\\t1001\\t1001\\n"
+            "NoNewPrivs:\\t0\\nSeccomp:\\t0\\nCapEff:\\t0000000000000001\\n",
+            encoding="ascii",
+        )
+        leaf = self.cg / "yuki" / "task-1"
+        (leaf / "cpu.max").write_text("max 100000\\n", encoding="ascii")
+        (leaf / "memory.max").write_text("max\\n", encoding="ascii")
+        (leaf / "memory.swap.max").write_text("max\\n", encoding="ascii")
+        (leaf / "pids.max").write_text("max\\n", encoding="ascii")
         result = self.inspect()
         self.assertIn("run_as_non_root", result.failed_controls)
         self.assertIn("seccomp_filter_mode", result.failed_controls)
@@ -80,12 +89,12 @@ class LinuxHostVerifierTests(unittest.TestCase):
         self.assertIn("process_limit_within_policy", result.failed_controls)
 
     def test_rejects_invalid_policy(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(SandboxRuntimeError):
             self.inspect(SandboxPolicy(read_only_root=False))
 
     def test_missing_cgroup_membership_fails_closed(self):
         (self.proc / "4321" / "cgroup").write_text("2:cpu:/legacy\n", encoding="ascii")
-        with self.assertRaises(Exception):
+        with self.assertRaises(SandboxRuntimeError):
             self.inspect()
 
 
