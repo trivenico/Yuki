@@ -154,9 +154,10 @@ def build_conversation_application_runtime(
             or semantic_verifier.identity != IndependentSemanticVerifier.provider_identity(verifier_provider)
             or semantic_verifier.identity == IndependentSemanticVerifier.provider_identity(answer_provider)
         ):
-            close = getattr(semantic_verifier, "close", None)
-            if callable(close):
-                close()
+            if owns_semantic_verifier:
+                close = getattr(semantic_verifier, "close", None)
+                if callable(close):
+                    close()
             raise RuntimeError(
                 "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but verifier identity is not independent; "
                 "refusing to compose the conversation runtime."
