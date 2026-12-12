@@ -2111,6 +2111,10 @@ Version: {version}",
                 if not isinstance(answer, str):
                     self.chat_status.setText("Yuki returned an invalid response.")
                     return
+                # Assistant text is untrusted presentation data. Strip terminal
+                # controls and non-printing controls before rendering or speech.
+                from core.terminal_output import sanitize_terminal_text
+                answer = sanitize_terminal_text(answer)
                 self.transcript.appendPlainText("Yuki: " + answer)
                 if isinstance(verification, dict):
                     citation = verification.get("citation_integrity", "not_run")
