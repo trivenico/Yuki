@@ -388,3 +388,32 @@ def test_operator_recovered_step_claim_is_accepted_with_explicit_provenance():
         answer, evidence, _report(claim=answer, refs=(0,)),
     )
     assert result["valid"] is True
+
+
+
+def test_multi_source_claim_requires_attribution_to_every_cited_source():
+    answer = "According to the document, the service is healthy."
+    evidence = [
+        {"source": "owner_memory", "claim_key": "service.status", "claim_value": "healthy"},
+        {"provider_source": "workspace_knowledge", "source": "ops.pdf",
+         "content": "Service status: healthy"},
+    ]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0, 1)),
+    )
+    assert result["valid"] is False
+    assert result["uncertain_claims"] == [answer]
+
+
+def test_multi_source_claim_is_accepted_when_every_source_is_attributed():
+    answer = "According to the saved memory and the document, the service is healthy."
+    evidence = [
+        {"source": "owner_memory", "claim_key": "service.status", "claim_value": "healthy"},
+        {"provider_source": "workspace_knowledge", "source": "ops.pdf",
+         "content": "Service status: healthy"},
+    ]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0, 1)),
+    )
+    assert result["valid"] is True
+    assert result["supported_count"] == 1
