@@ -28,6 +28,12 @@ class AgentTaskStoreTests(unittest.TestCase):
         self.assertEqual(record["status"], "completed")
         self.assertEqual(record["result"], {"evidence": ["checked"]})
 
+    def test_execution_id_cannot_be_reused_for_a_different_task_set(self):
+        self.store.create_execution("run-bound", self.tasks)
+        different = (PlanTask("other", "Other task", ("research",)),)
+        with self.assertRaisesRegex(ValueError, "different task set"):
+            self.store.create_execution("run-bound", different)
+
     def test_invalid_transition_and_unknown_task_are_rejected(self):
         self.store.create_execution("run-2", self.tasks)
         self.assertFalse(self.store.transition("run-2", "research", "completed", result={}))
