@@ -44,7 +44,7 @@ def test_task_event_archive_settings_accept_bounded_environment_overrides(tmp_pa
         ("YUKI_TASK_EVENT_ARCHIVE_BATCH_SIZE", "0", "batch_size"),
         ("YUKI_TASK_EVENT_ARCHIVE_BATCH_SIZE", "501", "batch_size"),
         ("YUKI_TASK_EVENT_ARCHIVE_POLL_INTERVAL_SECONDS", "0.01", "poll_interval"),
-        ("YUKI_TASK_EVENT_ARCHIVE_POLL_INTERVAL_SECONDS", "3601", "poll_interval"),
+        ("YUKI_TASK_EVENT_ARCHIVE_POLL_INTERVAL_SECONDS", "301", "poll_interval"),
     ],
 )
 def test_task_event_archive_settings_reject_out_of_range_values(
