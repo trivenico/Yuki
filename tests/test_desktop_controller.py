@@ -74,9 +74,12 @@ class ControllerTests(unittest.TestCase):
                     )
                 restore.assert_not_called()
 
-    def test_chat_uses_shared_application_service(self):
-        self.assertEqual(self.controller.respond("hello"), "Yuki reply")
-        self.assertEqual(self.app.session.conversation_turns, 1)
+    def test_legacy_chat_path_is_disabled_to_prevent_brain_verification_bypass(self):
+        from companion.conversation import ConversationError
+
+        with self.assertRaisesRegex(ConversationError, "bypasses Yuki Brain evidence"):
+            self.controller.respond("hello")
+        self.assertEqual(self.app.session.conversation_turns, 0)
 
     def test_memory_context_is_explicit_and_revocable(self):
         self.assertFalse(self.controller.memory_context_enabled())
