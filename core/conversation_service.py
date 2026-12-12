@@ -504,6 +504,8 @@ class ConversationService:
             raise TypeError("working_memory must be a WorkingMemory instance.")
         self.working_memory = working_memory or WorkingMemory()
         self._closed = False
+        self._lifecycle_lock = threading.RLock()
+        self._active_replies = 0
         if intent_router is not None and not isinstance(intent_router, IntentRouter):
             raise TypeError("intent_router must be an IntentRouter instance.")
         if planner is not None and not isinstance(planner, Planner):
@@ -693,10 +695,15 @@ class ConversationService:
         )
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self.working_memory.close()
-        self._closed = True
+        # Serialize shutdown with reply admission. Closing shared working memory
+        # while a generation is still using it can corrupt an otherwise valid turn.
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            if self._active_replies:
+                raise RuntimeError("conversation_service_has_active_replies")
+            self.working_memory.close()
+            self._closed = True
     def set_role(self, name: str) -> dict[str, Any]:
         """Select response guidance only; permissions are unchanged."""
         return self.role_engine.set_role(name)
@@ -802,34 +809,37 @@ class ConversationService:
         }
 
     def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], task_result_id: str | None = None, working_memory_task_id: str | None = None, system_text: str | None = None, on_text_delta=None, cancellation_requested=None) -> dict[str, Any]:
-        if self._closed:
-            raise RuntimeError("conversation service is closed.")
-        system_text = self._system_guidance(system_text)
-        token = str(uuid.uuid4())
-        self.store.acquire_generation_lease(
-            owner_id=owner_id, conversation_id=conversation_id,
-            lease_token=token, ttl_seconds=self.lease_ttl_seconds,
-        )
-        heartbeat = _GenerationLeaseHeartbeat(
-            self.store, owner_id=owner_id, conversation_id=conversation_id,
-            lease_token=token, ttl_seconds=self.lease_ttl_seconds,
-            interval_seconds=self.lease_renew_interval_seconds,
-        )
+        # Admission and close are serialized so shutdown cannot close memory or
+        # storage dependencies underneath a synchronous generation operation.
+        with self._lifecycle_lock:
+            if self._closed:
+                raise RuntimeError("conversation service is closed.")
+            self._active_replies += 1
+
+        token = None
+        heartbeat = None
+        lease_acquired = False
         try:
-            heartbeat.start()
-        except Exception:
-            # A thread-start failure must not strand the lease until its TTL.
-            self.store.release_generation_lease(
-                owner_id=owner_id, conversation_id=conversation_id, lease_token=token
+            system_text = self._system_guidance(system_text)
+            token = str(uuid.uuid4())
+            self.store.acquire_generation_lease(
+                owner_id=owner_id, conversation_id=conversation_id,
+                lease_token=token, ttl_seconds=self.lease_ttl_seconds,
             )
-            raise
-        try:
+            lease_acquired = True
+            heartbeat = _GenerationLeaseHeartbeat(
+                self.store, owner_id=owner_id, conversation_id=conversation_id,
+                lease_token=token, ttl_seconds=self.lease_ttl_seconds,
+                interval_seconds=self.lease_renew_interval_seconds,
+            )
+            heartbeat.start()
+
             def cancellation_check():
                 return heartbeat.lost.is_set() or (
                     cancellation_requested is not None and cancellation_requested()
                 )
 
-            result = self._reply_unleased(
+            return self._reply_unleased(
                 owner_id=owner_id, conversation_id=conversation_id,
                 user_text=user_text, request_id=request_id,
                 expected_version=expected_version, tools=tools,
@@ -839,12 +849,20 @@ class ConversationService:
                 cancellation_requested=cancellation_check,
                 lease_lost=heartbeat.lost, lease_token=token,
             )
-            return result
         finally:
-            heartbeat.stop()
-            self.store.release_generation_lease(
-                owner_id=owner_id, conversation_id=conversation_id, lease_token=token
-            )
+            try:
+                if heartbeat is not None:
+                    heartbeat.stop()
+            finally:
+                try:
+                    if lease_acquired:
+                        self.store.release_generation_lease(
+                            owner_id=owner_id, conversation_id=conversation_id,
+                            lease_token=token,
+                        )
+                finally:
+                    with self._lifecycle_lock:
+                        self._active_replies -= 1
 
     def _reply_unleased(
         self, *, owner_id: str, conversation_id: str, user_text: str,
