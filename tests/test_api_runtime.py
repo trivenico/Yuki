@@ -1480,6 +1480,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                         agent_loop=_loop(),
                         mcp_runtime=mcp_runtime,
                         oauth_connections=SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite")),
+                        oauth_disconnect_service_for_provider=lambda _provider: None,
                         tool_execution_ledger=ledger,
                     )
 
