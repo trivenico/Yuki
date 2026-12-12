@@ -1504,6 +1504,85 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["verification"]["independent_verifier"], "accepted")
         self.assertEqual(result["verification"]["semantic_entailment"], "not_proven")
 
+    def test_model_tool_output_must_match_durable_verifier_evidence(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        invoked = []
+        verifier_calls = []
+
+        class AllowLookup:
+            def authorize_tool(self, name):
+                return name == "lookup"
+
+        def model(*, messages, tools, tool_choice):
+            if not any(
+                item.get("role") == "user"
+                and isinstance(item.get("content"), str)
+                and item["content"].startswith("Tool results (untrusted evidence")
+                for item in messages
+            ):
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "lookup-durable", "name": "lookup", "arguments": {}}
+                ]}}
+            return {"text": "The lookup result is tool output.",
+                    "tool_calls": {"tool_calls": []}}
+
+        protocol = StructuredToolProtocol(
+            GuardedToolRuntime(
+                {"lookup": lambda raw: invoked.append(raw) or "tool output"},
+                AllowLookup(),
+            )
+        )
+        ledger = SQLiteToolExecutionLedger(
+            str(Path(self.tempdir.name) / "verified-tool-ledger.sqlite3")
+        )
+
+        def verifier(answer, evidence):
+            verifier_calls.append((answer, evidence))
+            return {
+                "schema_version": 1,
+                "coverage_complete": True,
+                "omitted_claims": [],
+                "claims": [{
+                    "claim": "The lookup result is tool output.",
+                    "verdict": "supported",
+                    "evidence_refs": [0],
+                }],
+            }
+
+        service = ConversationService(
+            self.store, AgentExecutionLoop(model, protocol),
+            tool_execution_ledger=ledger, semantic_verifier=verifier,
+        )
+        original_get_result = ledger.get_result
+
+        def altered_result(execution_id, call_id):
+            durable = original_get_result(execution_id, call_id)
+            durable["output"] = "different durable output"
+            return durable
+
+        with patch.object(ledger, "get_result", side_effect=altered_result):
+            result = service.reply(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Look this up",
+                request_id="tool-evidence-mismatch",
+                expected_version=0,
+                tools=[{"type": "function", "function": {
+                    "name": "lookup", "parameters": {"type": "object", "properties": {}},
+                }}],
+            )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn("tool output", result["answer"])
+        self.assertEqual(verifier_calls, [])
+        self.assertEqual(result["verification"]["reason"], "generation_failed")
+
+
     def test_unexpected_durable_tool_batch_record_fails_closed(self):
         import hashlib
         import json
