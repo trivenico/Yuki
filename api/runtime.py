@@ -14,6 +14,7 @@ from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
+from api.mcp_recovery import AuthenticatedMCPRecoveryAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
@@ -693,6 +694,10 @@ def build_conversation_runtime(
                     provider_catalog=oauth_provider_catalog,
                 )
         if mcp_runtime is not None:
+            if mcp_recovery_scanner is not None:
+                app = AuthenticatedMCPRecoveryAPI(
+                    app, auth_service, mcp_recovery_scanner,
+                )
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
             )
