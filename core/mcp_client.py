@@ -172,7 +172,11 @@ class MCPHTTPClient:
                 pass
             raise
 
-        event = "execution_failed" if isinstance(result, dict) and result.get("isError") is True else "executed"
+        # MCP tool-level errors are not proof that an external side effect did
+        # not occur: a provider may fail after partially applying the operation.
+        # Keep these outcomes in the reconciliation queue instead of closing
+        # the approval lifecycle as a definitive failure.
+        event = "outcome_unknown" if isinstance(result, dict) and result.get("isError") is True else "executed"
         try:
             self._record_execution(event, invocation_id, name)
         except Exception:
