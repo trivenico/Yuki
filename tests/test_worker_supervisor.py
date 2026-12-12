@@ -109,6 +109,54 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
                          "task.interrupted")
 
+    def test_cancelled_task_remains_cancelled_when_handler_raises(self):
+        task_id = self.create_task("cancel-during-handler")
+        handler_started = Event()
+        release_handler = Event()
+        results = []
+        errors = []
+
+        def blocking_handler(_request):
+            handler_started.set()
+            if not release_handler.wait(5):
+                raise TimeoutError("test handler release timed out")
+            raise RuntimeError("provider response failed after cancellation")
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="cancel-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": blocking_handler},
+            lease_seconds=60, heartbeat_interval_seconds=30,
+        )
+
+        def execute():
+            try:
+                results.append(worker.run_once())
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = Thread(target=execute)
+        thread.start()
+        self.assertTrue(handler_started.wait(5))
+        current = self.store.get(task_id)
+        cancelled = self.runtime.cancel(
+            actor_id="alice", task_id=task_id,
+            expected_version=current.version,
+        )
+        self.assertEqual(cancelled.state, "cancelled")
+        release_handler.set()
+        thread.join(timeout=5)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].state, "cancelled")
+        self.assertIsNone(self.store.get(task_id).result)
+        self.assertEqual(
+            self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
+            "task.cancelled",
+        )
+
     def test_supervisor_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
             WorkerSupervisor(self.runtime, self.worker, max_tasks_per_cycle=0)
