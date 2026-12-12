@@ -70,7 +70,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         provider_runtime.closed = True
         runtime = LocalBrainApplicationRuntime(
             provider_runtime, self._workers(),
-            __import__("core.brain_runtime", fromlist=["BrainRuntime"]).BrainRuntime(
+            BrainRuntime(
                 Mock(), self._workers()
             ),
         )
