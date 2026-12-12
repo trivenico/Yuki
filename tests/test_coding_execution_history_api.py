@@ -84,3 +84,28 @@ class CodingExecutionHistoryAPITests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    async def test_execution_receipt_is_not_presented_as_code_correctness(self):
+        from types import SimpleNamespace
+
+        evidence = SimpleNamespace(
+            run_id="run-1", task_id="task-1", patch_sha256="a" * 64,
+            command_sha256="b" * 64, output_sha256="c" * 64,
+            output_bytes=12, returncode=0, timed_out=False,
+            output_truncated=False, duration_seconds=0.5,
+            created_at="2026-12-12T00:00:00+00:00",
+        )
+        item = SimpleNamespace(
+            attempt_id="attempt-0000000001", task_id="task-1",
+            patch_sha256="a" * 64, command_sha256="b" * 64,
+            state="completed", created_at="now", updated_at="now",
+            evidence=evidence,
+        )
+        result = AuthenticatedCodingExecutionHistoryAPI._attempt(item)
+        self.assertEqual(result["execution_assurance"], {
+            "execution": "receipt_recorded",
+            "evidence_validation": "not_performed_by_this_serializer",
+            "semantic_verification": "not_performed",
+            "claim": "The receipt records execution metadata and hashes; it does not independently establish output integrity or code correctness.",
+        })
