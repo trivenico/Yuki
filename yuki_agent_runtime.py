@@ -315,9 +315,20 @@ class TaskStore:
             "FROM agent_task_events WHERE task_id=? ORDER BY sequence", (task_id,),
         ).fetchall()
         if not rows:
-            if state is not None and state["event_count"] != 0:
-                raise ValueError("task event chain count mismatch")
-            return {"valid": True, "integrity_status": "verified", "event_count": 0}
+            if state is None:
+                return {"valid": True, "integrity_status": "verified", "event_count": 0}
+            if state["chain_version"] != 1 or state["event_count"] != 0:
+                raise ValueError("task event chain count or version mismatch")
+            if not hmac.compare_digest(state["head_hash"], "0" * 64):
+                raise ValueError("task event chain head mismatch")
+            if state["integrity_status"] not in {"verified", "legacy_unverified"}:
+                raise ValueError("task event chain integrity status is invalid")
+            return {
+                "valid": True,
+                "integrity_status": state["integrity_status"],
+                "event_count": 0,
+                "head_hash": state["head_hash"],
+            }
         if state is None or state["chain_version"] != 1:
             raise ValueError("task event chain state is missing or unsupported")
         previous_hash = "0" * 64
