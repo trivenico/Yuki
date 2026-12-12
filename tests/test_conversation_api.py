@@ -582,6 +582,52 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 500)
         self.assertEqual(data, {"error": "conversation_integrity_failure"})
 
+    def test_sse_reports_failed_generation_as_failed_not_completed(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        original_reply = self.app.conversations.reply
+        self.app.conversations.reply = lambda **_kwargs: {
+            "status": "failed", "answer": "The request could not be completed.",
+            "verification": {"reason": "generation_failed"}, "version": 1,
+        }
+
+        async def run():
+            body = json.dumps({
+                "content": "Please answer", "request_id": "failed-sse-1",
+                "expected_version": 0,
+            }).encode()
+            incoming = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+
+            async def receive():
+                if incoming:
+                    return incoming.pop(0)
+                await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        try:
+            sent = asyncio.run(run())
+        finally:
+            self.app.conversations.reply = original_reply
+
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn("event: failed\\n", stream)
+        self.assertNotIn("event: completed\\n", stream)
+        frame = next(frame for frame in stream.split("\\n\\n") if frame.startswith("event: failed\\n"))
+        payload = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
+        self.assertEqual(payload["result"]["status"], "failed")
+
     def test_sse_releases_answer_and_verification_only_as_one_terminal_result(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
