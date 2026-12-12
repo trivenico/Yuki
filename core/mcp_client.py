@@ -82,7 +82,7 @@ class MCPHTTPClient:
             raise MCPError("MCP authorization credentials are invalid.")
         return "Bearer " + token
 
-    def _rpc(self, method, params=None, *, notification=False):
+    def _rpc(self, method, params=None, *, notification=False, receipt_context=None):
         self._request_id += 1
         payload = {"jsonrpc": "2.0", "method": method}
         if not notification:
@@ -106,7 +106,10 @@ class MCPHTTPClient:
                     if not isinstance(receipt, str) or not receipt.strip() or len(receipt.encode("utf-8")) > 16384:
                         raise MCPError("MCP provider receipt header is invalid.")
                     try:
-                        self._provider_receipt_sink(receipt)
+                                            if (not isinstance(receipt_context, tuple) or len(receipt_context) != 2
+                            or any(not isinstance(value, str) or not value for value in receipt_context)):
+                        raise MCPError("MCP provider receipt correlation is unavailable.")
+                    self._provider_receipt_sink(receipt, receipt_context[0], receipt_context[1])
                     except Exception:
                         raise MCPError("MCP provider receipt could not be securely retained.") from None
         except MCPPinnedTransportError:
@@ -219,7 +222,7 @@ class MCPHTTPClient:
             raise MCPError("MCP execution audit is unavailable; call was not dispatched.") from None
 
         try:
-            result = self._rpc("tools/call", {"name": name, "arguments": arguments})
+            result = self._rpc("tools/call", {"name": name, "arguments": arguments}, receipt_context=(execution_id, call_id))
         except MCPRemoteError:
             # A JSON-RPC error is an application-level response, but it does
             # not prove that the provider performed no partial side effect.
