@@ -164,7 +164,7 @@ class MCPRuntimeService:
         self._trusted_tool_definitions = MappingProxyType(normalized)
         self._audit = audit_log
 
-    def bind_provider_receipt_store(self, receipt_store) -> None:
+    def bind_provider_receipt_store(self, receipt_store, *, key_references=None, secret_resolver=None) -> None:
         """Bind durable evidence capture and replay claims before serving clients."""
         from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
         from core.mcp_provider_receipts import Ed25519MCPProviderReceiptVerifier
@@ -173,6 +173,14 @@ class MCPRuntimeService:
         if self._recovery_scanner is None:
             raise ValueError("mcp_execution_ledger_required_for_receipt_recovery")
         verifier = self._recovery_scanner._provider_receipt_verifier
+        if verifier is None and key_references is not None:
+            from core.mcp_provider_key_config import build_provider_receipt_verifier
+            verifier = build_provider_receipt_verifier(
+                key_references, replay_guard=receipt_store.claim_replay,
+                secret_resolver=secret_resolver,
+            )
+            self._provider_receipt_verifier = verifier
+            self._recovery_scanner._provider_receipt_verifier = verifier
         if not isinstance(verifier, Ed25519MCPProviderReceiptVerifier):
             raise ValueError("ed25519_provider_receipt_verifier_required")
         paths = {
