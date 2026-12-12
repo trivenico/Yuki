@@ -101,6 +101,52 @@ def test_runtime_close_can_retry_after_worker_shutdown(capsys):
     _close_runtime_resources(runtime, None)
     assert runtime.calls == 2
 
+
+def test_runtime_cleanup_waits_for_registered_worker(capsys):
+    from main import _close_runtime_resources, _register_runtime_worker_guard
+
+    calls = []
+
+    class Runtime:
+        def close(self):
+            calls.append("runtime")
+
+    class Controller:
+        alive = True
+        def status(self):
+            return {"thread_alive": self.alive}
+
+    runtime = Runtime()
+    controller = Controller()
+    _register_runtime_worker_guard(runtime, controller)
+    _close_runtime_resources(runtime, None)
+    assert calls == []
+    assert "cleanup deferred" in capsys.readouterr().out
+
+    controller.alive = False
+    _close_runtime_resources(runtime, None)
+    assert calls == ["runtime"]
+
+
+def test_runtime_cleanup_fails_closed_when_worker_status_is_unknown(capsys):
+    from main import _close_runtime_resources, _register_runtime_worker_guard
+
+    calls = []
+
+    class Runtime:
+        def close(self):
+            calls.append("runtime")
+
+    class Controller:
+        def status(self):
+            raise RuntimeError("status unavailable")
+
+    runtime = Runtime()
+    _register_runtime_worker_guard(runtime, Controller())
+    _close_runtime_resources(runtime, None)
+    assert calls == []
+    assert "cleanup deferred" in capsys.readouterr().out
+
 def test_cli_help_does_not_advertise_disabled_cloud_answer_path():
     from pathlib import Path
 
