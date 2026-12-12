@@ -123,6 +123,16 @@ class MCPRuntimeService:
             from core.tool_execution_ledger import SQLiteToolExecutionLedger
             if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
                 raise TypeError("durable_sqlite_mcp_execution_ledger_required")
+        # Each SQLite store owns a distinct schema and transaction boundary.
+        # Sharing a physical file can couple migrations and failure domains.
+        store_paths = {
+            "policy": Path(policy_store.database_path).expanduser().resolve(),
+            "audit": Path(audit_log.database_path).expanduser().resolve(),
+        }
+        if execution_ledger is not None:
+            store_paths["ledger"] = Path(execution_ledger.database_path).expanduser().resolve()
+        if len(set(store_paths.values())) != len(store_paths):
+            raise ValueError("mcp_durable_stores_require_distinct_database_paths")
         self._execution_ledger = execution_ledger
         self._recovery_scanner = None
         if execution_ledger is not None:
