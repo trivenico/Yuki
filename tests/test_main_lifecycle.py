@@ -147,6 +147,16 @@ def test_runtime_cleanup_fails_closed_when_worker_status_is_unknown(capsys):
     assert calls == []
     assert "cleanup deferred" in capsys.readouterr().out
 
+
+def test_worker_shutdown_is_registered_before_required_task_runtime_build():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    worker_registration = source.index("_register_provider_worker_guard(ai.provider, local_workers.controller)")
+    task_runtime_build = source.index("task_runtime = build_local_task_execution_runtime(config, ai.provider)")
+    assert worker_registration < task_runtime_build
+    assert "atexit.register(local_workers.controller.stop, timeout_seconds=30.0)" in source
+
 def test_cli_help_does_not_advertise_disabled_cloud_answer_path():
     from pathlib import Path
 
