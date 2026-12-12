@@ -97,6 +97,11 @@ class MCPRecoveryAPITests(unittest.TestCase):
         self.assertTrue(self.audit.verify_chain())
 
     def test_final_decision_requires_configured_provider_receipt_verifier(self):
+        self.receipts.store(
+            owner_id="owner-1", provider_id="provider", account_id="account",
+            receipt="provider-receipt", execution_id=self.candidate.execution_id,
+            call_id=self.candidate.call_id,
+        )
         path = f"/v1/integrations/mcp/recovery/{self.candidate.pending_id_hash}/{self.candidate.started_event_id}"
         status, payload = self.request(
             "POST", path,
@@ -104,8 +109,8 @@ class MCPRecoveryAPITests(unittest.TestCase):
                 "decision": "executed", "reason": "Remote provider receipt supplied",
             }).encode(),
         )
-        self.assertEqual(status, 409)
-        self.assertEqual(payload["error"], "provider_receipt_not_found")
+        self.assertEqual(status, 403)
+        self.assertEqual(payload["error"], "recovery_not_authorized")
         self.assertTrue(self.audit.verify_chain())
         self.assertEqual(len(self.scanner.scan()), 2)
 
