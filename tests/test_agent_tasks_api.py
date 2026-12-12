@@ -114,6 +114,14 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         task_id = body["task"]["id"]
         self.assertEqual(body["task"]["status"], "queued")
         self.assertFalse(body["task"]["approved"])
+        self.assertEqual(body["task"]["proposal_assurance"], {
+            "state": "proposal_only",
+            "execution": "not_started",
+            "evidence_validation": "not_performed",
+            "semantic_verification": "not_performed",
+            "approval": "required",
+            "claim": "This is a planner-generated proposal, not an executed or independently verified result.",
+        })
         self.assertEqual(
             [item["task_id"] for item in body["task"]["proposal"]["tasks"]],
             ["research", "summary"],
