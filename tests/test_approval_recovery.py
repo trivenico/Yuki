@@ -32,6 +32,29 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
         if state == "completed":
             ledger.complete(execution_id, "call_1", "Provider receipt verified")
         return ledger
+    def test_mcp_audit_identity_can_bind_its_single_ledger_call_without_external_resolver(self):
+        import tempfile
+        from pathlib import Path
+        from core.approval_audit import MCPExecutionAudit
+        with tempfile.TemporaryDirectory() as tmp:
+            audit_log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+            execution_id = "a" * 64
+            call_id = "mcp_" + "b" * 32
+            arguments = {"query": "safe"}
+            digest = ledger._payload_hash(arguments)
+            callback = MCPExecutionAudit(audit_log, owner_id="local-cli",
+                provider_id="docs", account_id="local")
+            callback.record_execution("execution_started", "c" * 32, "search_docs",
+                digest, execution_id=execution_id, call_id=call_id)
+            ledger.prepare(execution_id, call_id, "search_docs", arguments)
+            ledger.claim(execution_id, call_id)
+            ledger.mark_started(execution_id, call_id)
+            scanner = ApprovalRecoveryScanner(audit_log, ledger)
+            candidates = scanner.scan()
+            self.assertEqual(len(candidates), 1)
+            self.assertEqual(candidates[0].ledger_status, "started")
+
     def test_recovery_binding_must_match_structured_audit_identity(self):
         candidate = ApprovalRecoveryCandidate(
             pending_id_hash="a" * 64, actor_hash="b" * 64, skill_id="mcp:provider",
