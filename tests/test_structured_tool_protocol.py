@@ -448,5 +448,33 @@ class StructuredToolProtocolTests(unittest.TestCase):
             self.assertEqual(result[0].execution_state, "completed")
             self.assertEqual(self.calls, [])
 
+    def test_execution_record_read_error_is_unresolved_not_replayable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteToolExecutionLedger(str(Path(directory) / "ledger.sqlite3"))
+            execution_id = "4" * 64
+            envelope = self.envelope([self.call("metadata-read-error")])
+            self.protocol.dispatch(
+                envelope, execution_id=execution_id, execution_ledger=ledger,
+            )
+            self.calls.clear()
+
+            class MetadataReadFailureLedger:
+                prepare = ledger.prepare
+                claim = ledger.claim
+                mark_started = ledger.mark_started
+                complete = ledger.complete
+                mark_unknown = ledger.mark_unknown
+                def get(self, *_args):
+                    raise OSError("ledger metadata unavailable")
+                get_result = ledger.get_result
+
+            result = self.protocol.dispatch(
+                envelope, execution_id=execution_id,
+                execution_ledger=MetadataReadFailureLedger(),
+            )
+            self.assertEqual(result[0].status, "ledger_conflict")
+            self.assertEqual(result[0].execution_state, "unknown")
+            self.assertEqual(self.calls, [])
+
 if __name__ == "__main__":
     unittest.main()
