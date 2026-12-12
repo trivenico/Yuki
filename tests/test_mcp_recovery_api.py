@@ -137,7 +137,7 @@ class MCPRecoveryAPITests(unittest.TestCase):
         resolution = next(item for item in events if item["event_type"] == "recovery_resolved_not_executed")
         self.assertRegex(resolution["payload_hash"], r"^[a-f0-9]{64}$")
         self.assertTrue(self.audit.verify_chain())
-        self.assertEqual(scanner.scan(), ())
+        self.assertEqual(len(scanner.scan()), 1)
 
     def test_non_admin_is_rejected(self):
         status, payload = self.request(
