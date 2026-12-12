@@ -5,8 +5,10 @@ from automation.specialist_catalog import (
     build_specialist_agents,
     build_specialist_handlers,
     specialist_catalog,
+    SpecialistIntentPlanner,
 )
 from automation.local_worker_runtime import build_local_worker_runtime
+from core.planner import Planner
 
 
 class SpecialistCatalogTests(unittest.TestCase):
@@ -24,6 +26,27 @@ class SpecialistCatalogTests(unittest.TestCase):
              for family in ("research", "coding", "testing", "reporting")},
             {"research": 25, "coding": 25, "testing": 25, "reporting": 25},
         )
+
+    def test_brain_goal_routes_to_specific_specialist_and_falls_back_safely(self):
+        planner = SpecialistIntentPlanner(Planner(max_steps=5))
+        market_tasks = planner.decompose("Research the market size")
+        market = next(task for task in market_tasks if task.task_id == "research")
+        self.assertEqual(market.required_capabilities, ("market_research",))
+
+        backend_tasks = planner.decompose("Build a backend API")
+        implementation = next(task for task in backend_tasks if task.task_id == "implementation")
+        self.assertEqual(implementation.required_capabilities, ("backend_engineering",))
+
+        broad_tasks = planner.decompose("Help me think through an unfamiliar request")
+        self.assertEqual(broad_tasks[0].required_capabilities, ("research",))
+
+        agent_by_capability = {
+            capability: agent
+            for agent in build_specialist_agents()
+            for capability in agent.capabilities
+        }
+        self.assertEqual(agent_by_capability["market_research"].agent_id, "yuki_market_research")
+        self.assertEqual(agent_by_capability["backend_engineering"].agent_id, "yuki_backend_engineering")
 
     def test_coordinator_definitions_are_valid_and_unique(self):
         agents = build_specialist_agents()
