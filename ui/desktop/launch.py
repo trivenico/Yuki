@@ -1219,11 +1219,15 @@ MIGRATION COMPLETE — verified manifest written to destination."
             except Exception as exc:
                 failed_cleanup = tuple(getattr(exc, "yuki_cleanup_failures", ()))
                 if failed_cleanup:
-                    known = {id(resource) for resource in self._startup_cleanup_failures}
-                    self._startup_cleanup_failures += tuple(
-                        resource for resource in failed_cleanup
-                        if id(resource) not in known
-                    )
+                    if self.lifecycle is not None:
+                        for resource in failed_cleanup:
+                            self.lifecycle.register(resource)
+                    else:
+                        known = {id(resource) for resource in self._startup_cleanup_failures}
+                        self._startup_cleanup_failures += tuple(
+                            resource for resource in failed_cleanup
+                            if id(resource) not in known
+                        )
                 if identity is not None:
                     # _open_session can fail after the durable chat controller
                     # has been composed. Revoke through that controller first
