@@ -182,6 +182,31 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             self.assertEqual(memory.close_calls, 1)
             self.assertEqual(owner.close_calls, 1)
 
+    def test_store_factory_failure_closes_precomposed_dependencies(self):
+        class Closeable:
+            def __init__(self, name, events):
+                self.name = name
+                self.events = events
+            def close(self):
+                self.events.append(self.name)
+
+        events = []
+        memory = Closeable("memory", events)
+        owner = Closeable("owner", events)
+        verifier = Closeable("verifier", events)
+
+        def fail_store(_config):
+            raise OSError("synthetic store initialization failure")
+
+        with self.assertRaisesRegex(OSError, "synthetic store initialization failure"):
+            build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), store_factory=fail_store,
+                memory_for_owner=memory, owner_loop_lifecycle=owner,
+                semantic_verifier=verifier,
+            )
+
+        self.assertEqual(events, ["owner", "verifier", "memory"])
+
     def test_failed_composition_deduplicates_shared_cleanup_resources(self):
         from unittest.mock import patch
 
