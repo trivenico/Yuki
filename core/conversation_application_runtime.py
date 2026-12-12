@@ -5,7 +5,7 @@ construction, owner scoping and shutdown semantics do not diverge.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from core.agent_execution_loop import AgentExecutionLoop
@@ -21,7 +21,7 @@ class ConversationApplicationRuntime:
     store: Any
     owner_id: str | None = None
     owned_resources: tuple[Any, ...] = ()
-    _closed_resources: set[int] = None
+    _closed_resources: set[int] = field(default_factory=set)
     _store_closed: bool = False
     _closed: bool = False
 
@@ -34,8 +34,6 @@ class ConversationApplicationRuntime:
         """Close storage and owned dependencies in reverse order; retry failures."""
         if self._closed:
             return
-        if self._closed_resources is None:
-            self._closed_resources = set()
         errors: list[Exception] = []
         if not self._store_closed:
             close_store = getattr(self.store, "close", None)
