@@ -70,5 +70,82 @@ class ProviderManagerCatalogTests(unittest.TestCase):
         self.assertEqual(successful.close_calls, 1)
         self.assertEqual(retryable.close_calls, 2)
 
+
+    def test_selected_adapter_leases_serialize_unknown_custom_providers(self):
+        import threading
+        class CustomProvider:
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+
+        manager = ProviderManager(config={"provider": "custom"})
+        manager.register(ProviderInfo("custom", (), True), factory=CustomProvider)
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        second_entered = threading.Event()
+
+        def first():
+            with manager.lease_selected_adapter():
+                first_entered.set()
+                release_first.wait(2)
+
+        def second():
+            with manager.lease_selected_adapter():
+                second_entered.set()
+
+        one = threading.Thread(target=first)
+        two = threading.Thread(target=second)
+        one.start()
+        self.assertTrue(first_entered.wait(1))
+        two.start()
+        self.assertFalse(second_entered.wait(0.05))
+        release_first.set()
+        one.join(1)
+        two.join(1)
+        self.assertFalse(one.is_alive())
+        self.assertFalse(two.is_alive())
+        self.assertTrue(second_entered.is_set())
+        manager.close()
+
+    def test_selected_adapter_leases_allow_declared_concurrent_providers(self):
+        import threading
+        class ConcurrentProvider:
+            supports_concurrent_calls = True
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+
+        manager = ProviderManager(config={"provider": "concurrent"})
+        manager.register(ProviderInfo("concurrent", (), True), factory=ConcurrentProvider)
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        second_entered = threading.Event()
+
+        def first():
+            with manager.lease_selected_adapter():
+                first_entered.set()
+                release_first.wait(2)
+
+        def second():
+            with manager.lease_selected_adapter():
+                second_entered.set()
+
+        one = threading.Thread(target=first)
+        two = threading.Thread(target=second)
+        one.start()
+        self.assertTrue(first_entered.wait(1))
+        two.start()
+        try:
+            self.assertTrue(second_entered.wait(1))
+        finally:
+            release_first.set()
+            one.join(1)
+            two.join(1)
+        self.assertFalse(one.is_alive())
+        self.assertFalse(two.is_alive())
+        manager.close()
+
 if __name__ == "__main__":
     unittest.main()
