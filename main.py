@@ -550,7 +550,7 @@ def main():
         except Exception as exc:
             if verifier_provider is not None:
                 _close_provider_safely(verifier_provider)
-            verifier_provider = None
+            # Keep the handle until process shutdown so a failed close can retry.
             print(f"Yuki > Independent semantic verifier unavailable ({type(exc).__name__}); verification remains disabled.")
     if require_semantic_verifier and semantic_verifier is None:
         _close_provider_safely(ai.provider)
