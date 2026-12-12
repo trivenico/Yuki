@@ -76,15 +76,17 @@ class ApprovalRecoveryScanner:
             or not isinstance(calls, (tuple, frozenset))
             or not calls or len(calls) > 32
             or any(
-                not isinstance(item, tuple) or len(item) != 2
+                not isinstance(item, tuple) or len(item) != 3
                 or not isinstance(item[0], str) or not item[0] or len(item[0]) > 64
                 or not isinstance(item[1], str) or not item[1].strip() or len(item[1]) > 128
+                or not isinstance(item[2], str) or len(item[2]) != 64
+                or any(char not in "0123456789abcdef" for char in item[2])
                 for item in calls
             )
             or len({item[0] for item in calls}) != len(calls)
         ):
             raise PermissionError("Approval-to-ledger identity binding is invalid.")
-        return {"execution_id": execution_id, "calls": dict(calls)}
+        return {"execution_id": execution_id, "calls": {item[0]: (item[1], item[2]) for item in calls}}
 
     def scan(self, *, limit: int = 1000) -> tuple[ApprovalRecoveryCandidate, ...]:
         # A broken audit chain invalidates recovery conclusions. Fail closed.
@@ -100,7 +102,7 @@ class ApprovalRecoveryScanner:
                     binding = self._ledger_binding(ApprovalRecoveryCandidate(**row))
                     records = self._execution_ledger.list_for_execution(binding["execution_id"])
                     if (
-                        any(binding["calls"].get(item.get("call_id")) != item.get("tool_name") for item in records)
+                        any(binding["calls"].get(item.get("call_id")) != (item.get("tool_name"), item.get("payload_hash")) for item in records)
                         or records and {item.get("call_id") for item in records} != set(binding["calls"])
                     ):
                         raise RuntimeError("recovery_ledger_tool_identity_mismatch")
