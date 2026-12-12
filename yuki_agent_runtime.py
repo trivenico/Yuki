@@ -168,6 +168,19 @@ class TaskStore:
                     head_hash TEXT NOT NULL,
                     integrity_status TEXT NOT NULL CHECK(integrity_status IN ('verified','legacy_unverified'))
                 );
+                CREATE TABLE IF NOT EXISTS agent_task_event_anchor_outbox (
+                    event_sequence INTEGER PRIMARY KEY REFERENCES agent_task_events(sequence),
+                    task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+                    chain_version INTEGER NOT NULL CHECK(chain_version = 1),
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('pending','blocked_legacy','archived')),
+                    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+                    created_at TEXT NOT NULL,
+                    archived_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_task_event_anchor_pending
+                    ON agent_task_event_anchor_outbox(status, event_sequence);
             """)
             event_columns = {row[1] for row in db.execute("PRAGMA table_info(agent_task_events)")}
             for column, declaration in (
@@ -208,6 +221,18 @@ class TaskStore:
                     "VALUES(?,1,?,?, 'legacy_unverified')",
                     (task_id, len(event_rows), previous_hash),
                 )
+            # Durable archive work is recorded independently from the event
+            # append path. Legacy chains remain blocked until an operator-approved
+            # trust transition; verified historical rows are safely backfilled.
+            db.execute("""
+                INSERT OR IGNORE INTO agent_task_event_anchor_outbox
+                    (event_sequence,task_id,chain_version,previous_hash,event_hash,status,created_at)
+                SELECT e.sequence,e.task_id,e.chain_version,e.previous_hash,e.event_hash,
+                       CASE WHEN s.integrity_status='verified' THEN 'pending' ELSE 'blocked_legacy' END,
+                       e.at
+                FROM agent_task_events e
+                JOIN agent_task_event_chain_state s ON s.task_id=e.task_id
+            """)
             approval_columns = {row[1] for row in db.execute("PRAGMA table_info(agent_task_tool_approvals)")}
             if "claimed_by" not in approval_columns:
                 db.execute("ALTER TABLE agent_task_tool_approvals ADD COLUMN claimed_by TEXT")
@@ -301,6 +326,15 @@ class TaskStore:
         db.execute(
             "UPDATE agent_task_events SET event_hash=? WHERE sequence=?",
             (event_hash, sequence),
+        )
+        # The outbox insert shares this transaction with the event and
+        # chain-head update: no committed event can lose its anchor work item.
+        db.execute(
+            "INSERT INTO agent_task_event_anchor_outbox"
+            "(event_sequence,task_id,chain_version,previous_hash,event_hash,status,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (sequence, task_id, 1, previous_hash, event_hash,
+             "pending" if chain_status == "verified" else "blocked_legacy", at),
         )
         db.execute(
             "INSERT INTO agent_task_event_chain_state"
