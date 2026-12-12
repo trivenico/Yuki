@@ -85,40 +85,57 @@ def build_local_conversation_runtime(
             except Exception:
                 pass
         raise
-    if require_semantic_verifier:
-        verifier_provider = semantic_verifier.provider
-        if (
-            verifier_provider is provider
-            or semantic_verifier.identity != IndependentSemanticVerifier.provider_identity(verifier_provider)
-            or semantic_verifier.identity == IndependentSemanticVerifier.provider_identity(provider)
-        ):
-            close = getattr(semantic_verifier, "close", None)
-            if callable(close):
-                close()
-            raise RuntimeError(
-                "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but verifier identity is not independent; "
-                "refusing to compose the local Brain runtime."
+    try:
+        if require_semantic_verifier:
+            verifier_provider = semantic_verifier.provider
+            if (
+                verifier_provider is provider
+                or semantic_verifier.identity != IndependentSemanticVerifier.provider_identity(verifier_provider)
+                or semantic_verifier.identity == IndependentSemanticVerifier.provider_identity(provider)
+            ):
+                raise RuntimeError(
+                    "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but verifier identity is not independent; "
+                    "refusing to compose the local Brain runtime."
+                )
+        if memory_for_owner is None and config.get("memory_enabled", False):
+            memory_for_owner = OwnerMemoryFactory(
+                config,
+                embedding_provider=provider,
             )
-    if memory_for_owner is None and config.get("memory_enabled", False):
-        memory_for_owner = OwnerMemoryFactory(
-            config,
-            embedding_provider=provider,
+        model = ProviderAgentAdapter(provider, usage_tracker=token_usage_tracker)
+        tool_runtime = GuardedToolRuntime({}, _DenyAllLocalTools())
+        protocol = StructuredToolProtocol(tool_runtime)
+        agent_loop = AgentExecutionLoop(
+            model,
+            protocol,
+            stream_model=(
+                model.stream_model
+                if callable(getattr(provider, "generate_chat_stream", None)) else None
+            ),
+            max_model_turns=max_turns,
         )
-    model = ProviderAgentAdapter(provider, usage_tracker=token_usage_tracker)
-    tool_runtime = GuardedToolRuntime({}, _DenyAllLocalTools())
-    protocol = StructuredToolProtocol(tool_runtime)
-    agent_loop = AgentExecutionLoop(
-        model,
-        protocol,
-        stream_model=(
-            model.stream_model
-            if callable(getattr(provider, "generate_chat_stream", None)) else None
-        ),
-        max_model_turns=max_turns,
-    )
-    return build_conversation_application_runtime(
-        config, agent_loop=agent_loop, owner_id=owner_id,
-        **({"store_factory": store_factory} if store_factory is not None else {}),
-        memory_for_owner=memory_for_owner,
-        semantic_verifier=semantic_verifier,
-    )
+        return build_conversation_application_runtime(
+            config, agent_loop=agent_loop, owner_id=owner_id,
+            **({"store_factory": store_factory} if store_factory is not None else {}),
+            memory_for_owner=memory_for_owner,
+            semantic_verifier=semantic_verifier,
+        )
+    except Exception as composition_error:
+        # This factory owns the answer provider from the moment it is acquired.
+        # The shared runtime builder owns its own store/memory/verifier rollback;
+        # this outer boundary additionally releases the provider on every failure.
+        cleanup_failures = list(getattr(composition_error, "yuki_cleanup_failures", ()))
+        seen = set()
+        for resource in (semantic_verifier, provider):
+            if resource is None or id(resource) in seen:
+                continue
+            seen.add(id(resource))
+            close = getattr(resource, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    cleanup_failures.append(resource)
+        if cleanup_failures:
+            composition_error.yuki_cleanup_failures = tuple(cleanup_failures)
+        raise
