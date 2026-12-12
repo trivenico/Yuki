@@ -181,9 +181,12 @@ class SQLiteToolExecutionLedger:
             record_query = """SELECT execution_id,call_id,tool_name,payload_hash,state,
                 result_output,result_sha256,result_status,result_version
                 FROM tool_execution_ledger"""
+            fence_query = """SELECT execution_id,call_id,decision,created_at,
+                audit_pending,audit_event_id FROM tool_execution_recovery_fences"""
             if execution_id is None:
                 event_rows = db.execute(event_query + " ORDER BY event_id").fetchall()
                 record_rows = db.execute(record_query + " ORDER BY execution_id,call_id").fetchall()
+                fence_rows = db.execute(fence_query + " ORDER BY execution_id,call_id").fetchall()
             else:
                 event_rows = db.execute(
                     event_query + " WHERE execution_id=? ORDER BY event_id", (execution_id,)
@@ -191,10 +194,14 @@ class SQLiteToolExecutionLedger:
                 record_rows = db.execute(
                     record_query + " WHERE execution_id=? ORDER BY call_id", (execution_id,)
                 ).fetchall()
+                fence_rows = db.execute(
+                    fence_query + " WHERE execution_id=? ORDER BY call_id", (execution_id,)
+                ).fetchall()
             db.execute("COMMIT")
 
         previous_by_execution: dict[str, str] = {}
         events_by_call: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        fences_by_call = {(row[0], row[1]): row[2:] for row in fence_rows}
         for row in event_rows:
             previous_hash = previous_by_execution.get(row[1], "0" * 64)
             event = {
@@ -210,6 +217,7 @@ class SQLiteToolExecutionLedger:
             events_by_call.setdefault((row[1], row[2]), []).append({
                 "event_id": row[0], "event_type": row[3], "tool_name": row[4],
                 "payload_hash": row[5], "result_sha256": row[6],
+                "created_at": row[7],
             })
 
         valid_prefixes = {
@@ -236,6 +244,26 @@ class SQLiteToolExecutionLedger:
             kinds = tuple(event["event_type"] for event in events)
             if kinds not in valid_prefixes:
                 return False
+            fence = fences_by_call.get(key)
+            fence_events = [event for event in events
+                            if event["event_type"] == "fenced_not_executed"]
+            audit_events = [event for event in events
+                            if event["event_type"] == "recovery_audited"]
+            if fence is None:
+                if fence_events or audit_events:
+                    return False
+            else:
+                decision, fence_created_at, audit_pending, audit_event_id = fence
+                if (decision != "not_executed" or len(fence_events) != 1
+                        or fence_events[0]["created_at"] != fence_created_at
+                        or type(audit_pending) is not int or audit_pending not in (0, 1)):
+                    return False
+                if audit_pending:
+                    if audit_event_id is not None or audit_events:
+                        return False
+                elif (type(audit_event_id) is not int or audit_event_id < 1
+                      or len(audit_events) != 1):
+                    return False
             terminal = "fenced_not_executed" if kinds[-1] == "recovery_audited" else kinds[-1]
             if row[4] != terminal and not (
                 terminal == "fenced_not_executed" and row[4] in {"prepared", "claimed"}
@@ -256,9 +284,9 @@ class SQLiteToolExecutionLedger:
                         or completed_events[-1]["result_sha256"] != digest):
                     return False
 
-        return seen_calls == set(events_by_call) and (
-            call_id is None or (execution_id, call_id) in seen_calls
-        )
+        return (seen_calls == set(events_by_call)
+                and set(fences_by_call) <= seen_calls
+                and (call_id is None or (execution_id, call_id) in seen_calls))
 
     def verify_call_history(self, execution_id: str, call_id: str) -> bool:
         """Verify one call using the same SQLite snapshot as its durable state."""
