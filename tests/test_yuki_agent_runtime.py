@@ -274,6 +274,52 @@ class TaskStoreTests(unittest.TestCase):
                 task["id"], owner_id="owner", session_id="session",
             )
 
+    def test_owner_task_read_refuses_corrupted_event_history(self):
+        task = self.store.submit(
+            "owner-read", {}, owner_id="owner", session_id="session",
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=?",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.get_for_owner(
+                task["id"], owner_id="owner", session_id="session",
+            )
+
+    def test_tool_recovery_metadata_refuses_corrupted_event_history(self):
+        task = self.store.submit(
+            "tool-recovery", {}, approval_required=False,
+            owner_id="owner", session_id="session",
+        )
+        self.store.claim_next("worker-a")
+        action = {
+            "kind": "structured_tool_call", "tool_name": "calendar.create",
+            "call_id": "recovery-integrity", "arguments": {"title": "Review"},
+        }
+        self.store.request_tool_approval(
+            task["id"], "worker-a", action,
+            owner_id="owner", session_id="session",
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=? AND event='tool_approval_requested'",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.tool_action_recovery_metadata(task["id"])
+
+    def test_worker_stops_when_task_event_history_is_corrupted(self):
+        task = self.store.submit("worker-stop", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=? AND event='claimed'",
+                (task["id"],),
+            )
+        self.assertTrue(self.store.worker_should_stop(task["id"], "worker-a"))
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
