@@ -69,6 +69,35 @@ def test_scan_rejects_audit_event_bound_to_different_action(tmp_path):
         service.scan(owner_id="owner-1", conversation_id="conversation-123456")
 
 
+def test_scan_rejects_not_executed_audit_without_ledger_fence(tmp_path):
+    service, ledger, audit, execution_id = _service(tmp_path)
+    record = ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    audit.append_resolution(
+        owner_id="owner-1", conversation_id="conversation-123456",
+        request_id="request-1", execution_id=execution_id, call_id="call-1",
+        action_digest=service._action_digest(record), tool_name="safe.lookup",
+        actor_id="admin-1", decision="not_executed",
+        reason="Operator claims the call did not execute.", expected_last_event_id=0,
+    )
+    with pytest.raises(ConversationToolRecoveryError, match="recovery_audit_without_execution_fence"):
+        service.scan(owner_id="owner-1", conversation_id="conversation-123456")
+
+
+def test_scan_rejects_mismatched_fence_audit_receipt(tmp_path):
+    service, ledger, audit, execution_id = _service(tmp_path)
+    record = ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    ledger.fence_not_executed(execution_id, "call-1")
+    event_id = audit.append_resolution(
+        owner_id="owner-1", conversation_id="conversation-123456",
+        request_id="request-1", execution_id=execution_id, call_id="call-1",
+        action_digest=service._action_digest(record), tool_name="safe.lookup",
+        actor_id="admin-1", decision="not_executed",
+        reason="Operator confirms the action never started.", expected_last_event_id=0,
+    )
+    ledger.mark_recovery_audited(execution_id, "call-1", event_id + 99)
+    with pytest.raises(ConversationToolRecoveryError, match="recovery_audit_receipt_mismatch"):
+        service.scan(owner_id="owner-1", conversation_id="conversation-123456")
+
 def test_completed_result_can_be_recorded_as_executed(tmp_path):
     service, ledger, audit, execution_id = _service(tmp_path)
     ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
