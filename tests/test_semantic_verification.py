@@ -309,6 +309,57 @@ def test_untrusted_task_step_output_requires_attribution():
     assert result["uncertain_claims"] == [answer]
 
 
+def test_task_result_structured_claim_requires_attribution_without_trust_flag():
+    answer = "The service has 3 replicas."
+    evidence = [{
+        "source": "task_result",
+        "claim_key": "service.replicas",
+        "claim_value": "3",
+        "conflict_status": "consistent_with_supplied_evidence",
+    }]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0,)),
+    )
+    assert result["valid"] is False
+    assert result["uncertain_claims"] == [answer]
+
+
+@pytest.mark.parametrize(("source", "answer"), [
+    ("owner_memory", "The service is healthy."),
+    ("working_memory", "The service is healthy."),
+    ("conversation_continuity", "The service is healthy."),
+    ("workspace_knowledge", "The service is healthy."),
+])
+def test_persisted_or_retrieved_claim_requires_source_attribution(source, answer):
+    evidence = [{
+        "source": source,
+        "claim_key": "service.status",
+        "claim_value": "healthy",
+        "conflict_status": "consistent_with_supplied_evidence",
+    }]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0,)),
+    )
+    assert result["valid"] is False
+    assert result["uncertain_claims"] == [answer]
+
+
+def test_workspace_excerpt_requires_documentary_attribution():
+    answer = "The document states that the service is healthy."
+    evidence = [{
+        "kind": "source_excerpt",
+        "provider_source": "workspace_knowledge",
+        "source": "operations-runbook.pdf",
+        "source_record_id": "chunk-4",
+        "content": "Service status: healthy",
+    }]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0,)),
+    )
+    assert result["valid"] is True
+    assert result["supported_count"] == 1
+
+
 def test_operator_recovered_step_claim_requires_explicit_recovery_wording():
     answer = "The publish step completed."
     evidence = [
