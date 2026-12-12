@@ -65,6 +65,10 @@ class SQLiteToolExecutionLedger:
                 previous_hash TEXT NOT NULL,
                 event_hash TEXT NOT NULL
             )""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_tool_execution_events_execution
+                ON tool_execution_events(execution_id, event_id)""")
+            db.execute("""CREATE INDEX IF NOT EXISTS idx_tool_execution_events_call
+                ON tool_execution_events(execution_id, call_id, event_id)""")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_tool_execution_state
                 ON tool_execution_ledger(state, updated_at)""")
             db.execute("""CREATE TABLE IF NOT EXISTS tool_execution_recovery_fences (
