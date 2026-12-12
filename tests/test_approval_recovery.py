@@ -107,7 +107,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             ledger.complete(execution_id, "call_1", "Provider result durably recorded")
             audit.append(event_type="execution_started", pending_id=pending_id,
                          actor="owner", skill_id="mail.send")
-            candidate = ApprovalRecoveryScanner(audit, ledger).scan()[0]
+            candidate = ApprovalRecoveryScanner(audit, ledger, ledger_binding_resolver=self._ledger_binding).scan()[0]
             self.assertEqual(candidate.ledger_status, "completed")
             self.assertEqual(candidate.ledger_records[0]["state"], "completed")
 
