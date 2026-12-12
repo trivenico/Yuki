@@ -103,6 +103,11 @@ class ApprovalRecoveryScanner:
                     if not self._execution_ledger.verify_event_chain(binding["execution_id"]):
                         raise RuntimeError("tool_execution_ledger_integrity_check_failed")
                     records = self._execution_ledger.list_for_execution(binding["execution_id"])
+                    if any(
+                        not self._execution_ledger.verify_call_history(binding["execution_id"], item["call_id"])
+                        for item in records
+                    ):
+                        raise RuntimeError("tool_execution_ledger_history_invalid")
                     if (
                         any(binding["calls"].get(item.get("call_id")) != (item.get("tool_name"), item.get("payload_hash")) for item in records)
                         or records and {item.get("call_id") for item in records} != set(binding["calls"])
@@ -167,6 +172,11 @@ class ApprovalRecoveryScanner:
             if not self._execution_ledger.verify_event_chain(execution_id):
                 raise RuntimeError("tool_execution_ledger_integrity_check_failed")
             ledger_records = tuple(self._execution_ledger.list_for_execution(execution_id))
+            if any(
+                not self._execution_ledger.verify_call_history(execution_id, item["call_id"])
+                for item in ledger_records
+            ):
+                raise RuntimeError("tool_execution_ledger_history_invalid")
             if not ledger_records:
                 raise PermissionError("Execution ledger contains no evidence for this recovery candidate.")
             if (
