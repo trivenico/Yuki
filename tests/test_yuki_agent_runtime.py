@@ -896,6 +896,79 @@ class TaskStoreTests(unittest.TestCase):
             self.store.save_checkpoint(task["id"], "worker-b", checkpoint)
 
 
+    def test_task_plan_recovery_does_not_requeue_when_deadline_expires_before_release(self):
+        import hashlib
+        import json
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+        import yuki_agent_runtime
+
+        plan = {
+            "schema_version": 1,
+            "steps": [{"id": "research", "title": "Research", "depends_on": []}],
+        }
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False,
+        )
+        self.store.claim_next("worker-a")
+        canonical = json.dumps(
+            plan, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        self.store.save_checkpoint(
+            task["id"], "worker-a",
+            {
+                "schema_version": 1,
+                "completed_step_ids": [],
+                "pending_step_id": "research",
+                "working_state": {
+                    "task_plan_digest": hashlib.sha256(canonical).hexdigest(),
+                    "task_plan_dispatch_nonce_sha256": "9" * 64,
+                },
+            },
+            expected_version=0,
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+        self.assertIsNone(self.store.claim_next("worker-b"))
+        recovery = self.store.claim_task_plan_recovery(
+            task["id"], "operator-recovery", expected_version=1,
+            step_id="research", actor_id="admin",
+        )
+        lease_expiry = datetime.fromisoformat(recovery["lease_expires_at"])
+        entry = lease_expiry - timedelta(seconds=3)
+        release = lease_expiry - timedelta(seconds=1)
+        deadline = entry + timedelta(seconds=1)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET deadline_at=? WHERE id=?",
+                (deadline.isoformat(), task["id"]),
+            )
+
+        with patch.object(
+            yuki_agent_runtime, "_stamp",
+            side_effect=[entry.isoformat(), release.isoformat(), release.isoformat()],
+        ):
+            resolved = self.store.resolve_task_plan_step_recovery(
+                task["id"], recovery["worker_id"], plan, "research",
+                expected_version=1, resolution="confirmed_not_executed",
+                resolution_reference="incident-123", actor_id="admin",
+            )
+
+        self.assertEqual(self.store.get(task["id"])["status"], "failed")
+        self.assertEqual(
+            self.store.get(task["id"])["error"],
+            "task deadline expired during recovery",
+        )
+        self.assertEqual(resolved["version"], 2)
+        self.assertEqual(
+            self.store.events(task["id"])[-1]["details"]["next_task_status"],
+            "failed",
+        )
+
     def test_finish_cancelled_preserves_pending_task_plan_recovery(self):
         import hashlib
         import json
