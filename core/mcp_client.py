@@ -190,7 +190,7 @@ class MCPHTTPClient:
             raise
         except Exception:
             try:
-                self._record_execution("outcome_unknown", invocation_id, name)
+                self._record_execution("outcome_unknown", invocation_id, name, payload_hash, execution_id, call_id)
             except Exception:
                 pass
             raise
