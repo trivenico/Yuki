@@ -38,6 +38,7 @@ class HybridProvider:
         self._owns_providers = owns_providers
         self._closed = False
         self._closing = False
+        self._cleanup_failed = False
         self._active_operations = 0
         self._closed_children = []
         self._condition = Condition(RLock())
@@ -48,8 +49,8 @@ class HybridProvider:
         with self._condition:
             while self._closing:
                 self._condition.wait()
-            if self._closed:
-                raise RuntimeError("Hybrid provider is closed.")
+            if self._closed or self._cleanup_failed:
+                raise RuntimeError("Hybrid provider is closed or cleanup is incomplete.")
             self._active_operations += 1
         try:
             yield
@@ -136,6 +137,9 @@ class HybridProvider:
                     errors.append(exc)
 
             if errors:
+                # Some children may already be closed. Never reopen routing after
+                # partial teardown; only a subsequent close() retry is permitted.
+                self._cleanup_failed = True
                 self._closing = False
                 self._condition.notify_all()
                 raise RuntimeError("One or more owned hybrid providers could not be closed.") from errors[0]
