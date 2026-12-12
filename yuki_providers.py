@@ -336,7 +336,12 @@ class ProviderManager:
                 try:
                     close()
                 except Exception:
-                    pass
+                    # Probe health and resource cleanup are separate outcomes:
+                    # retain the adapter for shutdown retry without rewriting
+                    # the probe result or hiding a probe failure.
+                    if (all(adapter is not item for item in self._retired_adapters)
+                            and all(adapter is not item for item in self._closed_adapters)):
+                        self._retired_adapters.append(adapter)
 
     def create_selected_agent_model(self):
         """Return the selected provider through the bounded agent chat contract.
@@ -409,13 +414,21 @@ class ProviderManager:
         except Exception:
             available = False
         if available is not True:
+            route_error = RuntimeError(
+                f"Routed provider '{selected.provider}' is not available; no fallback was attempted."
+            )
             close = getattr(adapter, "close", None)
             if callable(close):
                 try:
                     close()
-                except Exception:
-                    pass
-            raise RuntimeError(
-                f"Routed provider '{selected.provider}' is not available; no fallback was attempted."
-            )
+                except Exception as cleanup_error:
+                    # The route remains unavailable, but the failed close is
+                    # still manager-owned and retried by close().
+                    if (all(adapter is not item for item in self._retired_adapters)
+                            and all(adapter is not item for item in self._closed_adapters)):
+                        self._retired_adapters.append(adapter)
+                    failures = list(getattr(route_error, "yuki_cleanup_failures", ()))
+                    failures.append(cleanup_error)
+                    route_error.yuki_cleanup_failures = tuple(failures)
+            raise route_error
         return adapter
