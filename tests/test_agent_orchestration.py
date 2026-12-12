@@ -122,6 +122,77 @@ class AgentOrchestrationTests(unittest.TestCase):
         self.assertTrue(result.completed)
         self.assertEqual(approvals, [])
 
+    def test_registry_enforces_explicit_config_allowlist(self):
+        handler = lambda task, deps: {"ok": True}
+        registry = AgentRegistry.from_config(
+            (Agent("researcher", ("research",), handler),),
+            {"agent_allowlist": ["researcher"]},
+        )
+        self.assertEqual(registry.resolve("research").name, "researcher")
+        with self.assertRaisesRegex(ValueError, "allow-list"):
+            AgentRegistry.from_config(
+                (Agent("unlisted", ("research",), handler),),
+                {"agent_allowlist": ["researcher"]},
+            )
+        with self.assertRaises(ValueError):
+            AgentRegistry.from_config(
+                (Agent("researcher", ("research",), handler),),
+                {"agent_allowlist": "researcher"},
+            )
+
+    def test_approval_is_bound_to_task_agent_and_action_and_audited(self):
+        requests = []
+        events = []
+        registry = AgentRegistry((
+            Agent("researcher", ("research",), lambda task, deps: {"ok": True}),
+        ))
+        gate = PermissionGate(
+            lambda request: requests.append(request) or True,
+            audit_sink=events.append,
+        )
+        result = AgentOrchestrator(registry, gate).execute((
+            PlanTask("research-42", "Collect evidence", ("research",)),
+        ))
+        self.assertTrue(result.completed)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].task_id, "research-42")
+        self.assertEqual(requests[0].agent, "researcher")
+        self.assertEqual(requests[0].action, "agent:researcher")
+        self.assertEqual(events, [{
+            "event": "approval_decided",
+            "action": "agent:researcher",
+            "risk": "medium",
+            "task_id": "research-42",
+            "agent": "researcher",
+            "approved": True,
+        }])
+
+    def test_audit_failure_fails_closed_before_handler(self):
+        calls = []
+        registry = AgentRegistry((
+            Agent("researcher", ("research",), lambda task, deps: calls.append("ran")),
+        ))
+        gate = PermissionGate(
+            lambda request: True,
+            audit_sink=lambda event: (_ for _ in ()).throw(OSError("audit unavailable")),
+        )
+        result = AgentOrchestrator(registry, gate).execute((
+            PlanTask("research", "Collect evidence", ("research",)),
+        ))
+        self.assertEqual(result.executions[0].status, "denied")
+        self.assertEqual(calls, [])
+
+    def test_denied_approval_is_audited_without_sensitive_reason(self):
+        events = []
+        gate = PermissionGate(lambda request: False, audit_sink=events.append)
+        self.assertFalse(gate.request(
+            "agent:researcher", "private task details", "high",
+            task_id="task-9", agent="researcher",
+        ))
+        self.assertEqual(events[0]["approved"], False)
+        self.assertEqual(events[0]["task_id"], "task-9")
+        self.assertNotIn("private task details", repr(events))
+
     def test_rejects_non_json_agent_result_and_stops_dependencies(self):
         calls = []
         registry = AgentRegistry((

@@ -211,6 +211,7 @@ def load_config(path=None):
         "wakeword_enabled": _bool_setting("YUKI_WAKEWORD_ENABLED", raw, "wakeword_enabled", False),
         "plugin_discovery_enabled": _bool_setting("YUKI_PLUGIN_DISCOVERY_ENABLED", raw, "plugin_discovery_enabled", False),
         "trusted_plugin_modules": _string_list(raw, "trusted_plugin_modules"),
+        "agent_allowlist": _string_list(raw, "agent_allowlist"),
         "github_allowed_roots": [str(Path(p).expanduser().resolve()) for p in github_roots],
         "mcp_servers": _mcp_servers(raw),
         "recon_allowlisted_targets": _string_list(raw, "recon_allowlisted_targets"),
