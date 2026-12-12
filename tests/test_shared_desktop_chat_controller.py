@@ -67,7 +67,8 @@ class SharedDesktopChatControllerTests(unittest.TestCase):
         self.assertFalse(wrapped_cancel())
         cancel_state["requested"] = True
         self.assertTrue(wrapped_cancel())
-        self.assertIs(session.conversation.calls[0][1]["on_text_delta"], delta_callback)
+        self.assertNotIn("on_text_delta", session.conversation.calls[0][1])
+        self.assertEqual(deltas, [])
 
     def test_structured_response_preserves_verification_provenance(self):
         session = Session()
