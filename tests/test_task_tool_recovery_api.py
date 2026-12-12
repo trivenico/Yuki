@@ -94,20 +94,29 @@ class TaskToolRecoveryAPITests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/v1/task-tool-recovery", token="member")[0], 403)
         self.assertEqual(self.request("GET", "/v1/task-tool-recovery", token="missing")[0], 401)
 
-    def test_pending_audit_receipt_failure_returns_service_unavailable(self):
+    def test_recovery_evidence_failures_return_service_unavailable(self):
         candidate = self.recovery.scan()[0]
         path = f"/v1/task-tool-recovery/{candidate['task_id']}/{candidate['execution_id']}"
-
-        def fail_resolution(*args, **kwargs):
-            raise TaskToolRecoveryError("recovery_audit_receipt_pending_reconciliation")
-
-        self.recovery.resolve = fail_resolution
-        status, payload = self.request("POST", path, body=json.dumps({
-            "decision": "not_executed",
-            "reason": "Ledger remained claimed and handler was never started.",
-        }).encode())
-        self.assertEqual(status, 503)
-        self.assertEqual(payload["error"], "recovery_evidence_unavailable")
+        evidence_errors = (
+            "recovery_audit_receipt_pending_reconciliation",
+            "recovery_audit_commit_mismatch",
+            "recovery_audit_identity_mismatch",
+            "recovery_audit_without_execution_fence",
+            "ledger_result_not_verified",
+            "ledger_result_identity_mismatch",
+            "execution_ledger_commit_verification_failed",
+        )
+        for error in evidence_errors:
+            with self.subTest(error=error):
+                def fail_resolution(*args, _error=error, **kwargs):
+                    raise TaskToolRecoveryError(_error)
+                self.recovery.resolve = fail_resolution
+                status, payload = self.request("POST", path, body=json.dumps({
+                    "decision": "not_executed",
+                    "reason": "Ledger remained claimed and handler was never started.",
+                }).encode())
+                self.assertEqual(status, 503)
+                self.assertEqual(payload["error"], "recovery_evidence_unavailable")
 
     def test_duplicate_json_keys_are_rejected(self):
         candidate = self.recovery.scan()[0]
