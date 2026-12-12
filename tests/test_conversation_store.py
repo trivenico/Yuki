@@ -725,6 +725,33 @@ if __name__ == "__main__":
 
 
 
+    def test_persisted_verification_corruption_has_integrity_error_type(self):
+        from core.conversation_store import ConversationIntegrityError
+        import sqlite3
+
+        verification = {
+            "schema": "yuki.verification-provenance.v1",
+            "citation_integrity": "passed",
+            "independent_verifier": "accepted",
+            "semantic_entailment": "not_proven",
+            "reason": "independent_verifier_accepted",
+        }
+        result = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="assistant", content="Original",
+            idempotency_key="integrity-error-type", expected_version=0,
+            verification=verification,
+        )
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE conversation_messages SET content=? WHERE message_id=?",
+                ("Altered", result["message"]["message_id"]),
+            )
+        with self.assertRaises(ConversationIntegrityError):
+            self.store.list_messages(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            )
+
     def test_persisted_verification_is_bound_to_exact_answer_content():
         import sqlite3
 
