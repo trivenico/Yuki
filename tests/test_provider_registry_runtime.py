@@ -106,6 +106,10 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
                 self.entered = threading.Event()
                 self.release = threading.Event()
                 self.closed = threading.Event()
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
             def generate_chat(self, **kwargs):
                 self.entered.set()
                 self.release.wait(3)
@@ -145,6 +149,10 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
         class StreamingProvider:
             def __init__(self):
                 self.closed = threading.Event()
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
             def generate_chat(self, **kwargs):
                 return {"text": "ok", "tool_calls": {"tool_calls": []}}
             def generate_chat_stream(self, **kwargs):
