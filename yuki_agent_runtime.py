@@ -180,7 +180,8 @@ class TaskStore:
                     archived_at TEXT,
                     receipt_json TEXT,
                     claim_token TEXT,
-                    claim_expires_at TEXT
+                    claim_expires_at TEXT,
+                    next_attempt_at TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_task_event_anchor_pending
                     ON agent_task_event_anchor_outbox(status, event_sequence);
@@ -233,9 +234,11 @@ class TaskStore:
                 db.execute("ALTER TABLE agent_task_event_anchor_outbox ADD COLUMN claim_token TEXT")
             if "claim_expires_at" not in outbox_columns:
                 db.execute("ALTER TABLE agent_task_event_anchor_outbox ADD COLUMN claim_expires_at TEXT")
+            if "next_attempt_at" not in outbox_columns:
+                db.execute("ALTER TABLE agent_task_event_anchor_outbox ADD COLUMN next_attempt_at TEXT")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_task_event_anchor_claim "
-                "ON agent_task_event_anchor_outbox(status,claim_expires_at,event_sequence)"
+                "ON agent_task_event_anchor_outbox(status,claim_expires_at,next_attempt_at,event_sequence)"
             )
             # Durable archive work is recorded independently from the event
             # append path. Legacy chains remain blocked until an operator-approved
@@ -2609,8 +2612,9 @@ class TaskStore:
                 "JOIN agent_task_event_chain_state s ON s.task_id=o.task_id "
                 "WHERE o.status='pending' AND s.integrity_status='verified' "
                 "AND (o.claim_token IS NULL OR o.claim_expires_at<=?) "
+                "AND (o.next_attempt_at IS NULL OR o.next_attempt_at<=?) "
                 "ORDER BY o.event_sequence LIMIT ?",
-                (stamp, limit),
+                (stamp, stamp, limit),
             ).fetchall()
             claimed = []
             for row in rows:
@@ -2655,10 +2659,19 @@ class TaskStore:
             raise ValueError("task_event_anchor_claim_token_invalid")
         with self._session() as db:
             db.execute("BEGIN IMMEDIATE")
-            changed = db.execute(
-                "UPDATE agent_task_event_anchor_outbox SET claim_token=NULL,claim_expires_at=NULL "
+            row = db.execute(
+                "SELECT attempts FROM agent_task_event_anchor_outbox "
                 "WHERE event_sequence=? AND status='pending' AND claim_token=?",
                 (event_sequence, claim_token),
+            ).fetchone()
+            if row is None:
+                return False
+            delay_seconds = min(3600, 2 ** min(max(row["attempts"], 1), 12))
+            retry_at = (datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)).isoformat()
+            changed = db.execute(
+                "UPDATE agent_task_event_anchor_outbox SET claim_token=NULL,claim_expires_at=NULL,"
+                "next_attempt_at=? WHERE event_sequence=? AND status='pending' AND claim_token=?",
+                (retry_at, event_sequence, claim_token),
             ).rowcount
             return changed == 1
 
