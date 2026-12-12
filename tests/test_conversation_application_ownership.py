@@ -87,3 +87,32 @@ def test_application_close_retries_only_owned_resource_that_failed():
     runtime.close()
     assert memory_factory.close_calls == 1
     assert runtime.closed is True
+
+
+def test_semantic_verifier_validation_failure_respects_ownership_flag():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath(
+        "core/conversation_application_runtime.py"
+    ).read_text(encoding="utf-8")
+    module = ast.parse(source)
+    builder = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "build_conversation_application_runtime"
+    )
+    guarded_close = [
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Name)
+        and node.test.id == "owns_semantic_verifier"
+        and any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "getattr"
+            and any(isinstance(arg, ast.Name) and arg.id == "semantic_verifier" for arg in child.args)
+            for statement in node.body for child in ast.walk(statement)
+        )
+    ]
+    assert guarded_close
