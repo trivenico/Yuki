@@ -16,6 +16,7 @@ from evaluation.execution_receipt_store import ExecutionReceiptStore
 from core.sandbox_runtime import SandboxRuntimeError
 from evaluation.model_eval import EvalCase, ModelEvaluator
 from evaluation.research_experiments import ResearchExperimentJournal
+from evaluation.research_runner_identity_rotation import RotatingSQLiteResearchRunnerIdentityRegistry
 from evaluation.research_runner_receipt_ingress import (
     AuthenticatedResearchRunnerPeer,
     AuthenticatedResearchReceiptIngress,
@@ -264,3 +265,111 @@ def test_runner_identity_audit_hash_chain_detects_event_tampering(tmp_path):
         )
     with pytest.raises(RuntimeError, match="audit_event_digest_invalid"):
         registry.verify_identity_audit_chain()
+
+
+
+def test_runner_identity_certificate_rotation_preserves_principal_and_audit_history(tmp_path):
+    path = tmp_path / "runner-identities-rotation.sqlite3"
+    old_fingerprint = _sha("runner-old-cert")
+    new_fingerprint = _sha("runner-new-cert")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-rotation"
+
+    # Provision with the previous schema first, then exercise the additive
+    # migration that removes the historical global SPIFFE uniqueness rule.
+    legacy_registry = SQLiteResearchRunnerIdentityRegistry(path)
+    legacy_registry.register(
+        certificate_sha256=old_fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-rotation", key_id="key-rotation",
+        now_unix=500,
+    )
+    registry = RotatingSQLiteResearchRunnerIdentityRegistry(path)
+    registry.rotate(
+        old_certificate_sha256=old_fingerprint,
+        new_certificate_sha256=new_fingerprint,
+        spiffe_id=spiffe, owner_id="owner-a", runner_id="runner-rotation",
+        key_id="key-rotation", now_unix=501,
+    )
+
+    with pytest.raises(PermissionError, match="not_active"):
+        registry.authorize(certificate_sha256=old_fingerprint, spiffe_id=spiffe)
+    assert registry.authorize(
+        certificate_sha256=new_fingerprint, spiffe_id=spiffe,
+    ) == AuthorizedResearchRunner("owner-a", "runner-rotation", "key-rotation")
+    assert registry.verify_identity_audit_chain() == {"valid": True, "event_count": 3}
+
+    import sqlite3
+    with sqlite3.connect(path) as db:
+        identities = db.execute(
+            """SELECT certificate_sha256,active,created_at_unix,revoked_at_unix
+            FROM research_runner_identities ORDER BY created_at_unix,certificate_sha256"""
+        ).fetchall()
+        events = db.execute(
+            """SELECT action,certificate_sha256 FROM research_runner_identity_events
+            ORDER BY event_id"""
+        ).fetchall()
+    assert (old_fingerprint, 0, 500, 501) in identities
+    assert (new_fingerprint, 1, 501, None) in identities
+    assert events[-2:] == [
+        ("revoked", old_fingerprint),
+        ("registered", new_fingerprint),
+    ]
+
+
+def test_runner_identity_rotation_failure_keeps_old_certificate_active(tmp_path):
+    path = tmp_path / "runner-identities-rotation-rollback.sqlite3"
+    old_fingerprint = _sha("runner-old-cert-rollback")
+    new_fingerprint = _sha("runner-new-cert-rollback")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-rollback"
+    registry = RotatingSQLiteResearchRunnerIdentityRegistry(path)
+    registry.register(
+        certificate_sha256=old_fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-rollback", key_id="key-rollback",
+        now_unix=600,
+    )
+
+    with pytest.raises(PermissionError, match="principal_mismatch"):
+        registry.rotate(
+            old_certificate_sha256=old_fingerprint,
+            new_certificate_sha256=new_fingerprint,
+            spiffe_id=spiffe, owner_id="other-owner", runner_id="runner-rollback",
+            key_id="key-rollback", now_unix=601,
+        )
+    assert registry.authorize(
+        certificate_sha256=old_fingerprint, spiffe_id=spiffe,
+    ) == AuthorizedResearchRunner("owner-a", "runner-rollback", "key-rollback")
+    with pytest.raises(PermissionError, match="not_active"):
+        registry.authorize(certificate_sha256=new_fingerprint, spiffe_id=spiffe)
+    assert registry.verify_identity_audit_chain() == {"valid": True, "event_count": 1}
+
+
+def test_runner_identity_rotation_rejects_backdated_and_reused_certificates(tmp_path):
+    path = tmp_path / "runner-identities-rotation-validation.sqlite3"
+    old_fingerprint = _sha("runner-old-cert-validation")
+    new_fingerprint = _sha("runner-new-cert-validation")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-validation"
+    registry = RotatingSQLiteResearchRunnerIdentityRegistry(path)
+    registry.register(
+        certificate_sha256=old_fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-validation", key_id="key-validation",
+        now_unix=700,
+    )
+    with pytest.raises(ValueError, match="precedes_registration"):
+        registry.rotate(
+            old_certificate_sha256=old_fingerprint,
+            new_certificate_sha256=new_fingerprint,
+            spiffe_id=spiffe, owner_id="owner-a", runner_id="runner-validation",
+            key_id="key-validation", now_unix=699,
+        )
+    registry.rotate(
+        old_certificate_sha256=old_fingerprint,
+        new_certificate_sha256=new_fingerprint,
+        spiffe_id=spiffe, owner_id="owner-a", runner_id="runner-validation",
+        key_id="key-validation", now_unix=701,
+    )
+    with pytest.raises(ValueError, match="already_seen"):
+        registry.rotate(
+            old_certificate_sha256=new_fingerprint,
+            new_certificate_sha256=old_fingerprint,
+            spiffe_id=spiffe, owner_id="owner-a", runner_id="runner-validation",
+            key_id="key-validation", now_unix=702,
+        )
