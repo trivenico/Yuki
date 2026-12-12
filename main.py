@@ -1229,8 +1229,9 @@ def main():
             print(f"Provider: {config['provider']} (configured adapter; availability depends on runtime/model credentials)")
             print(f"Voice: {config['voice_enabled']}; language behavior: {config['language_behavior']}; voice style preference: {config['voice_style']}")
             print(f"Spoken reply policy: {config['spoken_reply_policy']} (text replies use the durable Brain loop; automatic TTS playback is not yet wired)")
-            print(f"Security lab: recon={_component_is_enabled(recon)}; packet IDS={_component_is_enabled(sniffer)}; sandbox={_component_is_enabled(sandbox)}")
-            print(f"Firewall: enabled={_component_is_enabled(firewall)} (dry-run={getattr(firewall, 'dry_run', True)}); Gmail configured={config['gmail_enabled']}")
+            print(f"Security lab enabled flags: recon={_component_is_enabled(recon)}; packet IDS={_component_is_enabled(sniffer)}; sandbox={_component_is_enabled(sandbox)}")
+            print(f"Firewall enabled flag: {_component_is_enabled(firewall)} (dry-run={getattr(firewall, 'dry_run', True)}); Gmail configured={config['gmail_enabled']}")
+            print("Optional tools check host dependencies and permissions when invoked; enabled does not mean ready.")
             print(f"Skills: {', '.join(agent.registry.names())}")
         elif command == "/skills":
             for skill in agent.available_skills():
@@ -1568,7 +1569,7 @@ def main():
             except SpeakerVerificationError as exc:
                 print(f"Yuki > {exc}")
         elif command == "/security status":
-            print(f"Security lab: recon={_component_is_enabled(recon)}; allowed private lab IPs: {len(config['recon_allowlisted_targets'])}")
+            print(f"Recon enabled flag: {_component_is_enabled(recon)}; allowed private lab IPs: {len(config['recon_allowlisted_targets'])}; host Nmap availability is checked when invoked.")
         elif command.startswith("/security recon "):
             try:
                 result = recon.scan_common_tcp(command[len("/security recon "):].strip())
@@ -1578,7 +1579,7 @@ def main():
             except (ReconError, ValueError) as exc:
                 print(f"Yuki > Recon blocked/unavailable: {exc}")
         elif command == "/sandbox status":
-            print(f"Sandbox enabled: {_component_is_enabled(sandbox)}; allow-listed images: {len(config['sandbox_allowed_images'])}")
+            print(f"Sandbox enabled flag: {_component_is_enabled(sandbox)}; allow-listed images: {len(config['sandbox_allowed_images'])}; Docker availability is checked when invoked.")
         elif command.startswith("/sandbox run "):
             payload = command[len("/sandbox run "):]
             if "|" not in payload:
@@ -1591,7 +1592,8 @@ def main():
             except (SandboxError, ValueError) as exc:
                 print(f"Yuki > Sandbox blocked/unavailable: {exc}")
         elif command == "/defense status":
-            print(f"Packet IDS enabled: {_component_is_enabled(sniffer)}; firewall enabled: {_component_is_enabled(firewall)}; dry-run: {getattr(firewall, 'dry_run', True)}")
+            print(f"Packet IDS enabled flag: {_component_is_enabled(sniffer)}; firewall enabled flag: {_component_is_enabled(firewall)}; dry-run: {getattr(firewall, 'dry_run', True)}")
+            print("Packet capture and firewall host support are checked when those operations are invoked.")
             print("Packet IDS only raises alerts; it does not automatically block sources.")
         elif command == "/defense sniff":
             def alert_callback(alert):
