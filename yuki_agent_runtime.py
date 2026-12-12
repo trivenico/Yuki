@@ -808,6 +808,7 @@ class TaskStore:
                         raise ValueError("task plan terminal result projection is incomplete")
                     stored_records = checkpoint_results
                     from core.task_plan_results import validate_step_result_record
+                    event_integrity = self._verify_event_chain(db, task_id)
                     recovery_audit_rows = db.execute(
                         "SELECT event,details_json FROM agent_task_events WHERE task_id=? "
                         "AND event='task_plan_step_recovery_completed' ORDER BY sequence",
@@ -837,6 +838,8 @@ class TaskStore:
                     }
                     if set(audit_step_ids) != recovered_step_ids:
                         raise ValueError("task-plan recovery audit history does not exactly cover recovered results")
+                    if recovered_step_ids and event_integrity["integrity_status"] != "verified":
+                        raise ValueError("task-plan recovery evidence is legacy-unverified")
                     projected_bytes = 0
                     for step_id in plan_step_ids:
                         stored_record = validate_step_result_record(
@@ -2005,6 +2008,9 @@ class TaskStore:
             task = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if task is None:
                 raise KeyError("task not found")
+            event_integrity = self._verify_event_chain(db, task_id)
+            if event_integrity["integrity_status"] != "verified":
+                raise ValueError("task event history is legacy-unverified; recovery is blocked")
             if not task["approved"] or task["awaiting_tool_approval"]:
                 raise ValueError("task is not approved and ready for recovery")
             # Recovery is outcome reconciliation, not task execution. Even after
