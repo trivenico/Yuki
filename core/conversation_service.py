@@ -1810,6 +1810,16 @@ class ConversationService:
                             "evidence references were invalid or a conflict was not fully represented. "
                             "Please retry after the evidence sources are checked."
                         )
+                    elif tool_calls > 0:
+                        # Tool outputs are deliberately treated as untrusted input,
+                        # but they are not yet bound into the verifier's structured
+                        # evidence envelope. Never report independent verification
+                        # as accepted when the final answer may rely on those outputs.
+                        verification = _verification_provenance(
+                            citation_integrity="passed",
+                            independent_verifier="unavailable",
+                            reason="tool_result_evidence_not_bound",
+                        )
                     elif semantic_check_required and self.semantic_verifier is None:
                         verification = _verification_provenance(citation_integrity="passed", independent_verifier="unavailable", reason="verifier_not_configured")
                     elif semantic_check_required:
