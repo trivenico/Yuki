@@ -79,6 +79,10 @@ class ConversationConflict(ConversationError):
     """Optimistic version or idempotency conflict."""
 
 
+class ConversationIntegrityError(ConversationError, ValueError):
+    """Persisted conversation data failed an integrity check."""
+
+
 class ConversationStore:
     """SQLite conversation store with owner scoping and optimistic concurrency."""
 
@@ -202,7 +206,10 @@ class ConversationStore:
             row["verification_answer_sha256"]
             if "verification_answer_sha256" in row.keys() else None
         )
-        verification = _read_verification(verification_raw)
+        try:
+            verification = _read_verification(verification_raw)
+        except ValueError as exc:
+            raise ConversationIntegrityError("stored verification provenance is malformed.") from exc
         if row["role"] == "assistant" and verification is not None:
             # Existing rows created before answer binding are explicitly
             # downgraded. New provenance is released only when its digest binds
@@ -216,9 +223,9 @@ class ConversationStore:
                 or hashlib.sha256(row["content"].encode("utf-8")).hexdigest()
                    != verification_digest
             ):
-                raise ValueError("stored verification provenance does not match its answer content.")
+                raise ConversationIntegrityError("stored verification provenance does not match its answer content.")
         elif verification_digest is not None:
-            raise ValueError("answer digest exists without assistant verification provenance.")
+            raise ConversationIntegrityError("answer digest exists without assistant verification provenance.")
         return {
             "message_id": row["message_id"],
             "conversation_id": row["conversation_id"],
