@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 import hashlib
+import hmac
 import json
 import re
 import sqlite3
@@ -175,7 +176,7 @@ class SQLiteResearchRunnerIdentityRegistry:
             canonical = json.dumps(
                 event, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
             ).encode("ascii")
-            if not hashlib.compare_digest(hashlib.sha256(canonical).hexdigest(), row["event_digest"]):
+            if not hmac.compare_digest(hashlib.sha256(canonical).hexdigest(), row["event_digest"]):
                 raise RuntimeError("research_runner_identity_audit_event_digest_invalid")
             previous_digest = row["event_digest"]
         return {"valid": True, "event_count": len(rows)}
