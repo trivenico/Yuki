@@ -190,3 +190,43 @@ def test_application_does_not_close_host_owned_provider():
     runtime.close()
 
     assert provider.close_calls == 0
+
+
+def test_provider_shutdown_waits_for_failed_loop_lifecycle_and_retries():
+    conversations = _Conversations()
+    store = _Resource()
+    loops = _Resource()
+    provider = _Resource()
+    attempts = {"count": 0}
+    original_close = loops.close
+
+    def fail_once():
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise RuntimeError("loop shutdown is still pending")
+        original_close()
+
+    loops.close = fail_once
+    runtime = ConversationApplicationRuntime(
+        conversations=conversations,
+        store=store,
+        owner_loop_lifecycle=loops,
+        provider_resource=provider,
+    )
+
+    try:
+        runtime.close()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("incomplete loop shutdown must be reported")
+
+    assert provider.close_calls == 0
+    assert runtime.closed is False
+
+    runtime.close()
+
+    assert loops.close_calls == 1
+    assert provider.close_calls == 1
+    assert conversations.close_calls == 1
+    assert store.close_calls == 1
