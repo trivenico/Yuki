@@ -1572,11 +1572,11 @@ class ConversationServiceTests(unittest.TestCase):
 
         with patch.object(ledger, "list_for_execution", side_effect=with_unexpected_record):
             result = service.reply(
-            owner_id="owner-a",
-            conversation_id=self.conversation["conversation_id"],
-            user_text="Look this up",
-            request_id="tool-evidence-bound",
-            expected_version=0,
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                user_text="Look this up",
+                request_id="tool-evidence-extra-record",
+                expected_version=0,
                 tools=[{"type": "function", "function": {
                     "name": "lookup", "parameters": {"type": "object", "properties": {}},
                 }}],
