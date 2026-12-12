@@ -550,8 +550,17 @@ class ConversationService:
                 continue
             try:
                 ledger_records = self.tool_execution_ledger.list_for_execution(execution_id)
+                history_valid = all(
+                    self.tool_execution_ledger.verify_call_history(execution_id, entry["call_id"])
+                    for entry in ledger_records
+                )
             except Exception:
                 ledger_records = None
+                history_valid = False
+            if not history_valid:
+                reconciled.append({**item, "state": "outcome_unknown", "counts": {},
+                                   "reconciliation_source": "ledger_history_invalid"})
+                continue
             if ledger_records is None:
                 reconciled.append({**item, "state": "outcome_unknown", "counts": {},
                                    "reconciliation_source": "ledger_unavailable"})
@@ -943,6 +952,23 @@ class ConversationService:
                             self.tool_execution_ledger.list_for_execution(execution_id)
                             if continue_recovery else []
                         )
+                        if continue_recovery:
+                            try:
+                                continue_recovery = all(
+                                    self.tool_execution_ledger.verify_call_history(execution_id, item["call_id"])
+                                    for item in records
+                                )
+                            except Exception:
+                                continue_recovery = False
+                        if not continue_recovery:
+                            recovery_checkpoint["tool_recovery"] = {
+                                "state": "ledger_integrity_failed",
+                                "call_count": 0,
+                                "completed_count": 0,
+                                "recoverable_result_count": 0,
+                                "automatic_replay": False,
+                            }
+                            records = []
                         states = [item.get("state") for item in records]
                         completed_records = [item for item in records if item.get("state") == "completed"]
                         recoverable_results = 0
