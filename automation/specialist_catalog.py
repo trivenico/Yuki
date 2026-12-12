@@ -144,6 +144,139 @@ def specialist_catalog() -> tuple[SpecialistDefinition, ...]:
     )
 
 
+
+# Ordered, conservative keyword routing from broad planner families to a
+# catalog capability. Unmatched requests retain their family-level fallback.
+_INTENT_RULES = {
+    "research": (
+        (("competitor", "competition"), "competitor_analysis"),
+        (("customer", "persona", "user feedback"), "customer_research"),
+        (("market", "marketplace", "market size"), "market_research"),
+        (("technology", "tech stack"), "technology_research"),
+        (("threat", "security posture"), "security_research"),
+        (("legal", "contract clause"), "legal_research"),
+        (("financial", "revenue", "finance"), "financial_research"),
+        (("product requirements", "product discovery"), "product_research"),
+        (("ux", "user experience", "usability"), "ux_research"),
+        (("dataset", "data quality"), "data_research"),
+        (("academic", "literature review", "paper"), "academic_research"),
+        (("vendor", "supplier"), "vendor_research"),
+        (("regulatory", "regulation"), "regulatory_research"),
+        (("process", "bottleneck", "operations"), "operations_research"),
+        (("risk", "threat model"), "risk_research"),
+        (("policy", "public policy"), "policy_research"),
+        (("architecture", "system design"), "architecture_research"),
+        (("benchmark", "baseline comparison"), "benchmark_research"),
+        (("fact check", "verify claim"), "fact_checking"),
+    ),
+    "coding": (
+        (("frontend", "front-end", "user interface", "web ui"), "frontend_engineering"),
+        (("backend", "back-end", "server-side"), "backend_engineering"),
+        (("full stack", "full-stack", "fullstack"), "fullstack_engineering"),
+        (("mobile app", "ios app", "android app"), "mobile_engineering"),
+        (("desktop app", "desktop application"), "desktop_engineering"),
+        (("devops", "ci/cd", "deployment pipeline"), "devops_engineering"),
+        (("cloud", "aws", "azure", "gcp"), "cloud_engineering"),
+        (("database", "sql schema", "query"), "database_engineering"),
+        (("api", "endpoint", "rest service"), "api_engineering"),
+        (("security", "authentication", "authorization"), "security_engineering"),
+        (("performance", "latency", "throughput"), "performance_engineering"),
+        (("reliability", "resilience", "fault tolerance"), "reliability_engineering"),
+        (("machine learning", " ml ", "model inference"), "ml_engineering"),
+        (("data pipeline", "etl"), "data_engineering"),
+        (("automation", "workflow automation"), "automation_engineering"),
+        (("integration", "third-party"), "integration_engineering"),
+        (("infrastructure", "terraform"), "infrastructure_engineering"),
+        (("accessibility", "screen reader"), "accessibility_engineering"),
+        (("realtime", "real-time", "websocket"), "realtime_engineering"),
+        (("network", "networking"), "network_engineering"),
+        (("identity", "single sign-on", "sso"), "identity_engineering"),
+        (("observability", "metrics", "tracing"), "observability_engineering"),
+        (("migration", "migrate"), "migration_engineering"),
+        (("technical debt", "refactor"), "technical_debt"),
+    ),
+    "testing": (
+        (("unit test", "unit tests"), "unit_testing"),
+        (("integration test", "integration tests"), "integration_testing"),
+        (("end-to-end", "e2e"), "e2e_testing"),
+        (("api test", "api tests"), "api_testing"),
+        (("security test", "penetration test"), "security_testing"),
+        (("performance test", "load test"), "performance_testing"),
+        (("accessibility test",), "accessibility_testing"),
+        (("compatibility", "cross-platform"), "compatibility_testing"),
+        (("reliability test", "failure injection"), "reliability_testing"),
+        (("database test", "migration test"), "database_testing"),
+        (("regression",), "regression_testing"),
+        (("usability test",), "usability_testing"),
+        (("data quality test",), "data_quality_testing"),
+        (("model evaluation", "evaluate model"), "model_evaluation"),
+        (("prompt injection", "prompt test"), "prompt_testing"),
+        (("workflow test", "retry test"), "workflow_testing"),
+        (("deployment test", "smoke test"), "deployment_testing"),
+        (("disaster recovery", "restore test"), "disaster_recovery_testing"),
+        (("privacy test", "consent test"), "privacy_testing"),
+        (("compliance test",), "compliance_testing"),
+        (("chaos test",), "chaos_testing"),
+        (("contract test",), "contract_testing"),
+        (("static analysis", "lint"), "static_analysis"),
+        (("code review",), "code_review"),
+        (("release validation", "release readiness"), "release_validation"),
+    ),
+    "reporting": (
+        (("documentation", "technical writing", "operator guide"), "technical_writing"),
+        (("executive summary", "board report"), "executive_reporting"),
+        (("project plan", "milestone", "project management"), "project_management"),
+        (("product roadmap", "prioritization"), "product_management"),
+        (("business analysis", "business process"), "business_analysis"),
+        (("solution architecture",), "solution_architecture"),
+        (("incident report", "postmortem"), "incident_management"),
+        (("change management", "rollout communication"), "change_management"),
+        (("knowledge base", "knowledge management"), "knowledge_management"),
+        (("meeting notes", "meeting summary"), "meeting_synthesis"),
+        (("proposal",), "proposal_writing"),
+        (("risk register", "risk report"), "risk_reporting"),
+        (("compliance report", "audit evidence"), "compliance_reporting"),
+        (("customer success", "customer onboarding"), "customer_success"),
+        (("sales enablement",), "sales_enablement"),
+        (("marketing strategy", "campaign strategy"), "marketing_strategy"),
+        (("content strategy", "editorial plan"), "content_strategy"),
+        (("financial plan", "budget forecast"), "financial_planning"),
+        (("operations plan", "capacity plan"), "operations_planning"),
+        (("training plan", "learning objectives"), "training_design"),
+        (("decision analysis", "decision memo"), "decision_analysis"),
+        (("portfolio management",), "portfolio_management"),
+        (("vendor management",), "vendor_management"),
+        (("delivery coordination",), "delivery_coordination"),
+    ),
+}
+
+
+def resolve_specialist_capabilities(
+    required_capabilities: tuple[str, ...],
+    description: str,
+) -> tuple[str, ...]:
+    """Resolve broad Brain families to a specialist profile when intent is clear.
+
+    The family-level capability remains the safe fallback for ambiguous goals;
+    this function never invents a capability outside the curated catalog.
+    """
+    if not isinstance(required_capabilities, tuple) or not required_capabilities:
+        raise ValueError("required_capabilities must be a non-empty tuple.")
+    if not isinstance(description, str) or not description.strip() or len(description) > 2_000:
+        raise ValueError("description must be non-empty bounded text.")
+    if len(required_capabilities) != 1:
+        return required_capabilities
+    family = required_capabilities[0]
+    rules = _INTENT_RULES.get(family)
+    if rules is None:
+        return required_capabilities
+    text = description.casefold()
+    for phrases, capability in rules:
+        if any(phrase in text for phrase in phrases):
+            return (capability,)
+    return required_capabilities
+
+
 def build_specialist_agents() -> tuple[SpecialistAgent, ...]:
     """Create coordinator definitions with one unique capability per specialist."""
     return tuple(
