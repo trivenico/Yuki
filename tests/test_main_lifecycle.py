@@ -245,6 +245,29 @@ def test_verifier_cleanup_is_registered_before_optional_provider_construction():
     assert "semantic_verifier.close()" in source
 
 
+def test_worker_atexit_retry_runs_before_unified_runtime_cleanup():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    unified = source.index("_shutdown_cli_resources, local_workers, task_runtime,")
+    worker_retry = source.index("atexit.register(local_workers.controller.stop, timeout_seconds=30.0)", unified)
+    assert unified < worker_retry
+    assert "if not stopped:" in source
+    assert "atexit.register(local_workers.controller.stop, timeout_seconds=30.0)" in source
+
+
+def test_partial_task_runtime_startup_registers_worker_retry_only_when_stop_fails():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    failure = source.index("Required Yuki Brain task runtime could not be composed")
+    registration = source.rfind("atexit.register(local_workers.controller.stop, timeout_seconds=30.0)", 0, failure)
+    stop_check = source.rfind("if not stopped:", 0, failure)
+    assert registration >= 0
+    assert stop_check >= 0
+    assert stop_check < registration
+
+
 def test_worker_shutdown_is_registered_before_required_task_runtime_build():
     from pathlib import Path
 
