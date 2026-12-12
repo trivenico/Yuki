@@ -19,6 +19,7 @@ from providers.factory import create_provider
 from core.provider_application_runtime import build_provider_application_runtime
 from core.provider_setup import run_provider_setup
 from core.local_brain_application_runtime import build_local_brain_application_runtime
+from core.yuki_application_runtime import build_yuki_application_runtime
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,7 +78,8 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
     items = conversations.list(owner_id=owner_id, limit=1)
     current = items[0] if items else conversations.create(owner_id=owner_id)
     output_fn(
-        "Yuki persistent chat. /new, /list, /use ID, /history, /help, /quit. "
+        "Yuki persistent chat. /new, /list, /use ID, /history, "
+        "/memory context status|enable|disable, /help, /quit. "
         "Tool execution is disabled."
     )
 
@@ -95,7 +97,10 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
         if lowered in {"/quit", "/exit"}:
             return 0
         if lowered == "/help":
-            output_fn("Commands: /new, /list, /use ID, /history, /quit.")
+            output_fn(
+                "Commands: /new, /list, /use ID, /history, "
+                "/memory context status|enable|disable, /quit."
+            )
             continue
         if lowered == "/new":
             current = conversations.create(owner_id=owner_id)
@@ -130,6 +135,50 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
             else:
                 current = selected
                 output_fn("Yuki: Switched conversation.")
+            continue
+        if lowered == "/memory context status":
+            consent = getattr(runtime, "memory_consent_store", None)
+            if consent is None:
+                output_fn("Yuki: Memory context controls are unavailable in this runtime.")
+            else:
+                try:
+                    enabled = consent.is_enabled(owner_id)
+                    output_fn(
+                        "Yuki: Saved memory context is enabled."
+                        if enabled else
+                        "Yuki: Saved memory context is disabled."
+                    )
+                except Exception as exc:
+                    output_fn(f"Yuki: Memory consent is unavailable ({type(exc).__name__}).")
+            continue
+        if lowered == "/memory context enable":
+            consent = getattr(runtime, "memory_consent_store", None)
+            if consent is None:
+                output_fn("Yuki: Memory context controls are unavailable in this runtime.")
+                continue
+            try:
+                decision = input_fn("Allow Yuki to retrieve saved memory in future replies? [y/N] ")
+            except (EOFError, KeyboardInterrupt):
+                decision = ""
+            if not isinstance(decision, str) or decision.strip().lower() not in {"y", "yes"}:
+                output_fn("Yuki: Memory context remains disabled.")
+                continue
+            try:
+                consent.set_enabled(owner_id, True)
+                output_fn("Yuki: Saved memory context enabled.")
+            except Exception as exc:
+                output_fn(f"Yuki: Memory consent was not changed ({type(exc).__name__}).")
+            continue
+        if lowered == "/memory context disable":
+            consent = getattr(runtime, "memory_consent_store", None)
+            if consent is None:
+                output_fn("Yuki: Memory context controls are unavailable in this runtime.")
+                continue
+            try:
+                consent.set_enabled(owner_id, False)
+                output_fn("Yuki: Saved memory context disabled. Existing notes were not deleted.")
+            except Exception as exc:
+                output_fn(f"Yuki: Memory consent was not changed ({type(exc).__name__}).")
             continue
         if lowered.startswith("/"):
             output_fn("Yuki: Unknown command. Type /help.")
@@ -169,6 +218,7 @@ def run_cli(
     readiness_builder: Callable = build_readiness_report,
     conversation_runtime_factory: Callable = build_local_conversation_runtime,
     brain_runtime_factory: Callable = build_local_brain_application_runtime,
+    application_runtime_factory: Callable = build_yuki_application_runtime,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], object] = print,
     password_input: Callable[[str], str] | None = None,
@@ -213,7 +263,11 @@ def run_cli(
         runtime = None
         try:
             config = config_loader()
-            runtime = brain_runtime_factory(config)
+            runtime = (
+                application_runtime_factory(config)
+                if brain_runtime_factory is build_local_brain_application_runtime
+                else brain_runtime_factory(config)
+            )
             if args.brain_command == "plan":
                 result = runtime.brain.create_plan(
                     args.goal, idempotency_key=args.request_id,
@@ -236,7 +290,11 @@ def run_cli(
         runtime = None
         try:
             config = config_loader()
-            runtime = conversation_runtime_factory(config)
+            runtime = (
+                application_runtime_factory(config)
+                if conversation_runtime_factory is build_local_conversation_runtime
+                else conversation_runtime_factory(config)
+            )
             return _run_persistent_chat(runtime, input_fn=input_fn, output_fn=output_fn)
         except Exception as exc:
             output_fn(f"Yuki could not initialize persistent chat ({type(exc).__name__}).")

@@ -1,0 +1,116 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from core.agent_execution_loop import AgentExecutionLoop
+from core.yuki_application_runtime import (
+    YukiApplicationRuntime,
+    build_yuki_application_runtime,
+)
+
+
+class YukiApplicationRuntimeTests(unittest.TestCase):
+    def _brain_runtime(self, events=None):
+        events = events if events is not None else []
+        provider = SimpleNamespace(generate_chat=Mock(return_value={"text": "hello", "tool_calls": {"tool_calls": []}}))
+        return SimpleNamespace(
+            provider=provider,
+            brain=Mock(),
+            workers=Mock(),
+            close=Mock(side_effect=lambda: events.append("brain")),
+        )
+
+    def test_factory_composes_brain_and_conversations_with_shared_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            brain = self._brain_runtime()
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(),
+            )
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ) as build_brain, patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ) as build_conversation:
+                runtime = build_yuki_application_runtime({
+                    "workspace": directory,
+                    "max_agent_steps": 4,
+                })
+
+            self.assertIsInstance(runtime, YukiApplicationRuntime)
+            self.assertIs(runtime.brain, brain.brain)
+            self.assertIs(runtime.workers, brain.workers)
+            self.assertIs(runtime.provider, brain.provider)
+            self.assertIs(runtime.conversations, conversation.conversations)
+            self.assertEqual(runtime.owner_id, "local-test-owner")
+            build_brain.assert_called_once()
+            kwargs = build_conversation.call_args.kwargs
+            self.assertIsInstance(kwargs["agent_loop"], AgentExecutionLoop)
+            self.assertEqual(kwargs["owner_id"], "local-test-owner")
+            self.assertIsInstance(kwargs["memory_for_owner"], OwnerMemoryContextFactory)
+            self.assertIsInstance(runtime.memory_consent_store, MemoryConsentStore)
+
+    def test_conversation_startup_failure_rolls_back_brain_provider_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            brain = self._brain_runtime()
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                side_effect=RuntimeError("conversation startup failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "conversation startup failed"):
+                    build_yuki_application_runtime({
+                        "workspace": directory,
+                        "max_agent_steps": 4,
+                    })
+            brain.close.assert_called_once_with()
+
+    def test_close_releases_conversation_store_before_brain_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+            brain = self._brain_runtime(events)
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(side_effect=lambda: events.append("conversation")),
+            )
+            runtime = YukiApplicationRuntime(
+                brain,
+                conversation,
+                MemoryConsentStore(Path(directory) / "consent.json"),
+            )
+            runtime.close()
+            runtime.close()
+            self.assertEqual(events, ["conversation", "brain"])
+            self.assertTrue(runtime.closed)
+            conversation.close.assert_called_once_with()
+            brain.close.assert_called_once_with()
+
+    def test_invalid_turn_bound_fails_before_brain_startup(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.yuki_application_runtime.build_local_brain_application_runtime"
+        ) as build_brain:
+            with self.assertRaisesRegex(ValueError, "1 to 100"):
+                build_yuki_application_runtime({
+                    "workspace": directory,
+                    "max_agent_steps": 101,
+                })
+            build_brain.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

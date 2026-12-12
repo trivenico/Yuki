@@ -4,7 +4,7 @@ from pathlib import Path
 import shlex
 
 from companion import DEFAULT_PERSONA
-from companion.memory import MemoryConsentStore, MemoryStore
+from companion.memory import MemoryStore
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.agent import YukiCoreAgent
@@ -22,7 +22,7 @@ from voice.stt import FasterWhisperSTT, STTError
 from voice.tts import LocalTTS, TTSError
 from voice.wakeword import WakeWordDetector, WakeWordError
 from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
-from core.local_brain_application_runtime import build_local_brain_application_runtime
+from core.yuki_application_runtime import build_yuki_application_runtime
 from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
@@ -140,7 +140,7 @@ def main():
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
-    brain_application = build_local_brain_application_runtime(config, workspace=workspace)
+    brain_application = build_yuki_application_runtime(config)
     try:
         # The composed Brain runtime owns the provider; terminal services borrow it.
         provider = brain_application.provider
@@ -150,8 +150,8 @@ def main():
         memory_path = workspace / "yuki_memory.json"
         memory = MemoryStore(memory_path)
         searchable_memory = VectorMemory(memory_path)
-        memory_consent = MemoryConsentStore(workspace / "memory-consent.json")
-        memory_owner_id = "local-terminal"
+        memory_consent = brain_application.memory_consent_store
+        memory_owner_id = brain_application.owner_id
         indexer = KnowledgeIndexer(searchable_memory)
         brain = brain_application.brain
         recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
