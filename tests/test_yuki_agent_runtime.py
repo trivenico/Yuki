@@ -100,6 +100,30 @@ class TaskStoreTests(unittest.TestCase):
         self.assertEqual(status_after_append["integrity_status"], "legacy_unverified")
         self.assertEqual(status_after_append["event_count"], 2)
 
+    def test_task_lifecycle_refuses_corrupted_event_history(self):
+        task = self.store.submit("integrity", {}, approval_required=False)
+        claimed = self.store.claim_next("integrity-worker")
+        self.assertEqual(claimed["id"], task["id"])
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET details_json=? WHERE task_id=? AND event='claimed'",
+                ('{"worker_id":"forged"}', task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.heartbeat(task["id"], "integrity-worker")
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+
+    def test_cancellation_refuses_corrupted_event_history(self):
+        task = self.store.submit("integrity", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=?",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.cancel(task["id"], requested_by="operator")
+        self.assertEqual(self.store.get(task["id"])["status"], "queued")
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
