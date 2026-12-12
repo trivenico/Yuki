@@ -1379,6 +1379,8 @@ class TaskStore:
             "agent.tools_blocked": {"reason", "proposed_calls", "model_turns"},
             "agent.tools_dispatched": {"count", "total"},
             "agent.tool_dispatch_failed": {"error_type"},
+            "agent.task_plan.step_started": {"step_id", "checkpoint_version"},
+            "agent.task_plan.step_completed": {"step_id", "checkpoint_version"},
         }
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
@@ -1389,7 +1391,13 @@ class TaskStore:
         if not isinstance(details, dict) or set(details) - allowed[event]:
             raise ValueError("execution_event_details_not_allowed")
         for key, value in details.items():
-            if key in {"reason", "limit", "error_type"}:
+            if key == "step_id":
+                if (
+                    not isinstance(value, str) or not value or len(value) > 64
+                    or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in value)
+                ):
+                    raise ValueError("execution_event_value_invalid")
+            elif key in {"reason", "limit", "error_type"}:
                 if not isinstance(value, str) or len(value) > 80 or not value.replace("_", "").replace(".", "").isalnum():
                     raise ValueError("execution_event_value_invalid")
             elif type(value) is not int or not 0 <= value <= 1_000_000:
