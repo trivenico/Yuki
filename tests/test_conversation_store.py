@@ -110,6 +110,7 @@ class ConversationStoreTests(unittest.TestCase):
         with migrated._connect() as db:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(conversation_messages)")}
         self.assertIn("verification_json", columns)
+        self.assertIn("verification_answer_sha256", columns)
 
     def test_create_append_and_list_preserve_sequence_and_version(self):
         user = self.append("user", "Hello Yuki", "user-1", 0)
@@ -721,3 +722,58 @@ class ConversationStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+    def test_persisted_verification_is_bound_to_exact_answer_content():
+        import sqlite3
+
+        verification = {
+            "schema": "yuki.verification-provenance.v1",
+            "citation_integrity": "passed",
+            "independent_verifier": "accepted",
+            "semantic_entailment": "not_proven",
+            "reason": "independent_verifier_accepted",
+        }
+        result = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="assistant", content="The original answer.",
+            idempotency_key="bound-verification", expected_version=0,
+            verification=verification,
+        )
+        self.assertEqual(result["message"]["verification"], verification)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE conversation_messages SET content=? WHERE message_id=?",
+                ("A substituted answer.", result["message"]["message_id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.store.list_messages(
+                owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            )
+
+
+    def test_pre_binding_verification_metadata_is_downgraded_on_read():
+        verification = {
+            "schema": "yuki.verification-provenance.v1",
+            "citation_integrity": "passed",
+            "independent_verifier": "accepted",
+            "semantic_entailment": "not_proven",
+            "reason": "independent_verifier_accepted",
+        }
+        result = self.store.append_message(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+            role="assistant", content="Legacy verified answer.",
+            idempotency_key="legacy-unbound-verification", expected_version=0,
+            verification=verification,
+        )
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE conversation_messages SET verification_answer_sha256=NULL WHERE message_id=?",
+                (result["message"]["message_id"],),
+            )
+        history = self.store.list_messages(
+            owner_id=self.owner, conversation_id=self.conversation["conversation_id"],
+        )
+        self.assertEqual(history[0]["verification"]["reason"], "legacy_metadata_missing")
+        self.assertEqual(history[0]["verification"]["independent_verifier"], "not_run")
