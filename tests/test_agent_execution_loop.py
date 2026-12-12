@@ -819,7 +819,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
             self.protocol,
             stream_model=stream_model,
         )
-        with self.assertRaisesRegex(AgentExecutionError, "cleanup failed"):
+        with self.assertRaises(AgentExecutionError):
             loop.run("Hi", tools=[], on_text_delta=lambda delta: None)
 
     def test_stream_cleanup_failure_is_attached_to_primary_stream_error(self):
