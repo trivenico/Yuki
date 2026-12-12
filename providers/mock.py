@@ -2,6 +2,7 @@ from .base import BaseProvider
 
 
 class MockProvider(BaseProvider):
+    supports_concurrent_calls = True
     """Predictable local test provider; never calls an AI service."""
 
     def probe(self) -> bool:
