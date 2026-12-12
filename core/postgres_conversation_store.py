@@ -99,6 +99,8 @@ class PostgresConversationStore(ConversationStore):
                 sequence INTEGER NOT NULL CHECK(sequence > 0),
                 role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
                 content TEXT NOT NULL,
+                verification_json TEXT,
+                verification_answer_sha256 TEXT,
                 idempotency_key TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 UNIQUE(conversation_id, sequence),
@@ -148,11 +150,16 @@ class PostgresConversationStore(ConversationStore):
         with self._connect() as db:
             for statement in statements:
                 db.execute(statement)
-            # A nullable metadata column is an additive, non-destructive upgrade.
-            # Existing conversation content and idempotency keys are untouched.
+            # Verification provenance and its exact-answer digest are additive,
+            # non-destructive upgrades. Legacy rows remain readable but are
+            # downgraded by the shared ConversationStore message decoder.
             db.execute(
                 "ALTER TABLE conversation_messages "
                 "ADD COLUMN IF NOT EXISTS verification_json TEXT"
+            )
+            db.execute(
+                "ALTER TABLE conversation_messages "
+                "ADD COLUMN IF NOT EXISTS verification_answer_sha256 TEXT"
             )
             db.execute(
                 "ALTER TABLE conversation_generation_runs "
