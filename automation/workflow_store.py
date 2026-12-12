@@ -501,14 +501,14 @@ class WorkflowRunStore:
         with self._connect() as db:
             if after is None:
                 rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "SELECT * FROM workflow_runs WHERE state IN ('queued', 'running') "
                     "AND approved_session_hash=? AND approved_by IS NOT NULL "
                     "ORDER BY created_at, run_id LIMIT ?",
                     (session_hash, limit),
                 ).fetchall()
             else:
                 rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "SELECT * FROM workflow_runs WHERE state IN ('queued', 'running') "
                     "AND approved_session_hash=? AND approved_by IS NOT NULL "
                     "AND (created_at>? OR (created_at=? AND run_id>?)) "
                     "ORDER BY created_at, run_id LIMIT ?",
