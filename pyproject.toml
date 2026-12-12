@@ -42,16 +42,16 @@ email = [
 ]
 
 [project.scripts]
-yuki = "yuki_cli:main"
+yuki = "main:main"
 
 [tool.setuptools]
-py-modules = ["yuki_cli"]
+py-modules = ["main", "integrated_terminal", "yuki_cli"]
 include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = [
-  "automation*", "companion*", "core*", "defense*", "evaluation*",
+  "api*", "automation*", "companion*", "core*", "defense*", "evaluation*",
   "hackback*", "knowledge*", "providers*", "skills*", "ui*", "voice*",
 ]
 exclude = ["tests*", "benchmarks*", "scripts*"]

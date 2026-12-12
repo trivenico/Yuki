@@ -72,6 +72,91 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                     catalog_factory=_catalog,
                 )
 
+    def test_all_manager_created_providers_are_closed_after_multiple_switches(self):
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+                self.close_count = 0
+            def close(self):
+                self.close_count += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            created = []
+            def factory(cfg, environ):
+                provider = Provider(cfg["provider"])
+                created.append(provider)
+                return provider
+
+            config = {"provider": "openai"}
+            adapter = SimpleNamespace(provider=Provider("external"))
+            manager = ProviderRuntimeManager(
+                config, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=factory, catalog_factory=_catalog,
+            )
+            manager.select("ollama")
+            manager.select("openai")
+            manager.close()
+            manager.close()
+            self.assertEqual([item.close_count for item in created], [1, 1])
+            self.assertEqual(adapter.provider, created[-1])
+
+    def test_failed_provider_close_is_retryable_without_reclosing_successes(self):
+        class Provider:
+            def __init__(self, fail=False):
+                self.fail = fail
+                self.close_count = 0
+            def close(self):
+                self.close_count += 1
+                if self.fail and self.close_count == 1:
+                    raise OSError("temporary close failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            providers = [Provider(), Provider(fail=True)]
+            index = iter(providers)
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"}, SimpleNamespace(provider=Provider()),
+                Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: next(index),
+                catalog_factory=_catalog,
+            )
+            manager.select("ollama")
+            manager.select("openai")
+            with self.assertRaisesRegex(RuntimeError, "cleanup can be retried"):
+                manager.close()
+            manager.close()
+            self.assertEqual([item.close_count for item in providers], [1, 2])
+
+    def test_close_releases_active_provider_once_and_blocks_selection(self):
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+                self.close_count = 0
+            def close(self):
+                self.close_count += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            original = Provider("original")
+            active = Provider("active")
+            config = {"provider": "openai"}
+            manager = ProviderRuntimeManager(
+                config, SimpleNamespace(provider=original),
+                Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: active,
+                catalog_factory=_catalog,
+            )
+            manager.select("ollama")
+            manager.close()
+            manager.close()
+            self.assertEqual(original.close_count, 0)
+            self.assertEqual(active.close_count, 1)
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                manager.select("openai")
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                manager.catalog()
+
 
 if __name__ == "__main__":
     unittest.main()
