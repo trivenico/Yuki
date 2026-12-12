@@ -248,6 +248,16 @@ class TaskOrchestrator:
             try:
                 on_step_event("step_started", {"step_id": step["id"],
                                                "checkpoint_version": version})
+            except Exception as exc:
+                # The intent is durable, but the start event could not be
+                # recorded. Do not invoke the handler: reconciliation must
+                # decide whether this pending intent is safe to resolve.
+                return {"status": "recovery_required", "step_id": step["id"],
+                        "reason": "step_started_event_failed_after_intent",
+                        "error_type": type(exc).__name__,
+                        "completed_step_ids": list(completed),
+                        "executed_this_run": executed, "checkpoint_version": version}
+            try:
                 safe_step = json.loads(json.dumps(step, ensure_ascii=False, sort_keys=True,
                                                   separators=(",", ":"), allow_nan=False))
                 safe_prior_results = json.loads(json.dumps(
