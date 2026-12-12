@@ -145,6 +145,8 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
             self.one_session.token,
         )
         self.assertEqual((status, body["task"]["approved"]), (200, True))
+        self.assertEqual(body["task"]["proposal_assurance"]["approval"], "granted")
+        self.assertEqual(body["task"]["proposal_assurance"]["execution"], "not_started")
         result = self.runtime.run_once()
         self.assertEqual(result["status"], "succeeded")
         status, body = self.request(
@@ -152,6 +154,9 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(body["task"]["status"], "succeeded")
+        self.assertEqual(body["task"]["proposal_assurance"]["execution"], "recorded")
+        self.assertEqual(body["task"]["proposal_assurance"]["approval"], "granted")
+        self.assertEqual(body["task"]["result_assurance"]["semantic_verification"], "not_performed")
         self.assertEqual(
             set(body["task"]["result"]["task_plan_step_results"]),
             {"research", "summary"},
