@@ -116,7 +116,7 @@ class MCPRuntimeService:
     ):
         if not isinstance(connection_managers, Mapping) or not isinstance(provider_configs, Mapping):
             raise TypeError("trusted_mcp_provider_mappings_required")
-        if not connection_managers or set(connection_managers) != set(provider_configs):
+        if set(connection_managers) != set(provider_configs):
             raise ValueError("mcp_provider_manager_config_mismatch")
         if not isinstance(policy_store, SQLiteMCPToolPolicyStore):
             raise TypeError("durable_mcp_policy_store_required")
