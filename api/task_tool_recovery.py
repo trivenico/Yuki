@@ -88,8 +88,16 @@ class AuthenticatedTaskToolRecoveryAPI:
         except (ValueError, TypeError, UnicodeDecodeError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except TaskToolRecoveryError as exc:
-            if str(exc) == "task_tool_audit_integrity_check_failed":
-                return await self._respond(send, 503, {"error": "audit_integrity_unavailable"})
+            if str(exc) in {
+                "task_tool_audit_integrity_check_failed",
+                "execution_ledger_integrity_check_failed",
+                "execution_ledger_commit_verification_failed",
+                "recovery_audit_commit_verification_failed",
+                "recovery_audit_receipt_pending_reconciliation",
+                "recovery_audit_receipt_mismatch",
+                "execution_fenced_but_audit_incomplete",
+            }:
+                return await self._respond(send, 503, {"error": "recovery_evidence_unavailable"})
             return await self._respond(send, 409, {"error": "recovery_conflict"})
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})
