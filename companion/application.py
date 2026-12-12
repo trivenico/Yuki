@@ -17,6 +17,8 @@ from automation.task_runtime import TaskRecord, TaskRuntime, TaskSummary
 from automation.workflow_store import WorkflowConflict
 from companion.task_updates import CompanionTaskUpdate, CompanionTaskUpdates
 
+_MAX_AGENT_PLAN_RESPONSE_BYTES = 24 * 1024
+
 
 class CompanionApplicationService:
     """One companion session API shared by terminal and graphical clients."""
@@ -90,7 +92,11 @@ class CompanionApplicationService:
             [{"role": "user", "content": prompt}],
         )
         try:
+            if not isinstance(raw, str) or len(raw.encode("utf-8")) > _MAX_AGENT_PLAN_RESPONSE_BYTES:
+                raise ValueError("provider plan response exceeds the bounded JSON size.")
             payload = json.loads(raw)
+            if not isinstance(payload, dict) or set(payload) != {"tasks"}:
+                raise ValueError("plan response must contain only a tasks array.")
             tasks = payload["tasks"]
             if not isinstance(tasks, list) or not 1 <= len(tasks) <= 20:
                 raise ValueError("tasks must contain 1-20 items.")
