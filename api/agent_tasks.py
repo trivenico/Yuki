@@ -224,6 +224,13 @@ class AuthenticatedAgentTaskAPI:
             }
         if "payload_bytes" in task:
             value["payload_bytes"] = task["payload_bytes"]
+        if value.get("result") is not None:
+            value["result_assurance"] = {
+                "execution": "recorded",
+                "evidence_validation": "not_performed",
+                "semantic_verification": "not_performed",
+                "claim": "Task completion records execution; it does not establish factual correctness.",
+            }
         return value
 
     @staticmethod
