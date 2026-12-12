@@ -56,6 +56,16 @@ def test_repeated_shutdown_closes_each_runtime_only_once(capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_main_fails_closed_when_required_brain_runtime_cannot_compose():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    assert "Required Yuki Brain conversation runtime could not be composed" in source
+    assert "Required Yuki Brain task runtime could not be composed" in source
+    assert "refusing degraded startup" in source
+    assert "_close_provider_safely(ai.provider)" in source
+
+
 def test_cli_ask_route_uses_the_brain_acceptance_pipeline():
     import ast
     from pathlib import Path
