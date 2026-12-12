@@ -337,6 +337,7 @@ def build_local_worker_runtime(
         selected_name = getattr(current_info, "name", None)
         registry_factory = getattr(provider_manager, "routing_registry", None)
         registry = registry_factory() if callable(registry_factory) else None
+        pinned_preferences = {}
         for agent_id in roles:
             names = preferences.get(agent_id)
             if names:
@@ -350,6 +351,10 @@ def build_local_worker_runtime(
                     # Legacy/custom managers must supply an explicit single-provider
                     # preference; the first configured name is the only safe identity.
                     provider_ids[agent_id] = names[0].strip().lower()
+                # Pin the identity selected for health probing and execution.
+                # Later policy changes can disable this route, but cannot silently
+                # move the task to a different provider in the preference list.
+                pinned_preferences[agent_id] = (provider_ids[agent_id],)
             else:
                 provider_ids[agent_id] = (
                     selected_name.strip().lower()
@@ -359,7 +364,7 @@ def build_local_worker_runtime(
         handlers = build_handlers_from_provider_manager(
             provider_manager,
             {role: role for role in roles},
-            provider_preferences=provider_preferences,
+            provider_preferences=pinned_preferences,
             allow_cloud=allow_cloud,
             provider_health_store=provider_health,
             provider_ids=provider_ids,
