@@ -230,8 +230,8 @@ def load_config(path=None):
     try:
         archive_poll_interval = float(archive_poll_raw)
     except (TypeError, ValueError) as exc:
-        raise RuntimeError("task_event_archive_poll_interval_seconds must be from 0.1 to 3600.") from exc
-    if isinstance(archive_poll_raw, bool) or not 0.1 <= archive_poll_interval <= 3600:
+        raise RuntimeError("task_event_archive_poll_interval_seconds must be from 0.1 to 300.") from exc
+    if isinstance(archive_poll_raw, bool) or not 0.1 <= archive_poll_interval <= 300:
         raise RuntimeError("task_event_archive_poll_interval_seconds must be from 0.1 to 3600.")
     return {
         "name": "Yuki", "workspace": str(workspace.resolve()),
