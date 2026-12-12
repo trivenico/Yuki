@@ -17,7 +17,9 @@ class _Auth:
         if token == "admin":
             return SimpleNamespace(user_id="operator-1", role="admin", permissions=frozenset({"approval:recovery:resolve"}))
         if token == "member":
-            return SimpleNamespace(user_id="member-1", role="user")
+            return SimpleNamespace(user_id="member-1", role="user", permissions=frozenset())
+        if token == "admin-no-permission":
+            return SimpleNamespace(user_id="operator-2", role="admin", permissions=frozenset())
         return None
 
 
@@ -116,6 +118,27 @@ class ApprovalRecoveryAPITests(unittest.TestCase):
     def test_non_admin_and_unauthenticated_users_are_rejected(self):
         self.assertEqual(self.request("GET", "/v1/approval-recovery", token="member")[0], 403)
         self.assertEqual(self.request("GET", "/v1/approval-recovery", token="missing")[0], 401)
+
+    def test_admin_role_without_recovery_permission_cannot_resolve(self):
+        candidate = self.scanner.scan()[0]
+        path = f"/v1/approval-recovery/{candidate.pending_id_hash}/{candidate.started_event_id}"
+        body = json.dumps({
+            "decision": "unresolved",
+            "reason": "Insufficient evidence to establish the outcome.",
+        }).encode()
+        self.assertEqual(self.request("POST", path, token="admin-no-permission", body=body)[0], 403)
+        self.assertEqual(len(self.scanner.scan()), 1)
+
+    def test_client_cannot_override_operator_identity(self):
+        candidate = self.scanner.scan()[0]
+        path = f"/v1/approval-recovery/{candidate.pending_id_hash}/{candidate.started_event_id}"
+        body = json.dumps({
+            "decision": "unresolved",
+            "reason": "Insufficient evidence to establish the outcome.",
+            "operator_id": "forged-admin",
+        }).encode()
+        self.assertEqual(self.request("POST", path, body=body)[0], 400)
+        self.assertEqual(len(self.scanner.scan()), 1)
 
     def test_duplicate_json_keys_are_rejected(self):
         candidate = self.scanner.scan()[0]
