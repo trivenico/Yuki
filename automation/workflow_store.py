@@ -714,6 +714,12 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            revoked = db.execute(
+                "SELECT 1 FROM revoked_approval_sessions WHERE session_hash=?",
+                (session_hash,),
+            ).fetchone()
+            if revoked is not None:
+                raise WorkflowTransitionError("revoked session cannot approve tasks.")
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
