@@ -193,12 +193,17 @@ class TaskWorkerCoordinator:
             return {"status": finished["status"], "task_id": task_id}
         except RetryableTaskError:
             if is_task_plan:
-                # Plan checkpoints are the recovery authority. Do not turn a
-                # checkpointed or possibly-dispatched plan into an ordinary
-                # failed/retryable task; let lease expiry and reconciliation
-                # classify its durable checkpoint before any later claim.
-                return {"status": "recovery_required", "task_id": task_id,
-                        "reason": "task_plan_worker_interrupted"}
+                # A plan may be retried only after its trusted orchestrator has
+                # atomically cleared the exact pending intent using the dispatch
+                # nonce. Any remaining pending marker is an uncertain side effect.
+                try:
+                    checkpoint_record = self._store.get_checkpoint(task_id, lease_worker_id)
+                except Exception:
+                    checkpoint_record = None
+                if (checkpoint_record is None
+                        or checkpoint_record["checkpoint"].get("pending_step_id") is not None):
+                    return {"status": "recovery_required", "task_id": task_id,
+                            "reason": "task_plan_worker_interrupted"}
             # A failed heartbeat makes ownership uncertain. Even an explicitly
             # retryable handler error must not requeue work while lease state is
             # uncertain; a handler may already have produced external effects.
