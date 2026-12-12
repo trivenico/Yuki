@@ -211,12 +211,8 @@ class MCPRuntimeService:
         return {
             "execution_ledger": self._execution_ledger,
             "recovery_scanner": scanner,
-            "scanner_execution_ledger": (
-                scanner.execution_ledger if scanner is not None else None
-            ),
-            "scanner_verifier": (
-                scanner._provider_receipt_verifier if scanner is not None else None
-            ),
+            "scanner_execution_ledger": scanner_ledger,
+            "scanner_verifier": scanner_verifier,
             "provider_receipt_verifier": verifier,
             "verifier_replay_guard": (
                 verifier._replay_guard if verifier is not None else None
