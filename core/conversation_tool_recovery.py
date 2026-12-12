@@ -240,6 +240,45 @@ class ConversationToolRecoveryService:
                 raise ConversationToolRecoveryError(
                     "recovery_audit_receipt_pending_reconciliation"
                 ) from exc
+        # Read the committed audit decision back from the verified journal before
+        # reporting success. This catches a mismatched receipt or a concurrent
+        # append that superseded the decision after the initial candidate scan.
+        try:
+            committed = self._audit.latest_event(
+                owner_id=candidate["owner_id"],
+                conversation_id=candidate["conversation_id"],
+                execution_id=candidate["execution_id"],
+                call_id=candidate["call_id"],
+            )
+        except Exception as exc:
+            raise ConversationToolRecoveryError("recovery_audit_commit_verification_failed") from exc
+        if (not isinstance(committed, dict)
+                or committed.get("event_id") != event_id
+                or committed.get("request_id") != candidate["request_id"]
+                or committed.get("action_digest") != candidate["action_digest"]
+                or committed.get("tool_name") != candidate["tool_name"]
+                or committed.get("decision") != decision):
+            raise ConversationToolRecoveryError("recovery_audit_commit_mismatch")
+        verify_history = getattr(self._ledger, "verify_call_history", None)
+        try:
+            history_valid = callable(verify_history) and verify_history(
+                candidate["execution_id"], candidate["call_id"],
+            ) is True
+        except Exception:
+            history_valid = False
+        if not history_valid:
+            raise ConversationToolRecoveryError("execution_ledger_commit_verification_failed")
+        if decision == "not_executed":
+            try:
+                committed_fence = self._ledger.get_recovery_fence(
+                    candidate["execution_id"], candidate["call_id"],
+                )
+            except Exception as exc:
+                raise ConversationToolRecoveryError("recovery_fence_commit_verification_failed") from exc
+            if (not isinstance(committed_fence, dict)
+                    or committed_fence.get("audit_pending") is not False
+                    or committed_fence.get("audit_event_id") != event_id):
+                raise ConversationToolRecoveryError("recovery_fence_commit_mismatch")
         return {
             "status": "recorded", "event_id": event_id,
             "decision": decision, "request_id": candidate["request_id"],
