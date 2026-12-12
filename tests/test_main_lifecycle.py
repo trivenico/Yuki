@@ -564,6 +564,33 @@ def test_provider_cleanup_waits_for_dependent_conversation_runtime(capsys):
     assert events == ["runtime", "provider"]
 
 
+def test_provider_cleanup_recognizes_task_runtime_health_contract(capsys):
+    from main import _close_provider_safely, _register_provider_runtime_guard
+
+    events = []
+
+    class TaskRuntime:
+        state = "ready"
+        @property
+        def health(self):
+            return {"status": self.state}
+
+    class Provider:
+        def close(self):
+            events.append("provider")
+
+    runtime = TaskRuntime()
+    provider = Provider()
+    _register_provider_runtime_guard(provider, runtime)
+    _close_provider_safely(provider)
+    assert events == []
+    assert "dependent runtime is not confirmed closed" in capsys.readouterr().out
+
+    runtime.state = "closed"
+    _close_provider_safely(provider)
+    assert events == ["provider"]
+
+
 def test_composition_shutdown_defers_provider_when_conversation_close_fails(capsys):
     from main import (
         _register_provider_runtime_guard, _shutdown_cli_resources,
