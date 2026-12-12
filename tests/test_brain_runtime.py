@@ -51,6 +51,21 @@ class BrainRuntimeTests(unittest.TestCase):
         )
         self.assertIs(result, self.coordinator.advance.return_value)
 
+    def test_create_plan_reuses_caller_idempotency_key_for_retries(self):
+        self.brain.create_plan("Research and summarize the topic", idempotency_key="request-42")
+        self.assertEqual(
+            self.coordinator.submit.call_args.kwargs["idempotency_key"],
+            "brain:request-42",
+        )
+
+    def test_create_plan_rejects_invalid_idempotency_key_before_planning(self):
+        for key in ("", "  ", "x" * 181, None if False else "\\x00"):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    self.brain.create_plan("Research topic", idempotency_key=key)
+        self.planner.decompose.assert_not_called()
+        self.coordinator.submit.assert_not_called()
+
     def test_get_plan_uses_operator_identity_and_normalizes_id(self):
         result = self.brain.get_plan("  plan-123  ")
         self.coordinator.get_plan.assert_called_once_with(
