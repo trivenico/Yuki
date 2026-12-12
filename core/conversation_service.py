@@ -2006,9 +2006,11 @@ class ConversationService:
                                     or durable_result.get("call_id") != item["id"]
                                     or durable_result.get("tool_name") != item["name"]
                                     or durable_result.get("state") != "completed"
-                                    or durable_result.get("result_status") not in {
-                                        "completed", "completed_output_truncated"
-                                    }
+                                    # A checksum proves integrity of the stored bytes,
+                                    # not completeness of a truncated tool response.
+                                    # Truncated output must never authorize a completed
+                                    # answer, even when its durable record is valid.
+                                    or durable_result.get("result_status") != "completed"
                                     or durable_result.get("result_version") != 1
                                     or not isinstance(durable_result.get("output"), str)
                                     or len(durable_result["output"].encode("utf-8")) > 3_600
