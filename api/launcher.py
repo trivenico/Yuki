@@ -9,26 +9,13 @@ import os
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
-from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.config import load_config
 from core.device_pairing import DevicePairingService
-from core.guarded_tool_runtime import GuardedToolRuntime
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
-from core.structured_tool_protocol import StructuredToolProtocol
-from providers.agent_adapter import ProviderAgentAdapter
-from providers.factory import create_provider
-from providers.runtime_manager import ProviderRuntimeManager
+from core.provider_application_runtime import build_provider_application_runtime
 from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
-
-
-class DenyAllTools:
-    """The initial network deployment profile never exposes executable tools."""
-
-    @staticmethod
-    def authorize_tool(name: str) -> bool:
-        return False
 
 
 def create_app():
@@ -38,8 +25,7 @@ def create_app():
     workspace.mkdir(parents=True, exist_ok=True)
 
     startup_resources = []
-    provider = None
-    provider_manager = None
+    provider_runtime = None
     try:
         auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
         startup_resources.append(auth)
@@ -62,23 +48,10 @@ def create_app():
             consent_for_owner=memory_consent_store.is_enabled,
         )
 
-        provider = create_provider(config)
-        adapter = ProviderAgentAdapter(provider)
-        provider_manager = ProviderRuntimeManager(
-            config, adapter, workspace / "provider-selection.json", environ=os.environ,
+        provider_runtime = build_provider_application_runtime(
+            config, state_path=workspace / "provider-selection.json", environ=os.environ,
         )
-        # The manager now owns the initial provider and every later selection.
-        startup_resources.append(provider_manager)
-        provider = None
-        protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
-        agent_loop = AgentExecutionLoop(
-            adapter,
-            protocol,
-            stream_model=adapter.stream_model,
-            max_model_turns=8,
-            max_tool_calls=1,
-            max_duration_seconds=120,
-        )
+        startup_resources.append(provider_runtime)
         inference_database = workspace / "inference.sqlite3"
         device_pairing = DevicePairingService(inference_database)
         inference_jobs = InferenceJobService(inference_database, device_pairing)
@@ -88,26 +61,19 @@ def create_app():
         return build_conversation_runtime(
             config,
             auth_service=auth,
-            agent_loop=agent_loop,
-            provider_catalog=provider_manager.catalog,
-            provider_selector=provider_manager.select,
+            agent_loop=provider_runtime.agent_loop,
+            provider_catalog=provider_runtime.catalog,
+            provider_selector=provider_runtime.select,
             device_pairing=device_pairing,
             inference_jobs=inference_jobs,
             income_opportunities=income_opportunities,
             memory_for_owner=memory_for_owner,
             memory_consent_store=memory_consent_store,
-            owned_resources=(provider_manager,),
+            owned_resources=(provider_runtime,),
         )
     except Exception:
         # Roll back every resource whose construction completed. Cleanup is
         # best-effort here so the original startup exception remains primary.
-        if provider is not None:
-            close = getattr(provider, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
         for resource in reversed(startup_resources):
             close = getattr(resource, "close", None)
             if callable(close):
