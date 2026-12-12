@@ -44,6 +44,8 @@ class ProviderRuntimeManager:
         self.catalog_factory = catalog_factory
         self._lock = threading.RLock()
         self._closed = False
+        self._owned_providers: list[Any] = []
+        self._closed_provider_ids: set[int] = set()
         self._load_persisted_selection()
 
     def catalog(self) -> list[dict[str, Any]]:
@@ -69,7 +71,14 @@ class ProviderRuntimeManager:
             candidate_config["provider"] = name
             # Construct before changing either active state or persisted state.
             candidate = self.provider_factory(candidate_config, environ=self.environ)
-            self._persist(name)
+            try:
+                self._persist(name)
+            except Exception:
+                close_candidate = getattr(candidate, "close", None)
+                if callable(close_candidate):
+                    close_candidate()
+                raise
+            self._track_owned_provider(candidate)
             self.adapter.provider = candidate
             self.config["provider"] = name
             return next(
@@ -103,8 +112,14 @@ class ProviderRuntimeManager:
             candidate = self.provider_factory(candidate_config, environ=self.environ)
         except Exception as exc:
             raise RuntimeError("Cannot initialize the persisted Yuki provider selection.") from exc
+        self._track_owned_provider(candidate)
         self.adapter.provider = candidate
         self.config["provider"] = name
+
+    def _track_owned_provider(self, provider: Any) -> None:
+        """Retain manager-created clients until shutdown, including retired ones."""
+        if all(existing is not provider for existing in self._owned_providers):
+            self._owned_providers.append(provider)
 
     def _persist(self, name: str) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -143,11 +158,31 @@ class ProviderRuntimeManager:
 
 
     def close(self) -> None:
-        """Close the currently selected provider exactly once."""
+        """Close every manager-created provider; retain failed handles for retry."""
         with self._lock:
             if self._closed:
                 return
-            close = getattr(self.adapter.provider, "close", None)
-            if callable(close):
-                close()
-            self._closed = True
+            errors: list[Exception] = []
+            seen: set[int] = set()
+            for provider in reversed(self._owned_providers):
+                provider_id = id(provider)
+                if provider_id in seen or provider_id in self._closed_provider_ids:
+                    continue
+                seen.add(provider_id)
+                close = getattr(provider, "close", None)
+                if not callable(close):
+                    self._closed_provider_ids.add(provider_id)
+                    continue
+                try:
+                    close()
+                    self._closed_provider_ids.add(provider_id)
+                except Exception as exc:
+                    errors.append(exc)
+            self._closed = all(
+                id(provider) in self._closed_provider_ids
+                for provider in self._owned_providers
+            )
+            if errors:
+                raise RuntimeError(
+                    f"{len(errors)} provider shutdown resource(s) failed; cleanup can be retried."
+                ) from errors[0]
