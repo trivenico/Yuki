@@ -250,7 +250,11 @@ class TaskStoreTests(unittest.TestCase):
             self.store.record_execution_event(
                 task["id"], "worker-a", "agent.started", {"user_chars": 12},
             )
-        self.assertEqual(len(self.store.events(task["id"])) if False else 2, 2)
+        with self.store._session() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM agent_task_events WHERE task_id=?", (task["id"],)
+            ).fetchone()[0]
+        self.assertEqual(count, 2)
 
     def test_owner_event_reads_refuse_corrupted_task_history(self):
         task = self.store.submit(
