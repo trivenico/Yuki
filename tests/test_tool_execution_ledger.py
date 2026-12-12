@@ -217,5 +217,30 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         self.assertTrue({"result_output", "result_sha256", "result_status", "result_version"} <= columns)
 
 
+    def test_global_chain_verification_detects_deleted_call_history(self):
+        self.prepare()
+        with self.ledger._connect() as db:
+            db.execute(
+                "DELETE FROM tool_execution_events WHERE execution_id=? AND call_id=?",
+                (self.execution_id, "call_1"),
+            )
+        self.assertFalse(self.ledger.verify_event_chain(self.execution_id))
+
+    def test_global_chain_verification_detects_deleted_terminal_event(self):
+        self.prepare()
+        self.ledger.claim(self.execution_id, "call_1")
+        self.ledger.mark_started(self.execution_id, "call_1")
+        self.ledger.complete(self.execution_id, "call_1", "sent")
+        with self.ledger._connect() as db:
+            db.execute(
+                """DELETE FROM tool_execution_events
+                   WHERE execution_id=? AND call_id=? AND event_type='completed'""",
+                (self.execution_id, "call_1"),
+            )
+        # The surviving hash links are internally consistent; durable state is not.
+        self.assertTrue(self.ledger.verify_event_chain(self.execution_id) is False)
+
+
+
 if __name__ == "__main__":
     unittest.main()
