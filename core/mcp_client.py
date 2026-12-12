@@ -42,6 +42,8 @@ class MCPHTTPClient:
             if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
                 raise TypeError("durable_sqlite_mcp_execution_ledger_required")
         self._execution_ledger = execution_ledger
+        if execution_ledger is not None and not callable(getattr(execution_audit, "record_execution", None)):
+            raise TypeError("typed_mcp_execution_audit_required_for_durable_ledger")
         self.timeout = timeout
         if http_transport is not None and not callable(getattr(http_transport, "post_json", None)):
             raise TypeError("MCP HTTP transport must provide post_json.")
