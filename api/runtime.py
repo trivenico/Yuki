@@ -158,6 +158,12 @@ def build_conversation_runtime(
     if oauth_provider_catalog is not None and oauth_authorization_service_for_provider is None:
         raise ValueError("OAuth provider catalog requires authorization service configuration")
 
+    if not isinstance(owned_resources, (tuple, list)):
+        raise TypeError("owned_resources must be a tuple or list of closeable resources")
+    for resource in owned_resources:
+        if resource is None or not callable(getattr(resource, "close", None)):
+            raise TypeError("each owned resource must expose close()")
+
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
     )
@@ -187,11 +193,6 @@ def build_conversation_runtime(
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
             )
-        if not isinstance(owned_resources, (tuple, list)):
-            raise TypeError("owned_resources must be a tuple or list of closeable resources")
-        for resource in owned_resources:
-            if resource is None or not callable(getattr(resource, "close", None)):
-                raise TypeError("each owned resource must expose close()")
         return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
     except Exception:
         application.close()
