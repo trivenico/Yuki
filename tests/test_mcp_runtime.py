@@ -61,6 +61,37 @@ class MCPRuntimeServiceTests(unittest.TestCase):
             required_scopes=("profile:read",), version=1, enabled=enabled,
         )
 
+    def test_durable_receipt_store_binds_sink_and_replay_guard(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization
+        from core.mcp_provider_receipts import Ed25519MCPProviderReceiptVerifier
+        from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
+        private_key = Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw,
+        )
+        verifier = Ed25519MCPProviderReceiptVerifier(
+            {("provider", "account"): public_key}, replay_guard=lambda *_: True,
+        )
+        service = MCPRuntimeService(
+            connection_managers={"provider": self.manager},
+            provider_configs={"provider": MCPProviderConnectionConfig(
+                endpoint="https://mcp.example/mcp", allowed_hosts=("mcp.example",),
+                required_scopes=("profile:read",),
+            )},
+            policy_store=self.policy_store, audit_log=self.audit_log,
+            execution_ledger=self.default_ledger, provider_receipt_verifier=verifier,
+        )
+        store = SQLiteMCPProviderReceiptStore(str(Path(self.tmp.name) / "receipts.sqlite3"))
+        service.bind_provider_receipt_store(store)
+        self.assertIs(verifier._replay_guard.__self__, store)
+        self.assertIsNotNone(service._provider_receipt_sink)
+        service._provider_receipt_sink(
+            "signed-envelope", "provider", "account", "owner", "a" * 64, "call_1",
+        )
+        self.assertEqual(store.get_for_execution(
+            owner_id="owner", execution_id="a" * 64, call_id="call_1",
+        ), "signed-envelope")
     def test_provider_receipt_verifier_is_bound_to_recovery_scanner(self):
         verifier = lambda candidate, decision, receipt: {
             "provider_id": "provider", "account_id": "account",
