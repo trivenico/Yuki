@@ -111,9 +111,15 @@ def _authenticate_specialist_reviewer():
 
 
 
+_CLOSED_PROVIDERS = []
+
+
 def _close_provider_safely(provider):
-    """Release the composition-root provider without masking startup failures."""
+    """Release the composition-root provider at most once, without masking failures."""
+    if provider is None or any(closed is provider for closed in _CLOSED_PROVIDERS):
+        return
     close = getattr(provider, "close", None)
+    _CLOSED_PROVIDERS.append(provider)
     if callable(close):
         try:
             close()
@@ -442,6 +448,9 @@ def main():
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
     ai = YukiAgent(create_provider(config))
+    # Register the shared provider immediately so every later startup failure
+    # and normal CLI shutdown has a single idempotent cleanup path.
+    atexit.register(_close_provider_safely, ai.provider)
     # A semantic verifier is optional and disabled unless an operator
     # explicitly configures a separate provider and model identity.
     semantic_verifier = None
@@ -521,6 +530,11 @@ def main():
     try:
         task_runtime = build_local_task_execution_runtime(config, ai.provider)
     except Exception as exc:
+        if local_workers is not None:
+            try:
+                local_workers.controller.stop(timeout_seconds=5.0)
+            except Exception:
+                pass
         _close_runtime_resources(None, conversation_runtime)
         _close_provider_safely(ai.provider)
         raise RuntimeError(
@@ -646,6 +660,7 @@ def main():
             if local_workers is not None and not local_workers.controller.stop(timeout_seconds=10.0):
                 print("Yuki > Worker shutdown is still waiting for an in-flight operation; process exit may terminate it.")
             _close_runtime_resources(task_runtime, conversation_runtime)
+            _close_provider_safely(ai.provider)
             return
         if not command:
             continue
@@ -654,6 +669,7 @@ def main():
             if local_workers is not None and not local_workers.controller.stop(timeout_seconds=10.0):
                 print("Yuki > Worker shutdown is still waiting for an in-flight operation; process exit may terminate it.")
             _close_runtime_resources(task_runtime, conversation_runtime)
+            _close_provider_safely(ai.provider)
             return
         if command == "/help":
             print_help()
