@@ -167,7 +167,8 @@ class ConversationToolRecoveryService:
         }
         if not isinstance(candidate, dict) or set(candidate) != fields:
             raise ValueError("invalid_conversation_recovery_candidate")
-        if decision not in {"executed", "not_executed", "unresolved"}:
+        if (not isinstance(decision, str)
+                or decision not in {"executed", "not_executed", "unresolved"}):
             raise ValueError("invalid_recovery_decision")
         if not isinstance(operator_id, str) or not operator_id.strip() or len(operator_id) > 200:
             raise ValueError("invalid_operator_identity")
