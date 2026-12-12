@@ -160,11 +160,20 @@ def build_conversation_application_runtime(
             approval_recovery_scanner=approval_recovery_scanner,
         )
     except Exception:
-        for resource in (semantic_verifier, store):
+        # Composition owns every closeable dependency passed into the runtime,
+        # even when construction fails before the runtime object is returned.
+        # Close in reverse acquisition order and de-duplicate shared instances.
+        closed_ids = set()
+        for resource in (store, semantic_verifier, memory_for_owner, owner_loop_lifecycle):
+            if resource is None or id(resource) in closed_ids:
+                continue
+            closed_ids.add(id(resource))
             close = getattr(resource, "close", None)
             if callable(close):
                 try:
                     close()
                 except Exception:
+                    # Preserve the original composition failure. Cleanup
+                    # failures must not mask its actionable exception type.
                     pass
         raise
