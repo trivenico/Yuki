@@ -60,3 +60,29 @@ def test_composition_rollback_restores_scanner_and_primary_approval_ledger_bindi
     assert "approval_recovery_scanner._execution_ledger = approval_scanner_prior_ledger" in rollback_source
     assert "primary_approval_service.execution_ledger = primary_approval_service_prior_ledger" in rollback_source
     assert "rollback_binding_transaction" in rollback_source
+
+
+def test_owner_loop_bindings_restore_prior_state_when_runtime_binding_fails():
+    builder = _builder()
+    resolver = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.FunctionDef) and node.name == "resolve_owner_loop"
+    )
+    source = ast.unparse(resolver)
+    assert "prior_ledger" in source
+    assert "prior_usage_tracker" in source
+    assert "approval_service.execution_ledger = prior_ledger" in source
+    assert "adapter.set_usage_tracker(prior_usage_tracker)" in source
+    assert "yuki_cleanup_failures" in source
+
+
+def test_owner_loop_and_tracker_caches_are_published_after_binding_succeeds():
+    builder = _builder()
+    resolver = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.FunctionDef) and node.name == "resolve_owner_loop"
+    )
+    source = ast.unparse(resolver)
+    assert source.index("wire_execution_ledger(loop)") < source.index("owner_loop_scopes[loop] = owner_id")
+    assert source.index("adapter.set_usage_tracker(tracker)") < source.index("owner_usage_trackers[owner_id] = tracker")
+    assert "new_tracker" in source
