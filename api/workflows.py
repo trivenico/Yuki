@@ -196,7 +196,7 @@ class AuthenticatedWorkflowAPI:
 
     @staticmethod
     def _run(run):
-        return {
+        value = {
             "run_id": run.run_id, "workflow_name": run.workflow_name,
             "state": run.state, "definition": run.definition,
             "result": run.result, "error_code": run.error_code,
@@ -204,6 +204,14 @@ class AuthenticatedWorkflowAPI:
             "created_at": run.created_at, "updated_at": run.updated_at,
             "lease_expires_at": run.lease_expires_at,
         }
+        if run.result is not None:
+            value["result_assurance"] = {
+                "execution": "recorded",
+                "evidence_validation": "not_performed",
+                "semantic_verification": "not_performed",
+                "claim": "Workflow completion records execution; it does not establish factual correctness.",
+            }
+        return value
 
     @staticmethod
     def _event(event):
