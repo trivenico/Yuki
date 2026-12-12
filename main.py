@@ -326,6 +326,18 @@ def build_agent(config):
 
 
 
+def _build_optional_component(name, factory, fallback_factory):
+    """Degrade an optional subsystem independently when its setup is invalid."""
+    try:
+        return factory()
+    except Exception as exc:
+        print(
+            "Yuki > Optional {} unavailable ({}); the Brain core will continue."
+            .format(name, type(exc).__name__)
+        )
+        return fallback_factory()
+
+
 def _build_optional_tts(config):
     """Keep unsupported optional voice backends from blocking Brain startup."""
     try:
@@ -687,15 +699,45 @@ def main():
     reminders = ReminderQueue(workspace / "yuki_reminders.json")
     evolution = DailyEvolutionCycle(workspace)
     tts = _build_optional_tts(config)
-    stt = FasterWhisperSTT(enabled=config["voice_enabled"], model_size=config["stt_model"])
-    wakeword = WakeWordDetector(config["wakeword_model_path"], enabled=config["wakeword_enabled"]) if config["wakeword_model_path"] else None
-    recon = NmapRecon(enabled=config["security_lab_enabled"], allowlisted_targets=config["recon_allowlisted_targets"],
-                      approver=lambda reason: _confirm("security:recon", reason, "high"))
-    sandbox = DockerSandbox(workspace, allowed_images=config["sandbox_allowed_images"],
-                            enabled=config["sandbox_enabled"],
-                            approver=lambda reason: _confirm("sandbox:run", reason, "high"))
-    firewall = FirewallManager(enabled=config["firewall_enabled"], dry_run=config["firewall_dry_run"],
-                               approver=lambda reason: _confirm("defense:firewall", reason, "high"))
+    stt = _build_optional_component(
+        "speech recognition",
+        lambda: FasterWhisperSTT(enabled=config["voice_enabled"], model_size=config["stt_model"]),
+        lambda: FasterWhisperSTT(enabled=False, model_size="small"),
+    )
+    wakeword = (
+        _build_optional_component(
+            "wake-word detection",
+            lambda: WakeWordDetector(config["wakeword_model_path"], enabled=config["wakeword_enabled"]),
+            lambda: None,
+        )
+        if config["wakeword_model_path"] else None
+    )
+    recon = _build_optional_component(
+        "network reconnaissance",
+        lambda: NmapRecon(
+            enabled=config["security_lab_enabled"],
+            allowlisted_targets=config["recon_allowlisted_targets"],
+            approver=lambda reason: _confirm("security:recon", reason, "high"),
+        ),
+        lambda: NmapRecon(enabled=False, allowlisted_targets=()),
+    )
+    sandbox = _build_optional_component(
+        "Docker sandbox",
+        lambda: DockerSandbox(
+            workspace, allowed_images=config["sandbox_allowed_images"],
+            enabled=config["sandbox_enabled"],
+            approver=lambda reason: _confirm("sandbox:run", reason, "high"),
+        ),
+        lambda: DockerSandbox(workspace, enabled=False),
+    )
+    firewall = _build_optional_component(
+        "firewall integration",
+        lambda: FirewallManager(
+            enabled=config["firewall_enabled"], dry_run=config["firewall_dry_run"],
+            approver=lambda reason: _confirm("defense:firewall", reason, "high"),
+        ),
+        lambda: FirewallManager(enabled=False, dry_run=True),
+    )
     detector = PortScanDetector()
     sniffer = PacketSniffer(detector, enabled=config["security_lab_enabled"])
     exploit_runner = ExploitRunner()
