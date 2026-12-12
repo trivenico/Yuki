@@ -81,7 +81,9 @@ class SQLiteResearchRunnerIdentityRegistry:
                     runner_id TEXT NOT NULL,
                     key_id TEXT NOT NULL,
                     action TEXT NOT NULL CHECK(action IN ('registered','revoked')),
-                    occurred_at_unix INTEGER NOT NULL
+                    occurred_at_unix INTEGER NOT NULL,
+                    previous_event_digest TEXT NOT NULL,
+                    event_digest TEXT NOT NULL UNIQUE
                 );
                 CREATE INDEX IF NOT EXISTS idx_research_runner_identity_events_fingerprint
                     ON research_runner_identity_events(certificate_sha256,event_id);
@@ -92,6 +94,24 @@ class SQLiteResearchRunnerIdentityRegistry:
                     BEFORE DELETE ON research_runner_identity_events
                     BEGIN SELECT RAISE(ABORT, 'research_runner_identity_event_immutable'); END;
             """)
+            event_columns = {
+                row["name"] for row in db.execute(
+                    "PRAGMA table_info(research_runner_identity_events)"
+                ).fetchall()
+            }
+            # Additive migration for databases created by the initial
+            # append-only event implementation. Legacy events are marked
+            # unverifiable rather than assigned invented historical hashes.
+            if "previous_event_digest" not in event_columns:
+                db.execute(
+                    "ALTER TABLE research_runner_identity_events "
+                    "ADD COLUMN previous_event_digest TEXT"
+                )
+            if "event_digest" not in event_columns:
+                db.execute(
+                    "ALTER TABLE research_runner_identity_events "
+                    "ADD COLUMN event_digest TEXT"
+                )
 
     def _connect(self):
         self.database_path = prepare_private_sqlite_path(self.database_path)
@@ -101,6 +121,64 @@ class SQLiteResearchRunnerIdentityRegistry:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA synchronous=FULL")
         return db
+
+    @staticmethod
+    def _append_identity_event(
+        db: sqlite3.Connection, *, certificate_sha256: str, spiffe_id: str,
+        owner_id: str, runner_id: str, key_id: str, action: str, occurred_at_unix: int,
+    ) -> None:
+        previous = db.execute(
+            "SELECT event_digest FROM research_runner_identity_events "
+            "ORDER BY event_id DESC LIMIT 1"
+        ).fetchone()
+        previous_digest = previous["event_digest"] if previous and previous["event_digest"] else "0" * 64
+        if previous and not previous["event_digest"]:
+            raise RuntimeError("research_runner_identity_audit_chain_has_legacy_gap")
+        event = {
+            "certificate_sha256": certificate_sha256, "spiffe_id": spiffe_id,
+            "owner_id": owner_id, "runner_id": runner_id, "key_id": key_id,
+            "action": action, "occurred_at_unix": occurred_at_unix,
+            "previous_event_digest": previous_digest,
+        }
+        canonical = json.dumps(
+            event, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ).encode("ascii")
+        event_digest = hashlib.sha256(canonical).hexdigest()
+        db.execute(
+            """INSERT INTO research_runner_identity_events
+            (certificate_sha256,spiffe_id,owner_id,runner_id,key_id,action,
+             occurred_at_unix,previous_event_digest,event_digest)
+            VALUES (?,?,?,?,?,?,?,?,?)""",
+            (certificate_sha256, spiffe_id, owner_id, runner_id, key_id,
+             action, occurred_at_unix, previous_digest, event_digest),
+        )
+
+    def verify_identity_audit_chain(self) -> dict[str, int | bool]:
+        """Verify the local event hash chain; this is not an external checkpoint."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM research_runner_identity_events ORDER BY event_id"
+            ).fetchall()
+        previous_digest = "0" * 64
+        for row in rows:
+            if not row["event_digest"] or not row["previous_event_digest"]:
+                raise RuntimeError("research_runner_identity_audit_chain_has_legacy_gap")
+            if row["previous_event_digest"] != previous_digest:
+                raise RuntimeError("research_runner_identity_audit_chain_link_invalid")
+            event = {
+                "certificate_sha256": row["certificate_sha256"],
+                "spiffe_id": row["spiffe_id"], "owner_id": row["owner_id"],
+                "runner_id": row["runner_id"], "key_id": row["key_id"],
+                "action": row["action"], "occurred_at_unix": row["occurred_at_unix"],
+                "previous_event_digest": row["previous_event_digest"],
+            }
+            canonical = json.dumps(
+                event, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+            ).encode("ascii")
+            if not hashlib.compare_digest(hashlib.sha256(canonical).hexdigest(), row["event_digest"]):
+                raise RuntimeError("research_runner_identity_audit_event_digest_invalid")
+            previous_digest = row["event_digest"]
+        return {"valid": True, "event_count": len(rows)}
 
     def register(
         self, *, certificate_sha256: str, spiffe_id: str,
@@ -121,11 +199,10 @@ class SQLiteResearchRunnerIdentityRegistry:
                     VALUES (?,?,?,?,?,1,?)""",
                     (peer.certificate_sha256, peer.spiffe_id, owner_id, runner_id, key_id, now_unix),
                 )
-                db.execute(
-                    """INSERT INTO research_runner_identity_events
-                    (certificate_sha256,spiffe_id,owner_id,runner_id,key_id,action,occurred_at_unix)
-                    VALUES (?,?,?,?,?,'registered',?)""",
-                    (peer.certificate_sha256, peer.spiffe_id, owner_id, runner_id, key_id, now_unix),
+                self._append_identity_event(
+                    db, certificate_sha256=peer.certificate_sha256,
+                    spiffe_id=peer.spiffe_id, owner_id=owner_id, runner_id=runner_id,
+                    key_id=key_id, action="registered", occurred_at_unix=now_unix,
                 )
                 db.commit()
             except sqlite3.IntegrityError as exc:
@@ -161,12 +238,11 @@ class SQLiteResearchRunnerIdentityRegistry:
             if changed != 1:
                 db.rollback()
                 raise KeyError("active_research_runner_identity_not_found")
-            db.execute(
-                """INSERT INTO research_runner_identity_events
-                (certificate_sha256,spiffe_id,owner_id,runner_id,key_id,action,occurred_at_unix)
-                VALUES (?,?,?,?,?,'revoked',?)""",
-                (row["certificate_sha256"], row["spiffe_id"], row["owner_id"],
-                 row["runner_id"], row["key_id"], now_unix),
+            self._append_identity_event(
+                db, certificate_sha256=row["certificate_sha256"],
+                spiffe_id=row["spiffe_id"], owner_id=row["owner_id"],
+                runner_id=row["runner_id"], key_id=row["key_id"],
+                action="revoked", occurred_at_unix=now_unix,
             )
             db.commit()
 
