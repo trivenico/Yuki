@@ -210,7 +210,7 @@ class StructuredToolProtocol:
                                 and recovered.get("state") == "completed"
                                 and recovered.get("result_version") == 1
                                 and isinstance(recovered.get("output"), str)
-                                and recovered.get("result_status") in {"completed", "completed_output_truncated"}
+                                and recovered.get("result_status") == "completed"
                                 and isinstance(recovered.get("result_sha256"), str)
                                 and len(recovered["output"].encode("utf-8", errors="strict")) <= 3_600
                                 and hashlib.sha256(recovered["output"].encode("utf-8")).hexdigest()
