@@ -184,6 +184,54 @@ class SQLiteToolExecutionLedger:
             previous_by_execution[row[0]] = row[8]
         return True
 
+    def verify_call_history(self, execution_id: str, call_id: str) -> bool:
+        """Ensure the event history fully explains the durable call state."""
+        self._validate_identity(execution_id, call_id)
+        record = self.get(execution_id, call_id)
+        if record is None:
+            return False
+        events = self.list_events(execution_id, call_id)
+        if not events or not self.verify_event_chain(execution_id):
+            return False
+        expected_identity = (record["tool_name"], record["payload_hash"])
+        if any(
+            (event["tool_name"], event["payload_hash"]) != expected_identity
+            for event in events
+        ):
+            return False
+        kinds = [event["event_type"] for event in events]
+        valid_prefixes = {
+            ("prepared",),
+            ("prepared", "claimed"),
+            ("prepared", "claimed", "started"),
+            ("prepared", "claimed", "started", "completed"),
+            ("prepared", "claimed", "started", "unknown"),
+            ("prepared", "fenced_not_executed"),
+            ("prepared", "claimed", "fenced_not_executed"),
+            ("prepared", "fenced_not_executed", "recovery_audited"),
+            ("prepared", "claimed", "fenced_not_executed", "recovery_audited"),
+        }
+        if tuple(kinds) not in valid_prefixes:
+            return False
+        terminal = kinds[-1]
+        if terminal == "recovery_audited":
+            terminal = "fenced_not_executed"
+        if record["state"] != terminal and not (
+            terminal == "fenced_not_executed" and record["state"] in {"prepared", "claimed"}
+        ):
+            return False
+        if record["state"] == "completed":
+            try:
+                result = self.get_result(execution_id, call_id)
+            except Exception:
+                return False
+            completed_events = [event for event in events if event["event_type"] == "completed"]
+            return bool(
+                completed_events and result is not None
+                and completed_events[-1]["result_sha256"] == result["result_sha256"]
+            )
+        return True
+
     def list_events(self, execution_id: str, call_id: str) -> list[dict[str, Any]]:
         self._validate_identity(execution_id, call_id)
         with self._connect() as db:
