@@ -369,6 +369,31 @@ class TaskStoreTests(unittest.TestCase):
                 approval_required=False,
             )
 
+    def test_empty_event_chain_preserves_legacy_unverified_status(self):
+        task = self.store.submit("empty-legacy-chain", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute("DELETE FROM agent_task_events WHERE task_id=?", (task["id"],))
+            db.execute(
+                "UPDATE agent_task_event_chain_state SET event_count=0,head_hash=?,"
+                "integrity_status='legacy_unverified' WHERE task_id=?",
+                ("0" * 64, task["id"]),
+            )
+        status = self.store.event_chain_status(task["id"])
+        self.assertTrue(status["valid"])
+        self.assertEqual(status["event_count"], 0)
+        self.assertEqual(status["integrity_status"], "legacy_unverified")
+
+    def test_empty_event_chain_rejects_nonzero_head(self):
+        task = self.store.submit("empty-invalid-chain", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute("DELETE FROM agent_task_events WHERE task_id=?", (task["id"],))
+            db.execute(
+                "UPDATE agent_task_event_chain_state SET event_count=0,head_hash=? WHERE task_id=?",
+                ("f" * 64, task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain head mismatch"):
+            self.store.event_chain_status(task["id"])
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
