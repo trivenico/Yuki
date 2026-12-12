@@ -1025,6 +1025,63 @@ class TaskStoreTests(unittest.TestCase):
             "failed",
         )
 
+    def test_task_plan_recovery_rejects_result_provenance_from_another_operator(self):
+        import hashlib
+        import json
+        from core.task_plan_results import build_step_result_record
+
+        plan = {
+            "schema_version": 1,
+            "steps": [{"id": "research", "title": "Research", "depends_on": []}],
+        }
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False,
+        )
+        self.store.claim_next("worker-a")
+        canonical = json.dumps(
+            plan, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        plan_digest = hashlib.sha256(canonical).hexdigest()
+        self.store.save_checkpoint(
+            task["id"], "worker-a",
+            {
+                "schema_version": 1,
+                "completed_step_ids": [],
+                "pending_step_id": "research",
+                "working_state": {
+                    "task_plan_digest": plan_digest,
+                    "task_plan_dispatch_nonce_sha256": "7" * 64,
+                },
+            },
+            expected_version=0,
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_tasks SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", task["id"]),
+            )
+        recovery = self.store.claim_task_plan_recovery(
+            task["id"], "operator-recovery", expected_version=1,
+            step_id="research", actor_id="admin",
+        )
+        forged = build_step_result_record(
+            task_id=task["id"], step_id="research", plan_digest=plan_digest,
+            result={"status": "completed"}, origin="operator_recovery",
+            actor_id="different-admin", resolution_reference="different-incident",
+        )
+
+        with self.assertRaisesRegex(ValueError, "does not match the audit operation"):
+            self.store.resolve_task_plan_step_recovery(
+                task["id"], recovery["worker_id"], plan, "research",
+                expected_version=1, resolution="confirmed_completed",
+                resolution_reference="incident-123", actor_id="admin",
+                step_result=forged,
+            )
+
+        self.assertEqual(self.store.get_checkpoint(task["id"], recovery["worker_id"])["version"], 1)
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+
     def test_finish_cancelled_preserves_pending_task_plan_recovery(self):
         import hashlib
         import json
