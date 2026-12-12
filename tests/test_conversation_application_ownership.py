@@ -116,3 +116,35 @@ def test_semantic_verifier_validation_failure_respects_ownership_flag():
         )
     ]
     assert guarded_close
+
+
+def test_conversation_shutdown_releases_owner_scoped_resolver_closures():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath(
+        "core/conversation_service.py"
+    ).read_text(encoding="utf-8")
+    module = ast.parse(source)
+    service = next(
+        node for node in module.body
+        if isinstance(node, ast.ClassDef) and node.name == "ConversationService"
+    )
+    close = next(
+        node for node in service.body
+        if isinstance(node, ast.FunctionDef) and node.name == "close"
+    )
+    close_source = ast.unparse(close)
+    assert close_source.index("self.working_memory.close()") < close_source.index(
+        "self.agent_loop_for_owner = None"
+    )
+    assert "self.memory_for_owner = None" in close_source
+    assert "self.task_result_context_for_owner = None" in close_source
+
+    approval_loop = next(
+        node for node in service.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_approval_loop"
+    )
+    approval_source = ast.unparse(approval_loop)
+    assert "if self._closed" in approval_source
+    assert "conversation service is closed" in approval_source
