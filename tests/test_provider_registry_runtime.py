@@ -186,6 +186,63 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
         self.assertFalse(closer.is_alive())
         self.assertTrue(provider.closed.is_set())
 
+    def test_provider_selection_waits_for_active_lease_before_retiring_adapter(self):
+        import threading
+        from yuki_providers import ProviderInfo
+
+        class CloseableProvider:
+            def __init__(self):
+                self.closed = threading.Event()
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+            def close(self):
+                self.closed.set()
+
+        manager = ProviderManager({"provider": "openai"}, environ={})
+        original = CloseableProvider()
+        replacement = CloseableProvider()
+        manager.register(
+            ProviderInfo("openai", ("test",), True), factory=lambda: original,
+        )
+        manager.register(
+            ProviderInfo("ollama", ("test",), True), factory=lambda: replacement,
+        )
+        entered = threading.Event()
+        release = threading.Event()
+        switched = threading.Event()
+
+        def active_call():
+            with manager.lease_selected_adapter() as provider:
+                self.assertIs(provider, original)
+                entered.set()
+                release.wait(3)
+
+        caller = threading.Thread(target=active_call)
+        caller.start()
+        self.assertTrue(entered.wait(2))
+
+        def switch_provider():
+            manager.select("ollama")
+            switched.set()
+
+        switcher = threading.Thread(target=switch_provider)
+        switcher.start()
+        self.assertFalse(switched.wait(0.05))
+        self.assertFalse(original.closed.is_set())
+        release.set()
+        caller.join(2)
+        switcher.join(2)
+        self.assertFalse(caller.is_alive())
+        self.assertFalse(switcher.is_alive())
+        self.assertTrue(switched.is_set())
+        self.assertEqual(manager.current().name, "ollama")
+        self.assertFalse(original.closed.is_set())
+        manager.close()
+        self.assertTrue(original.closed.is_set())
+        self.assertTrue(replacement.closed.is_set())
+
     def test_routed_provider_lease_closes_ephemeral_adapter(self):
         from yuki_providers import ProviderInfo
 
