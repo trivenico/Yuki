@@ -1725,9 +1725,12 @@ Updated: {task.updated_at}"
                 if not updates:
                     self.task_progress_view.setPlainText("No progress events recorded yet.")
                     return
+                from core.terminal_output import sanitize_terminal_text
                 lines = [
-                    f"{update.sequence}. {update.kind}: {update.message}"
-                    + (f" ({update.percent}%)" if update.percent is not None else "")
+                    sanitize_terminal_text(
+                        f"{update.sequence}. {update.kind}: {update.message}"
+                        + (f" ({update.percent}%)" if update.percent is not None else "")
+                    )
                     for update in updates
                 ]
                 self.task_progress_view.setPlainText("\
