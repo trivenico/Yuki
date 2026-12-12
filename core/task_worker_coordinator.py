@@ -143,11 +143,21 @@ class TaskWorkerCoordinator:
                     "task_id": task_id,
                 }
             if isinstance(result, Mapping) and result.get("status") == "recovery_required":
-                return {
+                recovery = {
                     "status": "recovery_required",
                     "task_id": task_id,
                     "reason": result.get("reason", "handler_requires_recovery"),
                 }
+                # Preserve only a bounded exception class identifier. Never
+                # propagate exception messages, tracebacks, or handler payloads.
+                error_type = result.get("error_type")
+                if (
+                    isinstance(error_type, str)
+                    and len(error_type) <= 80
+                    and error_type.isidentifier()
+                ):
+                    recovery["error_type"] = error_type
+                return recovery
             if (
                 (isinstance(result, Mapping) and result.get("status") == "approval_pending")
                 or getattr(result, "status", None) == "approval_pending"
