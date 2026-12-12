@@ -23,6 +23,7 @@ class ProviderManager:
         self._providers: dict[str, ProviderInfo] = {}
         self._lock = RLock()
         self._retired_adapters: list[BaseProvider] = []
+        self._closed_adapters: list[BaseProvider] = []
         self._closed = False
         self._factories: dict[str, Callable] = {
             "openai": lambda: create_provider({**self._config, "provider": "openai"}, environ=self._environ),
@@ -76,6 +77,7 @@ class ProviderManager:
             raise ValueError("An implemented provider must have an adapter factory.")
         self._providers[key] = ProviderInfo(key, provider.auth_methods, bool(provider.implemented))
         if key == self._selected:
+            self._retire_selected_locked()
             self._selected_adapter = None
 
     def list_providers(self):
@@ -185,7 +187,8 @@ class ProviderManager:
             remaining = []
             seen = set()
             for adapter in resources:
-                if adapter is None or id(adapter) in seen:
+                if (adapter is None or id(adapter) in seen
+                        or any(adapter is closed for closed in self._closed_adapters)):
                     continue
                 seen.add(id(adapter))
                 close = getattr(adapter, "close", None)
