@@ -37,6 +37,37 @@ class SpecialistResult:
         }
 
 
+def specialist_result_from_payload(payload: object) -> SpecialistResult:
+    """Parse an untrusted worker payload without coercing malformed fields."""
+    expected = {
+        "schema_version", "specialist", "output", "output_kind",
+        "provenance", "limitations", "execution",
+    }
+    if not isinstance(payload, dict) or set(payload) != expected:
+        raise ValueError("specialist result envelope shape is invalid.")
+    provenance = payload.get("provenance")
+    if not isinstance(provenance, dict) or set(provenance) != {
+        "evidence_basis", "verified_externally",
+    }:
+        raise ValueError("specialist result provenance shape is invalid.")
+    limitations = payload.get("limitations")
+    if not isinstance(limitations, list):
+        raise ValueError("specialist result limitations must be a list.")
+    if payload.get("execution") != "text-only":
+        raise ValueError("unsupported specialist execution mode.")
+    result = SpecialistResult(
+        specialist=payload.get("specialist"),
+        output=payload.get("output"),
+        schema_version=payload.get("schema_version"),
+        output_kind=payload.get("output_kind"),
+        evidence_basis=provenance.get("evidence_basis"),
+        verified_externally=provenance.get("verified_externally"),
+        limitations=tuple(limitations),
+    )
+    validate_specialist_result(result)
+    return result
+
+
 def validate_specialist_result(result: SpecialistResult) -> None:
     if not isinstance(result, SpecialistResult):
         raise TypeError("result must be a SpecialistResult.")
