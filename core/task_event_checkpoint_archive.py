@@ -284,7 +284,7 @@ class TaskEventCheckpointArchiver:
         required = {
             "object_key", "version_id", "content_sha256", "key_id",
             "signature", "retention_until", "archived_at",
-            "write_mode", "retention_enforced",
+            "write_mode", "retention_enforced", "retention_mode",
         }
         if not isinstance(receipt, dict) or set(receipt) != required:
             raise ValueError("task_event_archive_receipt_invalid")
