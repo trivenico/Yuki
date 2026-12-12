@@ -178,7 +178,9 @@ class TaskStore:
                     attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
                     created_at TEXT NOT NULL,
                     archived_at TEXT,
-                    receipt_json TEXT
+                    receipt_json TEXT,
+                    claim_token TEXT,
+                    claim_expires_at TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_task_event_anchor_pending
                     ON agent_task_event_anchor_outbox(status, event_sequence);
@@ -227,6 +229,14 @@ class TaskStore:
             }
             if "receipt_json" not in outbox_columns:
                 db.execute("ALTER TABLE agent_task_event_anchor_outbox ADD COLUMN receipt_json TEXT")
+            if "claim_token" not in outbox_columns:
+                db.execute("ALTER TABLE agent_task_event_anchor_outbox ADD COLUMN claim_token TEXT")
+            if "claim_expires_at" not in outbox_columns:
+                db.execute("ALTER TABLE agent_task_event_anchor_outbox ADD COLUMN claim_expires_at TEXT")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_task_event_anchor_claim "
+                "ON agent_task_event_anchor_outbox(status,claim_expires_at,event_sequence)"
+            )
             # Durable archive work is recorded independently from the event
             # append path. Legacy chains remain blocked until an operator-approved
             # trust transition; verified historical rows are safely backfilled.
@@ -2575,6 +2585,83 @@ class TaskStore:
         return candidates
 
 
+    def claim_task_event_anchors(
+        self, *, claim_token: str, limit: int = 100,
+        lease_seconds: int = 300, now: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Atomically lease pending anchors so concurrent archivers cannot duplicate work."""
+        if not isinstance(claim_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", claim_token):
+            raise ValueError("task_event_anchor_claim_token_invalid")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 30 and 3600")
+        current = now or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("task_event_anchor_claim_time_must_be_timezone_aware")
+        current = current.astimezone(timezone.utc)
+        stamp = current.isoformat()
+        expires = (current + timedelta(seconds=lease_seconds)).isoformat()
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT o.event_sequence,o.task_id FROM agent_task_event_anchor_outbox o "
+                "JOIN agent_task_event_chain_state s ON s.task_id=o.task_id "
+                "WHERE o.status='pending' AND s.integrity_status='verified' "
+                "AND (o.claim_token IS NULL OR o.claim_expires_at<=?) "
+                "ORDER BY o.event_sequence LIMIT ?",
+                (stamp, limit),
+            ).fetchall()
+            claimed = []
+            for row in rows:
+                self._verify_event_chain(db, row["task_id"])
+                changed = db.execute(
+                    "UPDATE agent_task_event_anchor_outbox SET claim_token=?,claim_expires_at=?,"
+                    "attempts=attempts+1 WHERE event_sequence=? AND status='pending' "
+                    "AND (claim_token IS NULL OR claim_expires_at<=?)",
+                    (claim_token, expires, row["event_sequence"], stamp),
+                ).rowcount
+                if changed == 1:
+                    claimed.append(row["event_sequence"])
+            if not claimed:
+                return []
+            placeholders = ",".join("?" for _ in claimed)
+            result = db.execute(
+                "SELECT o.event_sequence,o.task_id,o.chain_version,o.previous_hash,o.event_hash,"
+                "o.created_at,e.at,e.event,e.details_json "
+                "FROM agent_task_event_anchor_outbox o "
+                "JOIN agent_task_event_chain_state s ON s.task_id=o.task_id "
+                "JOIN agent_task_events e ON e.sequence=o.event_sequence "
+                f"WHERE o.event_sequence IN ({placeholders}) AND o.claim_token=? "
+                "AND s.integrity_status='verified' ORDER BY o.event_sequence",
+                (*claimed, claim_token),
+            ).fetchall()
+            return [
+                {
+                    "event_sequence": row["event_sequence"], "task_id": row["task_id"],
+                    "chain_version": row["chain_version"], "previous_hash": row["previous_hash"],
+                    "event_hash": row["event_hash"], "created_at": row["created_at"],
+                    "at": row["at"], "event": row["event"],
+                    "details": json.loads(row["details_json"]),
+                }
+                for row in result
+            ]
+
+    def release_task_event_anchor_claim(self, *, event_sequence: int, claim_token: str) -> bool:
+        """Release a failed worker's claim; expired claims are also safely reclaimable."""
+        if isinstance(event_sequence, bool) or not isinstance(event_sequence, int) or event_sequence < 1:
+            raise ValueError("event_sequence_invalid")
+        if not isinstance(claim_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", claim_token):
+            raise ValueError("task_event_anchor_claim_token_invalid")
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                "UPDATE agent_task_event_anchor_outbox SET claim_token=NULL,claim_expires_at=NULL "
+                "WHERE event_sequence=? AND status='pending' AND claim_token=?",
+                (event_sequence, claim_token),
+            ).rowcount
+            return changed == 1
+
     def pending_task_event_anchors(self, *, limit: int = 100) -> list[dict[str, Any]]:
         """Return verified-chain event anchors awaiting external archival."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
@@ -2611,12 +2698,15 @@ class TaskStore:
 
     def mark_task_event_anchor_archived(
         self, *, event_sequence: int, expected_event_hash: str, receipt: dict[str, Any],
+        claim_token: str,
     ) -> dict[str, Any]:
         """Persist an independently verified immutable-archive receipt using CAS."""
         if isinstance(event_sequence, bool) or not isinstance(event_sequence, int) or event_sequence < 1:
             raise ValueError("event_sequence_invalid")
         if not isinstance(expected_event_hash, str) or re.fullmatch(r"[a-f0-9]{64}", expected_event_hash) is None:
             raise ValueError("event_hash_invalid")
+        if not isinstance(claim_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", claim_token):
+            raise ValueError("task_event_anchor_claim_token_invalid")
         if not isinstance(receipt, dict):
             raise TypeError("archive_receipt_invalid")
         required = {
@@ -2662,9 +2752,10 @@ class TaskStore:
             if row["status"] != "pending":
                 raise ValueError("task_event_anchor_not_pending")
             db.execute(
-                "UPDATE agent_task_event_anchor_outbox SET status='archived',archived_at=?,receipt_json=? "
-                "WHERE event_sequence=? AND status='pending' AND event_hash=?",
-                (receipt["archived_at"], encoded, event_sequence, expected_event_hash),
+                "UPDATE agent_task_event_anchor_outbox SET status='archived',archived_at=?,receipt_json=?,"
+                "claim_token=NULL,claim_expires_at=NULL "
+                "WHERE event_sequence=? AND status='pending' AND event_hash=? AND claim_token=?",
+                (receipt["archived_at"], encoded, event_sequence, expected_event_hash, claim_token),
             )
             if db.execute("SELECT changes()").fetchone()[0] != 1:
                 raise ValueError("task_event_anchor_claim_conflict")
