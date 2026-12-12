@@ -148,3 +148,45 @@ def test_conversation_shutdown_releases_owner_scoped_resolver_closures():
     approval_source = ast.unparse(approval_loop)
     assert "if self._closed" in approval_source
     assert "conversation service is closed" in approval_source
+
+
+
+def test_application_closes_owned_provider_after_loop_lifecycle():
+    events = []
+
+    class OrderedResource(_Resource):
+        def __init__(self, name):
+            super().__init__()
+            self.name = name
+
+        def close(self):
+            events.append(self.name)
+            super().close()
+
+    runtime = ConversationApplicationRuntime(
+        conversations=OrderedResource("conversations"),
+        store=OrderedResource("store"),
+        owner_loop_lifecycle=OrderedResource("loops"),
+        provider_resource=OrderedResource("provider"),
+    )
+
+    runtime.close()
+    runtime.close()
+
+    assert events.index("conversations") < events.index("loops")
+    assert events.index("loops") < events.index("provider")
+    assert events.count("provider") == 1
+
+
+def test_application_does_not_close_host_owned_provider():
+    provider = _Resource()
+    runtime = ConversationApplicationRuntime(
+        conversations=_Conversations(),
+        store=_Resource(),
+        provider_resource=provider,
+        owns_provider_resource=False,
+    )
+
+    runtime.close()
+
+    assert provider.close_calls == 0
