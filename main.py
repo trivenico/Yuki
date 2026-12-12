@@ -111,6 +111,16 @@ def _authenticate_specialist_reviewer():
 
 
 
+def _close_provider_safely(provider):
+    """Release the composition-root provider without masking startup failures."""
+    close = getattr(provider, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            print("Yuki > Provider cleanup could not complete cleanly.")
+
+
 def _reply_to_brain(conversation_runtime, prompt):
     """Send a normal user message through the persistent, fail-closed Brain chat."""
     if conversation_runtime is None:
@@ -469,6 +479,7 @@ def main():
             verifier_provider = None
             print(f"Yuki > Independent semantic verifier unavailable ({type(exc).__name__}); verification remains disabled.")
     if require_semantic_verifier and semantic_verifier is None:
+        _close_provider_safely(ai.provider)
         raise RuntimeError(
             "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but an independent verifier "
             "could not be configured; refusing to start without semantic verification."
@@ -488,12 +499,10 @@ def main():
                 close()
             except Exception:
                 pass
-        print(f"Yuki > Durable Brain chat unavailable ({type(exc).__name__}); guarded legacy commands remain available.")
-    if require_semantic_verifier and conversation_runtime is None:
+        _close_provider_safely(ai.provider)
         raise RuntimeError(
-            "YUKI_REQUIRE_SEMANTIC_VERIFIER=true but the verified Brain conversation "
-            "runtime could not be composed; refusing to continue."
-        )
+            f"Required Yuki Brain conversation runtime could not be composed ({type(exc).__name__}); refusing degraded startup."
+        ) from exc
     # Register conversation cleanup before optional worker composition can fail.
     atexit.register(_close_runtime_resources, None, conversation_runtime)
     # Specialist workers are an optional capability: a storage/provider setup
@@ -512,7 +521,11 @@ def main():
     try:
         task_runtime = build_local_task_execution_runtime(config, ai.provider)
     except Exception as exc:
-        print(f"Yuki > Durable task runtime unavailable ({type(exc).__name__}); legacy approval-gated tasks remain available.")
+        _close_runtime_resources(None, conversation_runtime)
+        _close_provider_safely(ai.provider)
+        raise RuntimeError(
+            f"Required Yuki Brain task runtime could not be composed ({type(exc).__name__}); refusing degraded startup."
+        ) from exc
     # The conversation runtime already has an earlier fallback registration.
     atexit.register(_close_runtime_resources, task_runtime, None)
     # The Brain task agent is the handler owned by the durable task runtime;
@@ -611,12 +624,7 @@ def main():
             except Exception:
                 pass
         _close_runtime_resources(task_runtime, conversation_runtime)
-        provider_close = getattr(ai.provider, "close", None)
-        if callable(provider_close):
-            try:
-                provider_close()
-            except Exception:
-                pass
+        _close_provider_safely(ai.provider)
         raise
 
     def dashboard_command(command):
