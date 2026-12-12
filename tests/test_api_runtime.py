@@ -949,7 +949,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                 self.assertEqual(sent, [{"type": "lifespan.startup.failed", "message": "runtime_startup_failed"}])
                 self.assertFalse(runtime._closed)
                 self.assertEqual(runtime.health["status"], "degraded")
-                self.assertEqual(runtime.health["startup_cleanup_error"], "RuntimeError")
+                self.assertEqual(runtime.health["startup_cleanup_error"], "OSError")
                 runtime.close()
                 self.assertTrue(runtime._closed)
                 self.assertIsNone(runtime.health["startup_cleanup_error"])
