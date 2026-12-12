@@ -148,6 +148,36 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         self.assertEqual(specialists.logout_count, 1)
 
     @patch("ui.desktop.shared_desktop_composition.build_authenticated_desktop_conversation")
+    def test_failed_composition_retains_resources_whose_cleanup_failed(self, build):
+        class FailingSession(FakeSession):
+            def close(self):
+                self.close_count += 1
+                raise OSError("conversation store close failed")
+
+        class FailingSpecialists(SpecialistController):
+            def logout(self):
+                self.logout_count += 1
+                raise OSError("specialist logout failed")
+
+        session = FailingSession()
+        specialists = FailingSpecialists()
+        add_specialist_contract(specialists)
+        build.return_value = session
+
+        with self.assertRaises(TypeError) as raised:
+            build_shared_desktop_controller(
+                {}, provider=object(), identity=object(), sessions=object(),
+                specialist_controller=specialists,
+            )
+
+        failures = raised.exception.yuki_cleanup_failures
+        self.assertEqual(len(failures), 2)
+        self.assertIs(failures[0], session)
+        failures[0].close = lambda: None
+        failures[1].close()
+        self.assertEqual(specialists.logout_count, 2)
+
+    @patch("ui.desktop.shared_desktop_composition.build_authenticated_desktop_conversation")
     def test_composition_passes_owner_and_storage_dependencies_unchanged(self, build):
         session = FakeSession()
         build.return_value = session
