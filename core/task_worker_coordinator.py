@@ -227,12 +227,32 @@ class TaskWorkerCoordinator:
                         "reason": "worker_state_transition_failed"}
         except Exception as exc:
             if is_task_plan:
-                # Plan checkpoints are authoritative after dispatch. Preserve
-                # the running lease for expiry/reconciliation instead of
-                # converting a checkpoint or terminal-write failure into failed.
-                return {"status": "recovery_required", "task_id": task_id,
-                        "reason": "task_plan_worker_interrupted",
-                        "error_type": type(exc).__name__}
+                # Before dispatch, a plan failure has no external side effect
+                # to reconcile. After dispatch, the durable pending marker is
+                # authoritative and must remain fenced for recovery.
+                try:
+                    checkpoint_record = self._store.get_checkpoint(task_id, lease_worker_id)
+                    pending = (
+                        checkpoint_record is not None
+                        and checkpoint_record["checkpoint"].get("pending_step_id") is not None
+                    )
+                except Exception:
+                    pending = True
+                if pending:
+                    return {"status": "recovery_required", "task_id": task_id,
+                            "reason": "task_plan_worker_interrupted",
+                            "error_type": type(exc).__name__}
+                try:
+                    failed = self._store.fail(
+                        task_id, lease_worker_id,
+                        "task-plan handler failed before dispatch: " + type(exc).__name__,
+                        retryable=False,
+                    )
+                    return {"status": failed["status"], "task_id": task_id,
+                            "reason": "handler_failed"}
+                except Exception:
+                    return {"status": "recovery_required", "task_id": task_id,
+                            "reason": "worker_state_transition_failed"}
             # Do not mutate task state after a heartbeat failure: the worker may
             # no longer own the lease, and retry/failure transitions could race
             # a replacement worker or hide an ambiguous external side effect.
