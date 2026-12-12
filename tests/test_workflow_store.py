@@ -32,6 +32,21 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(first.version, 0)
         self.assertEqual(first.definition, self.definition)
 
+    def test_idempotent_create_does_not_fabricate_missing_creation_evidence(self):
+        run = self.store.create(
+            idempotency_key="missing-creation-proof", workflow_name="proof-check",
+            definition=self.definition, owner_hash=self.store.owner_digest("alice"),
+            event_actor_id="alice", event_payload={"name": "proof-check", "step_count": 1},
+        )
+        with self.store._connect() as db:
+            db.execute("DELETE FROM task_events WHERE task_id=?", (run.run_id,))
+        with self.assertRaises(WorkflowTransitionError):
+            self.store.create(
+                idempotency_key="missing-creation-proof", workflow_name="proof-check",
+                definition=self.definition, owner_hash=self.store.owner_digest("alice"),
+                event_actor_id="alice", event_payload={"name": "proof-check", "step_count": 1},
+            )
+
     def test_creation_event_and_run_roll_back_atomically(self):
         with self.store._connect() as db:
             db.execute("""
