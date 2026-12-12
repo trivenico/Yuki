@@ -33,7 +33,7 @@ class ApprovalRecoveryScanner:
 
     RESOLVE_PERMISSION = "approval:recovery:resolve"
 
-    def __init__(self, audit_log: SQLiteApprovalAuditLog, execution_ledger: SQLiteToolExecutionLedger | None = None, *, principal_resolver=None, ledger_binding_resolver=None):
+    def __init__(self, audit_log: SQLiteApprovalAuditLog, execution_ledger: SQLiteToolExecutionLedger | None = None, *, principal_resolver=None, ledger_binding_resolver=None, provider_receipt_verifier=None):
         if not isinstance(audit_log, SQLiteApprovalAuditLog):
             raise TypeError("trusted_sqlite_approval_audit_required")
         if execution_ledger is not None and not isinstance(execution_ledger, SQLiteToolExecutionLedger):
@@ -42,10 +42,13 @@ class ApprovalRecoveryScanner:
             raise TypeError("principal_resolver_must_be_callable")
         if ledger_binding_resolver is not None and not callable(ledger_binding_resolver):
             raise TypeError("ledger_binding_resolver_must_be_callable")
+        if provider_receipt_verifier is not None and not callable(provider_receipt_verifier):
+            raise TypeError("provider_receipt_verifier_must_be_callable")
         self._audit_log = audit_log
         self._execution_ledger = execution_ledger
         self._principal_resolver = principal_resolver
         self._ledger_binding_resolver = ledger_binding_resolver
+        self._provider_receipt_verifier = provider_receipt_verifier
 
     @property
     def audit_log(self):
@@ -173,8 +176,34 @@ class ApprovalRecoveryScanner:
             ))
         return tuple(candidates)
 
+    def verify_provider_receipt(self, candidate: ApprovalRecoveryCandidate, *, decision: str, receipt: str) -> str:
+        """Verify provider-native evidence through a host-pinned verifier and return its digest."""
+        if not isinstance(candidate, ApprovalRecoveryCandidate):
+            raise TypeError("approval_recovery_candidate_required")
+        if decision not in {"executed", "not_executed"}:
+            raise ValueError("provider_receipt_decision_invalid")
+        if not isinstance(receipt, str) or not receipt.strip() or len(receipt.encode("utf-8")) > 16384:
+            raise ValueError("provider_receipt_invalid")
+        if self._provider_receipt_verifier is None:
+            raise PermissionError("Provider-native receipt verification is not configured.")
+        try:
+            verified = self._provider_receipt_verifier(candidate, decision, receipt)
+        except Exception as exc:
+            raise PermissionError("Provider receipt verification failed closed.") from exc
+        required = {"provider_id", "account_id", "receipt_id", "outcome", "verified_at"}
+        if not isinstance(verified, dict) or set(verified) != required:
+            raise PermissionError("Provider receipt verifier returned an invalid attestation.")
+        if (any(not isinstance(verified[key], str) or not verified[key].strip() or len(verified[key]) > 256
+                for key in required)
+                or verified["outcome"] != decision):
+            raise PermissionError("Provider receipt attestation does not match the requested decision.")
+        encoded = __import__("json").dumps(
+            verified, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
     def resolve(self, candidate: ApprovalRecoveryCandidate, *, request_context=None,
-                principal=None, decision: str, reason: str) -> int:
+                principal=None, decision: str, reason: str, provider_receipt_digest: str | None = None) -> int:
         """Record an admin-authorized decision; this never dispatches or retries."""
         if not isinstance(candidate, ApprovalRecoveryCandidate):
             raise TypeError("approval_recovery_candidate_required")
@@ -200,6 +229,9 @@ class ApprovalRecoveryScanner:
         ledger_records = ()
         execution_id = None
         if decision in {"executed", "not_executed"}:
+            if (not isinstance(provider_receipt_digest, str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", provider_receipt_digest)):
+                raise PermissionError("Provider-native receipt verification is required for a final decision.")
             if self._execution_ledger is None:
                 raise PermissionError("Durable execution evidence is required for a final recovery decision.")
             binding = self._ledger_binding(candidate)
@@ -238,6 +270,7 @@ class ApprovalRecoveryScanner:
                 "started_event_id": candidate.started_event_id,
             },
             operator_id=principal.actor_id, decision=decision, reason=reason,
+            evidence_digest=provider_receipt_digest,
         )
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
