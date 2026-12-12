@@ -558,6 +558,30 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+    def test_history_endpoint_maps_answer_provenance_corruption_to_server_error(self):
+        import sqlite3
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        self.app.conversations.reply(
+            owner_id=self.user.user_id, conversation_id=cid,
+            user_text="Hello", request_id="history-integrity-check",
+            expected_version=0, tools=[],
+        )
+        assistant = self.app.conversations.history(
+            owner_id=self.user.user_id, conversation_id=cid,
+        )[-1]
+        store = self.app.conversations.store
+        with sqlite3.connect(store.database_path) as db:
+            db.execute(
+                "UPDATE conversation_messages SET content=? WHERE message_id=?",
+                ("Tampered", assistant["message_id"]),
+            )
+        status, data, _ = self.request(
+            "GET", f"/v1/conversations/{cid}/messages", token=self.issued.token,
+        )
+        self.assertEqual(status, 500)
+        self.assertEqual(data, {"error": "conversation_integrity_failure"})
+
     def test_sse_releases_answer_and_verification_only_as_one_terminal_result(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
