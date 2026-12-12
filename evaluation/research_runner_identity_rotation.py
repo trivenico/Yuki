@@ -55,7 +55,7 @@ class RotatingSQLiteResearchRunnerIdentityRegistry(SQLiteResearchRunnerIdentityR
                         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
                     ).fetchall():
                         for fk in db.execute(
-                            "PRAGMA foreign_key_list(" + '"' + table["name"].replace('"', '""') + '"'
+                            "PRAGMA foreign_key_list(\"" + table["name"].replace('"', '""') + "\")"
                         ).fetchall():
                             if fk["table"] == "research_runner_identities":
                                 raise RuntimeError("runner_identity_registry_has_referencing_foreign_key")
