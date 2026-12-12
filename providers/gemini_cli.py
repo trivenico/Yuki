@@ -16,6 +16,7 @@ from providers.base import BaseProvider
 
 
 class GeminiCLIProvider(BaseProvider):
+    supports_concurrent_calls = True
     """Invoke Gemini CLI with bounded I/O and a minimal child-process environment."""
 
     availability_scope = "executable_installed_only"
