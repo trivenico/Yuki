@@ -26,6 +26,9 @@ class ConversationApplicationRuntime:
     memory_provider: Any = None
     semantic_verifier: Any = None
     owner_loop_lifecycle: Any = None
+    owns_memory_provider: bool = True
+    owns_semantic_verifier: bool = True
+    owns_owner_loop_lifecycle: bool = True
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None
     mcp_recovery_scanner: ApprovalRecoveryScanner | None = None
     recovery_candidates: tuple[ApprovalRecoveryCandidate, ...] = ()
@@ -64,9 +67,9 @@ class ConversationApplicationRuntime:
         # A partial shutdown must not re-close resources that already succeeded.
         resources = (
             ("conversations", self.conversations, "_conversations_closed"),
-            ("memory_provider", self.memory_provider, "_memory_closed"),
-            ("semantic_verifier", self.semantic_verifier, "_semantic_verifier_closed"),
-            ("owner_loop_lifecycle", self.owner_loop_lifecycle, "_owner_loop_closed"),
+            ("memory_provider", self.memory_provider if self.owns_memory_provider else None, "_memory_closed"),
+            ("semantic_verifier", self.semantic_verifier if self.owns_semantic_verifier else None, "_semantic_verifier_closed"),
+            ("owner_loop_lifecycle", self.owner_loop_lifecycle if self.owns_owner_loop_lifecycle else None, "_owner_loop_closed"),
             ("store", self.store, "_store_closed"),
         )
         for _name, resource, flag in resources:
@@ -103,6 +106,9 @@ def build_conversation_application_runtime(
     memory_for_owner: Callable[[str], Any] | None = None,
     task_result_context_for_owner: Callable[[str], Any] | None = None,
     owner_loop_lifecycle: Any = None,
+    owns_memory_provider: bool = True,
+    owns_semantic_verifier: bool = True,
+    owns_owner_loop_lifecycle: bool = True,
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
     mcp_recovery_scanner: ApprovalRecoveryScanner | None = None,
     tool_execution_ledger: Any = None,
@@ -116,6 +122,13 @@ def build_conversation_application_runtime(
     """
     if not isinstance(config, dict):
         raise TypeError("config must be a dictionary.")
+    for name, value in (
+        ("owns_memory_provider", owns_memory_provider),
+        ("owns_semantic_verifier", owns_semantic_verifier),
+        ("owns_owner_loop_lifecycle", owns_owner_loop_lifecycle),
+    ):
+        if type(value) is not bool:
+            raise TypeError(f"{name} must be a boolean.")
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
     if not callable(store_factory):
@@ -182,6 +195,9 @@ def build_conversation_application_runtime(
             conversations=conversations, store=store, owner_id=owner_id,
             memory_provider=memory_for_owner, semantic_verifier=semantic_verifier,
             owner_loop_lifecycle=owner_loop_lifecycle,
+            owns_memory_provider=owns_memory_provider,
+            owns_semantic_verifier=owns_semantic_verifier,
+            owns_owner_loop_lifecycle=owns_owner_loop_lifecycle,
             approval_recovery_scanner=approval_recovery_scanner,
             mcp_recovery_scanner=mcp_recovery_scanner,
         )
@@ -191,7 +207,14 @@ def build_conversation_application_runtime(
         # store first, retain failed handles, and preserve the original error.
         closed_ids = set()
         cleanup_failures = list(getattr(composition_error, "yuki_cleanup_failures", ()))
-        for resource in (store, owner_loop_lifecycle, semantic_verifier, memory_for_owner):
+        rollback_resources = [store]
+        if owns_owner_loop_lifecycle:
+            rollback_resources.append(owner_loop_lifecycle)
+        if owns_semantic_verifier:
+            rollback_resources.append(semantic_verifier)
+        if owns_memory_provider:
+            rollback_resources.append(memory_for_owner)
+        for resource in rollback_resources:
             if resource is None or id(resource) in closed_ids:
                 continue
             closed_ids.add(id(resource))
