@@ -19,6 +19,7 @@ from providers.factory import create_provider
 from core.provider_application_runtime import build_provider_application_runtime
 from core.provider_setup import run_provider_setup
 from core.local_brain_application_runtime import build_local_brain_application_runtime
+from core.yuki_application_runtime import build_yuki_application_runtime
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -169,6 +170,7 @@ def run_cli(
     readiness_builder: Callable = build_readiness_report,
     conversation_runtime_factory: Callable = build_local_conversation_runtime,
     brain_runtime_factory: Callable = build_local_brain_application_runtime,
+    application_runtime_factory: Callable = build_yuki_application_runtime,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], object] = print,
     password_input: Callable[[str], str] | None = None,
@@ -213,7 +215,11 @@ def run_cli(
         runtime = None
         try:
             config = config_loader()
-            runtime = brain_runtime_factory(config)
+            runtime = (
+                application_runtime_factory(config)
+                if brain_runtime_factory is build_local_brain_application_runtime
+                else brain_runtime_factory(config)
+            )
             if args.brain_command == "plan":
                 result = runtime.brain.create_plan(
                     args.goal, idempotency_key=args.request_id,
@@ -236,7 +242,11 @@ def run_cli(
         runtime = None
         try:
             config = config_loader()
-            runtime = conversation_runtime_factory(config)
+            runtime = (
+                application_runtime_factory(config)
+                if conversation_runtime_factory is build_local_conversation_runtime
+                else conversation_runtime_factory(config)
+            )
             return _run_persistent_chat(runtime, input_fn=input_fn, output_fn=output_fn)
         except Exception as exc:
             output_fn(f"Yuki could not initialize persistent chat ({type(exc).__name__}).")
