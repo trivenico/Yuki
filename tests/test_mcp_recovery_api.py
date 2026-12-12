@@ -149,6 +149,18 @@ class MCPRecoveryAPITests(unittest.TestCase):
         self.assertTrue(self.audit.verify_chain())
         self.assertEqual(len(scanner.scan()), 1)
 
+    def test_api_rejects_client_supplied_raw_provider_receipt(self):
+        path = f"/v1/integrations/mcp/recovery/{self.candidate.pending_id_hash}/{self.candidate.started_event_id}"
+        status, payload = self.request(
+            "POST", path,
+            body=json.dumps({
+                "decision": "executed", "reason": "provider check",
+                "provider_receipt": "untrusted-client-supplied-evidence",
+            }).encode(),
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_payload")
+
     def test_non_admin_is_rejected(self):
         status, payload = self.request(
             "GET", "/v1/integrations/mcp/recovery", token="member-token-1234567890",
