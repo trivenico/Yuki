@@ -686,3 +686,30 @@ def test_verifier_cleanup_retries_provider_when_adapter_close_fails(capsys):
     assert events == ["verifier_close", "provider_closed"]
     output = capsys.readouterr().out
     assert "retrying provider cleanup" in output
+
+
+def test_brain_dependency_audit_construction_is_inside_startup_rollback():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    module = ast.parse(source)
+    main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    guarded = [
+        node for node in ast.walk(main)
+        if isinstance(node, ast.Try)
+        and any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "build_brain_dependency_audit"
+            for statement in node.body for child in ast.walk(statement)
+        )
+    ]
+    assert guarded
+    assert any(
+        isinstance(child, ast.Call)
+        and isinstance(child.func, ast.Name)
+        and child.func.id == "_assert_brain_core_dependencies_connected"
+        for statement in guarded[0].body for child in ast.walk(statement)
+    )
+    assert guarded[0].handlers
