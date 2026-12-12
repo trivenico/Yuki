@@ -206,6 +206,19 @@ class StructuredToolProtocol:
                     state = record.get("state")
                     if state not in {"prepared", "claimed", "started", "completed", "unknown"}:
                         raise ToolProtocolError("execution ledger recovery state is invalid.")
+                    verify_history = getattr(execution_ledger, "verify_call_history", None)
+                    try:
+                        history_valid = callable(verify_history) and verify_history(
+                            execution_id, call.call_id,
+                        ) is True
+                    except Exception:
+                        history_valid = False
+                    if not history_valid:
+                        return StructuredToolResult(
+                            call.call_id, call.name,
+                            "The execution ledger history could not be validated.",
+                            "ledger_conflict", execution_id, call_digest, state,
+                        )
                     if state == "completed":
                         try:
                             recovered = execution_ledger.get_result(execution_id, call.call_id)
