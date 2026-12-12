@@ -62,8 +62,8 @@ class MCPPluginSkillTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             skill = MCPPluginSkill([SERVER], execution_ledger=ledger, execution_audit_log=audit)
             bad = skill.run(json.dumps({"action": "call", "server": "docs", "tool": "search_docs", "arguments": {}}))
-        self.assertFalse(bad.ok)
-        client.call_tool.assert_not_called()
+            self.assertFalse(bad.ok)
+            client.call_tool.assert_not_called()
             good = skill.run(json.dumps({"action": "call", "server": "docs", "tool": "search_docs",
                                          "arguments": {"q": "hello"}, "confirm": "CALL docs/search_docs"}))
             self.assertTrue(good.ok)
