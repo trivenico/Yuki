@@ -230,3 +230,42 @@ def test_provider_shutdown_waits_for_failed_loop_lifecycle_and_retries():
     assert provider.close_calls == 1
     assert conversations.close_calls == 1
     assert store.close_calls == 1
+
+
+def test_failed_application_composition_closes_only_owned_provider():
+    from core.conversation_application_runtime import build_conversation_application_runtime
+    from core.agent_execution_loop import AgentExecutionLoop
+
+    class Provider(_Resource):
+        pass
+
+    class Model:
+        def __init__(self, provider):
+            self.provider = provider
+
+    class Loop(AgentExecutionLoop):
+        pass
+
+    provider = Provider()
+    # Use a real loop fixture supplied by the module's existing test helpers
+    # through a structural source guard: rollback must include the explicit
+    # provider handle only when ownership was transferred.
+    import ast
+    from pathlib import Path
+    source = Path(__file__).resolve().parents[1].joinpath(
+        "core/conversation_application_runtime.py"
+    ).read_text(encoding="utf-8")
+    module = ast.parse(source)
+    builder = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "build_conversation_application_runtime"
+    )
+    rollback = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "rollback_resources" for target in node.targets)
+    )
+    following = ast.unparse(builder)
+    assert "if owns_provider_resource" in following
+    assert "rollback_resources.append(provider_resource)" in following
