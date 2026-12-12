@@ -91,6 +91,30 @@ class DesktopServiceLifecycleTests(unittest.TestCase):
         self.assertTrue(lifecycle.closed)
         self.assertEqual(events, ["retry", "stable", "retry"])
 
+    def test_late_registered_resources_join_reverse_order_and_retry_lifecycle(self):
+        events = []
+        first = Resource("first", events)
+        late = Resource("late", events, OSError("temporary late close failure"))
+        lifecycle = DesktopServiceLifecycle((first,))
+        lifecycle.register(late)
+        lifecycle.register(late)
+
+        with self.assertRaises(DesktopShutdownError):
+            lifecycle.close()
+        self.assertEqual(events, ["late", "first"])
+        self.assertFalse(lifecycle.closed)
+
+        late.error = None
+        lifecycle.close()
+        self.assertEqual(events, ["late", "first", "late"])
+        self.assertTrue(lifecycle.closed)
+
+    def test_late_registration_after_shutdown_is_rejected(self):
+        lifecycle = DesktopServiceLifecycle(())
+        lifecycle.close()
+        with self.assertRaisesRegex(RuntimeError, "after desktop shutdown"):
+            lifecycle.register(Resource("late", []))
+
     def test_non_closable_resources_are_ignored(self):
         events = []
         lifecycle = DesktopServiceLifecycle((object(), Resource("closable", events)))
