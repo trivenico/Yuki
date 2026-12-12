@@ -9,7 +9,7 @@ import math
 import re
 from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from threading import BoundedSemaphore, Event, Lock, Thread
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -232,6 +232,17 @@ def build_handlers_from_provider_manager(
                 )
             elif not _preferences and callable(selected_lease):
                 context = selected_lease()
+            elif _preferences:
+                @contextmanager
+                def temporary_route():
+                    adapter = _factory()
+                    try:
+                        yield adapter
+                    finally:
+                        close = getattr(adapter, "close", None)
+                        if callable(close):
+                            close()
+                context = temporary_route()
             else:
                 context = nullcontext(_factory())
             with context as adapter:
