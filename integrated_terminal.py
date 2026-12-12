@@ -110,465 +110,485 @@ No model-directed tool execution or autonomous project editing is enabled. AI an
 """)
 
 
+
+def _close_owned_provider(provider, output_fn=print):
+    """Close the terminal-owned provider without masking the session result."""
+    close = getattr(provider, "close", None)
+    if not callable(close):
+        return
+    try:
+        close()
+    except Exception:
+        try:
+            output_fn("Yuki: Provider cleanup failed.")
+        except Exception:
+            # A broken output stream must not mask the original shutdown path.
+            pass
+
 def main():
     config = load_config()
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
-    ai = YukiAgent(create_provider(config))
-    task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
-    local_workers = build_local_worker_runtime(workspace, ai.provider)
-    memory_path = workspace / "yuki_memory.json"
-    memory = MemoryStore(memory_path)
-    searchable_memory = VectorMemory(memory_path)
-    indexer = KnowledgeIndexer(searchable_memory)
-    planner = Planner(max_steps=config["max_agent_steps"])
-    brain = BrainRuntime(planner, local_workers)
-    recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
-    recovery = SelfHealingEngine(
-        approve=lambda proposal: _confirm(
-            "recovery:" + proposal.action, proposal.reason, proposal.risk
+    provider = create_provider(config)
+    try:
+        ai = YukiAgent(provider)
+        task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
+        local_workers = build_local_worker_runtime(workspace, ai.provider)
+        memory_path = workspace / "yuki_memory.json"
+        memory = MemoryStore(memory_path)
+        searchable_memory = VectorMemory(memory_path)
+        indexer = KnowledgeIndexer(searchable_memory)
+        planner = Planner(max_steps=config["max_agent_steps"])
+        brain = BrainRuntime(planner, local_workers)
+        recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
+        recovery = SelfHealingEngine(
+            approve=lambda proposal: _confirm(
+                "recovery:" + proposal.action, proposal.reason, proposal.risk
+            )
         )
-    )
-    # This first registered handler is intentionally diagnostic-only: it proves
-    # the approval path end-to-end without mutating files, services, or settings.
-    recovery.register(
-        "readiness_refresh",
-        lambda: {"ok": isinstance(build_readiness_report().to_dict().get("capabilities"), dict)},
-        risk="low",
-    )
-    reminders = ReminderQueue(workspace / "yuki_reminders.json")
-    evolution = DailyEvolutionCycle(workspace)
-    tts = LocalTTS(enabled=config["voice_enabled"], rate=config["tts_rate"],
-                    backend=config["tts_backend"], model_path=config["piper_model_path"] or None)
-    stt = FasterWhisperSTT(enabled=config["voice_enabled"], model_size=config["stt_model"])
-    wakeword = WakeWordDetector(config["wakeword_model_path"], enabled=config["wakeword_enabled"]) if config["wakeword_model_path"] else None
-    recon = NmapRecon(enabled=config["security_lab_enabled"], allowlisted_targets=config["recon_allowlisted_targets"],
-                      approver=lambda reason: _confirm("security:recon", reason, "high"))
-    sandbox = DockerSandbox(workspace, allowed_images=config["sandbox_allowed_images"],
-                            enabled=config["sandbox_enabled"],
-                            approver=lambda reason: _confirm("sandbox:run", reason, "high"))
-    firewall = FirewallManager(enabled=config["firewall_enabled"], dry_run=config["firewall_dry_run"],
-                               approver=lambda reason: _confirm("defense:firewall", reason, "high"))
-    detector = PortScanDetector()
-    sniffer = PacketSniffer(detector, enabled=config["security_lab_enabled"])
-    exploit_runner = ExploitRunner()
-    speaker_verifier = SpeakerVerifier(enabled=False)
+        # This first registered handler is intentionally diagnostic-only: it proves
+        # the approval path end-to-end without mutating files, services, or settings.
+        recovery.register(
+            "readiness_refresh",
+            lambda: {"ok": isinstance(build_readiness_report().to_dict().get("capabilities"), dict)},
+            risk="low",
+        )
+        reminders = ReminderQueue(workspace / "yuki_reminders.json")
+        evolution = DailyEvolutionCycle(workspace)
+        tts = LocalTTS(enabled=config["voice_enabled"], rate=config["tts_rate"],
+                        backend=config["tts_backend"], model_path=config["piper_model_path"] or None)
+        stt = FasterWhisperSTT(enabled=config["voice_enabled"], model_size=config["stt_model"])
+        wakeword = WakeWordDetector(config["wakeword_model_path"], enabled=config["wakeword_enabled"]) if config["wakeword_model_path"] else None
+        recon = NmapRecon(enabled=config["security_lab_enabled"], allowlisted_targets=config["recon_allowlisted_targets"],
+                          approver=lambda reason: _confirm("security:recon", reason, "high"))
+        sandbox = DockerSandbox(workspace, allowed_images=config["sandbox_allowed_images"],
+                                enabled=config["sandbox_enabled"],
+                                approver=lambda reason: _confirm("sandbox:run", reason, "high"))
+        firewall = FirewallManager(enabled=config["firewall_enabled"], dry_run=config["firewall_dry_run"],
+                                   approver=lambda reason: _confirm("defense:firewall", reason, "high"))
+        detector = PortScanDetector()
+        sniffer = PacketSniffer(detector, enabled=config["security_lab_enabled"])
+        exploit_runner = ExploitRunner()
+        speaker_verifier = SpeakerVerifier(enabled=False)
 
-    def dashboard_command(command):
-        if command == "/status":
-            return (f"Workspace: {workspace}\nSkills: {', '.join(agent.registry.names())}\n"
-                    f"Voice enabled: {config['voice_enabled']}\nSecurity lab enabled: {config['security_lab_enabled']}\n"
-                    f"Firewall enabled: {config['firewall_enabled']} (dry-run={config['firewall_dry_run']})")
-        if command == "/skills":
-            return "\n".join(f"{s['name']} [{s['risk']}] — {s['description']}" for s in agent.available_skills())
-        return "Safe commands: /help, /status, /skills. Sensitive actions remain in the approval-gated terminal."
-    
-    print(DEFAULT_PERSONA.greeting)
-    print("Yuki guarded core is ready. Type /help for commands.")
-    while True:
-        try:
-            command = input("\nYou > ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print("\nYuki > Goodbye.")
-            return
-        if not command:
-            continue
-        if command in {"/quit", "/exit"}:
-            print("Yuki > Goodbye.")
-            return
-        if command == "/help":
-            print_help()
-        elif command == "/readiness":
+        def dashboard_command(command):
+            if command == "/status":
+                return (f"Workspace: {workspace}\nSkills: {', '.join(agent.registry.names())}\n"
+                        f"Voice enabled: {config['voice_enabled']}\nSecurity lab enabled: {config['security_lab_enabled']}\n"
+                        f"Firewall enabled: {config['firewall_enabled']} (dry-run={config['firewall_dry_run']})")
+            if command == "/skills":
+                return "\n".join(f"{s['name']} [{s['risk']}] — {s['description']}" for s in agent.available_skills())
+            return "Safe commands: /help, /status, /skills. Sensitive actions remain in the approval-gated terminal."
+
+        print(DEFAULT_PERSONA.greeting)
+        print("Yuki guarded core is ready. Type /help for commands.")
+        while True:
             try:
-                report = build_readiness_report().to_dict()
-                print(f"Yuki runtime: Python {report['python']} ({report['implementation']}); {report['operating_system']} / {report['architecture']}")
-                for name, capability in report["capabilities"].items():
-                    print(f"- {name}: {capability['status']} — {capability['detail']}")
-            except Exception as exc:
-                # Diagnostics must never prevent the guarded core from continuing.
-                print(f"Yuki > Readiness diagnostics unavailable ({type(exc).__name__}).")
-        elif command == "/health":
-            # Checks are read-only and explicitly registered here; no recovery is automatic.
-            monitor = ResilienceMonitor([
-                ("workspace_directory", lambda: workspace.is_dir()),
-                ("agent_skill_interface", lambda: callable(getattr(agent, "run_skill", None))),
-                ("readiness_report", lambda: isinstance(build_readiness_report().to_dict().get("capabilities"), dict)),
-            ])
-            report = monitor.run().to_dict()
-            print(f"Yuki health: {report['status']} (checked {report['checked_at']})")
-            for check in report["checks"]:
-                print(f"- {check['name']}: {check['status']} — {check['detail']} ({check['duration_ms']} ms)")
-        elif command == "/recovery actions":
-            print("Registered recovery handlers:")
-            print("- readiness_refresh (low risk; read-only diagnostics)")
-            print("No service restart, configuration edit, or code upgrade handler is registered.")
-        elif command == "/recovery audit":
-            for event in recovery_audit.recent():
-                print("- {} | {} | {}".format(event["occurred_at"], event["action"], event["status"]))
-        elif command.startswith("/recovery run "):
-            payload = command[len("/recovery run "):]
-            if "|" not in payload:
-                print("Yuki > Use /recovery run NAME | REASON")
+                command = input("\nYou > ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print("\nYuki > Goodbye.")
+                return
+            if not command:
                 continue
-            action, reason = payload.split("|", 1)
-            try:
-                proposal = recovery.propose(action.strip(), reason.strip())
-                result = recovery.execute_approved(proposal)
-                recovery_audit.record(result.action or action.strip(), result.status)
-                print(f"Yuki recovery: {result.status} — {result.message}")
-            except (KeyError, ValueError) as exc:
-                print(f"Yuki > Recovery request rejected: {exc}")
-        elif command == "/status":
-            print(f"Persona: {agent.persona.name}; wake word: {agent.persona.wake_word}")
-            print(f"Workspace: {workspace}")
-            print(f"Provider: {config['provider']} (configured adapter; availability depends on runtime/model credentials)")
-            print(f"Voice: {config['voice_enabled']}; language behavior: {config['language_behavior']}; voice style preference: {config['voice_style']}")
-            print(f"Spoken reply policy: {config['spoken_reply_policy']} (end-to-end reply loop not connected)")
-            print(f"Security lab: {config['security_lab_enabled']}; sandbox: {config['sandbox_enabled']}")
-            print(f"Firewall: {config['firewall_enabled']} (dry-run={config['firewall_dry_run']}); Gmail: {config['gmail_enabled']}")
-            print(f"Skills: {', '.join(agent.registry.names())}")
-        elif command == "/skills":
-            for skill in agent.available_skills():
-                print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
-        elif command.startswith("/task "):
-            goal = command[len("/task "):].strip()
-            if not goal:
-                print("Yuki > Provide a task goal: /task summarize the available time and file skills")
-                continue
-            print("Yuki > Preparing a bounded plan. Every skill call requires fresh approval.")
-            result = task_agent.run(goal)
-            print(f"Yuki > {result.message} [status={result.status}, steps={result.steps}]")
-        elif command.startswith("/ask "):
-            prompt = command[len("/ask "):].strip()
-            if not prompt:
-                print("Yuki > Provide a prompt: /ask explain a Python decorator")
-                continue
-            print("Yuki > " + ai.ask(prompt))
-        elif command.startswith("/ask-cloud "):
-            payload = command[len("/ask-cloud "):]
-            if "|" not in payload:
-                print("Yuki > Use /ask-cloud TASK | PROMPT")
-                continue
-            task, prompt = payload.split("|", 1)
-            task, prompt = task.strip(), prompt.strip()
-            provider = ai.provider
-            if not isinstance(provider, HybridProvider):
-                print("Yuki > Cloud task routing requires provider: hybrid.")
-                continue
-            if not task or not prompt:
-                print("Yuki > Provide both a task name and prompt.")
-                continue
-            if task.lower() not in provider.cloud_tasks:
-                print("Yuki > This task is not in YUKI_CLOUD_TASKS; no data was sent.")
-                continue
-            if not _confirm("ai:cloud_request", f"Send this prompt to the configured cloud provider for task {task!r}? Prompt length: {len(prompt)} characters.", "medium"):
-                print("Yuki > Cloud request cancelled; no data was sent.")
-                continue
-            try:
-                answer = provider.generate_for(task, prompt)
-                print("Yuki > " + answer)
-            except Exception as exc:
-                print(f"Yuki > Cloud request failed safely ({type(exc).__name__}).")
-        elif command.startswith("/skill "):
-            parts = command.split(maxsplit=2)
-            name, argument = parts[1], parts[2] if len(parts) > 2 else ""
-            response = agent.run_skill(name, argument)
-            print(f"Yuki > {response.message}")
-            if response.ok and response.data is not None:
-                print(response.data)
-        elif command.startswith("/brain plan "):
-            goal = command[len("/brain plan "):].strip()
-            try:
-                plan = brain.create_plan(goal)
-                print(f"Yuki Brain plan: {plan.plan_id}")
-                for item in plan.subtasks:
-                    print(
-                        f"- {item.subtask_id} -> {item.agent_id}: {item.status}"
-                        + (f" (task {item.task_id})" if item.task_id else "")
-                    )
-                print(
-                    "Yuki > Specialist tasks are persisted. Any required approvals "
-                    "and execution remain in the supervised dashboard."
-                )
-            except (ValueError, PermissionError, KeyError, RuntimeError) as exc:
-                print(f"Yuki > Brain planning/dispatch failed safely: {type(exc).__name__}.")
-        elif command.startswith("/brain status "):
-            plan_id = command[len("/brain status "):].strip()
-            try:
-                plan = brain.get_plan(plan_id)
-                print(f"Yuki Brain plan: {plan.plan_id}")
-                for item in plan.subtasks:
-                    print(
-                        f"- {item.subtask_id} -> {item.agent_id}: {item.status}"
-                        + (f" (task {item.task_id})" if item.task_id else "")
-                    )
-            except (PermissionError, KeyError, ValueError) as exc:
-                print(f"Yuki > Brain plan unavailable: {type(exc).__name__}.")
-        elif command.startswith("/plan "):
-            goal = command[len("/plan "):].strip()
-            try:
-                matches = searchable_memory.search(goal, limit=5)
-                plan = planner.propose(goal, memory_context=[m["text"] for m in matches])
-                print(f"Plan for: {plan.goal}")
-                for number, step in enumerate(plan.steps, 1):
-                    print(f"{number}. {step.action}: {step.description} (approval required: {step.requires_approval})")
-                if plan.memory_context:
-                    print("Relevant local memory:")
-                    for item in plan.memory_context:
-                        print(f"- {item[:300]}")
-                print("Yuki > Proposal only; no actions were executed.")
-            except ValueError as exc:
-                print(f"Yuki > Cannot plan: {exc}")
-        elif command.startswith("/memory add "):
-            note = command[len("/memory add "):].strip()
-            if _confirm("memory:add", "Save the supplied note to local Yuki memory."):
+            if command in {"/quit", "/exit"}:
+                print("Yuki > Goodbye.")
+                return
+            if command == "/help":
+                print_help()
+            elif command == "/readiness":
                 try:
-                    item = memory.add(note)
-                    print(f"Yuki > Saved note {item['id']}.")
-                except (ValueError, RuntimeError) as exc:
-                    print(f"Yuki > Memory was not changed: {exc}")
-            else:
-                print("Yuki > Memory write cancelled.")
-        elif command == "/memory list":
-            for item in memory.list():
-                print(f"{item['id']} [{item.get('category', 'note')}] {item['created_at']}: {item['text']}")
-        elif command.startswith("/memory search "):
-            try:
-                for item in searchable_memory.search(command[len("/memory search "):], limit=10):
-                    print(f"{item['score']:.3f} {item['id']}: {item['text']}")
-            except ValueError as exc:
-                print(f"Yuki > Search failed: {exc}")
-        elif command.startswith("/memory delete "):
-            memory_id = command[len("/memory delete "):].strip()
-            if _confirm("memory:delete", f"Delete memory entry {memory_id}."):
-                print("Yuki > Deleted." if memory.delete(memory_id) else "Yuki > Entry not found.")
-            else:
-                print("Yuki > Memory deletion cancelled.")
-        elif command == "/memory clear":
-            if _confirm("memory:clear", "Permanently delete all local memory entries.", "high"):
-                print(f"Yuki > Deleted {memory.clear()} entries.")
-            else:
-                print("Yuki > Memory clear cancelled.")
-        elif command.startswith("/knowledge index "):
-            relative_path = command[len("/knowledge index "):].strip()
-            if not _confirm("knowledge:index", f"Read and index {relative_path!r} inside the workspace."):
-                print("Yuki > Indexing cancelled.")
-                continue
-            try:
-                print(indexer.index_file(relative_path, workspace=workspace))
-            except (ValueError, OSError, RuntimeError) as exc:
-                print(f"Yuki > Indexing failed: {exc}")
-        elif command.startswith("/reminder add "):
-            payload = command[len("/reminder add "):]
-            if "|" not in payload:
-                print("Yuki > Use /reminder add 2026-12-31T18:00:00+00:00 | reminder text")
-                continue
-            timestamp, reminder_text = payload.split("|", 1)
-            try:
-                due_at = datetime.fromisoformat(timestamp.strip())
-                if due_at.tzinfo is None or due_at.utcoffset() is None:
-                    raise ValueError("include a timezone offset such as +00:00")
-                item = reminders.add(reminder_text.strip(), due_at)
-                print(f"Yuki > Reminder saved ({item['id']}); no background actions will run.")
-            except (ValueError, RuntimeError) as exc:
-                print(f"Yuki > Reminder was not saved: {exc}")
-        elif command == "/reminders":
-            for item in reminders.list():
-                print(f"{item['id']} [{'delivered' if item.get('delivered') else 'pending'}] {item['due_at']}: {item['text']}")
-        elif command == "/reminders due":
-            due = reminders.due()
-            if not due: print("Yuki > No reminders are due.")
-            for item in due: print(f"Yuki reminder: {item['text']} (due {item['due_at']})")
-        elif command == "/evolution status":
-            print(evolution.status())
-        elif command.startswith("/evolution record "):
-            payload = command[len("/evolution record "):]
-            if "|" not in payload:
-                print("Yuki > Use /evolution record feedback | concise observation")
-                continue
-            category, summary = payload.split("|", 1)
-            try:
-                item = evolution.record(category.strip(), summary.strip())
-                print(f"Yuki > Recorded local evolution observation {item['id']}; secret-like strings are redacted.")
-            except (ValueError, RuntimeError) as exc:
-                print(f"Yuki > Observation was not recorded: {exc}")
-        elif command == "/evolution run":
-            if not _confirm("evolution:run", "Analyze explicitly recorded local observations and create review proposals. No actions or code changes will run."):
-                print("Yuki > Evolution cycle cancelled.")
-                continue
-            try:
-                report = evolution.run_cycle()
-                print(f"Yuki > Reviewed {report['observations_reviewed']} observations; {len(report['proposals'])} proposals await review.")
-                for proposal in report["proposals"]:
-                    print(f"- {proposal['id']} [{proposal['kind']}] {proposal['title']}: {proposal['detail']}")
-                print(f"Report saved locally: {evolution.report_path}")
-            except (ValueError, RuntimeError) as exc:
-                print(f"Yuki > Evolution cycle failed safely: {exc}")
-        elif command.startswith("/evolution review "):
-            parts = command.split(maxsplit=3)
-            if len(parts) != 4 or parts[3].split()[-1] not in {"accept", "reject"}:
-                print("Yuki > Use /evolution review PROPOSAL_ID accept|reject")
-                continue
-            proposal_id, decision = parts[2], parts[3].strip()
-            decision = "accepted_for_manual_followup" if decision == "accept" else "rejected"
-            if not _confirm("evolution:review", f"Record review decision {decision!r} for proposal {proposal_id}."):
-                print("Yuki > Proposal review cancelled.")
-                continue
-            try:
-                print("Yuki > " + str(evolution.review(proposal_id, decision)))
-            except (ValueError, RuntimeError) as exc:
-                print(f"Yuki > Proposal was not changed: {exc}")
-        elif command == "/voice status":
-            print(f"Voice opt-in: {config['voice_enabled']}; recording starts only on explicit request.")
-            print(f"Language behavior: {config['language_behavior']}; STT uses automatic detection by default.")
-            print(f"Voice style preference: {config['voice_style']} (actual voice depends on installed TTS model).")
-            print(f"Spoken reply policy: {config['spoken_reply_policy']} (automatic speaking of conversation replies is not yet wired because no LLM reply loop exists).")
-            print(f"TTS backend: {config['tts_backend']}; Piper model configured: {bool(config['piper_model_path'])}")
-            print(f"Wake word configured: {wakeword is not None}; continuous listening is not implemented.")
-        elif command.startswith("/voice record "):
-            try:
-                seconds = int(command[len("/voice record "):].strip())
-                if not _confirm("voice:record", f"Record up to {seconds} seconds from the microphone.", "medium"):
-                    print("Yuki > Recording cancelled.")
+                    report = build_readiness_report().to_dict()
+                    print(f"Yuki runtime: Python {report['python']} ({report['implementation']}); {report['operating_system']} / {report['architecture']}")
+                    for name, capability in report["capabilities"].items():
+                        print(f"- {name}: {capability['status']} — {capability['detail']}")
+                except Exception as exc:
+                    # Diagnostics must never prevent the guarded core from continuing.
+                    print(f"Yuki > Readiness diagnostics unavailable ({type(exc).__name__}).")
+            elif command == "/health":
+                # Checks are read-only and explicitly registered here; no recovery is automatic.
+                monitor = ResilienceMonitor([
+                    ("workspace_directory", lambda: workspace.is_dir()),
+                    ("agent_skill_interface", lambda: callable(getattr(agent, "run_skill", None))),
+                    ("readiness_report", lambda: isinstance(build_readiness_report().to_dict().get("capabilities"), dict)),
+                ])
+                report = monitor.run().to_dict()
+                print(f"Yuki health: {report['status']} (checked {report['checked_at']})")
+                for check in report["checks"]:
+                    print(f"- {check['name']}: {check['status']} — {check['detail']} ({check['duration_ms']} ms)")
+            elif command == "/recovery actions":
+                print("Registered recovery handlers:")
+                print("- readiness_refresh (low risk; read-only diagnostics)")
+                print("No service restart, configuration edit, or code upgrade handler is registered.")
+            elif command == "/recovery audit":
+                for event in recovery_audit.recent():
+                    print("- {} | {} | {}".format(event["occurred_at"], event["action"], event["status"]))
+            elif command.startswith("/recovery run "):
+                payload = command[len("/recovery run "):]
+                if "|" not in payload:
+                    print("Yuki > Use /recovery run NAME | REASON")
                     continue
-                output = workspace / "audio" / f"recording-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.wav"
-                recorded = stt.record_wav(output, seconds=seconds)
-                result = stt.transcribe_file(recorded)
-                print(f"Yuki transcript ({result['language']}): {result['text']}")
-            except (ValueError, STTError) as exc:
-                print(f"Yuki > Recording/transcription unavailable: {exc}")
-        elif command.startswith("/voice speak "):
-            try:
-                if not _confirm("voice:speak", "Speak the supplied text using local TTS.", "low"):
-                    print("Yuki > Speech cancelled.")
-                    continue
-                tts.speak(command[len("/voice speak "):])
-                print("Yuki > Finished speaking.")
-            except (TTSError, ValueError) as exc:
-                print(f"Yuki > Speech unavailable: {exc}")
-        elif command.startswith("/voice transcribe "):
-            try:
-                if not _confirm("voice:transcribe", "Transcribe the selected local audio file.", "medium"):
-                    print("Yuki > Transcription cancelled.")
-                    continue
-                result = stt.transcribe_file(command[len("/voice transcribe "):].strip())
-                print(f"Yuki transcript ({result['language']}): {result['text']}")
-            except (STTError, ValueError) as exc:
-                print(f"Yuki > Transcription unavailable: {exc}")
-        elif command == "/voice wakeword status":
-            if not wakeword:
-                print("Yuki > No model path configured. Set wakeword_model_path and enable YUKI_WAKEWORD_ENABLED.")
-            else:
+                action, reason = payload.split("|", 1)
                 try:
-                    wakeword.load()
-                    print("Yuki > Detector model loaded. No continuous microphone listener is active.")
-                except WakeWordError as exc:
-                    print(f"Yuki > Wake-word detector unavailable: {exc}")
-        elif command.startswith("/voice wakeword listen "):
-            if not wakeword:
-                print("Yuki > No wake-word model path is configured.")
-                continue
-            try:
-                seconds = int(command[len("/voice wakeword listen "):].strip())
-                if not _confirm("voice:wakeword", f"Listen to the microphone for up to {seconds} seconds for the configured wake phrase.", "medium"):
-                    print("Yuki > Listening cancelled.")
+                    proposal = recovery.propose(action.strip(), reason.strip())
+                    result = recovery.execute_approved(proposal)
+                    recovery_audit.record(result.action or action.strip(), result.status)
+                    print(f"Yuki recovery: {result.status} — {result.message}")
+                except (KeyError, ValueError) as exc:
+                    print(f"Yuki > Recovery request rejected: {exc}")
+            elif command == "/status":
+                print(f"Persona: {agent.persona.name}; wake word: {agent.persona.wake_word}")
+                print(f"Workspace: {workspace}")
+                print(f"Provider: {config['provider']} (configured adapter; availability depends on runtime/model credentials)")
+                print(f"Voice: {config['voice_enabled']}; language behavior: {config['language_behavior']}; voice style preference: {config['voice_style']}")
+                print(f"Spoken reply policy: {config['spoken_reply_policy']} (end-to-end reply loop not connected)")
+                print(f"Security lab: {config['security_lab_enabled']}; sandbox: {config['sandbox_enabled']}")
+                print(f"Firewall: {config['firewall_enabled']} (dry-run={config['firewall_dry_run']}); Gmail: {config['gmail_enabled']}")
+                print(f"Skills: {', '.join(agent.registry.names())}")
+            elif command == "/skills":
+                for skill in agent.available_skills():
+                    print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
+            elif command.startswith("/task "):
+                goal = command[len("/task "):].strip()
+                if not goal:
+                    print("Yuki > Provide a task goal: /task summarize the available time and file skills")
                     continue
-                wakeword.load()
-                result = wakeword.listen_once(seconds=seconds)
-                if not result["detected"]:
-                    print("Yuki > Wake phrase was not detected in this listening window.")
-                else:
-                    print(f"Yuki > Wake phrase detected: {result['scores']}. Starting a separate 5-second recording for transcription.")
-                    output = workspace / "audio" / f"wake-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.wav"
-                    recorded = stt.record_wav(output, seconds=5)
-                    transcript = stt.transcribe_file(recorded)
-                    print(f"Yuki transcript ({transcript['language']}): {transcript['text']}")
-            except (ValueError, WakeWordError, STTError) as exc:
-                print(f"Yuki > Wake-word flow unavailable: {exc}")
-        elif command.startswith("/voice speaker-check "):
-            try:
-                print(speaker_verifier.verify(command[len("/voice speaker-check "):].strip()))
-            except SpeakerVerificationError as exc:
-                print(f"Yuki > {exc}")
-        elif command == "/security status":
-            print(f"Security lab: {config['security_lab_enabled']}; allowed private lab IPs: {len(config['recon_allowlisted_targets'])}")
-        elif command.startswith("/security recon "):
-            try:
-                result = recon.scan_common_tcp(command[len("/security recon "):].strip())
-                print(f"Yuki > Scan finished for {result['target']} (exit {result['returncode']}).")
-                print(result["output"])
-                if result["errors"]: print(result["errors"])
-            except (ReconError, ValueError) as exc:
-                print(f"Yuki > Recon blocked/unavailable: {exc}")
-        elif command == "/sandbox status":
-            print(f"Sandbox enabled: {config['sandbox_enabled']}; allow-listed images: {len(config['sandbox_allowed_images'])}")
-        elif command.startswith("/sandbox run "):
-            payload = command[len("/sandbox run "):]
-            if "|" not in payload:
-                print("Yuki > Use /sandbox run IMAGE@sha256:DIGEST | program arg1 arg2")
-                continue
-            image, argv_text = payload.split("|", 1)
-            try:
-                result = sandbox.run(image.strip(), shlex.split(argv_text))
-                print(f"Yuki > Sandbox exit {result['returncode']}\n{result['stdout']}\n{result['stderr']}")
-            except (SandboxError, ValueError) as exc:
-                print(f"Yuki > Sandbox blocked/unavailable: {exc}")
-        elif command == "/defense status":
-            print(f"Packet IDS enabled: {config['security_lab_enabled']}; firewall enabled: {config['firewall_enabled']}; dry-run: {config['firewall_dry_run']}")
-            print("Packet IDS only raises alerts; it does not automatically block sources.")
-        elif command == "/defense sniff":
-            def alert_callback(alert):
-                print(f"Yuki alert: suspected port scan from {alert['source_ip']} across {alert['unique_ports']} ports.")
-                if _confirm("defense:block", f"Block suspected source {alert['source_ip']}?", "high"):
+                print("Yuki > Preparing a bounded plan. Every skill call requires fresh approval.")
+                result = task_agent.run(goal)
+                print(f"Yuki > {result.message} [status={result.status}, steps={result.steps}]")
+            elif command.startswith("/ask "):
+                prompt = command[len("/ask "):].strip()
+                if not prompt:
+                    print("Yuki > Provide a prompt: /ask explain a Python decorator")
+                    continue
+                print("Yuki > " + ai.ask(prompt))
+            elif command.startswith("/ask-cloud "):
+                payload = command[len("/ask-cloud "):]
+                if "|" not in payload:
+                    print("Yuki > Use /ask-cloud TASK | PROMPT")
+                    continue
+                task, prompt = payload.split("|", 1)
+                task, prompt = task.strip(), prompt.strip()
+                provider = ai.provider
+                if not isinstance(provider, HybridProvider):
+                    print("Yuki > Cloud task routing requires provider: hybrid.")
+                    continue
+                if not task or not prompt:
+                    print("Yuki > Provide both a task name and prompt.")
+                    continue
+                if task.lower() not in provider.cloud_tasks:
+                    print("Yuki > This task is not in YUKI_CLOUD_TASKS; no data was sent.")
+                    continue
+                if not _confirm("ai:cloud_request", f"Send this prompt to the configured cloud provider for task {task!r}? Prompt length: {len(prompt)} characters.", "medium"):
+                    print("Yuki > Cloud request cancelled; no data was sent.")
+                    continue
+                try:
+                    answer = provider.generate_for(task, prompt)
+                    print("Yuki > " + answer)
+                except Exception as exc:
+                    print(f"Yuki > Cloud request failed safely ({type(exc).__name__}).")
+            elif command.startswith("/skill "):
+                parts = command.split(maxsplit=2)
+                name, argument = parts[1], parts[2] if len(parts) > 2 else ""
+                response = agent.run_skill(name, argument)
+                print(f"Yuki > {response.message}")
+                if response.ok and response.data is not None:
+                    print(response.data)
+            elif command.startswith("/brain plan "):
+                goal = command[len("/brain plan "):].strip()
+                try:
+                    plan = brain.create_plan(goal)
+                    print(f"Yuki Brain plan: {plan.plan_id}")
+                    for item in plan.subtasks:
+                        print(
+                            f"- {item.subtask_id} -> {item.agent_id}: {item.status}"
+                            + (f" (task {item.task_id})" if item.task_id else "")
+                        )
+                    print(
+                        "Yuki > Specialist tasks are persisted. Any required approvals "
+                        "and execution remain in the supervised dashboard."
+                    )
+                except (ValueError, PermissionError, KeyError, RuntimeError) as exc:
+                    print(f"Yuki > Brain planning/dispatch failed safely: {type(exc).__name__}.")
+            elif command.startswith("/brain status "):
+                plan_id = command[len("/brain status "):].strip()
+                try:
+                    plan = brain.get_plan(plan_id)
+                    print(f"Yuki Brain plan: {plan.plan_id}")
+                    for item in plan.subtasks:
+                        print(
+                            f"- {item.subtask_id} -> {item.agent_id}: {item.status}"
+                            + (f" (task {item.task_id})" if item.task_id else "")
+                        )
+                except (PermissionError, KeyError, ValueError) as exc:
+                    print(f"Yuki > Brain plan unavailable: {type(exc).__name__}.")
+            elif command.startswith("/plan "):
+                goal = command[len("/plan "):].strip()
+                try:
+                    matches = searchable_memory.search(goal, limit=5)
+                    plan = planner.propose(goal, memory_context=[m["text"] for m in matches])
+                    print(f"Plan for: {plan.goal}")
+                    for number, step in enumerate(plan.steps, 1):
+                        print(f"{number}. {step.action}: {step.description} (approval required: {step.requires_approval})")
+                    if plan.memory_context:
+                        print("Relevant local memory:")
+                        for item in plan.memory_context:
+                            print(f"- {item[:300]}")
+                    print("Yuki > Proposal only; no actions were executed.")
+                except ValueError as exc:
+                    print(f"Yuki > Cannot plan: {exc}")
+            elif command.startswith("/memory add "):
+                note = command[len("/memory add "):].strip()
+                if _confirm("memory:add", "Save the supplied note to local Yuki memory."):
                     try:
-                        print(firewall.block_temporary(alert["source_ip"], seconds=300))
-                    except FirewallError as exc:
-                        print(f"Yuki > Block not applied: {exc}")
-            if not _confirm("defense:sniff", "Capture up to 500 packets for at most 30 seconds on the default interface.", "high"):
-                print("Yuki > Capture cancelled.")
-                continue
-            try:
-                sniffer.sniff(packet_limit=500, timeout=30, on_alert=alert_callback)
-            except IDSError as exc:
-                print(f"Yuki > IDS unavailable: {exc}")
-        elif command.startswith("/defense block "):
-            ip = command[len("/defense block "):].strip()
-            try:
-                print(firewall.block_temporary(ip, seconds=300))
-            except FirewallError as exc:
-                print(f"Yuki > Firewall action blocked/unavailable: {exc}")
-        elif command.startswith("/defense remove "):
-            rule_id = command[len("/defense remove "):].strip()
-            try:
-                print(firewall.remove(rule_id))
-            except FirewallError as exc:
-                print(f"Yuki > Firewall removal blocked/unavailable: {exc}")
-        elif command == "/metasploit status":
-            print(exploit_runner.status()["message"])
-        elif command == "/dashboard":
-            try:
-                from ui.dashboard import run_dashboard
-                def authorize_dashboard(actor_id, action):
-                    return (
-                        actor_id == local_workers.operator_actor_id
-                        and action in {"worker:run", "task:approve", "task:cancel"}
-                    )
+                        item = memory.add(note)
+                        print(f"Yuki > Saved note {item['id']}.")
+                    except (ValueError, RuntimeError) as exc:
+                        print(f"Yuki > Memory was not changed: {exc}")
+                else:
+                    print("Yuki > Memory write cancelled.")
+            elif command == "/memory list":
+                for item in memory.list():
+                    print(f"{item['id']} [{item.get('category', 'note')}] {item['created_at']}: {item['text']}")
+            elif command.startswith("/memory search "):
+                try:
+                    for item in searchable_memory.search(command[len("/memory search "):], limit=10):
+                        print(f"{item['score']:.3f} {item['id']}: {item['text']}")
+                except ValueError as exc:
+                    print(f"Yuki > Search failed: {exc}")
+            elif command.startswith("/memory delete "):
+                memory_id = command[len("/memory delete "):].strip()
+                if _confirm("memory:delete", f"Delete memory entry {memory_id}."):
+                    print("Yuki > Deleted." if memory.delete(memory_id) else "Yuki > Entry not found.")
+                else:
+                    print("Yuki > Memory deletion cancelled.")
+            elif command == "/memory clear":
+                if _confirm("memory:clear", "Permanently delete all local memory entries.", "high"):
+                    print(f"Yuki > Deleted {memory.clear()} entries.")
+                else:
+                    print("Yuki > Memory clear cancelled.")
+            elif command.startswith("/knowledge index "):
+                relative_path = command[len("/knowledge index "):].strip()
+                if not _confirm("knowledge:index", f"Read and index {relative_path!r} inside the workspace."):
+                    print("Yuki > Indexing cancelled.")
+                    continue
+                try:
+                    print(indexer.index_file(relative_path, workspace=workspace))
+                except (ValueError, OSError, RuntimeError) as exc:
+                    print(f"Yuki > Indexing failed: {exc}")
+            elif command.startswith("/reminder add "):
+                payload = command[len("/reminder add "):]
+                if "|" not in payload:
+                    print("Yuki > Use /reminder add 2026-12-31T18:00:00+00:00 | reminder text")
+                    continue
+                timestamp, reminder_text = payload.split("|", 1)
+                try:
+                    due_at = datetime.fromisoformat(timestamp.strip())
+                    if due_at.tzinfo is None or due_at.utcoffset() is None:
+                        raise ValueError("include a timezone offset such as +00:00")
+                    item = reminders.add(reminder_text.strip(), due_at)
+                    print(f"Yuki > Reminder saved ({item['id']}); no background actions will run.")
+                except (ValueError, RuntimeError) as exc:
+                    print(f"Yuki > Reminder was not saved: {exc}")
+            elif command == "/reminders":
+                for item in reminders.list():
+                    print(f"{item['id']} [{'delivered' if item.get('delivered') else 'pending'}] {item['due_at']}: {item['text']}")
+            elif command == "/reminders due":
+                due = reminders.due()
+                if not due: print("Yuki > No reminders are due.")
+                for item in due: print(f"Yuki reminder: {item['text']} (due {item['due_at']})")
+            elif command == "/evolution status":
+                print(evolution.status())
+            elif command.startswith("/evolution record "):
+                payload = command[len("/evolution record "):]
+                if "|" not in payload:
+                    print("Yuki > Use /evolution record feedback | concise observation")
+                    continue
+                category, summary = payload.split("|", 1)
+                try:
+                    item = evolution.record(category.strip(), summary.strip())
+                    print(f"Yuki > Recorded local evolution observation {item['id']}; secret-like strings are redacted.")
+                except (ValueError, RuntimeError) as exc:
+                    print(f"Yuki > Observation was not recorded: {exc}")
+            elif command == "/evolution run":
+                if not _confirm("evolution:run", "Analyze explicitly recorded local observations and create review proposals. No actions or code changes will run."):
+                    print("Yuki > Evolution cycle cancelled.")
+                    continue
+                try:
+                    report = evolution.run_cycle()
+                    print(f"Yuki > Reviewed {report['observations_reviewed']} observations; {len(report['proposals'])} proposals await review.")
+                    for proposal in report["proposals"]:
+                        print(f"- {proposal['id']} [{proposal['kind']}] {proposal['title']}: {proposal['detail']}")
+                    print(f"Report saved locally: {evolution.report_path}")
+                except (ValueError, RuntimeError) as exc:
+                    print(f"Yuki > Evolution cycle failed safely: {exc}")
+            elif command.startswith("/evolution review "):
+                parts = command.split(maxsplit=3)
+                if len(parts) != 4 or parts[3].split()[-1] not in {"accept", "reject"}:
+                    print("Yuki > Use /evolution review PROPOSAL_ID accept|reject")
+                    continue
+                proposal_id, decision = parts[2], parts[3].strip()
+                decision = "accepted_for_manual_followup" if decision == "accept" else "rejected"
+                if not _confirm("evolution:review", f"Record review decision {decision!r} for proposal {proposal_id}."):
+                    print("Yuki > Proposal review cancelled.")
+                    continue
+                try:
+                    print("Yuki > " + str(evolution.review(proposal_id, decision)))
+                except (ValueError, RuntimeError) as exc:
+                    print(f"Yuki > Proposal was not changed: {exc}")
+            elif command == "/voice status":
+                print(f"Voice opt-in: {config['voice_enabled']}; recording starts only on explicit request.")
+                print(f"Language behavior: {config['language_behavior']}; STT uses automatic detection by default.")
+                print(f"Voice style preference: {config['voice_style']} (actual voice depends on installed TTS model).")
+                print(f"Spoken reply policy: {config['spoken_reply_policy']} (automatic speaking of conversation replies is not yet wired because no LLM reply loop exists).")
+                print(f"TTS backend: {config['tts_backend']}; Piper model configured: {bool(config['piper_model_path'])}")
+                print(f"Wake word configured: {wakeword is not None}; continuous listening is not implemented.")
+            elif command.startswith("/voice record "):
+                try:
+                    seconds = int(command[len("/voice record "):].strip())
+                    if not _confirm("voice:record", f"Record up to {seconds} seconds from the microphone.", "medium"):
+                        print("Yuki > Recording cancelled.")
+                        continue
+                    output = workspace / "audio" / f"recording-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.wav"
+                    recorded = stt.record_wav(output, seconds=seconds)
+                    result = stt.transcribe_file(recorded)
+                    print(f"Yuki transcript ({result['language']}): {result['text']}")
+                except (ValueError, STTError) as exc:
+                    print(f"Yuki > Recording/transcription unavailable: {exc}")
+            elif command.startswith("/voice speak "):
+                try:
+                    if not _confirm("voice:speak", "Speak the supplied text using local TTS.", "low"):
+                        print("Yuki > Speech cancelled.")
+                        continue
+                    tts.speak(command[len("/voice speak "):])
+                    print("Yuki > Finished speaking.")
+                except (TTSError, ValueError) as exc:
+                    print(f"Yuki > Speech unavailable: {exc}")
+            elif command.startswith("/voice transcribe "):
+                try:
+                    if not _confirm("voice:transcribe", "Transcribe the selected local audio file.", "medium"):
+                        print("Yuki > Transcription cancelled.")
+                        continue
+                    result = stt.transcribe_file(command[len("/voice transcribe "):].strip())
+                    print(f"Yuki transcript ({result['language']}): {result['text']}")
+                except (STTError, ValueError) as exc:
+                    print(f"Yuki > Transcription unavailable: {exc}")
+            elif command == "/voice wakeword status":
+                if not wakeword:
+                    print("Yuki > No model path configured. Set wakeword_model_path and enable YUKI_WAKEWORD_ENABLED.")
+                else:
+                    try:
+                        wakeword.load()
+                        print("Yuki > Detector model loaded. No continuous microphone listener is active.")
+                    except WakeWordError as exc:
+                        print(f"Yuki > Wake-word detector unavailable: {exc}")
+            elif command.startswith("/voice wakeword listen "):
+                if not wakeword:
+                    print("Yuki > No wake-word model path is configured.")
+                    continue
+                try:
+                    seconds = int(command[len("/voice wakeword listen "):].strip())
+                    if not _confirm("voice:wakeword", f"Listen to the microphone for up to {seconds} seconds for the configured wake phrase.", "medium"):
+                        print("Yuki > Listening cancelled.")
+                        continue
+                    wakeword.load()
+                    result = wakeword.listen_once(seconds=seconds)
+                    if not result["detected"]:
+                        print("Yuki > Wake phrase was not detected in this listening window.")
+                    else:
+                        print(f"Yuki > Wake phrase detected: {result['scores']}. Starting a separate 5-second recording for transcription.")
+                        output = workspace / "audio" / f"wake-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.wav"
+                        recorded = stt.record_wav(output, seconds=5)
+                        transcript = stt.transcribe_file(recorded)
+                        print(f"Yuki transcript ({transcript['language']}): {transcript['text']}")
+                except (ValueError, WakeWordError, STTError) as exc:
+                    print(f"Yuki > Wake-word flow unavailable: {exc}")
+            elif command.startswith("/voice speaker-check "):
+                try:
+                    print(speaker_verifier.verify(command[len("/voice speaker-check "):].strip()))
+                except SpeakerVerificationError as exc:
+                    print(f"Yuki > {exc}")
+            elif command == "/security status":
+                print(f"Security lab: {config['security_lab_enabled']}; allowed private lab IPs: {len(config['recon_allowlisted_targets'])}")
+            elif command.startswith("/security recon "):
+                try:
+                    result = recon.scan_common_tcp(command[len("/security recon "):].strip())
+                    print(f"Yuki > Scan finished for {result['target']} (exit {result['returncode']}).")
+                    print(result["output"])
+                    if result["errors"]: print(result["errors"])
+                except (ReconError, ValueError) as exc:
+                    print(f"Yuki > Recon blocked/unavailable: {exc}")
+            elif command == "/sandbox status":
+                print(f"Sandbox enabled: {config['sandbox_enabled']}; allow-listed images: {len(config['sandbox_allowed_images'])}")
+            elif command.startswith("/sandbox run "):
+                payload = command[len("/sandbox run "):]
+                if "|" not in payload:
+                    print("Yuki > Use /sandbox run IMAGE@sha256:DIGEST | program arg1 arg2")
+                    continue
+                image, argv_text = payload.split("|", 1)
+                try:
+                    result = sandbox.run(image.strip(), shlex.split(argv_text))
+                    print(f"Yuki > Sandbox exit {result['returncode']}\n{result['stdout']}\n{result['stderr']}")
+                except (SandboxError, ValueError) as exc:
+                    print(f"Yuki > Sandbox blocked/unavailable: {exc}")
+            elif command == "/defense status":
+                print(f"Packet IDS enabled: {config['security_lab_enabled']}; firewall enabled: {config['firewall_enabled']}; dry-run: {config['firewall_dry_run']}")
+                print("Packet IDS only raises alerts; it does not automatically block sources.")
+            elif command == "/defense sniff":
+                def alert_callback(alert):
+                    print(f"Yuki alert: suspected port scan from {alert['source_ip']} across {alert['unique_ports']} ports.")
+                    if _confirm("defense:block", f"Block suspected source {alert['source_ip']}?", "high"):
+                        try:
+                            print(firewall.block_temporary(alert["source_ip"], seconds=300))
+                        except FirewallError as exc:
+                            print(f"Yuki > Block not applied: {exc}")
+                if not _confirm("defense:sniff", "Capture up to 500 packets for at most 30 seconds on the default interface.", "high"):
+                    print("Yuki > Capture cancelled.")
+                    continue
+                try:
+                    sniffer.sniff(packet_limit=500, timeout=30, on_alert=alert_callback)
+                except IDSError as exc:
+                    print(f"Yuki > IDS unavailable: {exc}")
+            elif command.startswith("/defense block "):
+                ip = command[len("/defense block "):].strip()
+                try:
+                    print(firewall.block_temporary(ip, seconds=300))
+                except FirewallError as exc:
+                    print(f"Yuki > Firewall action blocked/unavailable: {exc}")
+            elif command.startswith("/defense remove "):
+                rule_id = command[len("/defense remove "):].strip()
+                try:
+                    print(firewall.remove(rule_id))
+                except FirewallError as exc:
+                    print(f"Yuki > Firewall removal blocked/unavailable: {exc}")
+            elif command == "/metasploit status":
+                print(exploit_runner.status()["message"])
+            elif command == "/dashboard":
+                try:
+                    from ui.dashboard import run_dashboard
+                    def authorize_dashboard(actor_id, action):
+                        return (
+                            actor_id == local_workers.operator_actor_id
+                            and action in {"worker:run", "task:approve", "task:cancel"}
+                        )
 
-                run_dashboard(
-                    agent,
-                    command_handler=dashboard_command,
-                    task_runtime=local_workers.runtime,
-                    actor_id=local_workers.operator_actor_id,
-                    worker_supervisor=local_workers.supervisor,
-                    authorize=authorize_dashboard,
-                    coordinator=local_workers.coordinator,
-                    approval_session_id=local_workers.approval_session_id,
-                )
-            except RuntimeError as exc:
-                print(f"Yuki > Dashboard unavailable: {exc}")
-        else:
-            print("Yuki > No live LLM is connected yet. Use /help for supported commands.")
+                    run_dashboard(
+                        agent,
+                        command_handler=dashboard_command,
+                        task_runtime=local_workers.runtime,
+                        actor_id=local_workers.operator_actor_id,
+                        worker_supervisor=local_workers.supervisor,
+                        authorize=authorize_dashboard,
+                        coordinator=local_workers.coordinator,
+                        approval_session_id=local_workers.approval_session_id,
+                    )
+                except RuntimeError as exc:
+                    print(f"Yuki > Dashboard unavailable: {exc}")
+            else:
+                print("Yuki > No live LLM is connected yet. Use /help for supported commands.")
+
+    finally:
+        _close_owned_provider(provider)
 
 
 if __name__ == "__main__":
