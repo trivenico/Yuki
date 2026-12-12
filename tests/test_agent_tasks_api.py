@@ -208,6 +208,26 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         self.assertEqual(status, 500)
         self.assertEqual(response, {"error": "internal_error"})
 
+    def test_owner_api_rejects_tampered_persisted_proposal_binding(self):
+        status, body = self.submit()
+        self.assertEqual(status, 202)
+        task_id = body["task"]["id"]
+        with self.store._session() as db:
+            row = db.execute(
+                "SELECT payload_json FROM agent_tasks WHERE id=?", (task_id,),
+            ).fetchone()
+            payload = json.loads(row["payload_json"])
+            payload["executive_proposal_binding"]["proposal_tasks"][0]["description"] = "tampered proposal"
+            db.execute(
+                "UPDATE agent_tasks SET payload_json=? WHERE id=?",
+                (json.dumps(payload, separators=(",", ":"), sort_keys=True), task_id),
+            )
+        status, response = self.request(
+            "GET", f"/v1/agent/tasks/{task_id}", token=self.one_session.token,
+        )
+        self.assertEqual(status, 500)
+        self.assertEqual(response, {"error": "internal_error"})
+
     def test_cross_owner_approval_and_cancel_are_not_found(self):
         status, body = self.submit()
         task_id = body["task"]["id"]
