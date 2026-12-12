@@ -32,7 +32,7 @@ class SharedDesktopControllerBridge:
     )
 
     def __init__(self, chat: Any, specialist_controller: Any) -> None:
-        for name in ("respond", "list_conversations", "select_conversation", "history", "set_memory_context", "memory_context_enabled", "memory_enabled", "set_memory_enabled", "list_memories", "correct_memory", "forget_memory", "export_memory", "clear_memories", "logout"):
+        for name in ("respond", "respond_with_metadata", "list_conversations", "select_conversation", "history", "set_memory_context", "memory_context_enabled", "memory_enabled", "set_memory_enabled", "list_memories", "correct_memory", "forget_memory", "export_memory", "clear_memories", "logout"):
             if not callable(getattr(chat, name, None)):
                 raise TypeError("chat controller does not implement the shared chat contract.")
         for name in self._SPECIALIST_METHODS:
@@ -61,10 +61,17 @@ class SharedDesktopControllerBridge:
     def respond_with_metadata(self, message: str, **kwargs: Any) -> dict[str, Any]:
         self._ensure_open()
         try:
-            operation = getattr(self._chat, "respond_with_metadata", None)
-            if callable(operation):
-                return operation(message, **kwargs)
-            return {"answer": self._chat.respond(message, **kwargs), "verification": None}
+            result = self._chat.respond_with_metadata(message, **kwargs)
+            if (
+                not isinstance(result, dict)
+                or not isinstance(result.get("answer"), str)
+                or not result["answer"].strip()
+                or not isinstance(result.get("verification"), dict)
+            ):
+                raise RuntimeError(
+                    "shared chat controller returned an answer without verification provenance."
+                )
+            return result
         except PermissionError:
             self._close_after_authorization_failure()
             raise
