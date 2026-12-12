@@ -72,6 +72,9 @@ def test_owned_hybrid_close_retries_only_failed_child_cleanup():
         hybrid.close()
     assert local.closed == 1
     assert attempts["cloud"] == 1
+    # A child has already been closed: routing must stay disabled until cleanup retries.
+    with pytest.raises(RuntimeError, match="cleanup is incomplete"):
+        hybrid.generate("must not reach a closed child")
 
     hybrid.close()
     assert local.closed == 1
