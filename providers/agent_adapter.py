@@ -87,31 +87,50 @@ class ProviderAgentAdapter:
         source = stream(**kwargs)
 
         def normalized_events():
-            for event in source:
-                if not isinstance(event, Mapping) or event.get("type") != "response":
-                    yield event
-                    continue
-                if set(event) != {"type", "response"} or not isinstance(event["response"], Mapping):
-                    raise ValueError("provider stream terminal response is invalid.")
-                response = event["response"]
-                if set(response) - {"text", "tool_calls", "finish_reason", "usage"}:
-                    raise ValueError("provider stream response contains unsupported fields.")
-                usage = response.get("usage")
-                if usage is not None:
-                    if (not isinstance(usage, Mapping)
-                            or set(usage) != {"input_tokens", "output_tokens"}
-                            or any(type(value) is not int or not 0 <= value <= 10_000_000
-                                   for value in usage.values())):
-                        raise ValueError("provider stream usage metadata is invalid.")
-                    if self.usage_tracker is not None:
-                        self.usage_tracker.record(
-                            provider=type(self.provider).__name__,
-                            model=getattr(self.provider, "model", ""),
-                            input_tokens=usage["input_tokens"],
-                            output_tokens=usage["output_tokens"],
-                            estimated=False,
-                        )
-                yield {"type": "response", "response": dict(response)}
+            try:
+                for event in source:
+                    if not isinstance(event, Mapping) or event.get("type") != "response":
+                        yield event
+                        continue
+                    if set(event) != {"type", "response"} or not isinstance(event["response"], Mapping):
+                        raise ValueError("provider stream terminal response is invalid.")
+                    response = event["response"]
+                    if set(response) - {"text", "tool_calls", "finish_reason", "usage"}:
+                        raise ValueError("provider stream response contains unsupported fields.")
+                    usage = response.get("usage")
+                    if usage is not None:
+                        if (not isinstance(usage, Mapping)
+                                or set(usage) != {"input_tokens", "output_tokens"}
+                                or any(type(value) is not int or not 0 <= value <= 10_000_000
+                                       for value in usage.values())):
+                            raise ValueError("provider stream usage metadata is invalid.")
+                        if self.usage_tracker is not None:
+                            self.usage_tracker.record(
+                                provider=type(self.provider).__name__,
+                                model=getattr(self.provider, "model", ""),
+                                input_tokens=usage["input_tokens"],
+                                output_tokens=usage["output_tokens"],
+                                estimated=False,
+                            )
+                    yield {"type": "response", "response": dict(response)}
+            except BaseException as stream_error:
+                # Closing this normalized generator must also release the raw
+                # provider iterator (including a leased HTTP stream).
+                close_source = getattr(source, "close", None)
+                if callable(close_source):
+                    try:
+                        close_source()
+                    except Exception as cleanup_error:
+                        failures = tuple(getattr(stream_error, "yuki_cleanup_failures", ()))
+                        try:
+                            stream_error.yuki_cleanup_failures = failures + (cleanup_error,)
+                        except Exception:
+                            pass
+                raise
+            else:
+                close_source = getattr(source, "close", None)
+                if callable(close_source):
+                    close_source()
 
         return normalized_events()
 
