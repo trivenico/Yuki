@@ -512,7 +512,10 @@ def _shutdown_cli_resources(local_workers, task_runtime, conversation_runtime, p
                 "and provider cleanup will remain deferred."
             )
     _close_runtime_resources(task_runtime, conversation_runtime)
-    _close_provider_safely(provider)
+    if worker_stopped:
+        _close_provider_safely(provider)
+    else:
+        print("Yuki > Provider cleanup deferred until dependent worker shutdown is confirmed.")
     return worker_stopped
 
 
@@ -689,6 +692,10 @@ def main():
         raise RuntimeError(
             f"Required Yuki Brain task runtime could not be composed ({type(exc).__name__}); refusing degraded startup."
         ) from exc
+    # Register the worker dependency as soon as the task runtime is acquired.
+    # Later startup/audit failures can then never close it under a live worker.
+    if local_workers is not None:
+        _register_runtime_worker_guard(task_runtime, local_workers.controller)
     # The conversation runtime already has an earlier fallback registration.
     atexit.register(_close_runtime_resources, task_runtime, None)
     # This final composition-root hook runs first at interpreter shutdown: stop
@@ -705,8 +712,6 @@ def main():
     # The Brain task agent is the handler owned by the durable task runtime;
     # do not expose the legacy direct-provider task agent as a parallel path.
     task_agent = getattr(task_runtime, "agent_handler", None)
-    if local_workers is not None:
-        _register_runtime_worker_guard(task_runtime, local_workers.controller)
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
