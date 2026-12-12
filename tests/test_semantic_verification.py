@@ -123,6 +123,28 @@ def test_rejects_missing_or_wrong_schema():
         validate_semantic_verification("Answer", [{}], {"schema_version": 2, "coverage_complete": True, "claims": []})
 
 
+def test_rejects_unrecognized_top_level_report_fields():
+    report = _report()
+    report["confidence"] = 1.0
+    with pytest.raises(SemanticVerificationError, match="fields"):
+        validate_semantic_verification(
+            "The service has 3 replicas.",
+            [{"source": "workspace_knowledge"}],
+            report,
+        )
+
+
+def test_rejects_unrecognized_claim_fields():
+    report = _report()
+    report["claims"][0]["reasoning"] = "untrusted free-form metadata"
+    with pytest.raises(SemanticVerificationError, match="fields"):
+        validate_semantic_verification(
+            "The service has 3 replicas.",
+            [{"source": "workspace_knowledge"}],
+            report,
+        )
+
+
 def test_rejects_empty_claim_report_when_evidence_exists():
     with pytest.raises(SemanticVerificationError):
         validate_semantic_verification("Answer", [{}], {"schema_version": 1, "coverage_complete": True, "claims": []})
