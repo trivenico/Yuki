@@ -672,6 +672,66 @@ class ConversationAPITests(unittest.TestCase):
         self.assertNotIn((self.user.user_id, cid, "disconnect-request-1"),
                          self.app._active_generations)
 
+    def test_asgi_request_task_cancellation_signals_generation_worker(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        observed = threading.Event()
+        original_reply = self.app.conversations.reply
+
+        def blocking_reply(*, owner_id, conversation_id, user_text, request_id,
+                           expected_version, tools, task_result_id=None,
+                           on_text_delta, cancellation_requested):
+            deadline = threading.Event()
+            while not cancellation_requested():
+                deadline.wait(0.01)
+            observed.set()
+            return {"status": "cancelled", "version": 1}
+
+        self.app.conversations.reply = blocking_reply
+
+        async def run():
+            body = json.dumps({
+                "content": "Cancel request task", "request_id": "asgi-task-cancel-1",
+                "expected_version": 0,
+            }).encode()
+            sent = []
+            received_request = False
+
+            async def receive():
+                nonlocal received_request
+                if not received_request:
+                    received_request = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+
+            request_task = asyncio.create_task(self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            ))
+            while not sent:
+                await asyncio.sleep(0)
+            request_task.cancel()
+            try:
+                await request_task
+            except asyncio.CancelledError:
+                pass
+            await asyncio.wait_for(asyncio.to_thread(observed.wait), timeout=2.0)
+
+        try:
+            asyncio.run(run())
+        finally:
+            self.app.conversations.reply = original_reply
+
+        self.assertTrue(observed.is_set())
+        self.assertNotIn((self.user.user_id, cid, "asgi-task-cancel-1"),
+                         self.app._active_generations)
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
