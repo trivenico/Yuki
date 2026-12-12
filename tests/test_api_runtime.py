@@ -1482,5 +1482,72 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsNone(mcp_runtime._execution_ledger)
             self.assertIsNone(mcp_runtime.recovery_scanner)
 
+
+    def test_api_failure_restores_existing_mcp_scanner_after_receipt_bind(self):
+        import base64
+        import os
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization
+        from core.mcp_runtime import MCPRuntimeService
+        from core.mcp_tool_policy_store import SQLiteMCPToolPolicyStore
+        from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite"), password_iterations=100_000,
+            )
+            ledger = SQLiteToolExecutionLedger(str(root / "execution-ledger.sqlite"))
+            mcp_runtime = MCPRuntimeService(
+                connection_managers={},
+                provider_configs={},
+                policy_store=SQLiteMCPToolPolicyStore(str(root / "mcp-policy.sqlite")),
+                audit_log=SQLiteApprovalAuditLog(str(root / "mcp-audit.sqlite")),
+                execution_ledger=ledger,
+            )
+            original_scanner = mcp_runtime.recovery_scanner
+            receipt_store = SQLiteMCPProviderReceiptStore(str(root / "receipts.sqlite"))
+            private_key = Ed25519PrivateKey.generate()
+            public_key = private_key.public_key().public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )
+
+            with patch.dict(os.environ, {
+                "YUKI_TEST_PROVIDER_RECEIPT_PUBLIC_KEY": base64.b64encode(
+                    public_key,
+                ).decode("ascii"),
+            }):
+                with patch(
+                    "api.runtime.build_conversation_application_runtime",
+                    side_effect=RuntimeError("injected_application_build_failure"),
+                ):
+                    with self.assertRaisesRegex(
+                        RuntimeError, "injected_application_build_failure",
+                    ):
+                        build_conversation_runtime(
+                            {
+                                "storage_backend": "sqlite",
+                                "workspace": directory,
+                                "mcp_provider_receipt_key_refs": {
+                                    ("provider", "account"):
+                                        "YUKI_TEST_PROVIDER_RECEIPT_PUBLIC_KEY",
+                                },
+                            },
+                            auth_service=auth,
+                            agent_loop=_loop(),
+                            mcp_runtime=mcp_runtime,
+                            tool_execution_ledger=ledger,
+                            mcp_provider_receipt_store=receipt_store,
+                        )
+
+            self.assertIs(mcp_runtime.recovery_scanner, original_scanner)
+            self.assertIs(original_scanner.execution_ledger, ledger)
+            self.assertIsNone(mcp_runtime._provider_receipt_verifier)
+            self.assertIsNone(original_scanner._provider_receipt_verifier)
+            self.assertIsNone(mcp_runtime._provider_receipt_sink)
+            self.assertFalse(hasattr(mcp_runtime, "_provider_receipt_store"))
+
 if __name__ == "__main__":
     unittest.main()
