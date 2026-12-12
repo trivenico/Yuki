@@ -5,6 +5,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
+import threading
 
 from core.task_event_checkpoint_archive import TaskEventCheckpointArchiver
 from core.task_event_archive_worker import TaskEventArchiveWorker
@@ -246,6 +247,73 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
         self.assertEqual(
             self.store.task_event_anchor_status(task_id=task["id"])["counts"]["archived"], 1,
         )
+
+    def test_run_once_serializes_concurrent_archive_drains(self):
+        worker = TaskEventArchiveWorker(self.archiver)
+        entered = threading.Event()
+        release = threading.Event()
+        state_lock = threading.Lock()
+        state = {"active": 0, "maximum": 0}
+
+        def blocked_archive_pending(*, limit, now=None):
+            with state_lock:
+                state["active"] += 1
+                state["maximum"] = max(state["maximum"], state["active"])
+            entered.set()
+            if not release.wait(2):
+                raise RuntimeError("test_archive_release_timeout")
+            with state_lock:
+                state["active"] -= 1
+            return {"processed": 0, "archived": 0, "failed": 0, "results": []}
+
+        original = self.archiver.archive_pending
+        self.archiver.archive_pending = blocked_archive_pending
+        errors = []
+        first = threading.Thread(target=lambda: self._run_worker_once(worker, errors))
+        second = threading.Thread(target=lambda: self._run_worker_once(worker, errors))
+        try:
+            first.start()
+            self.assertTrue(entered.wait(1))
+            second.start()
+            release.set()
+            first.join(2)
+            second.join(2)
+        finally:
+            release.set()
+            self.archiver.archive_pending = original
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(state["maximum"], 1)
+        self.assertEqual(worker.health().cycles, 2)
+
+    @staticmethod
+    def _run_worker_once(worker, errors):
+        try:
+            worker.run_once()
+        except Exception as exc:
+            errors.append(exc)
+
+    def test_worker_retains_failed_health_after_terminal_authorization_error(self):
+        failed = threading.Event()
+        worker = TaskEventArchiveWorker(
+            self.archiver, on_health=lambda health: failed.set() if health.status == "failed" else None,
+        )
+        original = self.archiver.archive_pending
+
+        def denied(**kwargs):
+            raise PermissionError("credentials unavailable")
+
+        self.archiver.archive_pending = denied
+        try:
+            worker.start()
+            self.assertTrue(failed.wait(2))
+            self.assertEqual(worker.health().status, "failed")
+            self.assertFalse(worker.health().thread_alive)
+            self.assertTrue(worker.stop(timeout_seconds=1))
+            self.assertEqual(worker.health().status, "failed")
+        finally:
+            self.archiver.archive_pending = original
 
     def test_legacy_unverified_chain_is_not_archived(self):
         task = self.store.submit("legacy-checkpoint", {}, approval_required=False)
