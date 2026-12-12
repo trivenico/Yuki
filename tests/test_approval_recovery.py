@@ -139,6 +139,36 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
                 scanner.resolve(candidate, operator_id="admin2", decision="executed",
                                 reason="A conflicting later review was attempted")
 
+    def test_resolution_rejects_candidate_after_execution_becomes_terminal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-terminal",
+                         actor="owner-1", skill_id="email.send")
+            scanner = ApprovalRecoveryScanner(audit)
+            stale_candidate = scanner.scan()[0]
+            audit.append(event_type="executed", pending_id="pending-terminal",
+                         actor="owner-1", skill_id="email.send")
+            with self.assertRaisesRegex(ValueError, "recovery_candidate_stale"):
+                scanner.resolve(
+                    stale_candidate, operator_id="admin-1", decision="executed",
+                    reason="Verified provider receipt and matching message identifier",
+                )
+
+    def test_resolution_rejects_candidate_after_new_execution_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-retry",
+                         actor="owner-1", skill_id="email.send")
+            scanner = ApprovalRecoveryScanner(audit)
+            stale_candidate = scanner.scan()[0]
+            audit.append(event_type="execution_started", pending_id="pending-retry",
+                         actor="owner-1", skill_id="email.send")
+            with self.assertRaisesRegex(ValueError, "recovery_candidate_stale"):
+                scanner.resolve(
+                    stale_candidate, operator_id="admin-1", decision="not_executed",
+                    reason="Provider confirms no side effect occurred",
+                )
+
     def test_unresolved_review_remains_visible_and_can_be_finally_resolved(self):
         with tempfile.TemporaryDirectory() as tmp:
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
