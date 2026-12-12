@@ -193,6 +193,7 @@ def build_handlers_from_provider_manager(
     handlers = {}
     for agent_id, role in agent_roles.items():
         preferences = normalized_preferences.get(agent_id)
+        selected_name = None
         if preferences:
             if not callable(routed_factory):
                 raise TypeError("provider_manager must expose create_routed_adapter() for routed agents.")
