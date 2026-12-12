@@ -464,6 +464,42 @@ class ConversationServiceTests(unittest.TestCase):
             "verifier_not_configured",
         )
 
+    def test_duplicate_tool_evidence_identity_fails_closed(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        evidence = {
+            "id": "same-call",
+            "name": "safe_lookup",
+            "output": "balance=$500",
+            "status": "completed",
+            "execution_origin": "dispatched",
+            "trust": "untrusted_tool_output",
+            "batch_execution_id": "a" * 64,
+            "batch_turn": 1,
+        }
+        self.service.tool_execution_ledger = None
+        model_result = SimpleNamespace(
+            status="completed",
+            text="The tool says the account balance is $500.",
+            model_turns=1,
+            tool_calls=2,
+            pending_approval_ids=(),
+            tool_evidence=(dict(evidence), dict(evidence)),
+        )
+        with patch.object(self.loop, "run", return_value=model_result):
+            result = self.send(
+                text="Check my account balance",
+                request="duplicate-tool-evidence-identity",
+            )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn("$500", result["answer"])
+        self.assertEqual(
+            result["verification"]["reason"],
+            "tool_result_execution_identity_unavailable",
+        )
+
     def test_tool_answer_is_not_released_without_durable_execution_evidence(self):
         from types import SimpleNamespace
         from unittest.mock import patch
