@@ -73,6 +73,11 @@ class TaskEventArchiveWorker:
         self._consecutive_errors = 0
         self._last_cycle_at = self._last_error_code = None
 
+    def status(self) -> dict:
+        """Expose the minimal worker contract consumed by composition shutdown."""
+        health = self.health()
+        return {"thread_alive": health.thread_alive, "status": health.status}
+
     def health(self) -> TaskEventArchiveWorkerHealth:
         with self._lock:
             thread = self._thread
