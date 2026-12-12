@@ -532,36 +532,75 @@ def build_conversation_runtime(
         owner_usage_tracker_owners = weakref.WeakKeyDictionary()
 
         def resolve_owner_loop(owner_id: str) -> AgentExecutionLoop:
-            loop = wire_execution_ledger(owner_loop_resolver(owner_id))
-            if token_usage_tracker_for_owner is not None:
-                with usage_lock:
-                    prior_owner = owner_loop_scopes.get(loop)
-                    if prior_owner is not None and prior_owner != owner_id:
-                        raise ValueError("owner loop instances must not be shared across token-usage scopes.")
-                    owner_loop_scopes[loop] = owner_id
-                    tracker = owner_usage_trackers.get(owner_id)
-                    if tracker is None:
-                        tracker = token_usage_tracker_for_owner(owner_id)
-                        if not isinstance(tracker, TokenUsageTracker):
-                            raise TypeError("owner usage tracker factory must return TokenUsageTracker.")
-                        prior_tracker_owner = owner_usage_tracker_owners.get(tracker)
-                        if prior_tracker_owner is not None and prior_tracker_owner != owner_id:
-                            raise ValueError("token usage tracker instances must not be shared across owners.")
-                        if tracker.path is not None:
-                            path_key = str(tracker.path)
-                            prior_path_owner = owner_usage_paths.get(path_key)
-                            if prior_path_owner is not None and prior_path_owner != owner_id:
-                                raise ValueError("persistent token usage paths must be unique per owner.")
-                            owner_usage_paths[path_key] = owner_id
-                        owner_usage_tracker_owners[tracker] = owner_id
-                        owner_usage_trackers[owner_id] = tracker
-                    adapter = loop.model
-                    if not isinstance(adapter, ProviderAgentAdapter):
-                        raise TypeError("owner-scoped usage requires ProviderAgentAdapter model instances.")
-                    if (loop.stream_model is not None
-                            and getattr(loop.stream_model, "__self__", None) is not adapter):
-                        raise TypeError("owner-scoped usage requires the provider adapter's streaming path.")
+            # Resolve and validate before mutating caller-owned loop bindings or
+            # publishing owner/tracker registrations into the shared caches.
+            loop = owner_loop_resolver(owner_id)
+            if not isinstance(loop, AgentExecutionLoop):
+                raise TypeError("owner loop resolver must return an AgentExecutionLoop.")
+            if token_usage_tracker_for_owner is None:
+                return wire_execution_ledger(loop)
+
+            with usage_lock:
+                prior_owner = owner_loop_scopes.get(loop)
+                if prior_owner is not None and prior_owner != owner_id:
+                    raise ValueError("owner loop instances must not be shared across token-usage scopes.")
+
+                tracker = owner_usage_trackers.get(owner_id)
+                new_tracker = tracker is None
+                if new_tracker:
+                    tracker = token_usage_tracker_for_owner(owner_id)
+                    if not isinstance(tracker, TokenUsageTracker):
+                        raise TypeError("owner usage tracker factory must return TokenUsageTracker.")
+                    prior_tracker_owner = owner_usage_tracker_owners.get(tracker)
+                    if prior_tracker_owner is not None and prior_tracker_owner != owner_id:
+                        raise ValueError("token usage tracker instances must not be shared across owners.")
+                    if tracker.path is not None:
+                        path_key = str(tracker.path)
+                        prior_path_owner = owner_usage_paths.get(path_key)
+                        if prior_path_owner is not None and prior_path_owner != owner_id:
+                            raise ValueError("persistent token usage paths must be unique per owner.")
+                else:
+                    path_key = str(tracker.path) if tracker.path is not None else None
+
+                adapter = loop.model
+                if not isinstance(adapter, ProviderAgentAdapter):
+                    raise TypeError("owner-scoped usage requires ProviderAgentAdapter model instances.")
+                if (loop.stream_model is not None
+                        and getattr(loop.stream_model, "__self__", None) is not adapter):
+                    raise TypeError("owner-scoped usage requires the provider adapter's streaming path.")
+
+                approval_service = loop.approval_service
+                prior_ledger = (
+                    approval_service.execution_ledger
+                    if approval_service is not None else None
+                )
+                prior_usage_tracker = adapter.usage_tracker
+                try:
+                    wire_execution_ledger(loop)
                     adapter.set_usage_tracker(tracker)
+                except Exception as binding_error:
+                    cleanup_errors = []
+                    if approval_service is not None:
+                        try:
+                            approval_service.execution_ledger = prior_ledger
+                        except Exception as exc:
+                            cleanup_errors.append(exc)
+                    try:
+                        adapter.set_usage_tracker(prior_usage_tracker)
+                    except Exception as exc:
+                        cleanup_errors.append(exc)
+                    if cleanup_errors:
+                        binding_error.yuki_cleanup_failures = tuple(cleanup_errors)
+                    raise
+
+                # Publish cache entries only after every validation and binding
+                # step succeeds; failed attempts cannot poison future resolutions.
+                owner_loop_scopes[loop] = owner_id
+                if new_tracker:
+                    if tracker.path is not None:
+                        owner_usage_paths[path_key] = owner_id
+                    owner_usage_tracker_owners[tracker] = owner_id
+                    owner_usage_trackers[owner_id] = tracker
             return loop
 
         agent_loop_for_owner = resolve_owner_loop
