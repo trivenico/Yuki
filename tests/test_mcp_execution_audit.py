@@ -1,4 +1,5 @@
 """Tests for durable MCP execution lifecycle auditing."""
+import hashlib
 import json
 import tempfile
 import unittest
@@ -40,6 +41,12 @@ class MCPExecutionAuditTests(unittest.TestCase):
             self.assertEqual([e["event_type"] for e in reversed(log.list_events())],
                              ["execution_started", "executed"])
             self.assertTrue(log.verify_chain())
+            events = list(reversed(log.list_events()))
+            expected_payload_hash = hashlib.sha256(
+                b'{"secret_payload":"must-not-be-stored"}'
+            ).hexdigest()
+            self.assertEqual([event["payload_hash"] for event in events],
+                             [expected_payload_hash, expected_payload_hash])
             with open(path, "rb") as handle:
                 raw = handle.read()
             self.assertNotIn(b"must-not-be-stored", raw)
