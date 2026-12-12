@@ -243,6 +243,19 @@ class TaskToolRecoveryService:
         # let one record override a contradictory terminal audit event.
         if decision == "executed" and state != "completed":
             raise TaskToolRecoveryError("ledger_does_not_confirm_execution")
+        if decision == "executed":
+            try:
+                verified_result = self._ledger.get_result(
+                    candidate["execution_id"], candidate["call_id"],
+                )
+            except ExecutionLedgerConflict as exc:
+                raise TaskToolRecoveryError("ledger_result_not_verified") from exc
+            if (
+                not isinstance(verified_result, dict)
+                or verified_result.get("tool_name") != candidate["tool_name"]
+                or verified_result.get("payload_hash") != approval["payload_hash"]
+            ):
+                raise TaskToolRecoveryError("ledger_result_identity_mismatch")
         if decision == "not_executed" and state not in {"prepared", "claimed"}:
             raise TaskToolRecoveryError("ledger_cannot_prove_non_execution")
         if (
@@ -316,7 +329,9 @@ class TaskToolRecoveryService:
             or committed.get("action_digest") != candidate["action_digest"]
             or committed.get("tool_name") != candidate["tool_name"]
             or committed.get("event_type") != "task_tool_recovery_resolved"
+            or committed.get("worker_id_hash") != self._audit._digest(operator_id)
             or committed.get("metadata", {}).get("resolution") != decision
+            or committed.get("metadata", {}).get("reason_hash") != self._audit._digest(reason.strip())
         ):
             raise TaskToolRecoveryError("recovery_audit_commit_mismatch")
         if (record is not None and candidate["call_id"] is not None
