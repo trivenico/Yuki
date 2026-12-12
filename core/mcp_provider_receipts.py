@@ -102,7 +102,7 @@ class Ed25519MCPProviderReceiptVerifier:
         except Exception as exc:
             raise PermissionError("provider_receipt_signature_verification_failed") from exc
         try:
-            first_use = self._replay_guard(provider_id, account_id, claims["receipt_id"])
+            first_use = self._replay_guard(provider_id, account_id, claims["receipt_id"], candidate.execution_id, candidate.call_id)
         except Exception as exc:
             raise PermissionError("provider_receipt_replay_check_unavailable") from exc
         if first_use is not True:
