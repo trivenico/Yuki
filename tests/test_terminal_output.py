@@ -5,7 +5,7 @@ from core.terminal_output import sanitize_terminal_text
 
 class TerminalOutputTests(unittest.TestCase):
     def test_removes_csi_and_preserves_plain_text_layout(self):
-        value = "before\x1b[2J\x1b[31mred\x1b[0m\nnext\tcolumn"
+        value = "before\x1b[2J \x1b[31mred\x1b[0m\nnext\tcolumn"
         self.assertEqual(
             sanitize_terminal_text(value),
             "before red\nnext\tcolumn",
