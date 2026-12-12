@@ -209,6 +209,16 @@ class AuthenticatedResearchReceiptIngress:
             expected_runner_config_digest=challenge.runner_config_digest,
             expected_manifest_digest=challenge.manifest_digest,
         )
+        # Re-check the operator registry after parsing and challenge lookup,
+        # immediately before the durable nonce-consumption operation. This
+        # narrows the revocation race without pretending the two SQLite
+        # ledgers share an atomic transaction.
+        current_authorization = self._identities.authorize(
+            certificate_sha256=authenticated_peer.certificate_sha256,
+            spiffe_id=authenticated_peer.spiffe_id,
+        )
+        if current_authorization != authorized:
+            raise PermissionError("research_runner_identity_mapping_changed")
         try:
             return self._receipts.verify_and_record(
                 payload=payload, signature=signature, **bindings,
