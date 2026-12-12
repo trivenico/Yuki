@@ -527,3 +527,33 @@ def test_optional_unsupported_tts_backend_does_not_block_brain_startup(monkeypat
     assert "Optional TTS unavailable (ValueError)" in output
     assert "Brain chat remains available" in output
 
+def test_optional_component_failure_uses_disabled_fallback_without_raising(capsys):
+    from main import _build_optional_component
+
+    fallback = object()
+    result = _build_optional_component(
+        "network reconnaissance",
+        lambda: (_ for _ in ()).throw(ValueError("invalid optional allow-list")),
+        lambda: fallback,
+    )
+
+    assert result is fallback
+    output = capsys.readouterr().out
+    assert "Optional network reconnaissance unavailable (ValueError)" in output
+    assert "Brain core will continue" in output
+
+
+def test_optional_component_success_does_not_construct_fallback():
+    from main import _build_optional_component
+
+    primary = object()
+    fallback_calls = []
+    result = _build_optional_component(
+        "speech recognition",
+        lambda: primary,
+        lambda: fallback_calls.append(True),
+    )
+
+    assert result is primary
+    assert fallback_calls == []
+
