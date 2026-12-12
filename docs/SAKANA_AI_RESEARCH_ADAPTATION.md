@@ -209,3 +209,12 @@ The authenticated receipt ingress now handles a lost-success-response retry with
 ### Stable receipt-ingress error semantics
 
 Receipt submission now separates invalid signed content from durable-ledger outages. Signature, schema, challenge, and replay rejections map to a stable client error response; unavailable receipt storage maps to a generic service-unavailable response. The HTTP adapter does not return exception strings, SQL details, signature diagnostics, or internal paths. A pure error-mapping regression test covers authorization failures, invalid receipts, malformed requests, ledger outages, and unexpected internal exceptions. Tests remain unexecuted.
+
+
+### Runner revocation and concurrent receipt delivery
+
+The authenticated ingress now re-reads the operator-managed runner identity registry immediately before attempting durable receipt acceptance. A mapping revoked or changed during envelope parsing and challenge resolution is rejected. This narrows, but does not eliminate, the cross-database race: the identity registry and receipt ledger are separate SQLite transactions, so operators must still treat revocation as a control-plane operation and stop/restart the listener when rotating its trust material.
+
+The mTLS server loads its client CA and certificate-revocation list into an in-memory TLS context at construction. Replacing the CRL file alone does not refresh an already-running context; a supervised listener restart is required to load updated revocation material. The identity registry is queried per request and provides an additional live authorization check.
+
+The receipt nonce is consumed under a SQLite write transaction. Concurrent exact retransmissions resolve through the immutable receipt lookup and must converge on the original receipt ID; altered payloads remain rejected. Regression coverage for concurrent retransmission and a registry revocation between the two authorization checks has been authored but not executed.
