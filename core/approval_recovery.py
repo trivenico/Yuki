@@ -64,11 +64,33 @@ class ApprovalRecoveryScanner:
     def _ledger_binding(self, candidate: ApprovalRecoveryCandidate) -> dict[str, Any]:
         """Resolve an explicit trusted link between audit and ledger identities."""
         if self._ledger_binding_resolver is None:
-            raise PermissionError("Approval-to-ledger execution identity is not configured.")
-        try:
-            binding = self._ledger_binding_resolver(candidate)
-        except Exception as exc:
-            raise PermissionError("Approval-to-ledger identity resolution failed closed.") from exc
+            # MCP audit events bind exactly one remote call to the execution ID.
+            # Their structured identity and digest are already authenticated by
+            # the verified append-only audit chain; never infer generic workflow
+            # bindings from an untrusted caller or a model-supplied identifier.
+            if (isinstance(candidate.skill_id, str) and candidate.skill_id.startswith("mcp:")
+                    and isinstance(candidate.execution_id, str)
+                    and isinstance(candidate.call_id, str)
+                    and isinstance(candidate.payload_hash, str)):
+                binding = {
+                    "execution_id": candidate.execution_id,
+                    "calls": ((candidate.call_id, candidate.skill_id[4:][:128], candidate.payload_hash),),
+                }
+                # The audited skill identifier is a stable provider/account/tool
+                # digest, not the literal MCP tool name; use the ledger's own
+                # recorded tool name only after validating its exact call digest.
+                records = self._execution_ledger.list_for_execution(candidate.execution_id)
+                match = [item for item in records if item.get("call_id") == candidate.call_id]
+                if len(match) != 1:
+                    raise PermissionError("MCP audit identity has no unique ledger call.")
+                binding["calls"] = ((candidate.call_id, match[0].get("tool_name"), candidate.payload_hash),)
+            else:
+                raise PermissionError("Approval-to-ledger execution identity is not configured.")
+        else:
+            try:
+                binding = self._ledger_binding_resolver(candidate)
+            except Exception as exc:
+                raise PermissionError("Approval-to-ledger identity resolution failed closed.") from exc
         if not isinstance(binding, dict) or set(binding) != {"execution_id", "calls"}:
             raise PermissionError("Approval-to-ledger identity binding is invalid.")
         execution_id = binding["execution_id"]
