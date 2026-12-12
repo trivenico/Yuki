@@ -53,6 +53,17 @@ class MCPExecutionAuditTests(unittest.TestCase):
             self.assertNotIn(b"owner", raw)
             self.assertEqual(transport.calls, 1)
 
+    def test_payload_hash_tampering_breaks_audit_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "audit.sqlite3")
+            log = SQLiteApprovalAuditLog(path)
+            self._client(log, FakeTransport()).call_tool("publish", {"target": "safe"})
+            import sqlite3
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE approval_audit_events SET payload_hash=? WHERE event_type='execution_started'",
+                           ("0" * 64,))
+            self.assertFalse(log.verify_chain())
+
     def test_transport_failure_is_unknown_and_never_retried(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
