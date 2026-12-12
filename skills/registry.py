@@ -49,6 +49,8 @@ from companion.identity_manager import IdentityManager
 from skills.role_skill import RoleSkill
 from skills.github_push import GitHubPushSkill
 from skills.mcp_plugin import MCPPluginSkill
+from core.approval_audit import SQLiteApprovalAuditLog
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from skills.github_lifecycle import GitHubLifecycleSkill
 from skills.connector_management import ConnectorManagementSkill
 from core.plugin_loader import PluginLoader
@@ -92,6 +94,13 @@ class SkillRegistry:
         configured_github_roots = [root]
         if github_allowed_roots:
             configured_github_roots.extend(Path(item).expanduser().resolve() for item in github_allowed_roots)
+        mcp_execution_ledger = None
+        mcp_execution_audit_log = None
+        if mcp_servers:
+            state_root = root / ".yuki_state"
+            state_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            mcp_execution_ledger = SQLiteToolExecutionLedger(str(state_root / "mcp_tool_execution.sqlite3"))
+            mcp_execution_audit_log = SQLiteApprovalAuditLog(str(state_root / "mcp_execution_audit.sqlite3"))
         registry = cls((
             TimeSkill(), SystemSkill(), FileSkill(root), InterviewSkill(), CourseCoachSkill(), WebSkill(allowed_hosts=web_allowed_hosts),
             GmailReadSkill(enabled=gmail_enabled, credentials_path=gmail_credentials, token_path=gmail_token),
@@ -106,7 +115,8 @@ class SkillRegistry:
             SmartHomeFullSkill(), DeviceScannerSkill(), CarIntegrationSkill(), CanvasWorkspaceSkill(root),
             FinancialManagerSkill(root), HealthAgentSkill(root), HomeSecuritySkill(root),
             MessagingExpandedSkill(root), TieredAutonomySkill(root),
-            RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
+            RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers, execution_ledger=mcp_execution_ledger,
+                execution_audit_log=mcp_execution_audit_log), ConnectorManagementSkill(servers=mcp_servers),
         ))
         # Installed packs contain bounded, data-only guidance. They are loaded from
         # the shared YUKI_HOME data root and remain subject to the normal skill
