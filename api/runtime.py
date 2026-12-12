@@ -511,7 +511,6 @@ def build_conversation_runtime(
         service.execution_ledger = tool_execution_ledger
         return loop
 
-    wire_execution_ledger(agent_loop)
     if agent_loop_for_owner is not None:
         if not callable(agent_loop_for_owner):
             raise TypeError("agent_loop_for_owner must be callable.")
@@ -683,8 +682,21 @@ def build_conversation_runtime(
     mcp_binding_state = (
         mcp_runtime.begin_binding_transaction() if mcp_runtime is not None else None
     )
+    # Defer caller-owned scanner/model mutations until the rollback boundary.
+    # Their exact prior references are restored if any later API wiring fails.
+    approval_scanner_prior_ledger = (
+        approval_recovery_scanner.execution_ledger
+        if approval_recovery_scanner is not None else None
+    )
+    primary_approval_service_prior_ledger = (
+        primary_approval_service.execution_ledger
+        if primary_approval_service is not None else None
+    )
     application = None
     try:
+        if approval_recovery_scanner is not None and tool_execution_ledger is not None:
+            approval_recovery_scanner.attach_execution_ledger(tool_execution_ledger)
+        wire_execution_ledger(agent_loop)
         if mcp_runtime is not None and tool_execution_ledger is not None:
             mcp_runtime.bind_execution_ledger(tool_execution_ledger)
         if mcp_runtime is not None and mcp_provider_receipt_store is not None:
@@ -842,6 +854,19 @@ def build_conversation_runtime(
             except Exception:
                 existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
                 composition_error.yuki_cleanup_failures = existing + (application,)
+        if approval_recovery_scanner is not None:
+            try:
+                with approval_recovery_scanner._binding_lock:
+                    approval_recovery_scanner._execution_ledger = approval_scanner_prior_ledger
+            except Exception as rollback_error:
+                existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
+                composition_error.yuki_cleanup_failures = existing + (rollback_error,)
+        if primary_approval_service is not None:
+            try:
+                primary_approval_service.execution_ledger = primary_approval_service_prior_ledger
+            except Exception as rollback_error:
+                existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
+                composition_error.yuki_cleanup_failures = existing + (rollback_error,)
         if mcp_runtime is not None and mcp_binding_state is not None:
             try:
                 mcp_runtime.rollback_binding_transaction(mcp_binding_state)
