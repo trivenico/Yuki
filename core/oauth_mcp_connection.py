@@ -47,7 +47,15 @@ class OAuthMCPConnectionManager:
         client = self.create_client(owner_id=owner_id, account_id=account_id, endpoint=endpoint,
             allowed_hosts=allowed_hosts, allowed_tools=(), approver=lambda _n, _a: False,
             required_scopes=required_scopes, timeout=timeout)
-        return discover_mcp_tools(client, owner_id=owner_id, provider_id=self._provider_id, account_id=account_id)
+        try:
+            return discover_mcp_tools(
+                client, owner_id=owner_id, provider_id=self._provider_id,
+                account_id=account_id,
+            )
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
 
     def create_policy_client(self, *, owner_id: str, account_id: str, endpoint: str, allowed_hosts,
                              policy_registry, granted_scopes, owner_approval, audit, current_revision,
