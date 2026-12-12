@@ -83,6 +83,7 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
                 agent_loop_for_owner=lambda owner: _agent_loop(),
                 owner_loop_lifecycle=resources,
             )
+            self.assertIs(runtime.owner_loop_lifecycle, resources)
             runtime.close()
             runtime.close()
             self.assertEqual(resources.close_calls, 1)
