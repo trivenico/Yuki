@@ -81,6 +81,31 @@ def test_cli_ask_route_uses_the_brain_acceptance_pipeline():
     assert "ask" not in calls
 
 
+def test_cli_task_route_uses_durable_brain_task_runtime():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    module = ast.parse(source)
+    main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    task_branch = next(
+        node for node in ast.walk(main)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Call)
+        and isinstance(node.test.func, ast.Attribute)
+        and node.test.func.attr == "startswith"
+        and node.test.args
+        and isinstance(node.test.args[0], ast.Constant)
+        and node.test.args[0].value == "/task "
+    )
+    calls = {
+        node.func.id for node in ast.walk(task_branch)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "_run_durable_task" in calls
+    assert "run" not in calls
+
+
 def test_cli_direct_cloud_answer_route_is_disabled():
     import ast
     from pathlib import Path
