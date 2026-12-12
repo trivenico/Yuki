@@ -223,3 +223,7 @@ The receipt nonce is consumed under a SQLite write transaction. Concurrent exact
 ### Durable receipt recovery across process restarts
 
 The receipt-ledger regression suite now covers recovery after reopening the SQLite store: the accepted immutable receipt remains retrievable by owner and nonce, an exact signed retransmission resolves to the original receipt ID, and the challenge remains in the consumed state. It also checks that an expired challenge remains marked expired after reopening the ledger. These tests are authored but have not been executed. This validates local SQLite persistence and retry semantics; it does not establish backup/restore readiness, multi-host coordination, or trusted runner execution.
+
+### Monotonic runner identity revocation
+
+The SQLite operator identity registry now serializes revocation with BEGIN IMMEDIATE, reads the active registration timestamp, and rejects a revocation timestamp earlier than registration. The authorization mapping remains active after a rejected backdated revocation; a valid revocation is committed atomically and immediately affects subsequent registry lookups. Regression coverage for backdated revocation and continued authorization has been authored but not executed. This protects registry timestamp ordering; it does not make the registry tamper-proof against an operator or attacker with direct database-file write access.
