@@ -281,7 +281,7 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         def draft(**kwargs):
             attempts["draft"] += 1
             calls.append("draft")
-            self.assertEqual(kwargs["prior_results"]["research"]["evidence"], "persisted")
+            self.assertEqual(kwargs["prior_results"]["research"]["result"]["evidence"], "persisted")
             if attempts["draft"] == 1:
                 raise RetryableTaskError("transient provider failure")
             return {"status": "completed", "artifact_id": "draft-1"}
