@@ -405,6 +405,25 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "task event chain integrity status is invalid"):
             self.store.event_chain_status(task["id"])
 
+    def test_event_append_refuses_corrupted_existing_chain(self):
+        task = self.store.submit("append-corrupted-chain", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_event_chain_state SET head_hash=? WHERE task_id=?",
+                ("f" * 64, task["id"]),
+            )
+        with self.store._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            before = db.execute(
+                "SELECT COUNT(*) FROM agent_task_events WHERE task_id=?", (task["id"],)
+            ).fetchone()[0]
+            with self.assertRaisesRegex(ValueError, "task event chain head or count mismatch"):
+                self.store._event(db, task["id"], "forged_append", {})
+            after = db.execute(
+                "SELECT COUNT(*) FROM agent_task_events WHERE task_id=?", (task["id"],)
+            ).fetchone()[0]
+            self.assertEqual(after, before)
+
     def test_event_history_reads_reject_missing_task(self):
         with self.assertRaisesRegex(KeyError, "task not found"):
             self.store.events("missing-task-event-history")
