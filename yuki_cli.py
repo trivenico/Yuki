@@ -15,6 +15,7 @@ from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
 from core.readiness import build_readiness_report
 from providers.factory import create_provider
+from core.provider_application_runtime import build_provider_application_runtime
 from core.provider_setup import run_provider_setup
 
 
@@ -213,9 +214,21 @@ def run_cli(
                 except Exception:
                     output_fn("Yuki: Chat storage could not close cleanly.")
 
+    provider_runtime = None
+    legacy_provider = None
     try:
         config = config_loader()
-        provider = provider_factory(config)
+        if provider_factory is create_provider:
+            workspace = Path(config.get("workspace", ".")).expanduser()
+            provider_runtime = build_provider_application_runtime(
+                config, state_path=workspace / "provider-selection.json",
+            )
+            provider = provider_runtime.adapter.provider
+        else:
+            # Preserve the explicit provider-factory seam used by embedders and
+            # tests; normal packaged CLI startup always uses the shared runtime.
+            legacy_provider = provider_factory(config)
+            provider = legacy_provider
     except Exception as exc:
         output_fn(f"Yuki could not initialize the configured provider ({type(exc).__name__}).")
         return 2
@@ -279,12 +292,15 @@ def run_cli(
 
         return 2
     finally:
-        close = getattr(provider, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                output_fn("Yuki: Provider cleanup failed.")
+        try:
+            if provider_runtime is not None:
+                provider_runtime.close()
+            else:
+                close = getattr(legacy_provider, "close", None)
+                if callable(close):
+                    close()
+        except Exception:
+            output_fn("Yuki: Provider cleanup failed.")
 
 def main() -> int:
     try:
