@@ -277,6 +277,31 @@ def resolve_specialist_capabilities(
     return required_capabilities
 
 
+
+class SpecialistIntentPlanner:
+    """Decorate a deterministic planner with catalog-aware capability routing."""
+
+    def __init__(self, planner):
+        if not callable(getattr(planner, "decompose", None)):
+            raise TypeError("planner must provide decompose().")
+        self.planner = planner
+
+    def decompose(self, goal: str):
+        from dataclasses import replace
+
+        tasks = self.planner.decompose(goal)
+        return tuple(
+            replace(
+                task,
+                required_capabilities=resolve_specialist_capabilities(
+                    task.required_capabilities, task.description,
+                ),
+            )
+            for task in tasks
+        )
+
+
+
 def build_specialist_agents() -> tuple[SpecialistAgent, ...]:
     """Create coordinator definitions with one unique capability per specialist."""
     return tuple(
