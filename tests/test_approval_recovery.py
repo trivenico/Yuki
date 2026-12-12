@@ -32,6 +32,42 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
         if state == "completed":
             ledger.complete(execution_id, "call_1", "Provider receipt verified")
         return ledger
+    def test_scanner_binding_waits_for_in_progress_scan(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+            scanner = ApprovalRecoveryScanner(audit)
+            entered = threading.Event()
+            release = threading.Event()
+            attached = threading.Event()
+            original_verify = audit.verify_chain
+
+            def blocking_verify():
+                entered.set()
+                release.wait(1.0)
+                return original_verify()
+
+            audit.verify_chain = blocking_verify
+            scan_thread = threading.Thread(target=scanner.scan)
+            scan_thread.start()
+            self.assertTrue(entered.wait(1.0))
+
+            def attach():
+                scanner.attach_execution_ledger(ledger)
+                attached.set()
+
+            attach_thread = threading.Thread(target=attach)
+            attach_thread.start()
+            self.assertFalse(attached.wait(0.05))
+            release.set()
+            scan_thread.join(timeout=1.0)
+            attach_thread.join(timeout=1.0)
+            self.assertTrue(attached.is_set())
+            self.assertIs(scanner.execution_ledger, ledger)
+            self.assertFalse(scan_thread.is_alive())
+            self.assertFalse(attach_thread.is_alive())
+
     def test_mcp_audit_identity_can_bind_its_single_ledger_call_without_external_resolver(self):
         import tempfile
         from pathlib import Path
