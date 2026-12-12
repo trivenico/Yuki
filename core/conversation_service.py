@@ -1836,13 +1836,17 @@ class ConversationService:
                                     or not isinstance(item.get("name"), str) or not item["name"]
                                     or not isinstance(item.get("output"), str)
                                     or len(item["output"]) > 3_700
-                                    or item.get("trust") != "untrusted_tool_output"\n                                    or not isinstance(item.get("batch_execution_id"), str)\n                                    or len(item["batch_execution_id"]) != 64\n                                    or any(ch not in "0123456789abcdef" for ch in item["batch_execution_id"])
+                                    or item.get("trust") != "untrusted_tool_output"
+                                    or not isinstance(item.get("batch_execution_id"), str)
+                                    or len(item["batch_execution_id"]) != 64
+                                    or any(ch not in "0123456789abcdef" for ch in item["batch_execution_id"])
                                 ):
                                     raise ValueError("guarded tool evidence failed validation")
                                 semantic_evidence.append({
                                     "kind": "tool_result",
                                     "source": "guarded_tool",
-                                    "execution_id": tool_execution_id,
+                                    "conversation_execution_id": tool_execution_id,
+                                    "execution_id": item["batch_execution_id"],
                                     "call_id": item["id"],
                                     "tool_name": item["name"],
                                     "status": item["status"],
