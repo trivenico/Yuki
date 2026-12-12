@@ -314,6 +314,8 @@ class MCPRuntimeService:
             raise ValueError("provider_account_required")
         if not callable(owner_approval):
             raise ValueError("owner_approval_callback_required")
+        if self._execution_ledger is None:
+            raise ValueError("durable_mcp_execution_ledger_required")
         config = self._configs[provider_id]
         required = set(config.required_scopes)
         if not isinstance(granted_scopes, (tuple, list, set, frozenset)):
