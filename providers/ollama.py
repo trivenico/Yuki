@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 
 class OllamaProvider:
+    supports_concurrent_calls = True
     """Talk to a local or HTTPS Ollama endpoint; never silently routes to cloud."""
 
     availability_scope = "server_and_model_verified"
