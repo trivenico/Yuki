@@ -18,12 +18,7 @@ from yuki_agent_runtime import TaskStore
 TaskHandler = Callable[..., Any]
 
 
-class RetryableTaskError(Exception):
-    """Handler signal that replay is safe within the task attempt budget.
-
-    Raise only when external effects are protected by stable idempotency keys.
-    TaskStore still fences ambiguous approved-tool outcomes.
-    """
+from core.task_errors import RetryableTaskError
 
 
 class TaskWorkerCoordinator:
