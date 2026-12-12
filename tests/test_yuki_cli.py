@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from yuki_cli import build_parser, run_cli
+from automation.agent_coordinator import AgentPlan, PlannedSubtask
 
 
 class FakeProvider:
@@ -31,6 +32,78 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+
+    def test_brain_plan_uses_local_brain_runtime_and_closes_it(self):
+        plan = AgentPlan(
+            plan_id="plan-123",
+            idempotency_key="brain:request-1",
+            created_at="2026-12-12T00:00:00+00:00",
+            subtasks=(
+                PlannedSubtask(
+                    subtask_id="research", agent_id="yuki_market_research",
+                    description="Research the market", required_capabilities=("market_research",),
+                    required_permissions=(), depends_on=(), requires_approval=True,
+                    task_id="task-123", status="pending_approval",
+                ),
+            ),
+        )
+        brain = Mock()
+        brain.create_plan.return_value = plan
+        runtime = SimpleNamespace(brain=brain, close=Mock())
+        output = []
+        code = run_cli(
+            ["brain", "plan", "Research the market", "--request-id", "request-1"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-brain-test"},
+            brain_runtime_factory=lambda config: runtime,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        brain.create_plan.assert_called_once_with(
+            "Research the market", idempotency_key="request-1",
+        )
+        self.assertEqual(json.loads(output[0])["plan_id"], "plan-123")
+        runtime.close.assert_called_once_with()
+
+    def test_brain_status_uses_durable_plan_id(self):
+        plan = AgentPlan("plan-456", "brain:key", "2026-12-12T00:00:00Z", ())
+        brain = Mock()
+        brain.get_plan.return_value = plan
+        runtime = SimpleNamespace(brain=brain, close=Mock())
+        output = []
+        code = run_cli(
+            ["brain", "status", "plan-456"],
+            config_loader=lambda: {},
+            brain_runtime_factory=lambda config: runtime,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        brain.get_plan.assert_called_once_with("plan-456")
+        self.assertEqual(json.loads(output[0])["plan_id"], "plan-456")
+        runtime.close.assert_called_once_with()
+
+    def test_brain_command_failure_is_sanitized_and_runtime_is_closed(self):
+        runtime = SimpleNamespace(
+            brain=SimpleNamespace(create_plan=Mock(side_effect=RuntimeError("secret data"))),
+            close=Mock(),
+        )
+        output = []
+        code = run_cli(
+            ["brain", "plan", "Research"],
+            config_loader=lambda: {},
+            brain_runtime_factory=lambda config: runtime,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 4)
+        self.assertEqual(output, ["Yuki Brain request failed (RuntimeError)."])
+        self.assertNotIn("secret data", output[0])
+        runtime.close.assert_called_once_with()
+
+    def test_brain_subcommands_are_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("brain", choices)
+        self.assertIn("plan", choices["brain"]._subparsers._group_actions[0].choices)
+        self.assertIn("status", choices["brain"]._subparsers._group_actions[0].choices)
 
     def test_web_command_dispatches_without_provider_initialization(self):
         launcher = Mock(return_value=0)
