@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from threading import Event, Thread
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -138,6 +139,51 @@ class AgentActivationRegistryTests(unittest.TestCase):
             [event["action"] for event in self.registry.audit(agent_id="research")],
             ["activated", "activated", "rolled_back"],
         )
+
+    def test_execution_guard_fences_independent_registry_process_state(self):
+        approved = self.publish("1.0.0")
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=approved["digest"], now=self.now,
+        )
+        root = Path(self.tmp.name)
+        other_catalog = AgentManifestStore(
+            str(root / "catalog.sqlite3"),
+            reviewer_id="admin", reviewer_token="t" * 40,
+        )
+        other_registry = AgentActivationRegistry(
+            str(root / "activation.sqlite3"), other_catalog,
+            {"research": TrustedHandlerBinding(
+                self.handler, frozenset({"research"}), frozenset(),
+            )},
+        )
+        started = Event()
+        finished = Event()
+        errors = []
+
+        def deactivate_from_independent_registry():
+            started.set()
+            try:
+                other_registry.deactivate(
+                    actor_id="admin", agent_id="research",
+                    expected_version="1.0.0",
+                    expected_digest=approved["digest"], now=self.now,
+                )
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                finished.set()
+
+        with self.registry.execution_guard():
+            thread = Thread(target=deactivate_from_independent_registry)
+            thread.start()
+            self.assertTrue(started.wait(1))
+            self.assertFalse(finished.wait(0.05))
+        thread.join(timeout=2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(finished.is_set())
+        self.assertIsNone(self.registry.get_active(agent_id="research"))
 
     def test_revoked_pin_fails_closed_and_deactivation_is_guarded(self):
         approved = self.publish("1.0.0")
