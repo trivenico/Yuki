@@ -231,7 +231,8 @@ class SQLiteConversationToolRecoveryAuditLog:
                     execution_id,call_id,action_digest,tool_name,decision,created_at,event_hash
                     FROM conversation_tool_recovery_events
                     WHERE owner_id=? AND conversation_id=? AND execution_id=? AND call_id=?
-                    ORDER BY event_id DESC LIMIT 1""",                    (owner_id, conversation_id, execution_id, call_id)).fetchone()
+                    ORDER BY event_id DESC LIMIT 1""",
+                    (owner_id, conversation_id, execution_id, call_id)).fetchone()
                 db.execute("COMMIT")
             except Exception:
                 db.execute("ROLLBACK")
