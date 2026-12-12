@@ -807,6 +807,41 @@ class AgentExecutionLoopTests(unittest.TestCase):
             loop.run("Hi", tools=[], on_text_delta=lambda delta: None)
         self.assertEqual(closed, [True])
 
+    def test_stream_cleanup_failure_prevents_successful_model_turn(self):
+        def stream_model(**kwargs):
+            try:
+                yield {"type": "text_delta", "text": "apparently complete"}
+            finally:
+                raise RuntimeError("provider lease close failed")
+
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            self.protocol,
+            stream_model=stream_model,
+        )
+        with self.assertRaisesRegex(AgentExecutionError, "cleanup failed"):
+            loop.run("Hi", tools=[], on_text_delta=lambda delta: None)
+
+    def test_stream_cleanup_failure_is_attached_to_primary_stream_error(self):
+        def stream_model(**kwargs):
+            try:
+                yield {"type": "unknown"}
+            finally:
+                raise RuntimeError("provider lease close failed")
+
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            self.protocol,
+            stream_model=stream_model,
+        )
+        with self.assertRaises(AgentExecutionError) as raised:
+            loop.run("Hi", tools=[], on_text_delta=lambda delta: None)
+        self.assertTrue(any(
+            isinstance(error, RuntimeError)
+            and str(error) == "provider lease close failed"
+            for error in getattr(raised.exception, "yuki_cleanup_failures", ())
+        ))
+
     def test_streamed_text_must_match_final_provider_text(self):
         def stream_model(**kwargs):
             yield {"type": "text_delta", "text": "visible"}
