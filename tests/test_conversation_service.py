@@ -1117,6 +1117,54 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertTrue(replay["replayed"])
         self.assertEqual(len(self.observed), 1)
 
+    def test_duplicate_plan_and_memory_branches_forward_request_id_to_replay(self):
+        class Proposal:
+            goal = "Create a safe plan"
+            request_digest = "a" * 64
+            proposal_digest = "b" * 64
+            dispatchable = False
+            activation_state = "inactive"
+            tasks = ()
+
+        for intent_name in ("plan", "remember"):
+            with self.subTest(intent=intent_name):
+                service = ConversationService(self.store, self.loop)
+                conversation = service.create(owner_id="owner-a")
+                request_id = "duplicate-" + intent_name
+                intent = type("Intent", (), {
+                    "name": intent_name, "confidence": 1.0,
+                    "requires_consent": False, "requires_approval": False,
+                    "reason": "test",
+                })()
+                service.intent_router.route = lambda _text, value=intent: value
+                if intent_name == "plan":
+                    service.executive_planner = type(
+                        "Planner", (), {"propose": lambda _self, _goal: Proposal()}
+                    )()
+
+                service.store.append_message = lambda **_kwargs: {
+                    "created": False,
+                    "message": {"sequence": 1, "message_id": "existing-user"},
+                }
+                observed = {}
+
+                def replay_spy(**kwargs):
+                    observed.update(kwargs)
+                    return {"status": "replayed", "replayed": True}
+
+                service._replay_or_conflict = replay_spy
+                result = service.reply(
+                    owner_id="owner-a",
+                    conversation_id=conversation["conversation_id"],
+                    user_text=("Create a safe plan" if intent_name == "plan" else "Remember this detail"),
+                    request_id=request_id,
+                    expected_version=0,
+                    tools=[],
+                )
+                self.assertTrue(result["replayed"])
+                self.assertEqual(observed["request_id"], request_id)
+                self.assertEqual(observed["user_message"]["message_id"], "existing-user")
+
     def test_tool_backed_answer_does_not_claim_independent_verification(self):
         invoked = []
         verifier_calls = []
