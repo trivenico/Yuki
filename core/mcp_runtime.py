@@ -99,6 +99,7 @@ class MCPRuntimeService:
         audit_log: SQLiteApprovalAuditLog,
         execution_ledger=None,
         trusted_tool_definitions: Mapping[tuple[str, str], "MCPTrustedToolDefinition"] | None = None,
+        provider_receipt_verifier=None,
     ):
         if not isinstance(connection_managers, Mapping) or not isinstance(provider_configs, Mapping):
             raise TypeError("trusted_mcp_provider_mappings_required")
@@ -138,7 +139,10 @@ class MCPRuntimeService:
         self._recovery_scanner = None
         if execution_ledger is not None:
             from core.approval_recovery import ApprovalRecoveryScanner
-            self._recovery_scanner = ApprovalRecoveryScanner(audit_log, execution_ledger)
+            self._recovery_scanner = ApprovalRecoveryScanner(
+                audit_log, execution_ledger,
+                provider_receipt_verifier=provider_receipt_verifier,
+            )
         definitions = {} if trusted_tool_definitions is None else trusted_tool_definitions
         if not isinstance(definitions, Mapping):
             raise TypeError("trusted_mcp_tool_definitions_mapping_required")
