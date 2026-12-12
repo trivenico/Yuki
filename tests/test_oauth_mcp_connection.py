@@ -38,11 +38,24 @@ class CapturingClient:
 
 
 class DiscoveryClient(CapturingClient):
+    def __init__(self, endpoint, **kwargs):
+        super().__init__(endpoint, **kwargs)
+        self.closed = False
+        type(self).last_client = self
+
     def initialize(self):
         return {"server_info": {"name": "provider"}, "protocol_version": "2025-03-26"}
 
     def list_tools(self):
         return [{"name": "read_profile", "description": "Read profile", "input_schema": {}}]
+
+    def close(self):
+        self.closed = True
+
+
+class FailingDiscoveryClient(DiscoveryClient):
+    def list_tools(self):
+        raise RuntimeError("provider discovery failed")
 
 
 class OAuthMCPConnectionTests(unittest.TestCase):
@@ -184,6 +197,21 @@ class OAuthMCPConnectionTests(unittest.TestCase):
         )
         self.assertFalse(snapshot.tools[0].execution_enabled)
         self.assertFalse(snapshot.tools[0].read_only)
+        # Discovery clients are short-lived and must not escape the manager.
+        self.assertTrue(manager._client_factory.last_client.closed)
+
+    def test_manager_closes_discovery_client_when_discovery_fails(self):
+        manager = OAuthMCPConnectionManager(
+            provider_id="provider", credential_vault=self.vault,
+            refresh_service=self.refresh, client_factory=FailingDiscoveryClient,
+        )
+        with self.assertRaisesRegex(Exception, "mcp_tool_discovery_failed"):
+            manager.discover_tools(
+                owner_id="owner", account_id="account",
+                endpoint="https://mcp.example/rpc", allowed_hosts={"mcp.example"},
+                required_scopes=("read",),
+            )
+        self.assertTrue(FailingDiscoveryClient.last_client.closed)
 
     def test_empty_allowlist_creates_discovery_only_deny_all_client(self):
         client = self.client(allowed_tools=())
