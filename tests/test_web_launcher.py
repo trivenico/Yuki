@@ -29,6 +29,48 @@ class WebLauncherTests(unittest.TestCase):
             self.assertTrue(callable(app.app.provider_catalog))
             app.close()
 
+    def test_create_app_retries_retained_api_composition_cleanup(self):
+        class _RetainedResource:
+            def __init__(self):
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        resource = _RetainedResource()
+        failure = RuntimeError("API composition failed")
+        failure.yuki_cleanup_failures = (resource,)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(run_web, "load_config", return_value={
+                "workspace": directory, "storage_backend": "sqlite",
+                "provider": "openai",
+            }), patch.object(run_web, "create_provider", return_value=_Provider()), patch.object(
+                run_web, "build_conversation_runtime", side_effect=failure,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "API composition failed") as raised:
+                    run_web.create_app()
+        self.assertEqual(resource.close_calls, 1)
+        self.assertFalse(hasattr(raised.exception, "yuki_cleanup_failures"))
+
+    def test_create_app_preserves_resources_when_cleanup_retry_fails(self):
+        class _RetainedResource:
+            def close(self):
+                raise OSError("still unavailable")
+
+        resource = _RetainedResource()
+        failure = RuntimeError("API composition failed")
+        failure.yuki_cleanup_failures = (resource,)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(run_web, "load_config", return_value={
+                "workspace": directory, "storage_backend": "sqlite",
+                "provider": "openai",
+            }), patch.object(run_web, "create_provider", return_value=_Provider()), patch.object(
+                run_web, "build_conversation_runtime", side_effect=failure,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "API composition failed") as raised:
+                    run_web.create_app()
+        self.assertEqual(raised.exception.yuki_cleanup_failures, (resource,))
+
     def test_default_tool_policy_denies_all_tools(self):
         self.assertFalse(run_web.DenyAllTools.authorize_tool("anything"))
 
