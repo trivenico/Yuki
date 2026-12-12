@@ -534,8 +534,7 @@ class ConversationAPITests(unittest.TestCase):
         headers = dict(sent[0]["headers"])
         self.assertEqual(headers[b"content-type"], b"text/event-stream; charset=utf-8")
         stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
-        self.assertIn("event: delta\n", stream)
-        self.assertIn('"text":"Hello from Yuki"', stream)
+        self.assertNotIn("event: delta\n", stream)
         self.assertNotIn("UNVERIFIED PROVIDER FRAGMENT", stream)
         self.assertEqual(self.native_stream_calls, [])
         self.assertIn("event: completed\n", stream)
@@ -547,6 +546,7 @@ class ConversationAPITests(unittest.TestCase):
             next(line[6:] for line in completed_frame.splitlines() if line.startswith("data: "))
         )
         self.assertIn("verification", completed_payload["result"])
+        self.assertEqual(completed_payload["result"]["answer"], "Hello from Yuki")
         self.assertEqual(
             completed_payload["result"]["verification"]["semantic_entailment"],
             "not_proven",
@@ -558,25 +558,31 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
-    def test_sse_backpressure_cancels_provider_and_emits_terminal_error(self):
+    def test_sse_releases_answer_and_verification_only_as_one_terminal_result(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
         observed = {}
         original_reply = self.app.conversations.reply
 
-        def flood_reply(*, owner_id, conversation_id, user_text, request_id,
-                        expected_version, tools, task_result_id=None,
-                        on_text_delta, cancellation_requested):
-            observed["cancel_check"] = cancellation_requested
-            for index in range(100):
-                on_text_delta("chunk-" + str(index))
-            return {"status": "completed", "version": 1}
+        def reply(**kwargs):
+            observed.update(kwargs)
+            return {
+                "status": "completed", "answer": "Atomic verified answer",
+                "verification": {
+                    "schema": "yuki.verification-provenance.v1",
+                    "citation_integrity": "passed",
+                    "independent_verifier": "accepted",
+                    "semantic_entailment": "not_proven",
+                    "reason": "independent_verifier_accepted",
+                },
+                "version": 1,
+            }
 
-        self.app.conversations.reply = flood_reply
+        self.app.conversations.reply = reply
 
         async def run():
             body = json.dumps({
-                "content": "Flood please", "request_id": "slow-consumer-1",
+                "content": "Please answer", "request_id": "atomic-sse-1",
                 "expected_version": 0,
             }).encode()
             incoming = [{"type": "http.request", "body": body, "more_body": False}]
@@ -589,12 +595,6 @@ class ConversationAPITests(unittest.TestCase):
 
             async def send(message):
                 sent.append(message)
-                # Model a transport whose consumer is temporarily slower than
-                # the producer. Without this stall the in-memory test client
-                # drains the bounded queue immediately and never exercises
-                # the backpressure cancellation contract.
-                if message.get("type") == "http.response.body" and message.get("more_body"):
-                    await asyncio.sleep(0.05)
 
             await self.app(
                 {"type": "http", "method": "POST",
@@ -611,10 +611,12 @@ class ConversationAPITests(unittest.TestCase):
             self.app.conversations.reply = original_reply
 
         stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
-        self.assertIn("stream_consumer_too_slow", stream)
-        self.assertTrue(observed["cancel_check"]())
-        self.assertNotIn((self.user.user_id, cid, "slow-consumer-1"),
-                         self.app._active_generations)
+        self.assertNotIn("event: delta\\n", stream)
+        self.assertNotIn("on_text_delta", observed)
+        frame = next(frame for frame in stream.split("\\n\\n") if frame.startswith("event: completed\\n"))
+        payload = json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
+        self.assertEqual(payload["result"]["answer"], "Atomic verified answer")
+        self.assertEqual(payload["result"]["verification"]["citation_integrity"], "passed")
 
     def test_client_disconnect_requests_cooperative_cancellation_and_cleans_active_generation(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
