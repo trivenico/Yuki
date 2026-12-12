@@ -195,7 +195,10 @@ def build_conversation_runtime(
             )
         return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
     except Exception:
-        application.close()
+        try:
+            application.close()
+        except Exception:
+            pass
         for resource in reversed(tuple(owned_resources)):
             close = getattr(resource, "close", None)
             if callable(close):
