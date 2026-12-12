@@ -321,6 +321,35 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "without verification provenance"):
             bridge.respond_with_metadata("show provenance")
 
+
+    def test_metadata_response_rejects_malformed_provenance_fields(self):
+        malformed_records = (
+            {"schema": "unknown", "citation_integrity": "passed",
+             "independent_verifier": "accepted", "semantic_entailment": "not_proven",
+             "reason": "ok"},
+            {"schema": "yuki.verification-provenance.v1", "citation_integrity": "maybe",
+             "independent_verifier": "accepted", "semantic_entailment": "not_proven",
+             "reason": "ok"},
+            {"schema": "yuki.verification-provenance.v1", "citation_integrity": "passed",
+             "independent_verifier": "accepted", "semantic_entailment": "proven",
+             "reason": "ok"},
+            {"schema": "yuki.verification-provenance.v1", "citation_integrity": "passed",
+             "independent_verifier": "accepted", "semantic_entailment": "not_proven",
+             "reason": "ok", "raw_answer": "must not cross boundary"},
+            {"schema": "yuki.verification-provenance.v1", "citation_integrity": "passed",
+             "independent_verifier": "accepted", "semantic_entailment": "not_proven",
+             "reason": "   "},
+        )
+        for provenance in malformed_records:
+            with self.subTest(provenance=provenance):
+                bridge, chat, _ = self.make()
+                chat.respond_with_metadata = lambda message, **kwargs: {
+                    "answer": "must not be accepted",
+                    "verification": provenance,
+                }
+                with self.assertRaisesRegex(RuntimeError, "valid verification provenance"):
+                    bridge.respond_with_metadata("show provenance")
+
     def test_bridge_rejects_missing_specialist_contract(self):
         with self.assertRaises(TypeError):
             SharedDesktopControllerBridge(Chat(), object())
