@@ -31,7 +31,15 @@ class ConversationAPITests(unittest.TestCase):
             return {"text": "Hello from Yuki", "tool_calls": {"tool_calls": []}}
 
         protocol = StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
-        loop = AgentExecutionLoop(model, protocol, stream_model=lambda **kwargs: iter([{'type': 'text_delta', 'text': 'Hello '}, {'type': 'text_delta', 'text': 'from Yuki'}]))
+        self.native_stream_calls = []
+
+        def native_stream(**kwargs):
+            self.native_stream_calls.append(kwargs)
+            return iter([
+                {"type": "text_delta", "text": "UNVERIFIED PROVIDER FRAGMENT"},
+            ])
+
+        loop = AgentExecutionLoop(model, protocol, stream_model=native_stream)
         service = ConversationService(ConversationStore(root / "conversations.sqlite"), loop)
         self.app = YukiConversationAPI(self.auth, service)
 
@@ -527,7 +535,9 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(headers[b"content-type"], b"text/event-stream; charset=utf-8")
         stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
         self.assertIn("event: delta\n", stream)
-        self.assertIn('"text":"Hello "', stream)
+        self.assertIn('"text":"Hello from Yuki"', stream)
+        self.assertNotIn("UNVERIFIED PROVIDER FRAGMENT", stream)
+        self.assertEqual(self.native_stream_calls, [])
         self.assertIn("event: completed\n", stream)
         completed_frame = next(
             frame for frame in stream.split("\\n\\n")
