@@ -601,6 +601,11 @@ class TaskRuntimeTests(unittest.TestCase):
         events = self.runtime.events(actor_id="alice", task_id=task.task_id)
         self.assertEqual(events[-1].kind, "task.interrupted")
         self.assertFalse(events[-1].payload["automatic_replay"])
+        self.assertEqual(
+            events[-1].payload["owner_hash"],
+            self.store.owner_digest("alice"),
+        )
+        self.assertEqual(events[-1].payload["previous_worker_id"], "worker-a")
 
     def test_expired_lease_and_interruption_event_roll_back_together(self):
         task = self.create("recover-expired-atomic")
