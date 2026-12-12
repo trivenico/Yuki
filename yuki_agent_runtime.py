@@ -1919,6 +1919,72 @@ class TaskStore:
             return {"task_id": task_id, "version": 1, "checkpoint": checkpoint,
                     "digest": checkpoint_digest, "updated_at": now}
 
+    def release_task_plan_step_for_retry(
+        self, task_id: str, worker_id: str, step_id: str, *,
+        expected_version: int, dispatch_nonce: str,
+    ) -> dict[str, Any]:
+        """Clear a pending intent only when trusted handler code explicitly declares idempotent retry safe."""
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty text")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+            raise ValueError("expected_version must be a positive integer")
+        if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 64:
+            raise ValueError("step_id must be bounded non-empty text")
+        if not isinstance(dispatch_nonce, str) or not dispatch_nonce or len(dispatch_nonce) > 128:
+            raise ValueError("dispatch_nonce must be bounded non-empty text")
+        nonce_digest = hashlib.sha256(dispatch_nonce.encode("utf-8")).hexdigest()
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            now = _stamp()
+            task = db.execute(
+                "SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?",
+                (task_id,),
+            ).fetchone()
+            if task is None:
+                raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
+            if task["status"] != "running" or task["worker_id"] != worker_id.strip():
+                raise ValueError("task is not owned by this running worker")
+            if _lease_expired(task["lease_expires_at"], now):
+                raise ValueError("worker lease has expired")
+            row = db.execute(
+                "SELECT version,checkpoint_json,digest FROM agent_task_checkpoints WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if row is None or row["version"] != expected_version:
+                raise ValueError("checkpoint version conflict")
+            if not hmac.compare_digest(
+                hashlib.sha256(row["checkpoint_json"].encode("utf-8")).hexdigest(), row["digest"]
+            ):
+                raise ValueError("checkpoint integrity check failed")
+            checkpoint = json.loads(row["checkpoint_json"])
+            self._validate_checkpoint(checkpoint)
+            stored_nonce = checkpoint["working_state"].get("task_plan_dispatch_nonce_sha256")
+            if (checkpoint["pending_step_id"] != step_id
+                    or not isinstance(stored_nonce, str)
+                    or not hmac.compare_digest(stored_nonce, nonce_digest)):
+                raise ValueError("retry does not match the durable task-plan dispatch intent")
+            updated = json.loads(json.dumps(checkpoint, ensure_ascii=False, sort_keys=True))
+            updated["pending_step_id"] = None
+            updated["working_state"].pop("task_plan_dispatch_nonce_sha256", None)
+            encoded, digest = self._validate_checkpoint(updated)
+            next_version = expected_version + 1
+            db.execute(
+                "UPDATE agent_task_checkpoints SET version=?,checkpoint_json=?,digest=?,updated_at=? "
+                "WHERE task_id=? AND version=? AND EXISTS (SELECT 1 FROM agent_tasks "
+                "WHERE id=? AND status='running' AND worker_id=? AND lease_expires_at IS NOT NULL "
+                "AND julianday(lease_expires_at)>julianday(?))",
+                (next_version, encoded, digest, now, task_id, expected_version,
+                 task_id, worker_id.strip(), now),
+            )
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                raise ValueError("task lease or checkpoint changed before retry release")
+            self._event(db, task_id, "task_plan_step_retry_scheduled", {
+                "step_id": step_id, "version": next_version,
+            })
+            return {"task_id": task_id, "version": next_version,
+                    "checkpoint": updated, "digest": digest, "updated_at": now}
+
     def complete_task_plan_step(
         self, task_id: str, worker_id: str, plan: dict[str, Any], step_id: str,
         *, expected_version: int, dispatch_nonce: str,
