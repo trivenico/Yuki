@@ -465,7 +465,12 @@ class MCPRuntimeService:
         owner_approval,
         timeout: float = 10,
     ):
-        """Create one live policy-bound client; unknown or stale policy fails closed."""
+        """Create a caller-owned policy-bound client; caller must close it when finished.
+
+        The client captures the current durable ledger and receipt callback bindings.
+        Policy authorization remains live through the revision callback, so policy
+        changes fence previously created clients without transferring ownership.
+        """
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
             raise ValueError("authenticated_owner_required")
         if not isinstance(provider_id, str) or provider_id not in self._managers:
