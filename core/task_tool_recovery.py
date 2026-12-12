@@ -48,6 +48,10 @@ class TaskToolRecoveryService:
                 # its first audit anchor; do not silently hide that side effect.
                 if approval is not None and approval["claimed"]:
                     call_id = approval["call_id"]
+                    if not self._ledger.verify_event_chain(approval["execution_id"]):
+                        raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
+                    if not self._ledger.verify_call_history(approval["execution_id"], call_id):
+                        raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
                     record = self._ledger.get(approval["execution_id"], call_id)
                     records = self._ledger.list_for_execution(approval["execution_id"])
                     if len(records) > 1:
@@ -78,7 +82,42 @@ class TaskToolRecoveryService:
             for execution_id, lifecycle in by_execution.items():
                 latest = lifecycle[0]  # list_events is newest-first
                 if latest["event_type"] == "task_tool_recovery_resolved":
-                    if latest["metadata"].get("resolution") != "unresolved":
+                    resolution = latest["metadata"].get("resolution")
+                    if resolution == "not_executed":
+                        approval = self._tasks.tool_action_recovery_metadata(task["id"])
+                        call_id = approval.get("call_id") if isinstance(approval, dict) else None
+                        if (
+                            approval is None or not approval.get("claimed")
+                            or approval.get("execution_id") != execution_id
+                            or approval.get("action_digest") != latest["action_digest"]
+                            or approval.get("tool_name") != latest["tool_name"]
+                            or not isinstance(call_id, str) or not call_id
+                        ):
+                            raise TaskToolRecoveryError("recovery_audit_identity_mismatch")
+                        if (
+                            not self._ledger.verify_event_chain(execution_id)
+                            or not self._ledger.verify_call_history(execution_id, call_id)
+                        ):
+                            raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
+                        fence = self._ledger.get_recovery_fence(execution_id, call_id)
+                        if fence is None:
+                            raise TaskToolRecoveryError("recovery_audit_without_execution_fence")
+                        if fence["audit_pending"]:
+                            try:
+                                self._ledger.mark_recovery_audited(
+                                    execution_id, call_id, latest["event_id"],
+                                )
+                            except Exception as exc:
+                                raise TaskToolRecoveryError(
+                                    "recovery_audit_receipt_pending_reconciliation"
+                                ) from exc
+                            fence = self._ledger.get_recovery_fence(execution_id, call_id)
+                        if (
+                            fence is None or fence["audit_pending"]
+                            or fence["audit_event_id"] != latest["event_id"]
+                        ):
+                            raise TaskToolRecoveryError("recovery_audit_receipt_mismatch")
+                    if resolution != "unresolved":
                         continue
                 elif latest["event_type"] not in {
                     "task_tool_execution_started",
@@ -105,6 +144,11 @@ class TaskToolRecoveryService:
                     ledger_state, call_id = "conflicting", None
                 else:
                     call_id = approval["call_id"]
+                    if (
+                        not self._ledger.verify_event_chain(execution_id)
+                        or not self._ledger.verify_call_history(execution_id, call_id)
+                    ):
+                        raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
                     ledger_record = self._ledger.get(execution_id, call_id)
                     all_records = self._ledger.list_for_execution(execution_id)
                     if len(all_records) > 1:
@@ -142,7 +186,8 @@ class TaskToolRecoveryService:
         }
         if not isinstance(candidate, dict) or set(candidate) != required:
             raise ValueError("invalid_task_tool_recovery_candidate")
-        if decision not in {"executed", "not_executed", "unresolved"}:
+        if (not isinstance(decision, str)
+                or decision not in {"executed", "not_executed", "unresolved"}):
             raise ValueError("invalid_recovery_decision")
         if not isinstance(operator_id, str) or not operator_id.strip() or len(operator_id) > 256:
             raise ValueError("invalid_operator_identity")
@@ -168,8 +213,14 @@ class TaskToolRecoveryService:
             raise TaskToolRecoveryError("approved_action_identity_changed")
 
         record = None
+        if not self._ledger.verify_event_chain(candidate["execution_id"]):
+            raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
         records = self._ledger.list_for_execution(candidate["execution_id"])
         if candidate["call_id"] is not None:
+            if not self._ledger.verify_call_history(
+                candidate["execution_id"], candidate["call_id"],
+            ):
+                raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
             record = self._ledger.get(candidate["execution_id"], candidate["call_id"])
         if len(records) > 1:
             state = "conflicting"
@@ -217,17 +268,67 @@ class TaskToolRecoveryService:
             if fenced_record["state"] != state:
                 raise TaskToolRecoveryError("recovery_candidate_stale")
 
-        event_id = self._audit(
-            event="task_tool_recovery_resolved",
-            task_id=candidate["task_id"],
-            worker_id=operator_id,
-            execution_id=candidate["execution_id"],
-            action_digest=candidate["action_digest"],
-            tool_name=candidate["tool_name"],
-            resolution=decision,
-            reason=reason,
-            expected_last_event_id=candidate["last_event_id"],
-        )
+        try:
+            event_id = self._audit(
+                event="task_tool_recovery_resolved",
+                task_id=candidate["task_id"],
+                worker_id=operator_id,
+                execution_id=candidate["execution_id"],
+                action_digest=candidate["action_digest"],
+                tool_name=candidate["tool_name"],
+                resolution=decision,
+                reason=reason,
+                expected_last_event_id=candidate["last_event_id"],
+            )
+        except Exception as exc:
+            if decision == "not_executed":
+                raise TaskToolRecoveryError(
+                    "execution_fenced_but_audit_incomplete"
+                ) from exc
+            raise TaskToolRecoveryError("recovery_audit_write_failed") from exc
+        if decision == "not_executed":
+            try:
+                self._ledger.mark_recovery_audited(
+                    candidate["execution_id"], candidate["call_id"], event_id,
+                )
+            except Exception as exc:
+                raise TaskToolRecoveryError(
+                    "recovery_audit_receipt_pending_reconciliation"
+                ) from exc
+        try:
+            if not self._audit.verify_chain():
+                raise TaskToolRecoveryError("recovery_audit_commit_verification_failed")
+            committed = next((
+                item for item in self._audit.list_events(
+                    task_id=candidate["task_id"], limit=1000,
+                ) if item["event_id"] == event_id
+            ), None)
+        except Exception as exc:
+            if isinstance(exc, TaskToolRecoveryError):
+                raise
+            raise TaskToolRecoveryError("recovery_audit_commit_verification_failed") from exc
+        if (
+            not isinstance(committed, dict)
+            or committed.get("execution_id") != candidate["execution_id"]
+            or committed.get("action_digest") != candidate["action_digest"]
+            or committed.get("tool_name") != candidate["tool_name"]
+            or committed.get("event_type") != "task_tool_recovery_resolved"
+            or committed.get("metadata", {}).get("resolution") != decision
+        ):
+            raise TaskToolRecoveryError("recovery_audit_commit_mismatch")
+        if not self._ledger.verify_call_history(
+            candidate["execution_id"], candidate["call_id"],
+        ):
+            raise TaskToolRecoveryError("execution_ledger_commit_verification_failed")
+        if decision == "not_executed":
+            fence = self._ledger.get_recovery_fence(
+                candidate["execution_id"], candidate["call_id"],
+            )
+            if (
+                not isinstance(fence, dict) or fence.get("audit_pending") is not False
+                or fence.get("audit_event_id") != event_id
+            ):
+                raise TaskToolRecoveryError("recovery_audit_receipt_mismatch")
         return {
             "status": "recorded",
             "event_id": event_id,
