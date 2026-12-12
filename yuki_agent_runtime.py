@@ -225,6 +225,14 @@ class TaskStore:
             # append path. Legacy chains remain blocked until an operator-approved
             # trust transition; verified historical rows are safely backfilled.
             db.execute("""
+                UPDATE agent_task_event_anchor_outbox
+                SET status='blocked_legacy'
+                WHERE status='pending' AND task_id IN (
+                    SELECT task_id FROM agent_task_event_chain_state
+                    WHERE integrity_status='legacy_unverified'
+                )
+            """)
+            db.execute("""
                 INSERT OR IGNORE INTO agent_task_event_anchor_outbox
                     (event_sequence,task_id,chain_version,previous_hash,event_hash,status,created_at)
                 SELECT e.sequence,e.task_id,e.chain_version,e.previous_hash,e.event_hash,
