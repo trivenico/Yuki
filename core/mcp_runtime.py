@@ -139,6 +139,7 @@ class MCPRuntimeService:
         if provider_receipt_sink is not None and not callable(provider_receipt_sink):
             raise TypeError("provider_receipt_sink_must_be_callable")
         self._provider_receipt_sink = provider_receipt_sink
+        self._provider_receipt_verifier = provider_receipt_verifier
         self._execution_ledger = execution_ledger
         self._recovery_scanner = None
         if execution_ledger is not None:
@@ -332,7 +333,10 @@ class MCPRuntimeService:
         self._execution_ledger = execution_ledger
         if self._recovery_scanner is None:
             from core.approval_recovery import ApprovalRecoveryScanner
-            self._recovery_scanner = ApprovalRecoveryScanner(self._audit, execution_ledger)
+            self._recovery_scanner = ApprovalRecoveryScanner(
+                self._audit, execution_ledger,
+                provider_receipt_verifier=self._provider_receipt_verifier,
+            )
         elif self._recovery_scanner.execution_ledger is not execution_ledger:
             self._recovery_scanner.attach_execution_ledger(execution_ledger)
 
