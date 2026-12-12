@@ -33,3 +33,8 @@ CI is authoritative. No local test execution is claimed.
 ### Structured execution correlation
 
 MCP tool calls may now receive an optional structured execution_id and call_id pair. When supplied, both identifiers are validated and persisted on every lifecycle event, alongside the canonical argument digest, as part of the tamper-evident audit hash. Supplying only one identifier is rejected before dispatch. This creates an auditable identity bridge point; callers must still pass the same identifiers to the structured execution ledger, and recovery must compare the ledger record against the audited pair before making a decision.
+
+
+### Durable MCP ledger integration
+
+The policy-bound MCP runtime can now receive the application's shared SQLite tool execution ledger. API runtime composition binds the same ledger before clients are created. A ledger-enabled MCP client requires caller-supplied structured execution and call identifiers, persists the prepared/claimed/started lifecycle before network dispatch, records uncertain outcomes as unknown, and commits bounded successful output before releasing it. The canonical argument digest is checked against both stores. Existing installations without an application ledger retain the compatibility path; this integration is active when the API runtime receives a configured ledger. Recovery candidates now expose the identifiers and digest from the original audited start event, and the trusted recovery resolver must agree with those values.
