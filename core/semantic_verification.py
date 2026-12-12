@@ -243,7 +243,10 @@ def validate_semantic_verification(
         ),
     }
     for claim_item in normalized:
-        required_phrases: set[str] = set()
+        # Keep attribution requirements separate by provider source. A claim
+        # citing multiple source classes must name every class; satisfying one
+        # source must not mask an unattributed second source.
+        required_phrase_groups: dict[str, tuple[str, ...]] = {}
         for ref in claim_item["evidence_refs"]:
             item = evidence[ref]
             if not isinstance(item, Mapping):
@@ -254,10 +257,11 @@ def validate_semantic_verification(
             provider_source = item.get("provider_source", item.get("source"))
             phrases = attribution_phrases.get(provider_source)
             if phrases is not None:
-                required_phrases.update(phrases)
-        if required_phrases and not any(
-            phrase in claim_item["claim"].casefold()
-            for phrase in required_phrases
+                required_phrase_groups[provider_source] = phrases
+        claim_text = claim_item["claim"].casefold()
+        if any(
+            not any(phrase in claim_text for phrase in phrases)
+            for phrases in required_phrase_groups.values()
         ):
             claim_item["verdict"] = "uncertain"
 
