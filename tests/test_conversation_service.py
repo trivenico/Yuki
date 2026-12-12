@@ -759,6 +759,38 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual("".join(observed), "Yuki's answer")
 
+    def test_stream_delivery_failure_does_not_undo_committed_generation(self):
+        def failing_callback(_delta):
+            raise RuntimeError("client disconnected")
+
+        result = self.service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Hello",
+            request_id="stream-client-disconnect",
+            expected_version=0,
+            tools=[],
+            on_text_delta=failing_callback,
+        )
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["answer"], "Yuki's answer")
+        messages = self.store.list_messages(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            limit=10,
+        )
+        self.assertEqual(messages[-1]["role"], "assistant")
+        self.assertEqual(messages[-1]["content"], "Yuki's answer")
+        self.assertEqual(
+            self.store.list_interrupted_generations(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+                limit=10,
+            ),
+            [],
+        )
+
     def test_owner_scoped_model_loop_factory_is_used_for_authenticated_owner(self):
         selected = []
         owner_messages = []
