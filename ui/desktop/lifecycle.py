@@ -13,11 +13,26 @@ class DesktopServiceLifecycle:
     """Close unique resources in reverse order; retain failed hooks for retry."""
 
     def __init__(self, resources: Iterable[Any]) -> None:
-        self._resources = tuple(resources)
+        self._resources = list(resources)
         self._closed_resources: set[int] = set()
         self._before_close_complete = False
         self._closed = False
         self._lock = RLock()
+
+    def register(self, resource: Any) -> None:
+        """Add a newly acquired resource to this lifecycle's retryable ownership.
+
+        Resources are closed in reverse registration order. Registration is
+        idempotent by object identity and is rejected after shutdown completes.
+        """
+        if resource is None:
+            return
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Cannot register a resource after desktop shutdown.")
+            if any(existing is resource for existing in self._resources):
+                return
+            self._resources.append(resource)
 
     @property
     def closed(self) -> bool:
