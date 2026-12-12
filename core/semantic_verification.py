@@ -214,26 +214,50 @@ def validate_semantic_verification(
     # independent proof that the returned proposition is true. Require explicit
     # attribution whenever a claim relies on task-result records. Operator-
     # confirmed recovery wording is a separate, explicit provenance statement.
-    task_attribution_phrases = (
-        "task result", "task output", "task reported", "task returned",
-        "according to the task", "execution result", "specialist reported",
-        "operator-confirmed", "operator confirmed",
-    )
+    attribution_phrases = {
+        "task_result": (
+            "task result", "task output", "task reported", "task returned",
+            "according to the task", "execution result", "specialist reported",
+            "operator-confirmed", "operator confirmed",
+        ),
+        "task_plan_step_result": (
+            "task result", "task output", "step result", "step output",
+            "according to the task", "operator-confirmed", "operator confirmed",
+        ),
+        "owner_memory": (
+            "saved memory", "stored memory", "memory record", "saved note",
+            "according to memory", "memory says", "memory records",
+        ),
+        "working_memory": (
+            "working memory", "working note", "scratchpad", "working record",
+            "according to the working note",
+        ),
+        "conversation_continuity": (
+            "you previously said", "you said earlier", "earlier message",
+            "conversation history", "previously stated", "you mentioned",
+        ),
+        "workspace_knowledge": (
+            "document states", "document reports", "file states", "file reports",
+            "according to the document", "according to the file",
+            "retrieved source", "workspace source", "the source states",
+        ),
+    }
     for claim_item in normalized:
-        relies_on_untrusted_task_output = any(
-            isinstance(evidence[ref], Mapping)
-            and evidence[ref].get("trust") == "untrusted_reference"
-            and evidence[ref].get("source") in {
-                "task_result", "task_plan_step_result",
-            }
-            for ref in claim_item["evidence_refs"]
-        )
-        if (
-            relies_on_untrusted_task_output
-            and not any(
-                phrase in claim_item["claim"].casefold()
-                for phrase in task_attribution_phrases
-            )
+        required_phrases: set[str] = set()
+        for ref in claim_item["evidence_refs"]:
+            item = evidence[ref]
+            if not isinstance(item, Mapping):
+                continue
+            # Structured claims carry the provider identity in source.
+            # Retrieved passages carry it separately because source is their
+            # document identity, not the provider boundary.
+            provider_source = item.get("provider_source", item.get("source"))
+            phrases = attribution_phrases.get(provider_source)
+            if phrases is not None:
+                required_phrases.update(phrases)
+        if required_phrases and not any(
+            phrase in claim_item["claim"].casefold()
+            for phrase in required_phrases
         ):
             claim_item["verdict"] = "uncertain"
 
