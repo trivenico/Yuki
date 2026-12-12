@@ -36,6 +36,7 @@ class YukiConversationAPI:
         tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
         provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
+        memory_consent_store: Any | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -52,6 +53,12 @@ class YukiConversationAPI:
         if provider_selector is not None and not callable(provider_selector):
             raise TypeError("provider_selector must be callable")
         self.provider_selector = provider_selector
+        if memory_consent_store is not None and (
+            not callable(getattr(memory_consent_store, "is_enabled", None))
+            or not callable(getattr(memory_consent_store, "set_enabled", None))
+        ):
+            raise TypeError("memory_consent_store must expose is_enabled() and set_enabled().")
+        self.memory_consent_store = memory_consent_store
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
@@ -92,6 +99,31 @@ class YukiConversationAPI:
             user, _ = await self._principal(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+
+            if path == "/v1/memory/consent" and method == "GET":
+                if self.memory_consent_store is None:
+                    return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
+                try:
+                    enabled = await asyncio.to_thread(
+                        self.memory_consent_store.is_enabled, user.user_id
+                    )
+                except Exception:
+                    return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
+                return await self._respond(send, 200, {"enabled": enabled})
+
+            if path == "/v1/memory/consent" and method == "PUT":
+                if self.memory_consent_store is None:
+                    return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"enabled", "confirm"} or type(payload.get("enabled")) is not bool or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    await asyncio.to_thread(
+                        self.memory_consent_store.set_enabled, user.user_id, payload["enabled"]
+                    )
+                except Exception:
+                    return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
+                return await self._respond(send, 200, {"enabled": payload["enabled"]})
 
             if method == "GET" and path == "/v1/auth/me":
                 return await self._respond(send, 200, {
