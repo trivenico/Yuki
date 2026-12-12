@@ -15,6 +15,7 @@ class SpecialistFinding:
     output: str
     evidence_basis: str
     verified_externally: bool
+    limitations: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ def synthesize_plan_results(
             output=result.output,
             evidence_basis=result.evidence_basis,
             verified_externally=result.verified_externally,
+            limitations=result.limitations,
         ))
     status = "complete" if not incomplete and not failed else "incomplete"
     return PlanSynthesis(
