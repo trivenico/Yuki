@@ -166,7 +166,7 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
                 "DELETE FROM tool_execution_events WHERE execution_id=? AND call_id=?",
                 (self.execution_id, "call_1"),
             )
-        self.assertTrue(self.ledger.verify_event_chain(self.execution_id))
+        self.assertFalse(self.ledger.verify_event_chain(self.execution_id))
         self.assertFalse(self.ledger.verify_call_history(self.execution_id, "call_1"))
 
     def test_recovery_fence_and_audit_receipt_are_recorded_once(self):
@@ -238,7 +238,7 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
                 (self.execution_id, "call_1"),
             )
         # The surviving hash links are internally consistent; durable state is not.
-        self.assertTrue(self.ledger.verify_event_chain(self.execution_id) is False)
+        self.assertFalse(self.ledger.verify_event_chain(self.execution_id))
 
 
 
