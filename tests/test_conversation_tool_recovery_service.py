@@ -322,3 +322,26 @@ def test_scan_reconciles_audit_event_committed_before_ledger_receipt(tmp_path, m
     assert ledger.get_recovery_fence(execution_id, "call-1")["audit_pending"] is True
     assert service.scan(owner_id="owner-1", conversation_id="conversation-123456") == ()
     assert ledger.get_recovery_fence(execution_id, "call-1")["audit_pending"] is False
+
+
+@pytest.mark.parametrize("decision", [None, [], {}, 1])
+def test_resolve_rejects_non_string_decisions_before_scanning(tmp_path, decision):
+    service, _, _, _ = _service(tmp_path)
+    candidate = {
+        "owner_id": "owner-1",
+        "conversation_id": "conversation-123456",
+        "request_id": "request-1",
+        "execution_id": "a" * 64,
+        "call_id": "call-1",
+        "tool_name": "safe.lookup",
+        "payload_hash": "b" * 64,
+        "action_digest": "c" * 64,
+        "ledger_state": "claimed",
+        "last_event_id": 0,
+        "fence_audit_pending": False,
+    }
+    with pytest.raises(ValueError, match="invalid_recovery_decision"):
+        service.resolve(
+            candidate, operator_id="admin-1", decision=decision,
+            reason="The decision type must be validated before processing.",
+        )
