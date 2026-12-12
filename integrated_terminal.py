@@ -128,7 +128,7 @@ def main():
     agent = build_agent(config)
     provider = create_provider(config)
     try:
-        ai = YukiAgent(provider)    
+        ai = YukiAgent(provider)
         task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
         local_workers = build_local_worker_runtime(workspace, ai.provider)
         memory_path = workspace / "yuki_memory.json"
@@ -167,7 +167,7 @@ def main():
         sniffer = PacketSniffer(detector, enabled=config["security_lab_enabled"])
         exploit_runner = ExploitRunner()
         speaker_verifier = SpeakerVerifier(enabled=False)
-    
+
         def dashboard_command(command):
             if command == "/status":
                 return (f"Workspace: {workspace}\nSkills: {', '.join(agent.registry.names())}\n"
@@ -176,7 +176,7 @@ def main():
             if command == "/skills":
                 return "\n".join(f"{s['name']} [{s['risk']}] — {s['description']}" for s in agent.available_skills())
             return "Safe commands: /help, /status, /skills. Sensitive actions remain in the approval-gated terminal."
-        
+
         print(DEFAULT_PERSONA.greeting)
         print("Yuki guarded core is ready. Type /help for commands.")
         while True:
@@ -567,7 +567,7 @@ def main():
                             actor_id == local_workers.operator_actor_id
                             and action in {"worker:run", "task:approve", "task:cancel"}
                         )
-    
+
                     run_dashboard(
                         agent,
                         command_handler=dashboard_command,
@@ -582,7 +582,7 @@ def main():
                     print(f"Yuki > Dashboard unavailable: {exc}")
             else:
                 print("Yuki > No live LLM is connected yet. Use /help for supported commands.")
-    
+
     finally:
         _close_owned_provider(provider)
 
