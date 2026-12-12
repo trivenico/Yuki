@@ -225,3 +225,10 @@ A missing IPv6 route file is recorded as unavailable; it is not interpreted as p
 ### Expanded Linux socket-table diagnostics
 
 The Linux network observer additionally reads available `tcp6`, `udp`, `udp6`, and `unix` procfs tables. It reports TCP6 listeners, UDP local endpoints, and Unix socket type/state/inode/path metadata with bounded parsing. IPv6 addresses remain in raw kernel hexadecimal form; normalization is deferred until byte-order handling is validated against supported Linux architectures. Missing optional tables are not interpreted as proof that a protocol is disabled. Socket metadata is diagnostic only and does not prove cross-namespace reachability or isolation.
+
+
+### Canonical execution manifest foundation
+
+`core.sandbox_manifest` now defines an immutable, canonical JSON representation for a proposed sandbox workload. Its SHA-256 digest covers the source snapshot digest, immutable image reference, policy version, target, exact argv tuple, and every validated sandbox policy field. A minimal approval-binding value can be checked against that digest so changes to source, command, image, target, or resource/network policy invalidate the prior binding.
+
+This is a manifest-integrity primitive only. It does not authenticate the actor, establish approval expiry or single-use storage, verify the source snapshot was hashed correctly, attest the runtime, launch a worker, or authorize artifact import. Those remain separate control-plane and host-verifier responsibilities. Do not treat possession of an actor ID or a matching digest as proof of authenticated approval.
