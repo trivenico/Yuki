@@ -31,12 +31,13 @@ class SQLiteMCPProviderReceiptStoreTests(unittest.TestCase):
         ))
 
     def test_replay_claim_is_atomic_and_only_first_claim_succeeds(self):
-        self.assertTrue(self.store.claim_replay("provider", "account", "receipt-1"))
-        self.assertFalse(self.store.claim_replay("provider", "account", "receipt-1"))
+        self.assertTrue(self.store.claim_replay("provider", "account", "receipt-1", "a" * 64, "call_1"))
+        self.assertTrue(self.store.claim_replay("provider", "account", "receipt-1", "a" * 64, "call_1"))
+        self.assertFalse(self.store.claim_replay("provider", "account", "receipt-1", "b" * 64, "call_2"))
 
     def test_replay_claims_are_scoped_by_provider_account(self):
-        self.assertTrue(self.store.claim_replay("provider", "account-a", "receipt-1"))
-        self.assertTrue(self.store.claim_replay("provider", "account-b", "receipt-1"))
+        self.assertTrue(self.store.claim_replay("provider", "account-a", "receipt-1", "a" * 64, "call_1"))
+        self.assertTrue(self.store.claim_replay("provider", "account-b", "receipt-1", "b" * 64, "call_2"))
 
 if __name__ == "__main__":
     unittest.main()
