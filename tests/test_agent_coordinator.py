@@ -204,6 +204,42 @@ class SpecialistAgentCoordinatorTests(unittest.TestCase):
         self.assertEqual(task.state, "cancelled")
         self.assertEqual(self.runtime.events(actor_id="alice", task_id=task.task_id)[-1].kind, "task.cancelled")
 
+    def test_cancel_between_dispatch_intent_and_enqueue_compensates_late_task(self):
+        plan = self.coordinator.submit(
+            actor_id="alice", idempotency_key="cancel-during-enqueue-window",
+            subtasks=[SubtaskSpec("collect", "Collect evidence", ("research",))],
+        )
+        original_enqueue = self.runtime.enqueue
+        cancelled_once = False
+
+        def cancel_before_enqueue_commit(**kwargs):
+            nonlocal cancelled_once
+            if not cancelled_once and kwargs.get("idempotency_key") == (
+                f"agent-plan:{plan.idempotency_key}:collect"
+            ):
+                cancelled_once = True
+                cancelled = self.coordinator.cancel_plan(
+                    actor_id="alice", plan_id=plan.plan_id,
+                )
+                self.assertEqual(cancelled.subtasks[0].status, "cancelled")
+            return original_enqueue(**kwargs)
+
+        self.runtime.enqueue = cancel_before_enqueue_commit
+        try:
+            advanced = self.coordinator.advance(
+                actor_id="alice", plan_id=plan.plan_id,
+            )
+        finally:
+            self.runtime.enqueue = original_enqueue
+
+        subtask = advanced.subtasks[0]
+        self.assertEqual(subtask.status, "cancelled")
+        self.assertIsNotNone(subtask.task_id)
+        self.assertEqual(
+            self.runtime.get(actor_id="alice", task_id=subtask.task_id).state,
+            "cancelled",
+        )
+
     def test_advance_surfaces_unfinished_cancellation_compensation(self):
         plan = self.coordinator.submit(
             actor_id="alice", idempotency_key="cancel-compensation-retry",
