@@ -185,3 +185,34 @@ class AuthenticatedWorkflowAPITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_workflow_result_serializer_labels_execution_without_claiming_verification():
+    from types import SimpleNamespace
+
+    run = SimpleNamespace(
+        run_id="run-1", workflow_name="demo", state="succeeded",
+        definition=[], result={"output": "generated"}, error_code=None,
+        version=2, attempts=1, created_at="now", updated_at="now",
+        lease_expires_at=None,
+    )
+    value = AuthenticatedWorkflowAPI._run(run)
+    assert value["result"] == {"output": "generated"}
+    assert value["result_assurance"] == {
+        "execution": "recorded",
+        "evidence_validation": "not_performed",
+        "semantic_verification": "not_performed",
+        "claim": "Workflow completion records execution; it does not establish factual correctness.",
+    }
+
+
+def test_workflow_without_result_does_not_claim_result_assurance():
+    from types import SimpleNamespace
+
+    run = SimpleNamespace(
+        run_id="run-2", workflow_name="demo", state="queued",
+        definition=[], result=None, error_code=None, version=1,
+        attempts=0, created_at="now", updated_at="now",
+        lease_expires_at=None,
+    )
+    assert "result_assurance" not in AuthenticatedWorkflowAPI._run(run)
