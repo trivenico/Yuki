@@ -39,5 +39,36 @@ class ProviderManagerCatalogTests(unittest.TestCase):
         self.assertTrue(any(item["name"] == "ollama" and item["selected"] for item in catalog))
         self.assertNotIn(secret, repr(catalog))
 
+
+    def test_close_retry_does_not_repeat_successful_adapter_close(self):
+        class CloseAdapter:
+            def __init__(self, fail_first=False):
+                self.close_calls = 0
+                self.fail_first = fail_first
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+            def close(self):
+                self.close_calls += 1
+                if self.fail_first and self.close_calls == 1:
+                    raise RuntimeError("temporary close failure")
+
+        successful = CloseAdapter()
+        retryable = CloseAdapter(fail_first=True)
+        manager = ProviderManager(config={"provider": "test"})
+        manager.register(ProviderInfo("test", (), True), factory=lambda: successful)
+        manager._selected_adapter = successful
+        manager._retired_adapters.append(retryable)
+
+        with self.assertRaisesRegex(RuntimeError, "shutdown_incomplete"):
+            manager.close()
+        self.assertEqual(successful.close_calls, 1)
+        self.assertEqual(retryable.close_calls, 1)
+
+        manager.close()
+        self.assertEqual(successful.close_calls, 1)
+        self.assertEqual(retryable.close_calls, 2)
+
 if __name__ == "__main__":
     unittest.main()
