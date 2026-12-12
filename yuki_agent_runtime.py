@@ -1301,6 +1301,7 @@ class TaskStore:
         if status is not None and status not in STATUSES:
             raise ValueError("invalid task status")
         with self._session() as db:
+            db.execute("BEGIN")
             if status:
                 rows = db.execute(
                     "SELECT * FROM agent_tasks WHERE status=? ORDER BY created_at DESC LIMIT ?",
@@ -1310,6 +1311,9 @@ class TaskStore:
                 rows = db.execute(
                     "SELECT * FROM agent_tasks ORDER BY created_at DESC LIMIT ?", (limit,)
                 ).fetchall()
+            task_ids = [row["id"] for row in rows]
+            for task_id in task_ids:
+                self._verify_event_chain(db, task_id)
             return [self._decode(row) for row in rows]
 
 
@@ -2346,6 +2350,7 @@ class TaskStore:
         limit = _positive_int(limit, "limit", maximum=1000)
         now = _stamp()
         with self._session() as db:
+            db.execute("BEGIN")
             rows = db.execute(
                 """SELECT t.id,t.status,t.worker_id,t.lease_expires_at,
                           CASE WHEN length(CAST(t.payload_json AS BLOB)) <= 1048576
@@ -2360,8 +2365,15 @@ class TaskStore:
                    ORDER BY c.updated_at,t.id LIMIT ?""",
                 (limit,),
             ).fetchall()
+            verified_rows = []
+            for row in rows:
+                try:
+                    self._verify_event_chain(db, row["id"])
+                    verified_rows.append((row, True))
+                except ValueError:
+                    verified_rows.append((row, False))
         candidates = []
-        for row in rows:
+        for row, event_chain_valid in verified_rows:
             lease_expires_at = row["lease_expires_at"]
             base = {
                 "task_id": row["id"],
@@ -2373,6 +2385,8 @@ class TaskStore:
                 "checkpoint_updated_at": row["updated_at"],
             }
             try:
+                if not event_chain_valid:
+                    raise ValueError("task event chain integrity check failed")
                 encoded = row["bounded_checkpoint_json"]
                 payload_json = row["bounded_payload_json"]
                 if not isinstance(encoded, str) or not isinstance(payload_json, str):
