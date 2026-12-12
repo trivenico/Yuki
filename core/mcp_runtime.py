@@ -172,6 +172,8 @@ class MCPRuntimeService:
             raise TypeError("durable_mcp_provider_receipt_store_required")
         if self._recovery_scanner is None:
             raise ValueError("mcp_execution_ledger_required_for_receipt_recovery")
+        # Stage all validation and verifier construction before mutating the
+        # live runtime. A rejected bind must leave the prior runtime usable.
         verifier = self._recovery_scanner._provider_receipt_verifier
         if verifier is None and key_references is not None:
             from core.mcp_provider_key_config import build_provider_receipt_verifier
@@ -179,8 +181,6 @@ class MCPRuntimeService:
                 key_references, replay_guard=receipt_store.claim_replay,
                 secret_resolver=secret_resolver,
             )
-            self._provider_receipt_verifier = verifier
-            self._recovery_scanner._provider_receipt_verifier = verifier
         if not isinstance(verifier, Ed25519MCPProviderReceiptVerifier):
             raise ValueError("ed25519_provider_receipt_verifier_required")
         paths = {
@@ -193,11 +193,15 @@ class MCPRuntimeService:
             raise ValueError("mcp_durable_stores_require_distinct_database_paths")
         if self._provider_receipt_sink is not None:
             raise ValueError("provider_receipt_sink_already_configured")
-        verifier._replay_guard = receipt_store.claim_replay
-        self._provider_receipt_sink = lambda provider_id, account_id, owner_id, receipt, execution_id, call_id: receipt_store.store(
+        sink = lambda provider_id, account_id, owner_id, receipt, execution_id, call_id: receipt_store.store(
             owner_id=owner_id, provider_id=provider_id, account_id=account_id,
             receipt=receipt, execution_id=execution_id, call_id=call_id,
         )
+        # Commit the binding only after every fallible validation step passed.
+        verifier._replay_guard = receipt_store.claim_replay
+        self._provider_receipt_verifier = verifier
+        self._recovery_scanner._provider_receipt_verifier = verifier
+        self._provider_receipt_sink = sink
         self._provider_receipt_store = receipt_store
     def has_provider(self, provider_id: str) -> bool:
         """Report whether a provider exists in trusted host configuration."""
@@ -338,15 +342,18 @@ class MCPRuntimeService:
             raise TypeError("durable_sqlite_mcp_execution_ledger_required")
         if self._execution_ledger is not None and self._execution_ledger is not execution_ledger:
             raise ValueError("mcp_execution_ledger_already_bound")
-        self._execution_ledger = execution_ledger
         if self._recovery_scanner is None:
             from core.approval_recovery import ApprovalRecoveryScanner
-            self._recovery_scanner = ApprovalRecoveryScanner(
+            scanner = ApprovalRecoveryScanner(
                 self._audit, execution_ledger,
                 provider_receipt_verifier=self._provider_receipt_verifier,
             )
+            self._recovery_scanner = scanner
         elif self._recovery_scanner.execution_ledger is not execution_ledger:
+            # Attach may reject an already-bound scanner; do not publish the
+            # runtime's ledger reference until that operation succeeds.
             self._recovery_scanner.attach_execution_ledger(execution_ledger)
+        self._execution_ledger = execution_ledger
 
     @property
     def recovery_scanner(self):
