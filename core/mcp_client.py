@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import uuid
 from urllib.parse import urlsplit
 
@@ -54,6 +55,8 @@ class MCPHTTPClient:
         self.session_id = None
         self._initialized = False
         self._request_id = 0
+        self._lifecycle_lock = threading.RLock()
+        self._closed = False
 
     @staticmethod
     def _validate_endpoint(endpoint, allowed_hosts):
@@ -83,6 +86,31 @@ class MCPHTTPClient:
         return "Bearer " + token
 
     def _rpc(self, method, params=None, *, notification=False, receipt_context=None):
+        """Serialize session and request-ID state for this client instance."""
+        with self._lifecycle_lock:
+            if self._closed:
+                raise MCPError("MCP client is closed.")
+            return self._rpc_locked(
+                method, params, notification=notification,
+                receipt_context=receipt_context,
+            )
+
+    def close(self):
+        """Close this caller-owned client; transports release sockets per request."""
+        with self._lifecycle_lock:
+            self._closed = True
+
+    def __enter__(self):
+        with self._lifecycle_lock:
+            if self._closed:
+                raise MCPError("MCP client is closed.")
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+        return False
+
+    def _rpc_locked(self, method, params=None, *, notification=False, receipt_context=None):
         self._request_id += 1
         payload = {"jsonrpc": "2.0", "method": method}
         if not notification:
