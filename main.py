@@ -1248,9 +1248,9 @@ def main():
                 proposal = recovery.propose(action.strip(), reason.strip())
                 result = recovery.execute_approved(proposal)
                 recovery_audit.record(result.action or action.strip(), result.status)
-                print(f"Yuki recovery: {result.status} — {result.message}")
+                print(sanitize_terminal_text(f"Yuki recovery: {result.status} — {result.message}"))
             except (KeyError, ValueError) as exc:
-                print(f"Yuki > Recovery request rejected: {exc}")
+                print("Yuki > Recovery request rejected: " + sanitize_terminal_text(str(exc)))
         elif command == "/status":
             print(f"Persona: {agent.persona.name}; wake word: {agent.persona.wake_word}")
             print(f"Workspace: {workspace}")
@@ -1377,7 +1377,7 @@ def main():
                 print(f"Yuki > Skill execution result (not independently semantically verified): {response.message}")
                 if response.ok and response.data is not None:
                     print("Skill output (tool-provided data; verify before relying on factual claims):")
-                    print(response.data)
+                    print(sanitize_terminal_text(str(response.data)))
             except Exception as exc:
                 print(f"Yuki > Skill operation failed safely ({type(exc).__name__}).")
         elif command.startswith("/plan-basic "):
@@ -1413,7 +1413,7 @@ def main():
                 for item in searchable_memory.search(command[len("/memory search "):], limit=10):
                     print(f"{item['score']:.3f} {item['id']}: {item['text']}")
             except ValueError as exc:
-                print(f"Yuki > Search failed: {exc}")
+                print("Yuki > Search failed: " + sanitize_terminal_text(str(exc)))
         elif command.startswith("/memory delete "):
             memory_id = command[len("/memory delete "):].strip()
             if _confirm("memory:delete", f"Delete memory entry {memory_id}."):
@@ -1438,7 +1438,7 @@ def main():
             try:
                 print(indexer.index_file(relative_path, workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
-                print(f"Yuki > Indexing failed: {exc}")
+                print("Yuki > Indexing failed: " + sanitize_terminal_text(str(exc)))
         elif command.startswith("/knowledge remove "):
             relative_path = command[len("/knowledge remove "):].strip()
             if not _confirm("knowledge:remove", f"Remove {relative_path!r} from active knowledge retrieval; preserve its history?", "medium"):
@@ -1447,7 +1447,7 @@ def main():
             try:
                 print(indexer.remove_source(relative_path, workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
-                print(f"Yuki > Source removal failed: {exc}")
+                print("Yuki > Source removal failed: " + sanitize_terminal_text(str(exc)))
         elif command == "/knowledge reconcile":
             if not _confirm("knowledge:reconcile", "Reconcile registered sources and identify orphaned imported chunks.", "medium"):
                 print("Yuki > Reconciliation cancelled.")
@@ -1455,7 +1455,7 @@ def main():
             try:
                 print(indexer.reconcile(workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
-                print(f"Yuki > Reconciliation failed: {exc}")
+                print("Yuki > Reconciliation failed: " + sanitize_terminal_text(str(exc)))
         elif command == "/knowledge recover":
             if not _confirm("knowledge:recover", "Restore the last valid registry backup and quarantine every source pending re-index.", "high"):
                 print("Yuki > Registry recovery cancelled.")
@@ -1463,7 +1463,7 @@ def main():
             try:
                 print(indexer.recover_registry(workspace=workspace))
             except (ValueError, OSError, RuntimeError) as exc:
-                print(f"Yuki > Registry recovery failed: {exc}")
+                print("Yuki > Registry recovery failed: " + sanitize_terminal_text(str(exc)))
         elif command.startswith("/reminder add "):
             payload = command[len("/reminder add "):]
             if "|" not in payload:
@@ -1477,7 +1477,7 @@ def main():
                 item = reminders.add(reminder_text.strip(), due_at)
                 print(f"Yuki > Reminder saved ({item['id']}); no background actions will run.")
             except (ValueError, RuntimeError) as exc:
-                print(f"Yuki > Reminder was not saved: {exc}")
+                print("Yuki > Reminder was not saved: " + sanitize_terminal_text(str(exc)))
         elif command == "/reminders":
             for item in reminders.list():
                 print(f"{item['id']} [{'delivered' if item.get('delivered') else 'pending'}] {item['due_at']}: {item['text']}")
@@ -1497,7 +1497,7 @@ def main():
                 item = evolution.record(category.strip(), summary.strip())
                 print(f"Yuki > Recorded local evolution observation {item['id']}; secret-like strings are redacted.")
             except (ValueError, RuntimeError) as exc:
-                print(f"Yuki > Observation was not recorded: {exc}")
+                print("Yuki > Observation was not recorded: " + sanitize_terminal_text(str(exc)))
         elif command == "/evolution run":
             if not _confirm("evolution:run", "Analyze explicitly recorded local observations and create review proposals. No actions or code changes will run."):
                 print("Yuki > Evolution cycle cancelled.")
@@ -1509,7 +1509,7 @@ def main():
                     print(f"- {proposal['id']} [{proposal['kind']}] {proposal['title']}: {proposal['detail']}")
                 print(f"Report saved locally: {evolution.report_path}")
             except (ValueError, RuntimeError) as exc:
-                print(f"Yuki > Evolution cycle failed safely: {exc}")
+                print("Yuki > Evolution cycle failed safely: " + sanitize_terminal_text(str(exc)))
         elif command.startswith("/evolution review "):
             parts = command.split(maxsplit=3)
             if len(parts) != 4 or parts[3].split()[-1] not in {"accept", "reject"}:
@@ -1540,7 +1540,7 @@ def main():
                 output = workspace / "audio" / f"recording-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.wav"
                 recorded = stt.record_wav(output, seconds=seconds)
                 result = stt.transcribe_file(recorded)
-                print(f"Yuki transcript ({result['language']}): {result['text']}")
+                print(sanitize_terminal_text(f"Yuki transcript ({result['language']}): {result['text']}"))
             except (ValueError, STTError) as exc:
                 print(f"Yuki > Recording/transcription unavailable: {exc}")
         elif command.startswith("/voice speak "):
@@ -1558,7 +1558,7 @@ def main():
                     print("Yuki > Transcription cancelled.")
                     continue
                 result = stt.transcribe_file(command[len("/voice transcribe "):].strip())
-                print(f"Yuki transcript ({result['language']}): {result['text']}")
+                print(sanitize_terminal_text(f"Yuki transcript ({result['language']}): {result['text']}"))
             except (STTError, ValueError) as exc:
                 print(f"Yuki > Transcription unavailable: {exc}")
         elif command == "/voice wakeword status":
@@ -1588,7 +1588,7 @@ def main():
                     output = workspace / "audio" / f"wake-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}.wav"
                     recorded = stt.record_wav(output, seconds=5)
                     transcript = stt.transcribe_file(recorded)
-                    print(f"Yuki transcript ({transcript['language']}): {transcript['text']}")
+                    print(sanitize_terminal_text(f"Yuki transcript ({transcript['language']}): {transcript['text']}"))
             except (ValueError, WakeWordError, STTError) as exc:
                 print(f"Yuki > Wake-word flow unavailable: {exc}")
         elif command.startswith("/voice speaker-check "):
@@ -1602,8 +1602,8 @@ def main():
             try:
                 result = recon.scan_common_tcp(command[len("/security recon "):].strip())
                 print(f"Yuki > Scan finished for {result['target']} (exit {result['returncode']}).")
-                print(result["output"])
-                if result["errors"]: print(result["errors"])
+                print(sanitize_terminal_text(result["output"]))
+                if result["errors"]: print(sanitize_terminal_text(result["errors"]))
             except (ReconError, ValueError) as exc:
                 print(f"Yuki > Recon blocked/unavailable: {exc}")
         elif command == "/sandbox status":
@@ -1616,7 +1616,7 @@ def main():
             image, argv_text = payload.split("|", 1)
             try:
                 result = sandbox.run(image.strip(), shlex.split(argv_text))
-                print(f"Yuki > Sandbox exit {result['returncode']}\n{result['stdout']}\n{result['stderr']}")
+                print(sanitize_terminal_text(f"Yuki > Sandbox exit {result['returncode']}\n{result['stdout']}\n{result['stderr']}"))
             except (SandboxError, ValueError) as exc:
                 print(f"Yuki > Sandbox blocked/unavailable: {exc}")
         elif command == "/defense status":
@@ -1675,7 +1675,7 @@ def main():
                     approval_session_id=local_workers.approval_session_id,
                 )
             except RuntimeError as exc:
-                print(f"Yuki > Dashboard unavailable: {exc}")
+                print("Yuki > Dashboard unavailable: " + sanitize_terminal_text(str(exc)))
         elif command.startswith("/"):
             print("Yuki > Unknown command. Use /help to see available shortcuts.")
         else:
