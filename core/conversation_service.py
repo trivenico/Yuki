@@ -1797,7 +1797,7 @@ class ConversationService:
                 # source/key references and selective citations of conflicting evidence.
                 if status == "completed":
                     evidence_check = self.answer_evidence_validator(answer, reconciled_claims)
-                    semantic_check_required = bool(reconciled_claims) or any(
+                    semantic_check_required = bool(reconciled_claims) or tool_calls > 0 or any(
                         item.source in {"workspace_knowledge", "task_result"}
                         and bool(item.rendered_text)
                         for item in provider_results
@@ -1831,12 +1831,12 @@ class ConversationService:
                             for item in (getattr(result, "tool_evidence", ()) or ()):
                                 if (
                                     not isinstance(item, Mapping)
-                                    or set(item) != {"id", "name", "output", "status", "execution_origin", "trust"}
+                                    or set(item) != {"id", "name", "output", "status", "execution_origin", "trust", "batch_execution_id"}
                                     or not isinstance(item.get("id"), str) or not item["id"]
                                     or not isinstance(item.get("name"), str) or not item["name"]
                                     or not isinstance(item.get("output"), str)
                                     or len(item["output"]) > 3_700
-                                    or item.get("trust") != "untrusted_tool_output"
+                                    or item.get("trust") != "untrusted_tool_output"\n                                    or not isinstance(item.get("batch_execution_id"), str)\n                                    or len(item["batch_execution_id"]) != 64\n                                    or any(ch not in "0123456789abcdef" for ch in item["batch_execution_id"])
                                 ):
                                     raise ValueError("guarded tool evidence failed validation")
                                 semantic_evidence.append({
