@@ -66,6 +66,28 @@ class MCPExecutionAuditTests(unittest.TestCase):
                              ["execution_started", "execution_failed"])
             self.assertEqual(transport.calls, 1)
 
+    def test_mcp_tool_level_error_is_unknown_and_requires_reconciliation(self):
+        class ToolErrorTransport:
+            def __init__(self):
+                self.calls = 0
+
+            def post_json(self, endpoint, *, payload, headers):
+                self.calls += 1
+                body = {
+                    "jsonrpc": "2.0", "id": payload["id"],
+                    "result": {"isError": True, "content": [{"type": "text", "text": "partial failure"}]},
+                }
+                return 200, {"content-type": "application/json"}, json.dumps(body).encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            transport = ToolErrorTransport()
+            self._client(log, transport).call_tool("publish", {})
+            self.assertEqual([e["event_type"] for e in reversed(log.list_events())],
+                             ["execution_started", "outcome_unknown"])
+            self.assertTrue(log.verify_chain())
+            self.assertEqual(transport.calls, 1)
+
     def test_audit_failure_prevents_dispatch(self):
         transport = FakeTransport()
         def broken(_event, _invocation, _tool_name):
