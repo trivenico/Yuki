@@ -103,6 +103,24 @@ class MCPPluginSkillTests(unittest.TestCase):
             self.assertIs(skill._execution_audit_log, registry.mcp_execution_audit_log)
             self.assertTrue((Path(tmp) / ".yuki_state").is_dir())
 
+    def test_registry_uses_explicit_shared_mcp_state_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "workspace"
+            shared_state = Path(tmp) / "shared-state"
+            registry = SkillRegistry.defaults(
+                workspace, mcp_servers=[SERVER], mcp_state_dir=shared_state,
+            )
+            self.assertEqual(
+                Path(registry.mcp_execution_ledger.database_path),
+                shared_state / "mcp_tool_execution.sqlite3",
+            )
+            self.assertEqual(
+                Path(registry.mcp_execution_audit_log.database_path),
+                shared_state / "mcp_execution_audit.sqlite3",
+            )
+            self.assertTrue(shared_state.is_dir())
+            self.assertFalse((workspace / ".yuki_state").exists())
+
     def test_unknown_action_fails_closed(self):
         result = MCPPluginSkill([SERVER]).run(json.dumps({"action": "exec", "server": "docs"}))
         self.assertFalse(result.ok)
