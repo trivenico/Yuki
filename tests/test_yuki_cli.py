@@ -5,6 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from yuki_cli import build_parser, run_cli
+from companion.memory import MemoryConsentStore
+import tempfile
+from pathlib import Path
 from automation.agent_coordinator import AgentPlan, PlannedSubtask
 
 
@@ -32,6 +35,74 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+
+    def test_chat_memory_context_requires_explicit_consent_and_can_be_disabled(self):
+        class Conversations:
+            def list(self, *, owner_id, limit):
+                return []
+
+            def create(self, *, owner_id):
+                return {"conversation_id": "memory-consent-chat", "version": 0}
+
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            runtime = SimpleNamespace(
+                owner_id="local-memory-owner",
+                conversations=Conversations(),
+                memory_consent_store=consent,
+                close=Mock(),
+            )
+            inputs = iter([
+                "/memory context status",
+                "/memory context enable",
+                "yes",
+                "/memory context status",
+                "/memory context disable",
+                "/quit",
+            ])
+            output = []
+            code = run_cli(
+                ["chat"],
+                config_loader=lambda: {"workspace": directory},
+                application_runtime_factory=lambda config: runtime,
+                input_fn=lambda prompt: next(inputs),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(any("context is disabled" in line for line in output))
+            self.assertIn("Yuki: Saved memory context enabled.", output)
+            self.assertIn("Yuki: Saved memory context disabled. Existing notes were not deleted.", output)
+            self.assertFalse(consent.is_enabled("local-memory-owner"))
+            runtime.close.assert_called_once_with()
+
+    def test_chat_memory_context_enable_is_denied_without_confirmation(self):
+        class Conversations:
+            def list(self, *, owner_id, limit):
+                return []
+
+            def create(self, *, owner_id):
+                return {"conversation_id": "memory-consent-denied", "version": 0}
+
+        with tempfile.TemporaryDirectory() as directory:
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            runtime = SimpleNamespace(
+                owner_id="local-memory-owner",
+                conversations=Conversations(),
+                memory_consent_store=consent,
+                close=Mock(),
+            )
+            inputs = iter(["/memory context enable", "no", "/quit"])
+            output = []
+            code = run_cli(
+                ["chat"],
+                config_loader=lambda: {"workspace": directory},
+                application_runtime_factory=lambda config: runtime,
+                input_fn=lambda prompt: next(inputs),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("Yuki: Memory context remains disabled.", output)
+            self.assertFalse(consent.is_enabled("local-memory-owner"))
 
     def test_default_brain_command_uses_shared_application_runtime(self):
         brain = Mock()
