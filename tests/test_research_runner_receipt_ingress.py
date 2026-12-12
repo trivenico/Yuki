@@ -40,6 +40,31 @@ class _Registry:
         return self.mapping
 
 
+def test_sqlite_runner_ingress_requires_shared_database_for_atomic_revocation(tmp_path):
+    from evaluation.research_runner_receipt_ingress import SQLiteResearchRunnerIdentityRegistry
+
+    public_key = bytes(range(32))
+    separate_registry = SQLiteResearchRunnerIdentityRegistry(tmp_path / "identities.sqlite3")
+    separate_receipts = ExecutionReceiptStore(
+        tmp_path / "receipts.sqlite3", trusted_runner_keys={"key-1": public_key},
+    )
+    with pytest.raises(ValueError, match="must_share_database"):
+        AuthenticatedResearchReceiptIngress(
+            identities=separate_registry, receipts=separate_receipts,
+        )
+
+    shared_path = tmp_path / "shared-control-plane.sqlite3"
+    shared_registry = SQLiteResearchRunnerIdentityRegistry(shared_path)
+    shared_receipts = ExecutionReceiptStore(
+        shared_path, trusted_runner_keys={"key-1": public_key},
+    )
+    ingress = AuthenticatedResearchReceiptIngress(
+        identities=shared_registry, receipts=shared_receipts,
+    )
+    assert ingress._identities is shared_registry
+    assert ingress._receipts is shared_receipts
+
+
 def test_runner_ingress_binds_mtls_identity_challenge_and_signed_receipt(tmp_path):
     owner = "owner-a"
     source = b"immutable candidate"
