@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import time
@@ -125,6 +126,36 @@ def test_runner_ingress_binds_mtls_identity_challenge_and_signed_receipt(tmp_pat
     )
     assert retried.receipt_id == stored.receipt_id
     assert retried.payload_digest == stored.payload_digest
+    # Simultaneous exact retransmissions must converge on the same immutable row.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        concurrent = list(pool.map(
+            lambda _: ingress.receive(
+                authenticated_peer=AuthenticatedResearchRunnerPeer(fingerprint, spiffe),
+                envelope=envelope,
+            ),
+            range(2),
+        ))
+    assert {item.receipt_id for item in concurrent} == {stored.receipt_id}
+    assert {item.payload_digest for item in concurrent} == {stored.payload_digest}
+
+    class RevokedBetweenChecks:
+        def __init__(self):
+            self.calls = 0
+
+        def authorize(self, *, certificate_sha256, spiffe_id):
+            self.calls += 1
+            if self.calls == 1:
+                return AuthorizedResearchRunner(owner, "runner-1", "key-1")
+            raise PermissionError("runner_identity_revoked")
+
+    revocation_race_ingress = AuthenticatedResearchReceiptIngress(
+        identities=RevokedBetweenChecks(), receipts=receipts,
+    )
+    with pytest.raises(PermissionError, match="revoked"):
+        revocation_race_ingress.receive(
+            authenticated_peer=AuthenticatedResearchRunnerPeer(fingerprint, spiffe),
+            envelope=envelope,
+        )
     altered_envelope = json.dumps({
         "schema_version": 1, "nonce": challenge.nonce,
         "payload": base64.b64encode(payload + b" ").decode("ascii"),
