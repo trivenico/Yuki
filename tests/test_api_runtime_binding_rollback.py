@@ -105,3 +105,18 @@ def test_api_runtime_exposes_explicit_host_safe_provider_ownership():
     assert ast.literal_eval(defaults["owns_provider_resource"]) is False
     assert "provider_resource=provider_resource" in ast.unparse(builder)
     assert "owns_provider_resource=owns_provider_resource" in ast.unparse(builder)
+
+
+def test_owner_loop_resolver_contract_keeps_dynamic_loop_ownership_with_host():
+    builder = _builder()
+    resolver = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.FunctionDef) and node.name == "resolve_owner_loop"
+    )
+    source = ast.unparse(resolver)
+    assert "owner_loop_resolver(owner_id)" in source
+    assert ".close(" not in source
+    doc = ast.get_docstring(builder)
+    assert "agent_loop_for_owner" in doc
+    assert "host-owned factory" in doc
+    assert "owner_loop_lifecycle" in doc
