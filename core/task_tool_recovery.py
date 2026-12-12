@@ -50,9 +50,11 @@ class TaskToolRecoveryService:
                     call_id = approval["call_id"]
                     if not self._ledger.verify_event_chain(approval["execution_id"]):
                         raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
-                    if not self._ledger.verify_call_history(approval["execution_id"], call_id):
-                        raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
                     record = self._ledger.get(approval["execution_id"], call_id)
+                    if record is not None and not self._ledger.verify_call_history(
+                        approval["execution_id"], call_id,
+                    ):
+                        raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
                     records = self._ledger.list_for_execution(approval["execution_id"])
                     if len(records) > 1:
                         ledger_state = "conflicting"
@@ -144,12 +146,13 @@ class TaskToolRecoveryService:
                     ledger_state, call_id = "conflicting", None
                 else:
                     call_id = approval["call_id"]
-                    if (
-                        not self._ledger.verify_event_chain(execution_id)
-                        or not self._ledger.verify_call_history(execution_id, call_id)
-                    ):
+                    if not self._ledger.verify_event_chain(execution_id):
                         raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
                     ledger_record = self._ledger.get(execution_id, call_id)
+                    if ledger_record is not None and not self._ledger.verify_call_history(
+                        execution_id, call_id,
+                    ):
+                        raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
                     all_records = self._ledger.list_for_execution(execution_id)
                     if len(all_records) > 1:
                         ledger_state = "conflicting"
@@ -217,11 +220,11 @@ class TaskToolRecoveryService:
             raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
         records = self._ledger.list_for_execution(candidate["execution_id"])
         if candidate["call_id"] is not None:
-            if not self._ledger.verify_call_history(
+            record = self._ledger.get(candidate["execution_id"], candidate["call_id"])
+            if record is not None and not self._ledger.verify_call_history(
                 candidate["execution_id"], candidate["call_id"],
             ):
                 raise TaskToolRecoveryError("execution_ledger_integrity_check_failed")
-            record = self._ledger.get(candidate["execution_id"], candidate["call_id"])
         if len(records) > 1:
             state = "conflicting"
         elif record is None:
@@ -316,9 +319,10 @@ class TaskToolRecoveryService:
             or committed.get("metadata", {}).get("resolution") != decision
         ):
             raise TaskToolRecoveryError("recovery_audit_commit_mismatch")
-        if not self._ledger.verify_call_history(
-            candidate["execution_id"], candidate["call_id"],
-        ):
+        if (record is not None and candidate["call_id"] is not None
+                and not self._ledger.verify_call_history(
+                    candidate["execution_id"], candidate["call_id"],
+                )):
             raise TaskToolRecoveryError("execution_ledger_commit_verification_failed")
         if decision == "not_executed":
             fence = self._ledger.get_recovery_fence(
