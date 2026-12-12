@@ -1027,6 +1027,7 @@ class TaskStore:
             row = db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if row["status"] in TERMINAL:
                 return self._decode(row)
             if row["status"] == "running":
