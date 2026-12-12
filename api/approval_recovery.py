@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 
 from api.auth_headers import single_authorization_header
+from automation.workflow_approval import AuthenticatedPrincipal
 from core.approval_recovery import ApprovalRecoveryScanner
 
 _PREFIX = "/v1/approval-recovery"
@@ -61,9 +63,9 @@ class AuthenticatedApprovalRecoveryAPI:
                 })
             match = _CANDIDATE.fullmatch(path[len(_PREFIX) + 1:]) if path.startswith(_PREFIX + "/") else None
             if match and method == "POST":
-                operator_id = getattr(user, "user_id", None)
-                if not isinstance(operator_id, str) or not operator_id.strip():
-                    return await self._respond(send, 403, {"error": "operator_identity_required"})
+                principal = self._principal(scope, user)
+                if principal is None:
+                    return await self._respond(send, 403, {"error": "recovery_permission_required"})
                 body = bytearray()
                 while True:
                     message = await receive()
@@ -89,7 +91,7 @@ class AuthenticatedApprovalRecoveryAPI:
                 if candidate is None:
                     return await self._respond(send, 404, {"error": "recovery_candidate_not_found"})
                 event_id = await asyncio.to_thread(
-                    self.scanner.resolve, candidate, operator_id=operator_id,
+                    self.scanner.resolve, candidate, principal=principal,
                     decision=payload["decision"], reason=payload["reason"],
                 )
                 return await self._respond(send, 200, {
@@ -105,8 +107,34 @@ class AuthenticatedApprovalRecoveryAPI:
             if str(exc) == "approval_audit_integrity_check_failed":
                 return await self._respond(send, 503, {"error": "audit_integrity_unavailable"})
             return await self._respond(send, 409, {"error": "recovery_conflict"})
+        except PermissionError:
+            return await self._respond(send, 409, {"error": "recovery_conflict"})
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})
+
+    @staticmethod
+    def _principal(scope, user):
+        """Build a non-secret principal from the already authenticated bearer session."""
+        if getattr(user, "role", None) != "admin":
+            return None
+        actor_id = getattr(user, "user_id", None)
+        permissions = getattr(user, "permissions", None)
+        if (not isinstance(actor_id, str) or not actor_id.strip()
+                or not isinstance(permissions, frozenset)
+                or "approval:recovery:resolve" not in permissions):
+            return None
+        raw_header = single_authorization_header(scope)
+        if raw_header is None:
+            return None
+        raw = raw_header.decode("latin-1")
+        scheme, separator, token = raw.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+            return None
+        session_id = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        return AuthenticatedPrincipal(
+            actor_id=actor_id, session_id=session_id,
+            permissions=permissions, role="admin",
+        )
 
     async def _user(self, scope):
         raw_header = single_authorization_header(scope)
