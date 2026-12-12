@@ -48,6 +48,8 @@ class ProviderRuntimeManager:
 
     def catalog(self) -> list[dict[str, Any]]:
         with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_runtime_closed")
             return self.catalog_factory(config=self.config, environ=self.environ)
 
     def select(self, provider_name: str) -> dict[str, Any]:
