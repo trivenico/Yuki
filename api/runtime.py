@@ -17,6 +17,7 @@ from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
 )
+from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
 from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
@@ -37,9 +38,9 @@ class ConversationRuntime:
         self.web = YukiWebApplication(app)
         self.application = application
         self.store = application.store
-        self._owned_resources = tuple(owned_resources)
-        self._closed_resources: set[int] = set()
-        self._closed = False
+        # Close the application first, then API-owned dependencies in reverse
+        # construction order. The shared owner retains failed closes for retry.
+        self._lifecycle = ResourceLifecycle((*owned_resources, application))
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
@@ -56,38 +57,19 @@ class ConversationRuntime:
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 
+    @property
+    def _closed(self) -> bool:
+        """Backward-compatible read-only shutdown state."""
+        return self._lifecycle.closed
+
     def close(self) -> None:
-        """Close backend resources once during graceful application shutdown."""
-        if self._closed:
-            return
-        errors: list[Exception] = []
+        """Close the application and API-owned resources; retry failed cleanup."""
         try:
-            self.application.close()
-        except Exception as exc:
-            errors.append(exc)
-        seen: set[int] = set()
-        for resource in reversed(self._owned_resources):
-            if resource is None or id(resource) in seen or id(resource) in self._closed_resources:
-                continue
-            seen.add(id(resource))
-            close = getattr(resource, "close", None)
-            if not callable(close):
-                self._closed_resources.add(id(resource))
-                continue
-            try:
-                close()
-                self._closed_resources.add(id(resource))
-            except Exception as exc:
-                errors.append(exc)
-        self._closed = not errors and all(
-            resource is None or id(resource) in self._closed_resources
-            or not callable(getattr(resource, "close", None))
-            for resource in self._owned_resources
-        )
-        if errors:
+            self._lifecycle.close()
+        except ResourceShutdownError as exc:
             raise RuntimeError(
-                f"{len(errors)} API shutdown resource(s) failed; successful cleanup is retained for retry."
-            ) from errors[0]
+                "API shutdown resource cleanup failed; successful cleanup is retained for retry."
+            ) from exc
 
 
 def build_conversation_runtime(
