@@ -62,16 +62,33 @@ class SharedDesktopControllerBridge:
         self._ensure_open()
         try:
             result = self._chat.respond_with_metadata(message, **kwargs)
+            verification = result.get("verification") if isinstance(result, dict) else None
+            required_provenance = {
+                "schema", "citation_integrity", "independent_verifier",
+                "semantic_entailment", "reason",
+            }
             if (
                 not isinstance(result, dict)
                 or not isinstance(result.get("answer"), str)
                 or not result["answer"].strip()
-                or not isinstance(result.get("verification"), dict)
+                or not isinstance(verification, dict)
+                or set(verification) != required_provenance
+                or verification.get("schema") != "yuki.verification-provenance.v1"
+                or verification.get("citation_integrity") not in {"passed", "failed", "not_run"}
+                or verification.get("independent_verifier") not in {
+                    "accepted", "rejected", "unavailable", "not_run",
+                }
+                or verification.get("semantic_entailment") != "not_proven"
+                or not isinstance(verification.get("reason"), str)
+                or not verification["reason"].strip()
             ):
                 raise RuntimeError(
-                    "shared chat controller returned an answer without verification provenance."
+                    "shared chat controller returned an answer without valid verification provenance."
                 )
-            return result
+            return {
+                **result,
+                "verification": dict(verification),
+            }
         except PermissionError:
             self._close_after_authorization_failure()
             raise
