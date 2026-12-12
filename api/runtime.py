@@ -356,6 +356,9 @@ def build_conversation_runtime(
     ):
         raise TypeError("tool_execution_ledger must be a SQLiteToolExecutionLedger.")
 
+    if mcp_runtime is not None and tool_execution_ledger is not None:
+        mcp_runtime.bind_execution_ledger(tool_execution_ledger)
+
     if approval_recovery_scanner is not None and not isinstance(
         approval_recovery_scanner, ApprovalRecoveryScanner
     ):
