@@ -356,6 +356,26 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         self.assertIsNone(service._provider_receipt_store)
 
 
+    def test_binding_transaction_blocks_management_reads_until_commit(self):
+        import threading
+
+        self.service.begin_binding_transaction()
+        completed = threading.Event()
+        result = []
+
+        def read_provider():
+            result.append(self.service.has_provider("provider"))
+            completed.set()
+
+        worker = threading.Thread(target=read_provider)
+        worker.start()
+        self.assertFalse(completed.wait(0.05))
+        self.service.commit_binding_transaction()
+        self.assertTrue(completed.wait(1.0))
+        worker.join(timeout=1.0)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(result, [True])
+
     def test_binding_transaction_blocks_client_creation_until_commit(self):
         import threading
 
