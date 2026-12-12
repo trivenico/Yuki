@@ -1097,7 +1097,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                     task_execution_runtime=task_runtime,
                 )
 
-    def test_api_composition_preserves_original_error_when_runtime_cleanup_fails(self):
+    def test_api_composition_retains_application_when_cleanup_fails(self):
         from unittest.mock import patch
 
         with tempfile.TemporaryDirectory() as directory:
@@ -1117,12 +1117,13 @@ class ConversationRuntimeTests(unittest.TestCase):
                 ):
                     with self.assertRaisesRegex(
                         RuntimeError, "original API composition failure",
-                    ):
+                    ) as raised:
                         build_conversation_runtime(
                             {"storage_backend": "sqlite", "workspace": directory},
                             auth_service=auth, agent_loop=_loop(),
                         )
                 application.close.assert_called_once_with()
+                self.assertEqual(raised.exception.yuki_cleanup_failures, (application,))
 
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
