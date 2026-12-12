@@ -394,6 +394,17 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "task event chain head mismatch"):
             self.store.event_chain_status(task["id"])
 
+    def test_event_chain_rejects_unknown_integrity_status(self):
+        task = self.store.submit("invalid-chain-status", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_event_chain_state SET integrity_status='trusted_by_magic' "
+                "WHERE task_id=?",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain integrity status is invalid"):
+            self.store.event_chain_status(task["id"])
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
