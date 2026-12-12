@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
-from companion.memory import MemoryConsentStore, MemoryStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_service import ConversationService
@@ -53,7 +53,6 @@ class MemoryConsentApiTests(unittest.TestCase):
         )
 
     def tearDown(self):
-        self.store.close()
         self.temp.cleanup()
 
     def request(self, method, path, token, payload=None):
