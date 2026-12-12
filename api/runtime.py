@@ -189,6 +189,7 @@ class ConversationRuntime:
         return {
             "status": "degraded" if (
                 self._incident_scheduler_shutdown_error or self._task_worker_shutdown_error
+                or self._startup_cleanup_error
                 or self.application.recovery_candidates
                 or (self.task_worker_deployment is not None
                     and self.task_worker_deployment.health["status"] != "ready")
