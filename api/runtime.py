@@ -679,7 +679,7 @@ def build_conversation_runtime(
     # failures must restore the exact pre-call references, including scanner
     # and verifier internals, without closing caller-owned resources.
     mcp_binding_state = (
-        mcp_runtime.capture_binding_state() if mcp_runtime is not None else None
+        mcp_runtime.begin_binding_transaction() if mcp_runtime is not None else None
     )
     application = None
     try:
@@ -821,13 +821,16 @@ def build_conversation_runtime(
             app = AuthenticatedConversationToolRecoveryAPI(
                 app, auth_service, conversation_tool_recovery_service,
             )
-        return ConversationRuntime(
+        runtime = ConversationRuntime(
             app, application, incident_scheduler_deployment,
             task_execution_runtime=task_execution_runtime,
             task_plan_recovery_service=task_plan_recovery_service,
             task_worker_deployment=task_worker_deployment,
             request_drain_timeout_seconds=config.get("api_request_drain_timeout_seconds", 30.0),
         )
+        if mcp_runtime is not None:
+            mcp_runtime.commit_binding_transaction()
+        return runtime
     except Exception as composition_error:
         # Preserve the original wiring failure and retain the application handle
         # if cleanup fails, allowing the outer host to retry during shutdown.
@@ -839,7 +842,7 @@ def build_conversation_runtime(
                 composition_error.yuki_cleanup_failures = existing + (application,)
         if mcp_runtime is not None and mcp_binding_state is not None:
             try:
-                mcp_runtime.restore_binding_state(mcp_binding_state)
+                mcp_runtime.rollback_binding_transaction(mcp_binding_state)
             except Exception as rollback_error:
                 existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
                 composition_error.yuki_cleanup_failures = existing + (rollback_error,)
