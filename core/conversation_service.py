@@ -2030,6 +2030,12 @@ class ConversationService:
                                     # Truncated output must never authorize a completed
                                     # answer, even when its durable record is valid.
                                     or durable_result.get("result_status") != "completed"
+                                    # The exact bounded record shown to the model must
+                                    # be the same record supplied to the verifier. A
+                                    # valid ledger result alone cannot attest a different
+                                    # in-memory projection or status label.
+                                    or item.get("status") != durable_result.get("result_status")
+                                    or item.get("output") != durable_result.get("output")
                                     or durable_result.get("result_version") != 1
                                     or not isinstance(durable_result.get("output"), str)
                                     or len(durable_result["output"].encode("utf-8")) > 3_600
