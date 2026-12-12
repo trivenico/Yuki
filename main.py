@@ -126,10 +126,10 @@ def _register_provider_worker_guard(provider, controller):
 
 def _runtime_resource_is_closed(runtime):
     """Read lifecycle state from the supported runtime contracts."""
-    closed = getattr(runtime, "closed", None)
-    if isinstance(closed, bool):
-        return closed
     try:
+        closed = getattr(runtime, "closed", None)
+        if isinstance(closed, bool):
+            return closed
         health = runtime.health
     except Exception:
         return False
