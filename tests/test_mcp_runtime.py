@@ -61,6 +61,23 @@ class MCPRuntimeServiceTests(unittest.TestCase):
             required_scopes=("profile:read",), version=1, enabled=enabled,
         )
 
+    def test_rejects_mcp_stores_that_alias_one_sqlite_file(self):
+        shared_path = str(Path(self.tmp.name) / "shared.sqlite3")
+        policy_store = SQLiteMCPToolPolicyStore(shared_path)
+        audit_log = SQLiteApprovalAuditLog(shared_path)
+        with self.assertRaisesRegex(
+            ValueError, "mcp_durable_stores_require_distinct_database_paths"
+        ):
+            MCPRuntimeService(
+                connection_managers={"provider": self.manager},
+                provider_configs={"provider": MCPProviderConnectionConfig(
+                    endpoint="https://mcp.example/mcp",
+                    allowed_hosts=("mcp.example",),
+                    required_scopes=("profile:read",),
+                )},
+                policy_store=policy_store, audit_log=audit_log,
+            )
+
     def test_builds_client_from_owner_scoped_durable_policy(self):
         self.policy_store.set_policy(
             owner_id="owner", provider_id="provider", account_id="account",
