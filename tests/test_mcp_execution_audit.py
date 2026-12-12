@@ -61,6 +61,24 @@ class MCPExecutionAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "mcp_payload_hash_required"):
                 audit.record_execution("execution_started", "a" * 32, "publish", None)
 
+    def test_execution_and_call_identity_are_bound_to_audit_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            client = self._client(log, FakeTransport())
+            execution_id = "b" * 64
+            client.call_tool("publish", {"x": 1}, execution_id=execution_id, call_id="call-1")
+            events = list(reversed(log.list_events()))
+            self.assertEqual([(e["execution_id"], e["call_id"]) for e in events],
+                             [(execution_id, "call-1"), (execution_id, "call-1")])
+            self.assertTrue(log.verify_chain())
+
+    def test_execution_correlation_requires_both_identifiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            client = self._client(log, FakeTransport())
+            with self.assertRaisesRegex(MCPError, "supplied together"):
+                client.call_tool("publish", {"x": 1}, execution_id="b" * 64)
+
     def test_payload_hash_tampering_breaks_audit_chain(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "audit.sqlite3")
