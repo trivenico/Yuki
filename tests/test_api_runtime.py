@@ -1415,9 +1415,6 @@ class ConversationRuntimeTests(unittest.TestCase):
                 )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
     def test_late_api_validation_failure_does_not_bind_caller_mcp_runtime(self):
         from core.mcp_runtime import MCPRuntimeService
@@ -1448,3 +1445,6 @@ if __name__ == "__main__":
 
             self.assertIsNone(mcp_runtime._execution_ledger)
             self.assertIsNone(mcp_runtime.recovery_scanner)
+
+if __name__ == "__main__":
+    unittest.main()
