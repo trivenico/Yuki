@@ -33,6 +33,52 @@ class FakeReport:
 
 class YukiCliTests(unittest.TestCase):
 
+    def test_default_brain_command_uses_shared_application_runtime(self):
+        brain = Mock()
+        brain.create_plan.return_value = AgentPlan(
+            "plan-shared", "request-shared", "2026-12-12T00:00:00Z", (),
+        )
+        runtime = SimpleNamespace(brain=brain, close=Mock())
+        app_factory = Mock(return_value=runtime)
+        output = []
+        code = run_cli(
+            ["brain", "plan", "Research the market"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-shared"},
+            application_runtime_factory=app_factory,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        app_factory.assert_called_once_with({"workspace": "/tmp/yuki-shared"})
+        brain.create_plan.assert_called_once()
+        runtime.close.assert_called_once_with()
+
+    def test_default_chat_command_uses_shared_application_runtime(self):
+        class Conversations:
+            def list(self, *, owner_id, limit):
+                return []
+
+            def create(self, *, owner_id):
+                return {"conversation_id": "shared-chat", "version": 0}
+
+        runtime = SimpleNamespace(
+            owner_id="local-shared-owner",
+            conversations=Conversations(),
+            close=Mock(),
+        )
+        app_factory = Mock(return_value=runtime)
+        inputs = iter(["/quit"])
+        output = []
+        code = run_cli(
+            ["chat"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-shared"},
+            application_runtime_factory=app_factory,
+            input_fn=lambda prompt: next(inputs),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        app_factory.assert_called_once_with({"workspace": "/tmp/yuki-shared"})
+        runtime.close.assert_called_once_with()
+
     def test_brain_plan_uses_local_brain_runtime_and_closes_it(self):
         plan = AgentPlan(
             plan_id="plan-123",
