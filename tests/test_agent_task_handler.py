@@ -231,7 +231,7 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             return {"status": "completed", "evidence": "source-a"}
         def draft(**kwargs):
             calls.append("draft")
-            self.assertEqual(kwargs["prior_results"]["research"]["evidence"], "source-a")
+            self.assertEqual(kwargs["prior_results"]["research"]["result"]["evidence"], "source-a")
             return {"status": "completed", "artifact_id": "draft-a"}
         orchestrator = TaskOrchestrator(
             task_store=self.store,
@@ -350,9 +350,13 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             task_store=self.store, worker_id="worker-plan-cancel",
             handlers={"agent": handler},
         ).run_once()
-        self.assertEqual(result["status"], "cancelled", result)
+        self.assertEqual(result["status"], "recovery_required", result)
+        self.assertEqual(result["reason"], "cancelled_after_step_dispatch")
         stored = self.store.get(task["id"])
-        self.assertEqual(stored["status"], "cancelled")
+        # The handler returned after cancellation, so its external outcome may
+        # have occurred. Keep the task non-terminal for explicit reconciliation.
+        self.assertEqual(stored["status"], "running")
+        self.assertTrue(stored["cancel_requested"])
         self.assertIsNone(stored["result"])
         self.assertEqual(calls, ["research"])
 
