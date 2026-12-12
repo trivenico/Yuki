@@ -368,7 +368,10 @@ def build_conversation_runtime(
     if mcp_runtime is not None and tool_execution_ledger is not None:
         mcp_runtime.bind_execution_ledger(tool_execution_ledger)
     if mcp_runtime is not None and mcp_provider_receipt_store is not None:
-        mcp_runtime.bind_provider_receipt_store(mcp_provider_receipt_store)
+        mcp_runtime.bind_provider_receipt_store(
+            mcp_provider_receipt_store,
+            key_references=config.get("mcp_provider_receipt_key_refs"),
+        )
 
     if approval_recovery_scanner is not None and not isinstance(
         approval_recovery_scanner, ApprovalRecoveryScanner
