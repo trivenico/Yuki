@@ -177,7 +177,8 @@ class TaskStore:
                     status TEXT NOT NULL CHECK(status IN ('pending','blocked_legacy','archived')),
                     attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
                     created_at TEXT NOT NULL,
-                    archived_at TEXT
+                    archived_at TEXT,
+                    receipt_json TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_task_event_anchor_pending
                     ON agent_task_event_anchor_outbox(status, event_sequence);
@@ -221,6 +222,11 @@ class TaskStore:
                     "VALUES(?,1,?,?, 'legacy_unverified')",
                     (task_id, len(event_rows), previous_hash),
                 )
+            outbox_columns = {
+                row[1] for row in db.execute("PRAGMA table_info(agent_task_event_anchor_outbox)")
+            }
+            if "receipt_json" not in outbox_columns:
+                db.execute("ALTER TABLE agent_task_event_anchor_outbox ADD COLUMN receipt_json TEXT")
             # Durable archive work is recorded independently from the event
             # append path. Legacy chains remain blocked until an operator-approved
             # trust transition; verified historical rows are safely backfilled.
@@ -2567,6 +2573,119 @@ class TaskStore:
             candidates.append({**base, "integrity_status": "valid",
                                "pending_step_id": step_id, "plan_digest": plan_digest})
         return candidates
+
+
+    def pending_task_event_anchors(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Return verified-chain event anchors awaiting external archival."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        with self._session() as db:
+            db.execute("BEGIN")
+            rows = db.execute(
+                "SELECT o.event_sequence,o.task_id,o.chain_version,o.previous_hash,o.event_hash,"
+                "o.created_at,e.at,e.event,e.details_json "
+                "FROM agent_task_event_anchor_outbox o "
+                "JOIN agent_task_event_chain_state s ON s.task_id=o.task_id "
+                "JOIN agent_task_events e ON e.sequence=o.event_sequence "
+                "WHERE o.status='pending' AND s.integrity_status='verified' "
+                "ORDER BY o.event_sequence LIMIT ?",
+                (limit,),
+            ).fetchall()
+            task_ids = sorted({row["task_id"] for row in rows})
+            for task_id in task_ids:
+                self._verify_event_chain(db, task_id)
+            return [
+                {
+                    "event_sequence": row["event_sequence"],
+                    "task_id": row["task_id"],
+                    "chain_version": row["chain_version"],
+                    "previous_hash": row["previous_hash"],
+                    "event_hash": row["event_hash"],
+                    "created_at": row["created_at"],
+                    "at": row["at"],
+                    "event": row["event"],
+                    "details": json.loads(row["details_json"]),
+                }
+                for row in rows
+            ]
+
+    def mark_task_event_anchor_archived(
+        self, *, event_sequence: int, expected_event_hash: str, receipt: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Persist an independently verified immutable-archive receipt using CAS."""
+        if isinstance(event_sequence, bool) or not isinstance(event_sequence, int) or event_sequence < 1:
+            raise ValueError("event_sequence_invalid")
+        if not isinstance(expected_event_hash, str) or re.fullmatch(r"[a-f0-9]{64}", expected_event_hash) is None:
+            raise ValueError("event_hash_invalid")
+        if not isinstance(receipt, dict):
+            raise TypeError("archive_receipt_invalid")
+        required = {
+            "object_key", "version_id", "content_sha256", "key_id",
+            "signature", "retention_until", "archived_at",
+        }
+        if set(receipt) != required:
+            raise ValueError("archive_receipt_fields_invalid")
+        for key in ("object_key", "version_id", "key_id", "signature", "retention_until", "archived_at"):
+            if not isinstance(receipt[key], str) or not receipt[key].strip() or len(receipt[key]) > 2048:
+                raise ValueError("archive_receipt_value_invalid")
+        if re.fullmatch(r"[a-f0-9]{64}", receipt["content_sha256"] or "") is None:
+            raise ValueError("archive_receipt_digest_invalid")
+        encoded = json.dumps(
+            receipt, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"),
+        )
+        if len(encoded.encode("utf-8")) > 16384:
+            raise ValueError("archive_receipt_too_large")
+        with self._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT o.task_id,o.event_hash,o.status,s.integrity_status "
+                "FROM agent_task_event_anchor_outbox o "
+                "JOIN agent_task_event_chain_state s ON s.task_id=o.task_id "
+                "WHERE o.event_sequence=?",
+                (event_sequence,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("task event anchor not found")
+            self._verify_event_chain(db, row["task_id"])
+            if row["integrity_status"] != "verified":
+                raise ValueError("task_event_chain_not_verified")
+            if not hmac.compare_digest(row["event_hash"], expected_event_hash):
+                raise ValueError("task_event_anchor_hash_conflict")
+            if row["status"] == "archived":
+                existing = db.execute(
+                    "SELECT receipt_json FROM agent_task_event_anchor_outbox WHERE event_sequence=?",
+                    (event_sequence,),
+                ).fetchone()["receipt_json"]
+                if existing != encoded:
+                    raise ValueError("task_event_anchor_receipt_conflict")
+                return {"event_sequence": event_sequence, "status": "archived", "receipt": receipt}
+            if row["status"] != "pending":
+                raise ValueError("task_event_anchor_not_pending")
+            db.execute(
+                "UPDATE agent_task_event_anchor_outbox SET status='archived',archived_at=?,receipt_json=? "
+                "WHERE event_sequence=? AND status='pending' AND event_hash=?",
+                (receipt["archived_at"], encoded, event_sequence, expected_event_hash),
+            )
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                raise ValueError("task_event_anchor_claim_conflict")
+            return {"event_sequence": event_sequence, "status": "archived", "receipt": receipt}
+
+    def task_event_anchor_status(self, *, task_id: str | None = None) -> dict[str, Any]:
+        """Summarize durable external-anchor work without treating pending as archived."""
+        with self._session() as db:
+            if task_id is not None and db.execute(
+                "SELECT 1 FROM agent_tasks WHERE id=?", (task_id,),
+            ).fetchone() is None:
+                raise KeyError("task not found")
+            query = (
+                "SELECT status,COUNT(*) AS count FROM agent_task_event_anchor_outbox "
+                + ("WHERE task_id=? " if task_id is not None else "")
+                + "GROUP BY status"
+            )
+            rows = db.execute(query, (task_id,) if task_id is not None else ()).fetchall()
+            counts = {name: 0 for name in ("pending", "blocked_legacy", "archived")}
+            counts.update({row["status"]: row["count"] for row in rows})
+            return {"task_id": task_id, "counts": counts, "total": sum(counts.values())}
 
     def events(self, task_id: str) -> list[dict[str, Any]]:
         with self._session() as db:
