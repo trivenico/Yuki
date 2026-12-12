@@ -405,6 +405,26 @@ class TaskStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "task event chain integrity status is invalid"):
             self.store.event_chain_status(task["id"])
 
+    def test_event_chain_rejects_malformed_head_metadata(self):
+        task = self.store.submit("malformed-chain-head", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_event_chain_state SET head_hash=NULL WHERE task_id=?",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain state metadata is malformed"):
+            self.store.event_chain_status(task["id"])
+
+    def test_event_chain_rejects_negative_event_count(self):
+        task = self.store.submit("negative-chain-count", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_event_chain_state SET event_count=-1 WHERE task_id=?",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain state metadata is malformed"):
+            self.store.event_chain_status(task["id"])
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
