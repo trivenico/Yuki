@@ -304,6 +304,13 @@ class AuthenticatedResearchReceiptIngress:
             raise TypeError("execution_receipt_store_required")
         self._identities = identities
         self._receipts = receipts
+        if isinstance(identities, SQLiteResearchRunnerIdentityRegistry):
+            # SQLite can serialize revocation and receipt acceptance only when
+            # both ledgers participate in the same database transaction.
+            identity_path = Path(identities.database_path).resolve()
+            receipt_path = Path(receipts.database_path).resolve()
+            if identity_path != receipt_path:
+                raise ValueError("research_runner_identity_and_receipt_ledgers_must_share_database")
 
     @staticmethod
     def _decode(raw: bytes) -> tuple[str, bytes, bytes]:
@@ -383,8 +390,16 @@ class AuthenticatedResearchReceiptIngress:
         if current_authorization != authorized:
             raise PermissionError("research_runner_identity_mapping_changed")
         try:
+            atomic_identity = (
+                isinstance(self._identities, SQLiteResearchRunnerIdentityRegistry)
+            )
             return self._receipts.verify_and_record(
-                payload=payload, signature=signature, **bindings,
+                payload=payload, signature=signature,
+                **({
+                    "expected_certificate_sha256": authenticated_peer.certificate_sha256,
+                    "expected_spiffe_id": authenticated_peer.spiffe_id,
+                } if atomic_identity else {}),
+                **bindings,
             )
         except SandboxRuntimeError as first_error:
             # A concurrent or previously accepted identical submission may
