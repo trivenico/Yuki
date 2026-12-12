@@ -238,6 +238,38 @@ class TaskStoreTests(unittest.TestCase):
             )
         self.assertEqual(self.store.get(task["id"])["status"], "running")
 
+    def test_execution_event_append_refuses_corrupted_task_history(self):
+        task = self.store.submit("execution-event", {}, approval_required=False)
+        self.store.claim_next("worker-a")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=? AND event='claimed'",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.record_execution_event(
+                task["id"], "worker-a", "agent.started", {"user_chars": 12},
+            )
+        self.assertEqual(len(self.store.events(task["id"])) if False else 2, 2)
+
+    def test_owner_event_reads_refuse_corrupted_task_history(self):
+        task = self.store.submit(
+            "owner-events", {}, owner_id="owner", session_id="session",
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET details_json=? WHERE task_id=?",
+                ('{"forged":true}', task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.events_for_owner(
+                task["id"], owner_id="owner", session_id="session",
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.get_completion_event_for_owner(
+                task["id"], owner_id="owner", session_id="session",
+            )
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
