@@ -2,7 +2,13 @@ from abc import ABC, abstractmethod
 
 
 class BaseProvider(ABC):
-    """Common interface for every AI provider Yuki supports."""
+    """Common interface for every AI provider Yuki supports.
+
+    Custom providers are serialized by the manager unless they explicitly
+    declare that concurrent calls are safe.
+    """
+
+    supports_concurrent_calls = False
 
     @abstractmethod
     def generate(self, prompt: str) -> str:
