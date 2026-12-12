@@ -1,5 +1,6 @@
 import hashlib
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -387,6 +388,39 @@ class ConversationServiceTests(unittest.TestCase):
             expected_version=version,
             tools=[],
         )
+
+    def test_close_refuses_to_close_working_memory_during_active_reply(self):
+        entered = threading.Event()
+        release = threading.Event()
+        result = {}
+
+        def blocking_model(*, messages, tools, tool_choice):
+            entered.set()
+            if not release.wait(2.0):
+                raise RuntimeError("test model release timed out")
+            return {"text": "Yuki's answer", "tool_calls": {"tool_calls": []}}
+
+        self.loop.model = blocking_model
+
+        def run_reply():
+            try:
+                result.update(self.send(request="shutdown-race", version=0))
+            except Exception as exc:
+                result["error"] = type(exc).__name__
+
+        worker = threading.Thread(target=run_reply)
+        worker.start()
+        self.assertTrue(entered.wait(2.0))
+        with self.assertRaisesRegex(RuntimeError, "conversation_service_has_active_replies"):
+            self.service.close()
+        release.set()
+        worker.join(timeout=2.0)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(result.get("status"), "completed")
+
+        self.service.close()
+        with self.assertRaisesRegex(RuntimeError, "conversation service is closed"):
+            self.send(request="after-close", version=1)
 
     def test_tool_answer_is_not_released_without_independent_verifier(self):
         from types import SimpleNamespace
