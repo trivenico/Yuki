@@ -6,18 +6,18 @@ from typing import Any
 
 
 _ESCAPE_SEQUENCE = re.compile(
-    r"\\x1b(?:"
-    r"\\[[0-?]*[ -/]*[@-~]"
-    r"|\\][^\\x07]*(?:\\x07|\\x1b\\\\|$)"
-    r"|[PX^_].*?(?:\\x1b\\\\|$)"
+    r"\x1b(?:"
+    r"\[[0-?]*[ -/]*[@-~]"
+    r"|\][^\x07]*(?:\x07|\x1b\\|$)"
+    r"|[PX^_].*?(?:\x1b\\|$)"
     r"|."
     r")"
-    r"|\\x9b[0-?]*[ -/]*[@-~]"
-    r"|\\x9d[^\\x07]*(?:\\x07|\\x9c|$)"
-    r"|\\x90.*?(?:\\x9c|$)",
+    r"|\x9b[0-?]*[ -/]*[@-~]"
+    r"|\x9d[^\x07]*(?:\x07|\x9c|$)"
+    r"|\x90.*?(?:\x9c|$)",
     re.DOTALL,
 )
-_UNSAFE_CONTROLS = re.compile(r"[\\x00-\\x08\\x0b-\\x1f\\x7f-\\x9f]")
+_UNSAFE_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def sanitize_terminal_text(value: Any) -> str:
