@@ -669,12 +669,49 @@ class TaskStore:
                         raise ValueError("task plan terminal result projection is incomplete")
                     stored_records = checkpoint_results
                     from core.task_plan_results import validate_step_result_record
+                    recovery_audit_rows = db.execute(
+                        "SELECT event,details_json FROM agent_task_events WHERE task_id=? "
+                        "AND event='task_plan_step_recovery_completed' ORDER BY sequence",
+                        (task_id,),
+                    ).fetchall()
+                    recovery_audits = []
+                    for audit_row in recovery_audit_rows:
+                        try:
+                            audit_details = json.loads(audit_row["details_json"])
+                        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                            raise ValueError("task-plan recovery audit event is malformed") from exc
+                        if not isinstance(audit_details, dict):
+                            raise ValueError("task-plan recovery audit event is malformed")
+                        recovery_audits.append(audit_details)
                     projected_bytes = 0
                     for step_id in plan_step_ids:
                         stored_record = validate_step_result_record(
                             stored_records[step_id], task_id=task_id,
                             step_id=step_id, plan_digest=plan_digest,
                         )
+                        provenance = stored_record["provenance"]
+                        if provenance.get("origin") == "operator_recovery":
+                            expected_audit = {
+                                "step_id": step_id,
+                                "plan_digest": plan_digest,
+                                "result_sha256": hashlib.sha256(
+                                    json.dumps(stored_record, ensure_ascii=False, sort_keys=True,
+                                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+                                ).hexdigest(),
+                                "recovery_resolution": "confirmed_completed",
+                                "actor_id": provenance["actor_id"],
+                                "resolution_reference": provenance["resolution_reference"],
+                            }
+                            matching_audits = [
+                                audit for audit in recovery_audits
+                                if audit.get("step_id") == step_id
+                            ]
+                            if (len(matching_audits) != 1
+                                    or any(matching_audits[0].get(key) != value
+                                           for key, value in expected_audit.items())):
+                                raise ValueError(
+                                    "task-plan recovered result does not match its durable recovery audit event"
+                                )
                         if step_id in records:
                             terminal_record = validate_step_result_record(
                                 records[step_id], task_id=task_id,
