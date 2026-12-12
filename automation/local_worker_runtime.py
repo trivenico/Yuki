@@ -44,6 +44,7 @@ class LocalWorkerController:
         self._stop_event = None
         self._thread = None
         self._last_error_code = None
+        self._last_stopped_reason = None
 
     def start(self) -> bool:
         with self._lock:
@@ -58,6 +59,7 @@ class LocalWorkerController:
             )
             self._stop_event, self._thread = stop_event, thread
             self._last_error_code = None
+            self._last_stopped_reason = None
             try:
                 thread.start()
             except Exception:
@@ -71,10 +73,22 @@ class LocalWorkerController:
 
     def _run(self, stop_event) -> None:
         try:
-            self._supervisor.run_forever(stop_event=stop_event)
+            health = self._supervisor.run_forever(stop_event=stop_event)
+            stopped_reason = getattr(health, "stopped_reason", None)
+            with self._lock:
+                self._last_stopped_reason = (
+                    stopped_reason if isinstance(stopped_reason, str) else "unknown"
+                )
+                if self._last_stopped_reason == "authorization_failed":
+                    self._last_error_code = "worker_authorization_failed"
+                elif self._last_stopped_reason == "consecutive_error_limit":
+                    self._last_error_code = "worker_error_limit_reached"
+                elif self._last_stopped_reason != "stop_requested":
+                    self._last_error_code = "worker_stopped_unexpectedly"
         except Exception:
             with self._lock:
                 self._last_error_code = "worker_service_failed"
+                self._last_stopped_reason = "supervisor_exception"
 
     def stop(self, *, timeout_seconds: float = 5.0) -> bool:
         if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
@@ -96,6 +110,7 @@ class LocalWorkerController:
                 "status": "running" if alive else ("failed" if self._last_error_code else "stopped"),
                 "thread_alive": alive,
                 "last_error_code": self._last_error_code,
+                "stopped_reason": self._last_stopped_reason,
             }
 
 
