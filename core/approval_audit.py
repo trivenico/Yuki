@@ -246,7 +246,7 @@ class SQLiteApprovalAuditLog:
             not isinstance(evidence_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", evidence_digest)
         ):
             raise ValueError("invalid_recovery_evidence_digest")
-        if decision in {"executed", "not_executed"} and evidence_digest is None:
+        if decision in {"executed", "not_executed"} and candidate["skill_id"].startswith("mcp:") and evidence_digest is None:
             raise ValueError("provider_receipt_evidence_required")
         event_type = {"executed": "recovery_resolved_executed", "not_executed": "recovery_resolved_not_executed", "unresolved": "recovery_unresolved"}[decision]
         created_at = datetime.now(timezone.utc).isoformat()
