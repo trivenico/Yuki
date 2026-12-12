@@ -86,10 +86,30 @@ class ConversationToolRecoveryService:
                         or not isinstance(record.get("tool_name"), str)
                         or not isinstance(record.get("payload_hash"), str)):
                     raise ConversationToolRecoveryError("execution_ledger_record_invalid")
+                verify_history = getattr(self._ledger, "verify_call_history", None)
+                try:
+                    history_valid = callable(verify_history) and verify_history(
+                        execution_id, record["call_id"],
+                    ) is True
+                except Exception:
+                    history_valid = False
+                if not history_valid:
+                    raise ConversationToolRecoveryError("execution_ledger_integrity_check_failed")
                 latest = self._audit.latest_event(
                     owner_id=owner_id, conversation_id=conversation_id,
                     execution_id=execution_id, call_id=record["call_id"],
                 )
+                expected_action_digest = self._action_digest(record)
+                if latest is not None and (
+                    latest.get("owner_id") != owner_id
+                    or latest.get("conversation_id") != conversation_id
+                    or latest.get("request_id") != request_id
+                    or latest.get("execution_id") != execution_id
+                    or latest.get("call_id") != record["call_id"]
+                    or latest.get("action_digest") != expected_action_digest
+                    or latest.get("tool_name") != record["tool_name"]
+                ):
+                    raise ConversationToolRecoveryError("recovery_audit_identity_mismatch")
                 fence = self._ledger.get_recovery_fence(execution_id, record["call_id"])
                 # Reconcile a crash after the audit append but before its ledger receipt.
                 if (fence is not None and fence["audit_pending"] and latest is not None
