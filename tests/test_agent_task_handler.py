@@ -160,7 +160,7 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
         )
         claimed = self.store.claim_next("worker-deadline")
         result = handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
-        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["status"], "completed", result)
         self.assertEqual(len(observed), 1)
         self.assertGreater(observed[0], 0)
         self.assertLessEqual(observed[0], 30)
@@ -305,7 +305,7 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             task_store=self.store, worker_id="worker-plan-a",
             handlers={"agent": handler},
         ).run_once()
-        self.assertEqual(first["status"], "queued")
+        self.assertEqual(first["status"], "queued", first)
         self.assertEqual(calls, ["research", "draft"])
         queued = self.store.get(task["id"])
         self.assertEqual(queued["attempts"], 1)
@@ -350,7 +350,7 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             task_store=self.store, worker_id="worker-plan-cancel",
             handlers={"agent": handler},
         ).run_once()
-        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["status"], "cancelled", result)
         stored = self.store.get(task["id"])
         self.assertEqual(stored["status"], "cancelled")
         self.assertIsNone(stored["result"])
