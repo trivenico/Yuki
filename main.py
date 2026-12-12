@@ -112,19 +112,36 @@ def _authenticate_specialist_reviewer():
 
 
 _CLOSED_PROVIDERS = []
+_PROVIDER_WORKER_GUARDS = {}
+
+
+def _register_provider_worker_guard(provider, controller):
+    """Keep a shared provider alive while a supervised worker can still use it."""
+    if provider is not None and controller is not None:
+        _PROVIDER_WORKER_GUARDS.setdefault(id(provider), []).append(controller)
 
 
 def _close_provider_safely(provider):
-    """Release the composition-root provider at most once, without masking failures."""
+    """Release the composition-root provider only after dependent workers stop."""
     if provider is None or any(closed is provider for closed in _CLOSED_PROVIDERS):
         return
+    controllers = _PROVIDER_WORKER_GUARDS.get(id(provider), ())
+    for controller in controllers:
+        try:
+            if controller.status().get("thread_alive"):
+                print("Yuki > Provider cleanup deferred: a dependent worker is still running.")
+                return
+        except Exception:
+            print("Yuki > Provider cleanup deferred: worker state could not be confirmed.")
+            return
     close = getattr(provider, "close", None)
-    _CLOSED_PROVIDERS.append(provider)
     if callable(close):
         try:
             close()
         except Exception:
             print("Yuki > Provider cleanup could not complete cleanly.")
+            return
+    _CLOSED_PROVIDERS.append(provider)
 
 
 def _reply_to_brain(conversation_runtime, prompt):
@@ -388,13 +405,15 @@ def _close_runtime_resources(task_runtime=None, conversation_runtime=None):
         close = getattr(runtime, "close", None)
         if not callable(close):
             continue
-        # Record before invoking close: explicit /quit and atexit may both call
-        # this helper, and a failed close must not trigger unsafe repeated teardown.
-        _CLOSED_RUNTIME_OBJECTS.append(runtime)
+        # Record only successful closes. Some runtimes (notably the task
+        # runtime) intentionally reject shutdown while a worker is still alive;
+        # a later atexit pass must be allowed to retry after worker stop.
         try:
             close()
         except Exception:
             print(f"Yuki > {label} could not close cleanly.")
+        else:
+            _CLOSED_RUNTIME_OBJECTS.append(runtime)
 
 _BRAIN_CORE_DEPENDENCY_KEYS = frozenset({
     "answer_evidence_validation",
@@ -546,7 +565,8 @@ def main():
     # do not expose the legacy direct-provider task agent as a parallel path.
     task_agent = getattr(task_runtime, "agent_handler", None)
     if local_workers is not None:
-        atexit.register(local_workers.controller.stop)
+        _register_provider_worker_guard(ai.provider, local_workers.controller)
+        atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
     searchable_memory = VectorMemory(memory_path)
