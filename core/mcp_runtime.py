@@ -164,6 +164,51 @@ class MCPRuntimeService:
         self._trusted_tool_definitions = MappingProxyType(normalized)
         self._audit = audit_log
 
+    def capture_binding_state(self):
+        """Capture mutable application bindings for composition rollback."""
+        scanner = self._recovery_scanner
+        verifier = self._provider_receipt_verifier
+        return {
+            "execution_ledger": self._execution_ledger,
+            "recovery_scanner": scanner,
+            "scanner_execution_ledger": (
+                scanner.execution_ledger if scanner is not None else None
+            ),
+            "scanner_verifier": (
+                scanner._provider_receipt_verifier if scanner is not None else None
+            ),
+            "provider_receipt_verifier": verifier,
+            "verifier_replay_guard": (
+                verifier._replay_guard if verifier is not None else None
+            ),
+            "provider_receipt_sink": self._provider_receipt_sink,
+            "provider_receipt_store": getattr(self, "_provider_receipt_store", None),
+        }
+
+    def restore_binding_state(self, state) -> None:
+        """Restore exact pre-composition bindings without closing caller resources."""
+        if not isinstance(state, dict):
+            raise TypeError("mcp_binding_state_invalid")
+        current_scanner = self._recovery_scanner
+        original_scanner = state["recovery_scanner"]
+        if current_scanner is not None and current_scanner is not original_scanner:
+            current_scanner._execution_ledger = None
+            current_scanner._provider_receipt_verifier = None
+        self._execution_ledger = state["execution_ledger"]
+        self._recovery_scanner = original_scanner
+        self._provider_receipt_verifier = state["provider_receipt_verifier"]
+        self._provider_receipt_sink = state["provider_receipt_sink"]
+        if state["provider_receipt_store"] is None:
+            self.__dict__.pop("_provider_receipt_store", None)
+        else:
+            self._provider_receipt_store = state["provider_receipt_store"]
+        if original_scanner is not None:
+            original_scanner._execution_ledger = state["scanner_execution_ledger"]
+            original_scanner._provider_receipt_verifier = state["scanner_verifier"]
+        verifier = state["provider_receipt_verifier"]
+        if verifier is not None:
+            verifier._replay_guard = state["verifier_replay_guard"]
+
     def bind_provider_receipt_store(self, receipt_store, *, key_references=None, secret_resolver=None) -> None:
         """Bind durable evidence capture and replay claims before serving clients."""
         from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
