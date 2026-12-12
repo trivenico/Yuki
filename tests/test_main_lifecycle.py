@@ -1005,3 +1005,64 @@ def test_task_event_archive_worker_composition_rejects_missing_durable_runtime()
         build_task_event_archive_worker(
             None, signer=Signer(), verifier=Verifier(), archive=Archive(),
         )
+
+
+
+def test_configured_task_event_archive_factory_is_inert_when_disabled():
+    from main import build_configured_task_event_archive_worker
+
+    assert build_configured_task_event_archive_worker(
+        None, {"task_event_archive_enabled": False},
+    ) is None
+
+
+def test_configured_task_event_archive_factory_fails_closed_without_trusted_adapters():
+    import pytest
+    from main import build_configured_task_event_archive_worker
+
+    with pytest.raises(RuntimeError, match="trusted_adapters_missing"):
+        build_configured_task_event_archive_worker(
+            None, {"task_event_archive_enabled": True},
+        )
+
+
+def test_configured_task_event_archive_factory_starts_only_with_complete_host_adapters(tmp_path):
+    from main import build_configured_task_event_archive_worker
+    from yuki_agent_runtime import TaskStore
+
+    class Runtime:
+        def __init__(self, store):
+            self.task_store = store
+
+    class Signer:
+        key_id = "configured-test-event-key"
+        def sign(self, payload):
+            return b"signature"
+
+    class Verifier:
+        def verify(self, *, key_id, payload, signature):
+            return key_id == "configured-test-event-key" and signature == b"signature"
+
+    class Archive:
+        supports_immutable_retention = True
+        def put_immutable(self, **kwargs):
+            raise AssertionError("empty outbox must not write")
+        def get(self, **kwargs):
+            raise AssertionError("empty outbox must not read")
+
+    store = TaskStore(tmp_path / "configured-task-store.sqlite3")
+    worker = build_configured_task_event_archive_worker(
+        Runtime(store),
+        {
+            "task_event_archive_enabled": True,
+            "task_event_archive_retention_days": 730,
+            "task_event_archive_batch_size": 12,
+            "task_event_archive_poll_interval_seconds": 0.5,
+        },
+        signer=Signer(), verifier=Verifier(), archive=Archive(),
+    )
+    assert worker is not None
+    assert worker.archiver.retention_days == 730
+    assert worker.batch_size == 12
+    assert worker.stop(timeout_seconds=2)
+    store.close()
