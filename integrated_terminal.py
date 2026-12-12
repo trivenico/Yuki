@@ -10,7 +10,6 @@ from companion.evolution import DailyEvolutionCycle
 from core.agent import YukiCoreAgent
 from core.config import load_config
 from core.permissions import ApprovalRequest, PermissionGate
-from core.planner import Planner
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
 from defense.ids import PortScanDetector, PacketSniffer, IDSError
@@ -31,8 +30,6 @@ from core.readiness import build_readiness_report
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
-from automation.local_worker_runtime import build_local_worker_runtime
-from core.brain_runtime import BrainRuntime
 
 
 def _ask_approval(request):
