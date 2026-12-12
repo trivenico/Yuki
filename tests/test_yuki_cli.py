@@ -12,6 +12,10 @@ class FakeProvider:
         self.available = available
         self.answer = answer
         self.prompts = []
+        self.closed = False
+
+    def close(self):
+        self.closed = True
 
     def is_available(self):
         return self.available
@@ -167,6 +171,7 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(output, ["real answer"])
         self.assertEqual(provider.prompts, ["hello"])
+        self.assertTrue(provider.closed)
 
     def test_provider_test_sends_explicit_fixed_probe_and_hides_response(self):
         provider = FakeProvider(answer="YUKI_CONNECTION_OK")
@@ -183,6 +188,7 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(report["status"], "connection_verified")
         self.assertTrue(report["verified"])
         self.assertNotIn("YUKI_CONNECTION_OK", output[0])
+        self.assertTrue(provider.closed)
 
     def test_provider_test_reports_failure_without_leaking_provider_error(self):
         class FailingProvider(FakeProvider):
@@ -202,6 +208,7 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(report["error_type"], "RuntimeError")
         self.assertNotIn("private API response", output[0])
         self.assertNotIn("secret", output[0])
+        self.assertTrue(provider.closed)
 
     def test_provider_test_does_not_send_request_when_unavailable(self):
         provider = FakeProvider(available=False)
@@ -215,6 +222,7 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertEqual(provider.prompts, [])
         self.assertEqual(json.loads(output[0])["status"], "unavailable")
+        self.assertTrue(provider.closed)
 
     def test_provider_status_reports_unavailable_with_nonzero_exit(self):
         provider = FakeProvider(available=False)
