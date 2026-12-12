@@ -157,6 +157,7 @@ def build_conversation_application_runtime(
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
             memory_provider=memory_for_owner, semantic_verifier=semantic_verifier,
+            owner_loop_lifecycle=owner_loop_lifecycle,
             approval_recovery_scanner=approval_recovery_scanner,
         )
     except Exception:
