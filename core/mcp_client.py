@@ -134,18 +134,20 @@ class MCPHTTPClient:
                          "input_schema": tool.get("inputSchema", {})})
         return safe
 
-    def _record_execution(self, event, invocation_id, tool_name, payload_hash):
+    def _record_execution(self, event, invocation_id, tool_name, payload_hash,
+                          execution_id=None, call_id=None):
         if self._execution_audit is None:
             return
         recorder = getattr(self._execution_audit, "record_execution", None)
         if callable(recorder):
-            recorder(event, invocation_id, tool_name, payload_hash)
+            recorder(event, invocation_id, tool_name, payload_hash,
+                     execution_id=execution_id, call_id=call_id)
         else:
             # Legacy callbacks remain supported; the typed MCPExecutionAudit
             # adapter is required for durable payload correlation.
             self._execution_audit(event, invocation_id, tool_name)
 
-    def call_tool(self, name, arguments):
+    def call_tool(self, name, arguments, *, execution_id=None, call_id=None):
         if not isinstance(name, str) or name not in self.allowed_tools:
             raise MCPError("MCP tool is not explicitly allow-listed.")
         if not isinstance(arguments, dict):
@@ -159,12 +161,19 @@ class MCPHTTPClient:
         if self.approver is None or self.approver(name, arguments) is not True:
             raise MCPError("MCP tool call was not explicitly approved.")
 
+        if (execution_id is None) != (call_id is None):
+            raise MCPError("Structured execution ID and call ID must be supplied together.")
+        if execution_id is not None and (
+            not isinstance(execution_id, str) or not re.fullmatch(r"[a-f0-9]{64}", execution_id)
+            or not isinstance(call_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", call_id)
+        ):
+            raise MCPError("Structured execution correlation is invalid.")
         invocation_id = uuid.uuid4().hex
         canonical_arguments = json.dumps(arguments, sort_keys=True, ensure_ascii=False,
                                          separators=(",", ":"), allow_nan=False)
         payload_hash = hashlib.sha256(canonical_arguments.encode("utf-8")).hexdigest()
         try:
-            self._record_execution("execution_started", invocation_id, name, payload_hash)
+            self._record_execution("execution_started", invocation_id, name, payload_hash, execution_id, call_id)
         except Exception:
             raise MCPError("MCP execution audit is unavailable; call was not dispatched.") from None
 
@@ -175,7 +184,7 @@ class MCPHTTPClient:
             # not prove that the provider performed no partial side effect.
             # Preserve the invocation for reconciliation rather than retry.
             try:
-                self._record_execution("outcome_unknown", invocation_id, name, payload_hash)
+                self._record_execution("outcome_unknown", invocation_id, name, payload_hash, execution_id, call_id)
             except Exception:
                 pass
             raise
@@ -192,7 +201,7 @@ class MCPHTTPClient:
         # the approval lifecycle as a definitive failure.
         event = "outcome_unknown" if isinstance(result, dict) and result.get("isError") is True else "executed"
         try:
-            self._record_execution(event, invocation_id, name, payload_hash)
+            self._record_execution(event, invocation_id, name, payload_hash, execution_id, call_id)
         except Exception:
             raise MCPError("MCP result received but durable audit confirmation failed.") from None
         if event == "outcome_unknown":
