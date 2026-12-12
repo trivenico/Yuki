@@ -273,7 +273,9 @@ class ConversationRuntimeTests(unittest.TestCase):
             resolved = runtime.application.conversations.agent_loop_for_owner("owner-1")
             self.assertIs(resolved.approval_service.execution_ledger, ledger)
             self.assertIs(resolved.approval_service.audit_log, scanner.audit_log)
-            self.assertEqual(scanner.scan()[0].ledger_status, "missing")
+            # A legacy audit event without execution/call correlation cannot be
+            # safely matched to a ledger record; absence is not proof of no execution.
+            self.assertEqual(scanner.scan()[0].ledger_status, "identity_unbound")
             runtime.close()
 
     def test_runtime_creates_ledger_from_configured_private_path(self):
