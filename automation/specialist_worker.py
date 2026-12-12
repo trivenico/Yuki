@@ -481,13 +481,23 @@ class SpecialistTaskWorker:
         except Exception:
             heartbeat_stop.set()
             heartbeat.join(timeout=self.heartbeat_interval_seconds + 1)
+            # Cancellation is authoritative even when the in-flight handler
+            # subsequently raises or the heartbeat observes the revoked lease.
+            current = self.runtime.store.get(claimed.run_id)
+            if current is not None and current.state == "cancelled":
+                return self.runtime._record(current)
+            # A heartbeat thread that cannot stop must not race a failure
+            # transition. Leave the lease for explicit recovery instead.
+            if heartbeat.is_alive():
+                raise RuntimeError(
+                    "specialist task heartbeat did not stop; recovery will reconcile it."
+                )
             # If lease renewal failed, leave the run for explicit expired-lease
             # recovery. Do not mutate a task that may have lost ownership.
             if heartbeat_errors:
                 raise RuntimeError("specialist task lease was lost; recovery will reconcile it.") from heartbeat_errors[0]
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
-            current = self.runtime.store.get(claimed.run_id)
             if current is None or current.state != "running" or current.lease_owner != lease_worker_id:
                 raise
             return self.runtime.fail(
