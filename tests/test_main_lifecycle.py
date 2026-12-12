@@ -713,3 +713,35 @@ def test_brain_dependency_audit_construction_is_inside_startup_rollback():
         for statement in guarded[0].body for child in ast.walk(statement)
     )
     assert guarded[0].handlers
+
+
+def test_post_runtime_brain_composition_has_one_synchronous_rollback_boundary():
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    module = ast.parse(source)
+    main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    candidates = [
+        node for node in ast.walk(main)
+        if isinstance(node, ast.Try)
+        and any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "MemoryStore"
+            for statement in node.body for child in ast.walk(statement)
+        )
+    ]
+    assert candidates
+    boundary = candidates[0]
+    calls = {
+        child.func.id for statement in boundary.body for child in ast.walk(statement)
+        if isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+    }
+    assert {"Planner", "RecoveryAuditLog", "build_brain_dependency_audit"} <= calls
+    rollback_calls = {
+        child.func.id for handler in boundary.handlers
+        for statement in handler.body for child in ast.walk(statement)
+        if isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+    }
+    assert "_shutdown_cli_resources" in rollback_calls
