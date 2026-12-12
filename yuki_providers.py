@@ -268,14 +268,16 @@ class ProviderManager:
         """
         from providers.agent_adapter import ProviderAgentAdapter
 
-        provider = self.create_selected_adapter()
-        if provider is None:
-            raise RuntimeError("No provider is selected.")
-        if not callable(getattr(provider, "generate_chat", None)):
-            raise RuntimeError(
-                f"Selected provider '{self._selected}' does not support structured agent chat."
-            )
-        return ProviderAgentAdapter(provider)
+        with self.lease_selected_adapter() as provider:
+            if not callable(getattr(provider, "generate_chat", None)):
+                selected = self._selected
+                raise RuntimeError(
+                    f"Selected provider '{selected}' does not support structured agent chat."
+                )
+        # The returned model reacquires the current selected provider for every
+        # call. It does not retain an adapter that can be retired by selection
+        # changes or closed underneath an in-flight stream.
+        return ProviderAgentAdapter(provider_lease=self.lease_selected_adapter)
 
     def current(self) -> Optional[ProviderInfo]:
         with self._lock:
