@@ -73,6 +73,16 @@ class MCPExecutionAuditTests(unittest.TestCase):
                              [(execution_id, "call-1"), (execution_id, "call-1")])
             self.assertTrue(log.verify_chain())
 
+    def test_durable_ledger_requires_typed_audit_adapter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+            with self.assertRaisesRegex(TypeError, "typed_mcp_execution_audit"):
+                MCPHTTPClient(
+                    "https://mcp.example/mcp", allowed_hosts=("mcp.example",),
+                    allowed_tools=("publish",), approver=lambda _n, _a: True,
+                    execution_ledger=ledger, http_transport=FakeTransport(),
+                )
+
     def test_durable_ledger_and_mcp_audit_share_exact_call_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
