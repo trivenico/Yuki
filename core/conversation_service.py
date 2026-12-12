@@ -533,7 +533,11 @@ class ConversationService:
         if self.tool_execution_ledger is None:
             return records
         verify_chain = getattr(self.tool_execution_ledger, "verify_event_chain", None)
-        if not callable(verify_chain) or not verify_chain():
+        try:
+            chain_valid = callable(verify_chain) and verify_chain()
+        except Exception:
+            chain_valid = False
+        if not chain_valid:
             return [{
                 **item, "state": "outcome_unknown", "counts": {},
                 "reconciliation_source": "ledger_integrity_failed",
@@ -916,7 +920,11 @@ class ConversationService:
                     execution_id = recovery_checkpoint.get("tool_execution_id")
                     if self.tool_execution_ledger is not None and isinstance(execution_id, str):
                         verify_chain = getattr(self.tool_execution_ledger, "verify_event_chain", None)
-                        if not callable(verify_chain) or not verify_chain():
+                        try:
+                            chain_valid = callable(verify_chain) and verify_chain()
+                        except Exception:
+                            chain_valid = False
+                        if not chain_valid:
                             recovery_checkpoint["tool_recovery"] = {
                                 "state": "ledger_integrity_failed",
                                 "call_count": 0,
@@ -952,7 +960,9 @@ class ConversationService:
                                     and result.get("tool_name") == item.get("tool_name")
                                     and result.get("payload_hash") == item.get("payload_hash")):
                                 recoverable_results += 1
-                        if any(state in {"started", "unknown"} for state in states):
+                        if not continue_recovery:
+                            recovery_state = "ledger_integrity_failed"
+                        elif any(state in {"started", "unknown"} for state in states):
                             recovery_state = "operator_review_required"
                         elif completed_records and recoverable_results != len(completed_records):
                             recovery_state = "completed_result_unavailable_operator_review"
