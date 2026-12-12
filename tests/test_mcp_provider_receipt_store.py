@@ -19,6 +19,13 @@ class SQLiteMCPProviderReceiptStoreTests(unittest.TestCase):
             owner_id="owner", execution_id="a" * 64, call_id="call_1",
         ), "signed-envelope")
 
+    def test_receipt_survives_store_reconstruction(self):
+        self.store.store(**self.identity, receipt="signed-envelope")
+        reopened = SQLiteMCPProviderReceiptStore(str(Path(self.tmp.name) / "receipts.sqlite3"))
+        self.assertEqual(reopened.get_for_execution(
+            owner_id="owner", execution_id="a" * 64, call_id="call_1",
+        ), "signed-envelope")
+
     def test_same_execution_cannot_replace_receipt_with_different_evidence(self):
         self.store.store(**self.identity, receipt="signed-envelope")
         with self.assertRaises(MCPProviderReceiptConflict):
