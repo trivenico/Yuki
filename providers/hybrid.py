@@ -6,7 +6,16 @@ from threading import Condition, RLock
 
 
 class HybridProvider:
-    supports_concurrent_calls = True
+    @property
+    def supports_concurrent_calls(self):
+        # A wrapper is only as concurrency-safe as both delegated adapters.
+        return (
+            getattr(self.local_provider, "supports_concurrent_calls", False) is True
+            and (
+                self.cloud_provider is None
+                or getattr(self.cloud_provider, "supports_concurrent_calls", False) is True
+            )
+        )
     """Route explicitly named cloud tasks to cloud; all other work stays local.
 
     Child provider lifecycle is external by default and can be transferred to
