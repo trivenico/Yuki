@@ -132,6 +132,50 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
                 current = selected
                 output_fn("Yuki: Switched conversation.")
             continue
+        if lowered == "/memory context status":
+            consent = getattr(runtime, "memory_consent_store", None)
+            if consent is None:
+                output_fn("Yuki: Memory context controls are unavailable in this runtime.")
+            else:
+                try:
+                    enabled = consent.is_enabled(owner_id)
+                    output_fn(
+                        "Yuki: Saved memory context is enabled."
+                        if enabled else
+                        "Yuki: Saved memory context is disabled."
+                    )
+                except Exception as exc:
+                    output_fn(f"Yuki: Memory consent is unavailable ({type(exc).__name__}).")
+            continue
+        if lowered == "/memory context enable":
+            consent = getattr(runtime, "memory_consent_store", None)
+            if consent is None:
+                output_fn("Yuki: Memory context controls are unavailable in this runtime.")
+                continue
+            try:
+                decision = input_fn("Allow Yuki to retrieve saved memory in future replies? [y/N] ")
+            except (EOFError, KeyboardInterrupt):
+                decision = ""
+            if not isinstance(decision, str) or decision.strip().lower() not in {"y", "yes"}:
+                output_fn("Yuki: Memory context remains disabled.")
+                continue
+            try:
+                consent.set_enabled(owner_id, True)
+                output_fn("Yuki: Saved memory context enabled.")
+            except Exception as exc:
+                output_fn(f"Yuki: Memory consent was not changed ({type(exc).__name__}).")
+            continue
+        if lowered == "/memory context disable":
+            consent = getattr(runtime, "memory_consent_store", None)
+            if consent is None:
+                output_fn("Yuki: Memory context controls are unavailable in this runtime.")
+                continue
+            try:
+                consent.set_enabled(owner_id, False)
+                output_fn("Yuki: Saved memory context disabled. Existing notes were not deleted.")
+            except Exception as exc:
+                output_fn(f"Yuki: Memory consent was not changed ({type(exc).__name__}).")
+            continue
         if lowered.startswith("/"):
             output_fn("Yuki: Unknown command. Type /help.")
             continue
