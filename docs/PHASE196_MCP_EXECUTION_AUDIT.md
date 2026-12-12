@@ -1,3 +1,5 @@
+Typed execution callbacks require a lowercase 64-character SHA-256 argument digest; the legacy three-argument callable interface remains available but is explicitly outside this guarantee. The digest canonicalization matches the structured execution ledger's JSON payload hashing (sorted keys, compact separators, UTF-8, non-finite numbers rejected), enabling a future exact join once execution and call identifiers are propagated through the MCP runtime.
+
 For typed `MCPExecutionAudit` callbacks, each lifecycle event also stores the SHA-256 digest of the canonical JSON arguments. The digest is included in the approval audit event hash chain and is repeated on the start and terminal/unknown event, binding the audited invocation to one exact argument object without persisting the arguments themselves. Legacy three-argument callbacks remain supported but do not provide this payload-correlation guarantee.
 
 # Phase 196 — MCP execution lifecycle audit
