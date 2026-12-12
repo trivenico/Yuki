@@ -97,6 +97,87 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
         self.assertFalse(closer.is_alive())
         self.assertTrue(provider.closed.is_set())
 
+    def test_selected_agent_model_holds_lease_until_chat_call_finishes(self):
+        import threading
+        from yuki_providers import ProviderInfo
+
+        class ChatProvider:
+            def __init__(self):
+                self.entered = threading.Event()
+                self.release = threading.Event()
+                self.closed = threading.Event()
+            def generate_chat(self, **kwargs):
+                self.entered.set()
+                self.release.wait(3)
+                return {"text": "ok", "tool_calls": {"tool_calls": []}}
+            def close(self):
+                self.closed.set()
+
+        manager = ProviderManager({"provider": "openai"}, environ={})
+        provider = ChatProvider()
+        manager.register(
+            ProviderInfo("openai", ("test",), True),
+            factory=lambda: provider,
+        )
+        model = manager.create_selected_agent_model()
+        result = []
+        caller = threading.Thread(target=lambda: result.append(model(
+            messages=[{"role": "user", "content": "hello"}],
+            tools=[], tool_choice="none",
+        )))
+        caller.start()
+        self.assertTrue(provider.entered.wait(2))
+        closer = threading.Thread(target=manager.close)
+        closer.start()
+        self.assertFalse(provider.closed.wait(0.05))
+        provider.release.set()
+        caller.join(2)
+        closer.join(2)
+        self.assertFalse(caller.is_alive())
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(result[0]["text"], "ok")
+        self.assertTrue(provider.closed.is_set())
+
+    def test_selected_agent_stream_holds_lease_until_stream_is_consumed(self):
+        import threading
+        from yuki_providers import ProviderInfo
+
+        class StreamingProvider:
+            def __init__(self):
+                self.closed = threading.Event()
+            def generate_chat(self, **kwargs):
+                return {"text": "ok", "tool_calls": {"tool_calls": []}}
+            def generate_chat_stream(self, **kwargs):
+                yield {"type": "token", "text": "hello"}
+                yield {"type": "response", "response": {
+                    "text": "hello", "tool_calls": {"tool_calls": []},
+                }}
+            def close(self):
+                self.closed.set()
+
+        manager = ProviderManager({"provider": "openai"}, environ={})
+        provider = StreamingProvider()
+        manager.register(
+            ProviderInfo("openai", ("test",), True),
+            factory=lambda: provider,
+        )
+        model = manager.create_selected_agent_model()
+        self.assertTrue(model.supports_streaming)
+        events = model.stream_model(
+            messages=[{"role": "user", "content": "hello"}], tools=[],
+        )
+        self.assertEqual(next(events)["type"], "token")
+        closer = threading.Thread(target=manager.close)
+        closer.start()
+        self.assertFalse(provider.closed.wait(0.05))
+        terminal = next(events)
+        self.assertEqual(terminal["type"], "response")
+        with self.assertRaises(StopIteration):
+            next(events)
+        closer.join(2)
+        self.assertFalse(closer.is_alive())
+        self.assertTrue(provider.closed.is_set())
+
     def test_routed_provider_lease_closes_ephemeral_adapter(self):
         from yuki_providers import ProviderInfo
 
