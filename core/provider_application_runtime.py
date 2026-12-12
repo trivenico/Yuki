@@ -59,7 +59,7 @@ class ProviderApplicationRuntime:
         return self.manager.catalog()
 
     def select(self, provider_name: str) -> dict[str, Any]:
-        if self._closed:
+        if self.closed:
             raise RuntimeError("provider_application_runtime_closed")
         return self.manager.select(provider_name)
 
@@ -86,6 +86,7 @@ def build_provider_application_runtime(
     environment = os.environ if environ is None else environ
     provider = create_provider(config, environ=environment)
     manager = None
+    initial_provider = provider
     try:
         adapter = ProviderAgentAdapter(provider)
         manager = ProviderRuntimeManager(
@@ -93,7 +94,6 @@ def build_provider_application_runtime(
         )
         # The manager owns providers it creates during selection. The initial
         # provider remains separately owned by this application runtime.
-        initial_provider = provider
         provider = None
         protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
         agent_loop = AgentExecutionLoop(
@@ -109,15 +109,15 @@ def build_provider_application_runtime(
         )
     except Exception:
         if manager is not None:
-            for resource in (manager, provider):
+            for resource in (manager, initial_provider):
                 close = getattr(resource, "close", None)
                 if callable(close):
                     try:
                         close()
                     except Exception:
                         pass
-        elif provider is not None:
-            close = getattr(provider, "close", None)
+        elif initial_provider is not None:
+            close = getattr(initial_provider, "close", None)
             if callable(close):
                 try:
                     close()
