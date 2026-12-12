@@ -1117,6 +1117,47 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertTrue(replay["replayed"])
         self.assertEqual(len(self.observed), 1)
 
+    def test_tool_backed_answer_does_not_claim_independent_verification(self):
+        invoked = []
+        verifier_calls = []
+
+        class AllowPolicy:
+            def authorize_tool(self, name):
+                return name == "lookup"
+
+        def model(*, messages, tools, tool_choice):
+            if not any(item.get("role") == "tool" for item in messages):
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "lookup-1", "name": "lookup", "arguments": {}}
+                ]}}
+            return {"text": "The lookup returned a result.", "tool_calls": {"tool_calls": []}}
+
+        protocol = StructuredToolProtocol(
+            GuardedToolRuntime({"lookup": lambda raw: invoked.append(raw) or "tool output"}, AllowPolicy())
+        )
+        def verifier(answer, evidence):
+            verifier_calls.append((answer, evidence))
+            return {"valid": True}
+
+        service = ConversationService(
+            self.store, AgentExecutionLoop(model, protocol), semantic_verifier=verifier,
+        )
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Look this up",
+            request_id="tool-evidence-not-bound",
+            expected_version=0,
+            tools=[{"type": "function", "function": {
+                "name": "lookup", "parameters": {"type": "object", "properties": {}},
+            }}],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(verifier_calls, [])
+        self.assertEqual(result["verification"]["independent_verifier"], "unavailable")
+        self.assertEqual(result["verification"]["reason"], "tool_result_evidence_not_bound")
+
     def test_verification_provenance_is_persisted_and_replayed_without_reverification(self):
         first = self.send()
         expected = {
