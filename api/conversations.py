@@ -496,6 +496,13 @@ class YukiConversationAPI:
             await worker
             raise
         finally:
+            # The ASGI request task itself may be cancelled during server
+            # shutdown or transport teardown, without receive() ever yielding
+            # http.disconnect. Signal the synchronous generation worker in
+            # every abnormal exit path so it can stop between provider/tool
+            # operations and release its durable generation lease.
+            if not worker.done():
+                cancellation.set()
             disconnect_watcher.cancel()
             try:
                 await disconnect_watcher
