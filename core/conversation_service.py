@@ -13,7 +13,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
-from core.memory_context import build_memory_context_system_text
+from core.memory_context import MemoryContextError, build_memory_context_system_text
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -278,6 +278,12 @@ class ConversationService:
                 memory = self.memory_for_owner(owner_id)
                 memory_text = build_memory_context_system_text(memory, user_text)
                 if memory_text is not None:
+                    combined_length = len(system_text or "") + 2 + len(memory_text)
+                    if combined_length > 10_000:
+                        raise MemoryContextError(
+                            "Consented memory exceeds the remaining system-context budget; "
+                            "no model request was sent."
+                        )
                     system_text = (
                         (system_text + "\n\n" if system_text else "")
                         + memory_text
