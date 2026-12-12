@@ -195,6 +195,54 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_event_chain(self.execution_id))
         self.assertTrue(self.ledger.verify_call_history(self.execution_id, "call_1"))
 
+    def test_recovery_fence_metadata_must_match_lifecycle_events(self):
+        self.prepare()
+        self.ledger.fence_not_executed(self.execution_id, "call_1")
+        self.assertTrue(self.ledger.verify_call_history(self.execution_id, "call_1"))
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE tool_execution_recovery_fences SET created_at='tampered' "
+                "WHERE execution_id=? AND call_id=?",
+                (self.execution_id, "call_1"),
+            )
+        self.assertFalse(self.ledger.verify_call_history(self.execution_id, "call_1"))
+
+    def test_recovery_fence_cannot_be_removed_while_fence_event_remains(self):
+        self.prepare()
+        self.ledger.fence_not_executed(self.execution_id, "call_1")
+        with self.ledger._connect() as db:
+            db.execute(
+                "DELETE FROM tool_execution_recovery_fences "
+                "WHERE execution_id=? AND call_id=?",
+                (self.execution_id, "call_1"),
+            )
+        self.assertFalse(self.ledger.verify_call_history(self.execution_id, "call_1"))
+
+    def test_audited_fence_requires_matching_pending_state_and_receipt(self):
+        self.prepare()
+        self.ledger.fence_not_executed(self.execution_id, "call_1")
+        self.ledger.mark_recovery_audited(self.execution_id, "call_1", 17)
+        self.assertTrue(self.ledger.verify_call_history(self.execution_id, "call_1"))
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE tool_execution_recovery_fences SET audit_pending=1 "
+                "WHERE execution_id=? AND call_id=?",
+                (self.execution_id, "call_1"),
+            )
+        self.assertFalse(self.ledger.verify_call_history(self.execution_id, "call_1"))
+
+    def test_fence_receipt_identifier_must_be_valid(self):
+        self.prepare()
+        self.ledger.fence_not_executed(self.execution_id, "call_1")
+        self.ledger.mark_recovery_audited(self.execution_id, "call_1", 17)
+        with self.ledger._connect() as db:
+            db.execute(
+                "UPDATE tool_execution_recovery_fences SET audit_event_id=0 "
+                "WHERE execution_id=? AND call_id=?",
+                (self.execution_id, "call_1"),
+            )
+        self.assertFalse(self.ledger.verify_call_history(self.execution_id, "call_1"))
+
     def test_corrupt_completed_result_fails_closed(self):
         self.prepare()
         self.ledger.claim(self.execution_id, "call_1")
