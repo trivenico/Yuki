@@ -104,8 +104,8 @@ class MCPRecoveryAPITests(unittest.TestCase):
                 "decision": "executed", "reason": "Remote provider receipt supplied",
             }).encode(),
         )
-        self.assertEqual(status, 503)
-        self.assertEqual(payload["error"], "provider_receipt_store_unavailable")
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"], "provider_receipt_not_found")
         self.assertTrue(self.audit.verify_chain())
         self.assertEqual(len(self.scanner.scan()), 2)
 
