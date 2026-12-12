@@ -29,18 +29,21 @@ def _offer_first_run_autostart(settings, ask, enable, warn) -> None:
         warn("Yuki could not enable automatic startup: " + str(exc))
 
 
-def _close_expired_controller(controller: Any) -> Exception | None:
-    """Best-effort revoke and close a controller before returning to login.
+def _close_expired_controller(
+    controller: Any, sessions: Any = None,
+) -> Exception | None:
+    """Revoke the authenticated session even if controller composition failed.
 
-    Authorization failures can arrive from background workers after the
-    authenticated session has already expired. Attempt complete cleanup before
-    returning to login; callers retain the closed controller if cleanup fails so
-    the owner can retry revocation without reopening session actions.
+    Login can fail after local authentication but before a controller is
+    assigned. In that case the session manager is still the authoritative
+    revocation path; silently returning to the login screen would leave the
+    authenticated session active.
     """
-    if controller is None:
-        return None
     try:
-        controller.logout()
+        if controller is not None:
+            controller.logout()
+        elif sessions is not None:
+            sessions.logout()
     except Exception as exc:
         return exc
     return None
@@ -2121,7 +2124,7 @@ Version: {version}",
 
         def _return_to_login(self):
             controller = self.controller
-            cleanup_error = _close_expired_controller(controller)
+            cleanup_error = _close_expired_controller(controller, self.sessions)
             self._clear_authenticated_session_ui()
             if cleanup_error is not None:
                 # Keep the closed controller reachable so cleanup can be retried.
