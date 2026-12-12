@@ -780,8 +780,16 @@ class WorkflowRunStore:
                     continue
                 self._append_task_event_in_transaction(
                     db, row["run_id"], kind="task.interrupted", actor_id=actor_id,
-                    payload={"state": "interrupted", "error_code": recovery_code,
-                             "automatic_replay": False, "state_version": row["version"] + 1},
+                    payload={
+                        "state": "interrupted",
+                        "error_code": recovery_code,
+                        "automatic_replay": False,
+                        "state_version": row["version"] + 1,
+                        # Preserve the immutable owner/claim provenance in the
+                        # recovery event before clearing the live lease columns.
+                        "owner_hash": row["owner_hash"],
+                        "previous_worker_id": row["lease_owner"],
+                    },
                     expected_version=row["version"] + 1, now=now,
                 )
                 changed_row = db.execute(
