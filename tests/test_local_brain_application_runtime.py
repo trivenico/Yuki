@@ -1,0 +1,107 @@
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from automation.local_worker_runtime import LocalWorkerRuntime
+from core.brain_runtime import BrainRuntime
+from core.local_brain_application_runtime import (
+    LocalBrainApplicationRuntime,
+    build_local_brain_application_runtime,
+)
+
+
+class LocalBrainApplicationRuntimeTests(unittest.TestCase):
+    def _workers(self):
+        return LocalWorkerRuntime(
+            runtime=object(),
+            supervisor=object(),
+            coordinator=SimpleNamespace(
+                submit=Mock(), advance=Mock(), get_plan=Mock()
+            ),
+            operator_actor_id="local-operator",
+            approval_session_id="approval-session",
+        )
+
+    def test_factory_composes_provider_workers_and_brain(self):
+        provider = Mock()
+        provider_runtime = Mock()
+        provider_runtime.adapter.provider = provider
+        provider_runtime.closed = False
+        workers = self._workers()
+        planner = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+            return_value=provider_runtime,
+        ) as build_provider, patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=workers,
+        ) as build_workers, patch(
+            "core.local_brain_application_runtime.Planner",
+            return_value=planner,
+        ):
+            runtime = build_local_brain_application_runtime(
+                {"workspace": directory, "max_agent_steps": 4},
+            )
+
+        self.assertIsInstance(runtime, LocalBrainApplicationRuntime)
+        self.assertIs(runtime.provider, provider)
+        self.assertIs(runtime.workers, workers)
+        self.assertIs(runtime.brain._planner, planner)
+        build_provider.assert_called_once()
+        self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
+                         "provider-selection.json")
+        build_workers.assert_called_once_with(directory, provider=provider)
+
+    def test_factory_rejects_step_limit_above_planner_bound(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime"
+        ) as build_provider:
+            with self.assertRaisesRegex(ValueError, "1 to 10"):
+                build_local_brain_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 11}
+                )
+        build_provider.assert_not_called()
+
+    def test_close_delegates_to_provider_owner(self):
+        provider_runtime = Mock()
+        provider_runtime.closed = False
+        runtime = LocalBrainApplicationRuntime(
+            provider_runtime, self._workers(),
+            BrainRuntime(
+                Mock(), self._workers()
+            ),
+        )
+        runtime.close()
+        provider_runtime.close.assert_called_once_with()
+
+    def test_provider_is_unavailable_after_runtime_closes(self):
+        provider_runtime = Mock()
+        provider_runtime.closed = True
+        runtime = LocalBrainApplicationRuntime(
+            provider_runtime, self._workers(),
+            BrainRuntime(
+                Mock(), self._workers()
+            ),
+        )
+        with self.assertRaisesRegex(RuntimeError, "local_brain_application_runtime_closed"):
+            _ = runtime.provider
+
+    def test_worker_startup_failure_closes_provider_runtime(self):
+        provider_runtime = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+            return_value=provider_runtime,
+        ), patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            side_effect=RuntimeError("worker startup failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "worker startup failed"):
+                build_local_brain_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 3}
+                )
+        provider_runtime.close.assert_called_once_with()
+
+
+if __name__ == "__main__":
+    unittest.main()
