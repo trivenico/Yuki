@@ -184,6 +184,11 @@ class MCPHTTPClient:
             self._record_execution(event, invocation_id, name)
         except Exception:
             raise MCPError("MCP result received but durable audit confirmation failed.") from None
+        if event == "outcome_unknown":
+            # Do not expose a tool-level error as an ordinary successful tool
+            # result. Its external effects are unresolved and require operator
+            # reconciliation before any dependent action can proceed.
+            raise MCPError("MCP tool reported an uncertain outcome; operator reconciliation is required.")
 
         serialized = json.dumps(result, ensure_ascii=False)
         scan = scan_untrusted_text(serialized)
