@@ -66,20 +66,25 @@ class ApprovalRecoveryScanner:
             binding = self._ledger_binding_resolver(candidate)
         except Exception as exc:
             raise PermissionError("Approval-to-ledger identity resolution failed closed.") from exc
-        if not isinstance(binding, dict) or set(binding) != {"execution_id", "tool_names"}:
+        if not isinstance(binding, dict) or set(binding) != {"execution_id", "calls"}:
             raise PermissionError("Approval-to-ledger identity binding is invalid.")
         execution_id = binding["execution_id"]
-        tool_names = binding["tool_names"]
+        calls = binding["calls"]
         if (
             not isinstance(execution_id, str) or len(execution_id) != 64
             or any(char not in "0123456789abcdef" for char in execution_id)
-            or not isinstance(tool_names, (tuple, frozenset))
-            or not tool_names or len(tool_names) > 32
-            or any(not isinstance(name, str) or not name.strip() or len(name) > 128 for name in tool_names)
-            or len(set(tool_names)) != len(tool_names)
+            or not isinstance(calls, (tuple, frozenset))
+            or not calls or len(calls) > 32
+            or any(
+                not isinstance(item, tuple) or len(item) != 2
+                or not isinstance(item[0], str) or not item[0] or len(item[0]) > 64
+                or not isinstance(item[1], str) or not item[1].strip() or len(item[1]) > 128
+                for item in calls
+            )
+            or len({item[0] for item in calls}) != len(calls)
         ):
             raise PermissionError("Approval-to-ledger identity binding is invalid.")
-        return {"execution_id": execution_id, "tool_names": frozenset(tool_names)}
+        return {"execution_id": execution_id, "calls": dict(calls)}
 
     def scan(self, *, limit: int = 1000) -> tuple[ApprovalRecoveryCandidate, ...]:
         # A broken audit chain invalidates recovery conclusions. Fail closed.
@@ -94,7 +99,7 @@ class ApprovalRecoveryScanner:
                 try:
                     binding = self._ledger_binding(ApprovalRecoveryCandidate(**row))
                     records = self._execution_ledger.list_for_execution(binding["execution_id"])
-                    if any(item.get("tool_name") not in binding["tool_names"] for item in records):
+                    if any(binding["calls"].get(item.get("call_id")) != item.get("tool_name") for item in records)\n                            or records and {item.get("call_id") for item in records} != set(binding["calls"]):
                         raise RuntimeError("recovery_ledger_tool_identity_mismatch")
                     ledger_records = tuple({
                         "call_id": item["call_id"],
@@ -149,7 +154,7 @@ class ApprovalRecoveryScanner:
             ledger_records = tuple(self._execution_ledger.list_for_execution(execution_id))
             if not ledger_records:
                 raise PermissionError("Execution ledger contains no evidence for this recovery candidate.")
-            if any(item.get("tool_name") not in binding["tool_names"] for item in ledger_records):
+            if any(binding["calls"].get(item.get("call_id")) != item.get("tool_name") for item in ledger_records)\n                    or {item.get("call_id") for item in ledger_records} != set(binding["calls"]):
                 raise RuntimeError("recovery_ledger_tool_identity_mismatch")
             if decision == "executed":
                 if any(item["state"] != "completed" for item in ledger_records):
