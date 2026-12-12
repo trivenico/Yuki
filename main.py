@@ -331,11 +331,20 @@ def _component_is_enabled(component):
     return getattr(component, "enabled", False) is True
 
 
-def _build_optional_component(name, factory, fallback_factory):
-    """Degrade expected optional setup failures without masking programming bugs."""
+def _build_optional_component(
+    name, factory, fallback_factory, *, expected_errors=(ImportError, OSError, ValueError),
+):
+    """Degrade declared optional setup failures without masking programming bugs."""
+    if (
+        not isinstance(expected_errors, tuple)
+        or not expected_errors
+        or any(not isinstance(error, type) or not issubclass(error, BaseException)
+               for error in expected_errors)
+    ):
+        raise TypeError("expected_errors must be a non-empty tuple of exception types.")
     try:
         return factory()
-    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+    except expected_errors as exc:
         print(
             "Yuki > Optional {} unavailable ({}); the Brain core will continue."
             .format(name, type(exc).__name__)
@@ -352,7 +361,7 @@ def _build_optional_tts(config):
             backend=config["tts_backend"],
             model_path=config["piper_model_path"] or None,
         )
-    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+    except (ImportError, OSError, ValueError, TTSError) as exc:
         print(
             "Yuki > Optional TTS unavailable ({}) ; voice output is disabled while Brain chat remains available."
             .format(type(exc).__name__)
@@ -714,6 +723,7 @@ def main():
             "wake-word detection",
             lambda: WakeWordDetector(config["wakeword_model_path"], enabled=config["wakeword_enabled"]),
             lambda: None,
+            expected_errors=(ImportError, OSError, ValueError, WakeWordError),
         )
         if config["wakeword_model_path"] else None
     )
@@ -725,6 +735,7 @@ def main():
             approver=lambda reason: _confirm("security:recon", reason, "high"),
         ),
         lambda: NmapRecon(enabled=False, allowlisted_targets=()),
+        expected_errors=(ImportError, OSError, ValueError, ReconError),
     )
     sandbox = _build_optional_component(
         "Docker sandbox",
@@ -734,6 +745,7 @@ def main():
             approver=lambda reason: _confirm("sandbox:run", reason, "high"),
         ),
         lambda: DockerSandbox(workspace, enabled=False),
+        expected_errors=(ImportError, OSError, ValueError, SandboxError),
     )
     firewall = _build_optional_component(
         "firewall integration",
@@ -742,6 +754,7 @@ def main():
             approver=lambda reason: _confirm("defense:firewall", reason, "high"),
         ),
         lambda: FirewallManager(enabled=False, dry_run=True),
+        expected_errors=(ImportError, OSError, ValueError, FirewallError),
     )
     detector = PortScanDetector()
     sniffer = PacketSniffer(detector, enabled=config["security_lab_enabled"])
