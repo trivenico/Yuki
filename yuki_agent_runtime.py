@@ -342,11 +342,12 @@ class TaskStore:
         if state["integrity_status"] not in {"verified", "legacy_unverified"}:
             raise ValueError("task event chain integrity status is invalid")
         previous_hash = "0" * 64
+        expected_sequence = 1
         for row in rows:
             if (row["chain_version"] != 1
                     or row["previous_hash"] != previous_hash
                     or type(row["sequence"]) is not int
-                    or row["sequence"] <= 0):
+                    or row["sequence"] != expected_sequence):
                 raise ValueError("task event chain link is invalid")
             expected_hash = cls._calculate_event_hash(
                 row["sequence"], row["task_id"], row["at"],
@@ -357,6 +358,7 @@ class TaskStore:
             ):
                 raise ValueError("task event chain digest mismatch")
             previous_hash = expected_hash
+            expected_sequence += 1
         if (state["event_count"] != len(rows)
                 or not hmac.compare_digest(state["head_hash"], previous_hash)):
             raise ValueError("task event chain head or count mismatch")
