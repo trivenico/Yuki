@@ -26,7 +26,7 @@ class MCPHTTPClient:
 
     def __init__(self, endpoint, *, allowed_hosts=(), allowed_tools=(), approver=None,
                  access_token_provider=None, timeout=10, http_transport=None,
-                 execution_audit=None, execution_ledger=None):
+                 execution_audit=None, execution_ledger=None, provider_receipt_sink=None):
         self.allowed_hosts = frozenset(str(host).lower().rstrip(".") for host in allowed_hosts)
         self.endpoint = self._validate_endpoint(endpoint, self.allowed_hosts)
         self.allowed_tools = frozenset(allowed_tools)
@@ -37,6 +37,9 @@ class MCPHTTPClient:
         if execution_audit is not None and not callable(execution_audit):
             raise TypeError("MCP execution audit must be callable.")
         self._execution_audit = execution_audit
+        if provider_receipt_sink is not None and not callable(provider_receipt_sink):
+            raise TypeError("MCP provider receipt sink must be callable.")
+        self._provider_receipt_sink = provider_receipt_sink
         if execution_ledger is not None:
             from core.tool_execution_ledger import SQLiteToolExecutionLedger
             if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
@@ -96,6 +99,16 @@ class MCPHTTPClient:
             headers["MCP-Protocol-Version"] = self.PROTOCOL_VERSION
         try:
             status, response_headers, body = self._http.post_json(self.endpoint, payload=payload, headers=headers)
+            if method == "tools/call" and self._provider_receipt_sink is not None:
+                receipt = next((value for key, value in response_headers.items()
+                                if isinstance(key, str) and key.lower() == "mcp-execution-receipt"), None)
+                if receipt is not None:
+                    if not isinstance(receipt, str) or not receipt.strip() or len(receipt.encode("utf-8")) > 16384:
+                        raise MCPError("MCP provider receipt header is invalid.")
+                    try:
+                        self._provider_receipt_sink(receipt)
+                    except Exception:
+                        raise MCPError("MCP provider receipt could not be securely retained.") from None
         except MCPPinnedTransportError:
             raise MCPError("MCP server was unreachable or rejected the request.") from None
         self.session_id = response_headers.get("mcp-session-id", self.session_id)
