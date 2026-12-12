@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 import asyncio
+import math
 import threading
 import weakref
 
@@ -90,7 +91,10 @@ class ConversationRuntime:
         self._closed = False
         self._closing = False
         self._close_lock = threading.Lock()
-        if isinstance(request_drain_timeout_seconds, bool) or not isinstance(request_drain_timeout_seconds, (int, float)) or request_drain_timeout_seconds <= 0:
+        if (isinstance(request_drain_timeout_seconds, bool)
+                or not isinstance(request_drain_timeout_seconds, (int, float))
+                or not math.isfinite(request_drain_timeout_seconds)
+                or request_drain_timeout_seconds <= 0):
             raise ValueError("request_drain_timeout_seconds must be a positive number.")
         self._request_drain_timeout_seconds = float(request_drain_timeout_seconds)
         self._request_condition = threading.Condition()
