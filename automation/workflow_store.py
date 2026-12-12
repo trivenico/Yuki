@@ -364,8 +364,9 @@ class WorkflowRunStore:
                 raise WorkflowTransitionError("only the current worker may renew a running lease.")
             if row["version"] != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before renewing.")
-            if not row["lease_expires_at"] or row["lease_expires_at"] < now:
-                raise WorkflowConflict("expired workflow lease cannot be renewed.")
+            parsed_expiry = _parse_aware_lease_expiry(row["lease_expires_at"])
+            if parsed_expiry is None or parsed_expiry <= now_dt:
+                raise WorkflowConflict("expired or invalid workflow lease cannot be renewed.")
             updated = db.execute("""
                 UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
                 WHERE run_id=? AND version=? AND state='running'
