@@ -53,6 +53,7 @@ class MemoryImmutableTaskArchive:
                 "content_sha256": digest,
                 "write_mode": "create_only",
                 "retention_enforced": True,
+                "retention_mode": "compliance",
             }
             self.objects[object_key] = existing
         return {
@@ -63,6 +64,19 @@ class MemoryImmutableTaskArchive:
             "archived_at": existing["archived_at"],
             "write_mode": existing["write_mode"],
             "retention_enforced": existing["retention_enforced"],
+            "retention_mode": existing["retention_mode"],
+        }
+
+    def get_retention_metadata(self, *, object_key, version_id):
+        item = self.objects[object_key]
+        if item["version_id"] != version_id:
+            raise KeyError("version not found")
+        return {
+            "object_key": object_key,
+            "version_id": version_id,
+            "retention_mode": item["retention_mode"],
+            "retention_enforced": item["retention_enforced"],
+            "retention_until": item["retention_until"],
         }
 
     def get(self, *, object_key, version_id):
@@ -284,6 +298,9 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
                 "signature": envelope["signature"],
                 "retention_until": stored["retention_until"],
                 "archived_at": stored["archived_at"],
+                "write_mode": stored["write_mode"],
+                "retention_enforced": stored["retention_enforced"],
+                "retention_mode": stored["retention_mode"],
             })
 
     def test_supervised_worker_is_inert_until_explicit_start_and_stops_cleanly(self):
