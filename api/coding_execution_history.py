@@ -103,12 +103,20 @@ class AuthenticatedCodingExecutionHistoryAPI:
                 "duration_seconds": item.evidence.duration_seconds,
                 "created_at": item.evidence.created_at,
             }
-        return {
+        value = {
             "attempt_id": item.attempt_id, "task_id": item.task_id,
             "patch_sha256": item.patch_sha256, "command_sha256": item.command_sha256,
             "state": item.state, "created_at": item.created_at,
             "updated_at": item.updated_at, "evidence": evidence,
         }
+        if evidence is not None:
+            value["execution_assurance"] = {
+                "execution": "receipt_recorded",
+                "evidence_validation": "not_performed_by_this_serializer",
+                "semantic_verification": "not_performed",
+                "claim": "The receipt records execution metadata and hashes; it does not independently establish output integrity or code correctness.",
+            }
+        return value
 
     @staticmethod
     def _query(scope):
