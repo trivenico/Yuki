@@ -79,6 +79,29 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         )
         self.assertIs(service.recovery_scanner._provider_receipt_verifier, verifier)
 
+    def test_provider_receipt_sink_is_bound_to_authenticated_execution_context(self):
+        captured = []
+        service = MCPRuntimeService(
+            connection_managers={"provider": self.manager},
+            provider_configs={"provider": MCPProviderConnectionConfig(
+                endpoint="https://mcp.example/mcp", allowed_hosts=("mcp.example",),
+                required_scopes=("profile:read",),
+            )},
+            policy_store=self.policy_store, audit_log=self.audit_log,
+            execution_ledger=self.default_ledger,
+            provider_receipt_sink=lambda *args: captured.append(args),
+        )
+        self.policy_store.set_policy(
+            owner_id="owner", provider_id="provider", account_id="account",
+            policy=self._policy(), expected_revision=1,
+        )
+        client = service.create_client(
+            owner_id="owner", provider_id="provider", account_id="account",
+            granted_scopes=("profile:read",), owner_approval=lambda _request: True,
+        )
+        sink = client.kwargs["provider_receipt_sink"]
+        sink("signed-receipt", "a" * 64, "call_1")
+        self.assertEqual(captured, [("provider", "account", "owner", "signed-receipt", "a" * 64, "call_1")])
     def test_rejects_mcp_stores_that_alias_one_sqlite_file(self):
         shared_path = str(Path(self.tmp.name) / "shared.sqlite3")
         policy_store = SQLiteMCPToolPolicyStore(shared_path)
