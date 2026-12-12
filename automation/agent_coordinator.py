@@ -946,12 +946,49 @@ class SpecialistAgentCoordinator:
         )
         if task is None:
             return None
-        # Re-enter the idempotent enqueue path using the persisted task payload.
-        # TaskRuntime also repairs the narrow create-before-task.created-event
-        # crash window without changing the original task definition.
+
+        # A matching idempotency key proves only that a task was created for
+        # this key. It does not prove that its payload matches the coordinator's
+        # immutable dispatch intent. Verify both records before attaching it.
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT p.owner_hash, s.dispatch_intent_json, s.dispatch_agent_id "
+                "FROM agent_plans p JOIN agent_plan_subtasks s ON s.plan_id=p.plan_id "
+                "WHERE p.plan_id=? AND s.subtask_id=? AND p.idempotency_key=?",
+                (plan_id, subtask_id, plan_key),
+            ).fetchone()
+        if row is None or not isinstance(row["owner_hash"], str):
+            raise AgentPlanError("dispatch recovery has no authoritative plan owner.")
+        if not isinstance(row["dispatch_intent_json"], str) or not row["dispatch_agent_id"]:
+            raise AgentPlanError("dispatch recovery has no immutable dispatch intent.")
+        try:
+            intent = json.loads(row["dispatch_intent_json"])
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise AgentPlanError("persisted dispatch intent is corrupt.") from exc
+        if (
+            not isinstance(intent, dict)
+            or set(intent) != {"name", "steps"}
+            or task.name != intent["name"]
+            or task.definition != intent["steps"]
+            or task.name != f"agent-{row['dispatch_agent_id']}-{subtask_id}"
+        ):
+            raise AgentPlanError(
+                "recovered task does not match its immutable dispatch intent; manual review is required."
+            )
+        run = self.runtime.store.get(task.task_id)
+        if (
+            run is None
+            or run.owner_hash != row["owner_hash"]
+            or run.owner_hash != self.runtime.store.owner_digest(actor_id)
+        ):
+            raise AgentPlanError("recovered task owner does not match its dispatch plan.")
+
+        # Re-enter the idempotent enqueue path only after verifying the exact
+        # payload and owner. This confirms the durable task/event record without
+        # allowing a same-key task to be silently adopted under a different intent.
         task = self.runtime.enqueue(
             actor_id=actor_id, idempotency_key=key,
-            name=task.name, steps=task.definition,
+            name=intent["name"], steps=intent["steps"],
         )
         if self._set_subtask(
             plan_id, subtask_id, task_id=task.task_id, status=task.state,
