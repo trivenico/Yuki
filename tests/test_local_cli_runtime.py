@@ -277,3 +277,49 @@ class LocalCliRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_provider_is_closed_when_memory_factory_construction_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+
+            class ClosableProvider(FakeProvider):
+                def close(self):
+                    events.append("provider")
+
+            provider = ClosableProvider()
+
+            def fail_memory(owner_id):
+                raise RuntimeError("synthetic memory setup failure")
+
+            with self.assertRaisesRegex(RuntimeError, "memory setup failure"):
+                build_local_conversation_runtime(
+                    {"max_agent_steps": 3, "workspace": directory},
+                    provider_factory=lambda config: provider,
+                    owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                    memory_for_owner=fail_memory,
+                )
+
+            self.assertEqual(events, ["provider"])
+
+    def test_provider_is_closed_when_conversation_store_composition_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+
+            class ClosableProvider(FakeProvider):
+                def close(self):
+                    events.append("provider")
+
+            provider = ClosableProvider()
+
+            def fail_store(config):
+                raise RuntimeError("synthetic store setup failure")
+
+            with self.assertRaisesRegex(RuntimeError, "store setup failure"):
+                build_local_conversation_runtime(
+                    {"max_agent_steps": 3, "workspace": directory},
+                    provider_factory=lambda config: provider,
+                    store_factory=fail_store,
+                    owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                )
+
+            self.assertEqual(events, ["provider"])
