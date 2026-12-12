@@ -119,6 +119,10 @@ def validate_semantic_verification(
         raise SemanticVerificationError("evidence must be a bounded sequence")
     if not isinstance(verifier_result, Mapping):
         raise SemanticVerificationError("verifier result must be a mapping")
+    if set(verifier_result) != {
+        "schema_version", "coverage_complete", "omitted_claims", "claims",
+    }:
+        raise SemanticVerificationError("verifier report fields do not match the supported schema")
     if verifier_result.get("schema_version") != 1:
         raise SemanticVerificationError("unsupported verifier schema version")
     if verifier_result.get("coverage_complete") is not True:
@@ -143,6 +147,8 @@ def validate_semantic_verification(
     for item in verdicts:
         if not isinstance(item, Mapping):
             raise SemanticVerificationError("each verifier claim must be a mapping")
+        if set(item) != {"claim", "verdict", "evidence_refs"}:
+            raise SemanticVerificationError("verifier claim fields do not match the supported schema")
         claim = item.get("claim")
         verdict = item.get("verdict")
         refs = item.get("evidence_refs")
