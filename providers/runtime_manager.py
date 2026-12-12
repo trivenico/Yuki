@@ -149,6 +149,9 @@ class ProviderRuntimeManager:
                 try:
                     close()
                 except Exception:
+                    # Keep every failed resource (including the active provider)
+                    # reachable so a later close() can retry it. Successfully
+                    # closed resources are intentionally omitted from this list.
                     remaining.append(resource)
             self._retired_providers = remaining
             if remaining:
