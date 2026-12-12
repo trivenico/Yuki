@@ -1831,7 +1831,7 @@ class ConversationService:
                             for item in (getattr(result, "tool_evidence", ()) or ()):
                                 if (
                                     not isinstance(item, Mapping)
-                                    or set(item) != {"id", "name", "output", "status", "execution_origin", "trust", "batch_execution_id"}
+                                    or set(item) != {"id", "name", "output", "status", "execution_origin", "trust", "batch_execution_id", "batch_turn"}
                                     or not isinstance(item.get("id"), str) or not item["id"]
                                     or not isinstance(item.get("name"), str) or not item["name"]
                                     or not isinstance(item.get("output"), str)
@@ -1840,6 +1840,15 @@ class ConversationService:
                                     or not isinstance(item.get("batch_execution_id"), str)
                                     or len(item["batch_execution_id"]) != 64
                                     or any(ch not in "0123456789abcdef" for ch in item["batch_execution_id"])
+                                    or type(item.get("batch_turn")) is not int
+                                    or not 1 <= item["batch_turn"] <= 8
+                                    or hashlib.sha256((
+                                        "yuki-agent-tool-batch:v1:" + tool_execution_id
+                                        + ":" + str(item["batch_turn"])
+                                    ).encode("utf-8")).hexdigest() != item["batch_execution_id"]
+                                    or not isinstance(item.get("status"), str)
+                                    or not item["status"] or len(item["status"]) > 64
+                                    or item.get("execution_origin") not in {"recovered", "not_dispatched", "dispatched"}
                                 ):
                                     raise ValueError("guarded tool evidence failed validation")
                                 semantic_evidence.append({
