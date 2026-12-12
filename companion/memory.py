@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
-from typing import Callable, Any
+from typing import Callable
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
@@ -107,6 +107,50 @@ class MemoryStore:
             entries = self._load()
             self._save([])
             return len(entries)
+
+
+
+class MemoryConsentStore:
+    """Persist explicit per-owner memory-context consent; missing means disabled."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path).expanduser().resolve()
+        self._lock = RLock()
+
+    @staticmethod
+    def _owner_key(owner_id: str) -> str:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
+            raise ValueError("owner_id must be non-empty text up to 256 characters.")
+        return hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+
+    def _load(self) -> dict[str, bool]:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Memory consent state is unreadable; no state was overwritten.") from exc
+        if not isinstance(raw, dict) or any(
+            not isinstance(key, str) or not isinstance(value, bool)
+            for key, value in raw.items()
+        ):
+            raise RuntimeError("Memory consent state has an invalid structure.")
+        return raw
+
+    def is_enabled(self, owner_id: str) -> bool:
+        key = self._owner_key(owner_id)
+        with self._lock, file_lock(self.path):
+            return self._load().get(key, False)
+
+    def set_enabled(self, owner_id: str, enabled: bool) -> None:
+        """Persist a consent decision supplied by an explicit user action."""
+        if type(enabled) is not bool:
+            raise TypeError("enabled must be a boolean consent decision.")
+        key = self._owner_key(owner_id)
+        with self._lock, file_lock(self.path):
+            state = self._load()
+            state[key] = enabled
+            atomic_write_json(self.path, state)
 
 
 class MemoryContextAdapter:
