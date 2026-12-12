@@ -170,6 +170,8 @@ class AgentOrchestrator:
         *,
         max_tasks: int = 10,
         task_store: AgentTaskStore | None = None,
+        max_tasks_per_agent: int = 5,
+        security_audit_sink: Callable[[Mapping[str, object]], object] | None = None,
     ) -> None:
         if not isinstance(registry, AgentRegistry):
             raise TypeError("registry must be an AgentRegistry.")
@@ -181,8 +183,14 @@ class AgentOrchestrator:
         self._permission_gate = permission_gate
         if task_store is not None and not isinstance(task_store, AgentTaskStore):
             raise TypeError("task_store must be an AgentTaskStore or None.")
+        if type(max_tasks_per_agent) is not int or not 1 <= max_tasks_per_agent <= max_tasks:
+            raise ValueError("max_tasks_per_agent must be between 1 and max_tasks.")
+        if security_audit_sink is not None and not callable(security_audit_sink):
+            raise TypeError("security_audit_sink must be callable or None.")
         self._max_tasks = max_tasks
         self._task_store = task_store
+        self._max_tasks_per_agent = max_tasks_per_agent
+        self._security_audit_sink = security_audit_sink
 
     def execute(
         self, tasks: tuple[PlanTask, ...], *, execution_id: str | None = None,
@@ -222,6 +230,23 @@ class AgentOrchestrator:
             return None
         completed: dict[str, object] = {}
         executions: list[TaskExecution] = []
+        agent_task_counts: dict[str, int] = {}
+
+        def security_event(event: str, task_id: str, agent_name: str | None, outcome: str) -> bool:
+            if self._security_audit_sink is None:
+                return True
+            payload = {
+                "event": event,
+                "execution_id": execution_id,
+                "task_id": task_id,
+                "agent": agent_name,
+                "outcome": outcome,
+            }
+            try:
+                self._security_audit_sink(payload)
+                return True
+            except Exception:
+                return False
         # Stable topological scheduling: preserve plan order whenever tasks are
         # independently runnable, without introducing background concurrency.
         pending = list(validated)
@@ -248,6 +273,16 @@ class AgentOrchestrator:
                         reason="No single registered agent provides every required task capability.",
                     ))
                     return OrchestrationResult(tuple(executions))
+                if not set(task.required_capabilities).issubset(agent.capabilities):
+                    persist(task.task_id, "blocked", agent_name=agent.name, reason="Runtime capability check failed.")
+                    security_event("capability_denied", task.task_id, agent.name, "denied")
+                    executions.append(TaskExecution(task.task_id, agent.name, "blocked", reason="Runtime capability check failed."))
+                    return OrchestrationResult(tuple(executions))
+                if agent_task_counts.get(agent.name, 0) >= self._max_tasks_per_agent:
+                    persist(task.task_id, "blocked", agent_name=agent.name, reason="Per-agent task quota exceeded.")
+                    security_event("quota_denied", task.task_id, agent.name, "denied")
+                    executions.append(TaskExecution(task.task_id, agent.name, "blocked", reason="Per-agent task quota exceeded."))
+                    return OrchestrationResult(tuple(executions))
                 if task.requires_approval and not self._permission_gate.request(
                     f"agent:{agent.name}",
                     f"Approve task '{task.task_id}': {task.description}",
@@ -264,11 +299,17 @@ class AgentOrchestrator:
                 dependency_results = {
                     dependency: completed[dependency] for dependency in task.depends_on
                 }
+                if not security_event("handler_authorized", task.task_id, agent.name, "allowed"):
+                    persist(task.task_id, "denied", agent_name=agent.name, reason="Security audit unavailable; handler not invoked.")
+                    executions.append(TaskExecution(task.task_id, agent.name, "denied", reason="Security audit unavailable; handler not invoked."))
+                    return OrchestrationResult(tuple(executions))
                 persist(task.task_id, "running", agent_name=agent.name)
+                agent_task_counts[agent.name] = agent_task_counts.get(agent.name, 0) + 1
                 try:
                     result = agent.handler(task, dependency_results)
                 except Exception as exc:
                     persist(task.task_id, "failed", agent_name=agent.name, reason=f"Agent handler failed ({type(exc).__name__}).")
+                    security_event("handler_finished", task.task_id, agent.name, "failed")
                     executions.append(TaskExecution(
                         task.task_id, agent.name, "failed",
                         reason=f"Agent handler failed ({type(exc).__name__}).",
@@ -278,10 +319,15 @@ class AgentOrchestrator:
                     result = validate_agent_result(result)
                 except ValueError:
                     persist(task.task_id, "failed", agent_name=agent.name, reason="Agent handler returned an invalid or oversized result.")
+                    security_event("handler_finished", task.task_id, agent.name, "invalid_result")
                     executions.append(TaskExecution(
                         task.task_id, agent.name, "failed",
                         reason="Agent handler returned an invalid or oversized result.",
                     ))
+                    return OrchestrationResult(tuple(executions))
+                if not security_event("handler_finished", task.task_id, agent.name, "completed"):
+                    persist(task.task_id, "failed", agent_name=agent.name, reason="Security audit unavailable after handler execution.")
+                    executions.append(TaskExecution(task.task_id, agent.name, "failed", reason="Security audit unavailable after handler execution."))
                     return OrchestrationResult(tuple(executions))
                 persist(task.task_id, "completed", agent_name=agent.name, result=result)
                 completed[task.task_id] = result

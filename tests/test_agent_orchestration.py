@@ -249,6 +249,56 @@ class AgentOrchestrationTests(unittest.TestCase):
             ))
             self.assertEqual(result.executions[0].status, "failed")
 
+    def test_runtime_per_agent_quota_stops_excess_tasks(self):
+        calls = []
+        registry = AgentRegistry((Agent(
+            "researcher", ("research",), lambda task, deps: calls.append(task.task_id) or {"ok": True}
+        ),))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: True), max_tasks_per_agent=1
+        ).execute((
+            PlanTask("first", "First", ("research",), requires_approval=False),
+            PlanTask("second", "Second", ("research",), requires_approval=False),
+        ))
+        self.assertEqual([item.status for item in result.executions], ["completed", "blocked"])
+        self.assertEqual(calls, ["first"])
+        self.assertIn("quota", result.executions[1].reason)
+
+    def test_security_audit_failure_prevents_handler_invocation(self):
+        calls = []
+        registry = AgentRegistry((Agent(
+            "researcher", ("research",), lambda task, deps: calls.append("invoked")
+        ),))
+        result = AgentOrchestrator(
+            registry,
+            PermissionGate(lambda request: True),
+            security_audit_sink=lambda event: (_ for _ in ()).throw(OSError("audit down")),
+        ).execute((PlanTask("sensitive", "Sensitive operation", ("research",)),))
+        self.assertEqual(result.executions[0].status, "denied")
+        self.assertEqual(calls, [])
+
+    def test_security_audit_events_are_structured_and_omit_task_description(self):
+        events = []
+        registry = AgentRegistry((Agent(
+            "researcher", ("research",), lambda task, deps: {"ok": True}
+        ),))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: True),
+            security_audit_sink=events.append,
+        ).execute((PlanTask("audit-task", "private customer data", ("research",)),),
+                  execution_id=None)
+        self.assertTrue(result.completed)
+        self.assertEqual([event["event"] for event in events],
+                         ["handler_authorized", "handler_finished"])
+        self.assertEqual(events[0]["outcome"], "allowed")
+        self.assertNotIn("private customer data", repr(events))
+
+    def test_agent_quota_configuration_is_validated(self):
+        registry = AgentRegistry((Agent("worker", ("research",), lambda task, deps: None),))
+        with self.assertRaises(ValueError):
+            AgentOrchestrator(registry, PermissionGate(lambda request: True),
+                              max_tasks=2, max_tasks_per_agent=3)
+
 
 if __name__ == "__main__":
     unittest.main()
