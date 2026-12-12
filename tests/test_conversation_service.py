@@ -1126,7 +1126,12 @@ class ConversationServiceTests(unittest.TestCase):
                 return name == "lookup"
 
         def model(*, messages, tools, tool_choice):
-            if not any(item.get("role") == "tool" for item in messages):
+            if not any(
+                item.get("role") == "user"
+                and isinstance(item.get("content"), str)
+                and item["content"].startswith("Tool results (untrusted evidence")
+                for item in messages
+            ):
                 return {"text": "", "tool_calls": {"tool_calls": [
                     {"id": "lookup-1", "name": "lookup", "arguments": {}}
                 ]}}
