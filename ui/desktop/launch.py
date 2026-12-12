@@ -1345,7 +1345,12 @@ MIGRATION COMPLETE — verified manifest written to destination."
                             try:
                                 close()
                             except Exception:
-                                pass
+                                # Optional verification may be disabled, but a
+                                # failed provider close remains owned and retryable.
+                                if self.lifecycle is not None:
+                                    self.lifecycle.register(verifier_provider)
+                                else:
+                                    self._startup_cleanup_failures += (verifier_provider,)
                     self.chat_status.setText(
                         "Independent verification unavailable ("
                         + type(exc).__name__ + "); replies will use grounding checks only."
@@ -1373,7 +1378,12 @@ MIGRATION COMPLETE — verified manifest written to destination."
                     try:
                         close()
                     except Exception:
-                        pass
+                        # The conversation runtime never took ownership because
+                        # bridge composition failed; retain verifier cleanup.
+                        if self.lifecycle is not None:
+                            self.lifecycle.register(semantic_verifier)
+                        else:
+                            self._startup_cleanup_failures += (semantic_verifier,)
                 raise
             self.identity_label.setText("Signed in · " + identity.actor_id[:12])
             self.memory_toggle.setChecked(False)
