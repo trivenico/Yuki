@@ -32,9 +32,16 @@ class Ed25519MCPProviderReceiptVerifierTests(unittest.TestCase):
             started_at=datetime.now(timezone.utc).isoformat(), status="outcome_unknown",
             execution_id=self.execution_id, call_id=self.call_id, payload_hash=self.payload_hash,
         )
+        self.used_receipts = set()
+        def replay_guard(provider_id, account_id, receipt_id):
+            identity = (provider_id, account_id, receipt_id)
+            if identity in self.used_receipts:
+                return False
+            self.used_receipts.add(identity)
+            return True
         self.verifier = Ed25519MCPProviderReceiptVerifier({
             (self.provider_id, self.account_id): self.public_key,
-        })
+        }, replay_guard=replay_guard)
 
     def _receipt(self, **overrides):
         claims = {
