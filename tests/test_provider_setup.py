@@ -22,7 +22,6 @@ class ProviderSetupTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
 
-    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics")
     def test_saves_hybrid_provider_with_local_model_only(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.yaml"
@@ -47,6 +46,7 @@ class ProviderSetupTests(unittest.TestCase):
             self.assertTrue(any("YUKI_CLOUD_TASKS" in line for line in output))
             self.assertFalse(any("OPENAI_API_KEY=" in line for line in output))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics")
     def test_preserves_existing_parent_directory_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory)
