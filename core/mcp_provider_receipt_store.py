@@ -27,7 +27,7 @@ class SQLiteMCPProviderReceiptStore:
                 owner_id TEXT NOT NULL, provider_id TEXT NOT NULL, account_id TEXT NOT NULL,
                 execution_id TEXT NOT NULL, call_id TEXT NOT NULL, receipt TEXT NOT NULL,
                 receipt_sha256 TEXT NOT NULL, stored_at TEXT NOT NULL,
-                PRIMARY KEY(owner_id, provider_id, account_id, execution_id, call_id))""")
+                PRIMARY KEY(owner_id, execution_id, call_id))""")
             db.execute("""CREATE TABLE IF NOT EXISTS mcp_provider_receipt_replays (
                 provider_id TEXT NOT NULL, account_id TEXT NOT NULL, receipt_id TEXT NOT NULL,
                 claimed_at TEXT NOT NULL, PRIMARY KEY(provider_id, account_id, receipt_id))""")
@@ -58,10 +58,10 @@ class SQLiteMCPProviderReceiptStore:
         digest = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("""SELECT receipt_sha256 FROM mcp_provider_receipts
-                WHERE owner_id=? AND provider_id=? AND account_id=? AND execution_id=? AND call_id=?""",
-                (owner_id,provider_id,account_id,execution_id,call_id)).fetchone()
-            if row is not None and row[0] != digest:
+            row = db.execute("""SELECT provider_id,account_id,receipt_sha256 FROM mcp_provider_receipts
+                WHERE owner_id=? AND execution_id=? AND call_id=?""",
+                (owner_id,execution_id,call_id)).fetchone()
+            if row is not None and (row[0] != provider_id or row[1] != account_id or row[2] != digest):
                 db.rollback()
                 raise MCPProviderReceiptConflict("provider_receipt_identity_conflict")
             db.execute("""INSERT OR IGNORE INTO mcp_provider_receipts
