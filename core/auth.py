@@ -268,5 +268,5 @@ def workflow_principal_resolver(auth_service):
         user = auth_service.resolve_session(request_context)
         if user is None:
             raise AuthenticationError("Authentication required.")
-        return AuthenticatedPrincipal(user.user_id, request_context, user.permissions)
+        return AuthenticatedPrincipal(user.user_id, request_context, user.permissions, user.role)
     return resolve
