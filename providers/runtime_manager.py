@@ -145,7 +145,7 @@ class ProviderRuntimeManager:
         with self._lock:
             if self._closed:
                 return
-            self._closed = True
             close = getattr(self.adapter.provider, "close", None)
             if callable(close):
                 close()
+            self._closed = True
