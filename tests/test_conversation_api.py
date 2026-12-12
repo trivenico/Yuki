@@ -723,6 +723,19 @@ class ConversationAPITests(unittest.TestCase):
                 pass
             await asyncio.wait_for(asyncio.to_thread(observed.wait), timeout=2.0)
 
+            def wait_for_registry_cleanup():
+                import time
+                key = (self.user.user_id, cid, "asgi-task-cancel-1")
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    with self.app._active_lock:
+                        if key not in self.app._active_generations:
+                            return True
+                    time.sleep(0.01)
+                return False
+
+            self.assertTrue(await asyncio.to_thread(wait_for_registry_cleanup))
+
         try:
             asyncio.run(run())
         finally:
