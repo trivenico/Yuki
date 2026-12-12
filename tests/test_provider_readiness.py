@@ -1,0 +1,62 @@
+import unittest
+
+from core.provider_readiness import build_provider_readiness
+
+
+class ProviderReadinessTests(unittest.TestCase):
+    def test_openai_reports_missing_key_without_disclosing_secret(self):
+        result = build_provider_readiness(
+            {"provider": "openai", "openai_model": "gpt-4.1-mini"},
+            environ={"OPENAI_API_KEY": ""},
+            executable_finder=lambda _name: None,
+        )
+        self.assertEqual(result["status"], "needs_setup")
+        self.assertFalse(result["verified"])
+        self.assertNotIn("OPENAI_API_KEY=", str(result))
+        self.assertNotIn("secret-value", str(result))
+
+    def test_openai_reports_configured_without_live_request(self):
+        result = build_provider_readiness(
+            {"provider": "openai", "openai_model": "gpt-4.1-mini"},
+            environ={"OPENAI_API_KEY": "secret-value"},
+        )
+        self.assertEqual(result["status"], "configured")
+        self.assertFalse(result["verified"])
+        self.assertNotIn("secret-value", str(result))
+
+    def test_ollama_requires_executable_and_model_name(self):
+        result = build_provider_readiness(
+            {"provider": "ollama", "ollama_model": "qwen-local"},
+            executable_finder=lambda name: "/usr/bin/ollama" if name == "ollama" else None,
+        )
+        self.assertEqual(result["status"], "configured")
+        self.assertIn("not verified", result["detail"])
+
+    def test_gemini_requires_cli_but_does_not_claim_authentication(self):
+        result = build_provider_readiness(
+            {"provider": "gemini"},
+            executable_finder=lambda name: "/usr/bin/gemini" if name == "gemini" else None,
+        )
+        self.assertEqual(result["status"], "configured")
+        self.assertIn("authentication", result["detail"])
+
+    def test_environment_provider_override_is_respected(self):
+        result = build_provider_readiness(
+            {"provider": "openai"},
+            environ={"YUKI_PROVIDER": "ollama", "YUKI_OLLAMA_MODEL": "local"},
+            executable_finder=lambda name: "/usr/bin/ollama" if name == "ollama" else None,
+        )
+        self.assertEqual(result["provider"], "ollama")
+        self.assertEqual(result["status"], "configured")
+
+    def test_unknown_provider_fails_closed(self):
+        result = build_provider_readiness(
+            {"provider": "unknown"},
+            executable_finder=lambda _name: None,
+        )
+        self.assertEqual(result["status"], "invalid_configuration")
+        self.assertFalse(result["verified"])
+
+
+if __name__ == "__main__":
+    unittest.main()
