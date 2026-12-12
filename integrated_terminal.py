@@ -128,7 +128,12 @@ def _close_owned_provider(provider, output_fn=print):
 
 def _planning_memory_context(searchable_memory, consent_store, owner_id: str, goal: str):
     """Retrieve local notes for planning only after explicit persistent consent."""
-    if not consent_store.is_enabled(owner_id):
+    try:
+        enabled = consent_store.is_enabled(owner_id)
+    except (OSError, RuntimeError, ValueError):
+        # Corrupt or inaccessible consent state must never enable retrieval.
+        return []
+    if not enabled:
         return []
     return [item["text"] for item in searchable_memory.search(goal, limit=5)]
 
