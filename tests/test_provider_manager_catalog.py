@@ -71,6 +71,63 @@ class ProviderManagerCatalogTests(unittest.TestCase):
         self.assertEqual(retryable.close_calls, 2)
 
 
+    def test_routed_lease_preserves_handler_error_and_retries_failed_close(self):
+        class RoutedProvider:
+            def __init__(self):
+                self.close_calls = 0
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+            def close(self):
+                self.close_calls += 1
+                if self.close_calls == 1:
+                    raise RuntimeError("temporary close failure")
+
+        provider = RoutedProvider()
+        manager = ProviderManager(config={"provider": "ollama"})
+        manager.create_routed_adapter = lambda **kwargs: provider
+        handler_error = ValueError("specialist handler failed")
+
+        with self.assertRaises(ValueError) as raised:
+            with manager.lease_routed_adapter():
+                raise handler_error
+
+        self.assertIs(raised.exception, handler_error)
+        cleanup_failures = getattr(handler_error, "yuki_cleanup_failures", ())
+        self.assertEqual(len(cleanup_failures), 1)
+        self.assertIsInstance(cleanup_failures[0], RuntimeError)
+        self.assertEqual(provider.close_calls, 1)
+        self.assertTrue(any(item is provider for item in manager._retired_adapters))
+
+        manager.close()
+        self.assertEqual(provider.close_calls, 2)
+
+    def test_routed_lease_close_failure_is_retained_for_manager_shutdown(self):
+        class RoutedProvider:
+            def __init__(self):
+                self.close_calls = 0
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+            def close(self):
+                self.close_calls += 1
+                raise RuntimeError("close failed")
+
+        provider = RoutedProvider()
+        manager = ProviderManager(config={"provider": "ollama"})
+        manager.create_routed_adapter = lambda **kwargs: provider
+
+        with self.assertRaisesRegex(RuntimeError, "close failed"):
+            with manager.lease_routed_adapter():
+                pass
+
+        self.assertTrue(any(item is provider for item in manager._retired_adapters))
+        with self.assertRaisesRegex(RuntimeError, "shutdown_incomplete"):
+            manager.close()
+        self.assertEqual(provider.close_calls, 2)
+
     def test_selected_adapter_leases_serialize_unknown_custom_providers(self):
         import threading
         class CustomProvider:
