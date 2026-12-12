@@ -351,45 +351,60 @@ class AgentExecutionLoop:
                             first_stream_event_pending = True
                         except StopIteration:
                             stream_finished = True
-                    while True:
-                        stop_reason = self._stop_reason(started, cancel_check)
-                        if stop_reason:
-                            close_stream = getattr(stream_events, "close", None)
-                            if callable(close_stream):
-                                close_stream()
-                            self._event("agent.stopped", reason=stop_reason,
-                                        model_turns=turns, tool_calls=calls_total)
-                            return AgentExecutionResult(stop_reason, "", turns, calls_total,
-                                                        max(0.0, self.clock() - started))
-                        if stream_finished:
-                            break
-                        if first_stream_event_pending:
-                            event = first_stream_event
-                            first_stream_event = None
-                            first_stream_event_pending = False
-                        else:
-                            try:
-                                event = next(stream_events)
-                            except StopIteration:
+                    try:
+                        while True:
+                            stop_reason = self._stop_reason(started, cancel_check)
+                            if stop_reason:
+                                close_stream = getattr(stream_events, "close", None)
+                                if callable(close_stream):
+                                    close_stream()
+                                self._event("agent.stopped", reason=stop_reason,
+                                            model_turns=turns, tool_calls=calls_total)
+                                return AgentExecutionResult(stop_reason, "", turns, calls_total,
+                                                            max(0.0, self.clock() - started))
+                            if stream_finished:
                                 break
-                        if not isinstance(event, Mapping):
-                            raise AgentExecutionError("stream event must be an object.")
-                        event_type = event.get("type")
-                        if event_type == "text_delta":
-                            delta = event.get("text")
-                            if not isinstance(delta, str) or not delta or len(delta) > 4096:
-                                raise AgentExecutionError("stream text delta is invalid.")
-                            streamed_size += len(delta)
-                            if streamed_size > 24_000:
-                                raise AgentExecutionError("streamed response exceeds size limit.")
-                            streamed_text.append(delta)
-                            on_text_delta(delta)
-                        elif event_type == "response":
-                            if response is not None or set(event) != {"type", "response"}:
-                                raise AgentExecutionError("stream response event is invalid.")
-                            response = event["response"]
-                        else:
-                            raise AgentExecutionError("unsupported stream event.")
+                            if first_stream_event_pending:
+                                event = first_stream_event
+                                first_stream_event = None
+                                first_stream_event_pending = False
+                            else:
+                                try:
+                                    event = next(stream_events)
+                                except StopIteration:
+                                    break
+                            if not isinstance(event, Mapping):
+                                raise AgentExecutionError("stream event must be an object.")
+                            event_type = event.get("type")
+                            if event_type == "text_delta":
+                                delta = event.get("text")
+                                if not isinstance(delta, str) or not delta or len(delta) > 4096:
+                                    raise AgentExecutionError("stream text delta is invalid.")
+                                streamed_size += len(delta)
+                                if streamed_size > 24_000:
+                                    raise AgentExecutionError("streamed response exceeds size limit.")
+                                streamed_text.append(delta)
+                                on_text_delta(delta)
+                            elif event_type == "response":
+                                if response is not None or set(event) != {"type", "response"}:
+                                    raise AgentExecutionError("stream response event is invalid.")
+                                response = event["response"]
+                            else:
+                                raise AgentExecutionError("unsupported stream event.")
+                    except BaseException as stream_error:
+                        # Validation failures and consumer callback exceptions must
+                        # release provider iterators just as cancellation does.
+                        close_stream = getattr(stream_events, "close", None)
+                        if callable(close_stream):
+                            try:
+                                close_stream()
+                            except Exception as cleanup_error:
+                                failures = tuple(getattr(stream_error, "yuki_cleanup_failures", ()))
+                                try:
+                                    stream_error.yuki_cleanup_failures = failures + (cleanup_error,)
+                                except Exception:
+                                    pass
+                        raise
                     streamed_answer = "".join(streamed_text)
                     if response is None:
                         response = {
