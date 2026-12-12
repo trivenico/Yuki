@@ -742,11 +742,12 @@ def build_conversation_runtime(
             task_plan_recovery_service=task_plan_recovery_service,
             task_worker_deployment=task_worker_deployment,
         )
-    except Exception:
-        # Preserve the composition failure as the actionable error. A secondary
-        # close failure must not replace the original API wiring exception.
+    except Exception as composition_error:
+        # Preserve the original wiring failure and retain the application handle
+        # if cleanup fails, allowing the outer host to retry during shutdown.
         try:
             application.close()
         except Exception:
-            pass
+            existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
+            composition_error.yuki_cleanup_failures = existing + (application,)
         raise
