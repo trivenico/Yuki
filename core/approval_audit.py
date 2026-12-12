@@ -215,6 +215,40 @@ class SQLiteApprovalAuditLog:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
+                # Verify the chain while holding the same write lock used to
+                # append the decision. A separate preflight verification leaves
+                # a race in which the candidate can become stale before commit.
+                chain_rows = db.execute("""SELECT event_type,pending_id_hash,actor_hash,skill_id,created_at,
+                    previous_hash,event_hash,resolution_reason_hash,subject_actor_hash,
+                    resolution_started_event_id FROM approval_audit_events ORDER BY event_id ASC""").fetchall()
+                previous_hash = _ZERO_HASH
+                for chain_row in chain_rows:
+                    event_type_value, pending_hash_value, actor_hash_value, skill_id_value, created_at_value, stored_previous, stored_hash, reason_hash_value, subject_hash_value, started_id_value = chain_row
+                    if not all(isinstance(value, str) for value in (
+                        pending_hash_value, actor_hash_value, skill_id_value,
+                        created_at_value, stored_previous, stored_hash,
+                    )):
+                        raise RuntimeError("approval_audit_integrity_check_failed")
+                    if not hmac.compare_digest(stored_previous, previous_hash):
+                        raise RuntimeError("approval_audit_integrity_check_failed")
+                    expected_hash = self._event_hash(
+                        event_type_value, pending_hash_value, actor_hash_value,
+                        skill_id_value, created_at_value, stored_previous,
+                        reason_hash_value, subject_hash_value, started_id_value,
+                    )
+                    if not hmac.compare_digest(expected_hash, stored_hash):
+                        raise RuntimeError("approval_audit_integrity_check_failed")
+                    previous_hash = stored_hash
+
+                lifecycle = db.execute("""SELECT
+                    MAX(CASE WHEN event_type='execution_started' THEN event_id END),
+                    MAX(CASE WHEN event_type IN ('executed','execution_failed') THEN event_id END)
+                    FROM approval_audit_events
+                    WHERE pending_id_hash=? AND actor_hash=? AND skill_id=?""",
+                    (candidate["pending_id_hash"], candidate["actor_hash"], candidate["skill_id"])).fetchone()
+                if (lifecycle is None or lifecycle[0] != candidate["started_event_id"]
+                        or lifecycle[1] is not None and lifecycle[1] > candidate["started_event_id"]):
+                    raise ValueError("recovery_candidate_stale")
                 exists = db.execute("SELECT 1 FROM approval_audit_events WHERE event_id=? AND event_type='execution_started' AND pending_id_hash=? AND actor_hash=? AND skill_id=?",
                     (candidate["started_event_id"], candidate["pending_id_hash"], candidate["actor_hash"], candidate["skill_id"])).fetchone()
                 if exists is None:
