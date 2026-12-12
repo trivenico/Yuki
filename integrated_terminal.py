@@ -4,7 +4,7 @@ from pathlib import Path
 import shlex
 
 from companion import DEFAULT_PERSONA
-from companion.memory import MemoryStore
+from companion.memory import MemoryConsentStore, MemoryStore
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.agent import YukiCoreAgent
@@ -82,6 +82,7 @@ def print_help():
   /brain status PLAN_ID          Show a persisted specialist plan
   /memory add TEXT               Save a local note (approval required)
   /memory list | /memory search QUERY
+  /memory context status | enable | disable
   /memory delete ID | /memory clear
   /knowledge index RELATIVE_PATH Index a text file inside workspace (approval required)
   /reminder add ISO_DATETIME | TEXT
@@ -125,6 +126,13 @@ def _close_owned_provider(provider, output_fn=print):
             # A broken output stream must not mask the original shutdown path.
             pass
 
+def _planning_memory_context(searchable_memory, consent_store, owner_id: str, goal: str):
+    """Retrieve local notes for planning only after explicit persistent consent."""
+    if not consent_store.is_enabled(owner_id):
+        return []
+    return [item["text"] for item in searchable_memory.search(goal, limit=5)]
+
+
 def main():
     config = load_config()
     workspace = Path(config["workspace"])
@@ -138,6 +146,8 @@ def main():
         memory_path = workspace / "yuki_memory.json"
         memory = MemoryStore(memory_path)
         searchable_memory = VectorMemory(memory_path)
+        memory_consent = MemoryConsentStore(workspace / "memory-consent.json")
+        memory_owner_id = "local-terminal"
         indexer = KnowledgeIndexer(searchable_memory)
         planner = Planner(max_steps=config["max_agent_steps"])
         brain = BrainRuntime(planner, local_workers)
@@ -325,8 +335,10 @@ def main():
             elif command.startswith("/plan "):
                 goal = command[len("/plan "):].strip()
                 try:
-                    matches = searchable_memory.search(goal, limit=5)
-                    plan = planner.propose(goal, memory_context=[m["text"] for m in matches])
+                    context = _planning_memory_context(
+                        searchable_memory, memory_consent, memory_owner_id, goal,
+                    )
+                    plan = planner.propose(goal, memory_context=context)
                     print(f"Plan for: {plan.goal}")
                     for number, step in enumerate(plan.steps, 1):
                         print(f"{number}. {step.action}: {step.description} (approval required: {step.requires_approval})")
@@ -337,6 +349,31 @@ def main():
                     print("Yuki > Proposal only; no actions were executed.")
                 except ValueError as exc:
                     print(f"Yuki > Cannot plan: {exc}")
+            elif command == "/memory context status":
+                try:
+                    state = "enabled" if memory_consent.is_enabled(memory_owner_id) else "disabled"
+                    print(f"Yuki > Saved memory context is {state}.")
+                except (OSError, RuntimeError, ValueError) as exc:
+                    print(f"Yuki > Memory consent unavailable ({type(exc).__name__}); retrieval remains disabled.")
+            elif command == "/memory context enable":
+                if _confirm(
+                    "memory:context:enable",
+                    "Allow relevant saved local notes to be included in future planning context.",
+                    "medium",
+                ):
+                    try:
+                        memory_consent.set_enabled(memory_owner_id, True)
+                        print("Yuki > Saved memory context enabled. You can disable it at any time.")
+                    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                        print(f"Yuki > Consent was not changed ({type(exc).__name__}).")
+                else:
+                    print("Yuki > Memory context remains disabled.")
+            elif command == "/memory context disable":
+                try:
+                    memory_consent.set_enabled(memory_owner_id, False)
+                    print("Yuki > Saved memory context disabled. Existing notes were not deleted.")
+                except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                    print(f"Yuki > Could not update memory consent ({type(exc).__name__}).")
             elif command.startswith("/memory add "):
                 note = command[len("/memory add "):].strip()
                 if _confirm("memory:add", "Save the supplied note to local Yuki memory."):
