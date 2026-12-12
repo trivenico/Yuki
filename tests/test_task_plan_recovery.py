@@ -567,6 +567,26 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
                 (original_audit, self.task["id"]),
             )
 
+        with self.store._session() as db:
+            unexpected_audit = json.loads(original_audit)
+            unexpected_audit["step_id"] = "unexpected-step"
+            db.execute(
+                "INSERT INTO agent_task_events(task_id,at,event,details_json) "
+                "VALUES(?,?,?,?)",
+                (self.task["id"], "2026-01-01T00:00:00+00:00",
+                 "task_plan_step_recovery_completed",
+                 json.dumps(unexpected_audit, sort_keys=True, separators=(",", ":"))),
+            )
+        with self.assertRaisesRegex(ValueError, "does not exactly cover recovered results"):
+            self.store.complete(self.task["id"], "resume-worker", terminal_result)
+        self.assertEqual(self.store.get(self.task["id"])["status"], "running")
+        with self.store._session() as db:
+            db.execute(
+                "DELETE FROM agent_task_events WHERE task_id=? AND event=? "
+                "AND json_extract(details_json, '$.step_id')=?",
+                (self.task["id"], "task_plan_step_recovery_completed", "unexpected-step"),
+            )
+
         self.store.complete(self.task["id"], "resume-worker", terminal_result)
         retrieved = self.store.get(self.task["id"])
         self.assertEqual(retrieved["status"], "succeeded")
