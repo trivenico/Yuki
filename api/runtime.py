@@ -59,6 +59,7 @@ from core.inference_jobs import InferenceJobService
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
+from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
 from evaluation.service import EvaluationService
 from companion.owner_memory_factory import OwnerMemoryFactory
 from core.approval_recovery import ApprovalRecoveryScanner
@@ -357,8 +358,17 @@ def build_conversation_runtime(
     ):
         raise TypeError("tool_execution_ledger must be a SQLiteToolExecutionLedger.")
 
+    mcp_provider_receipt_store = None
+    if config.get("mcp_provider_receipt_store_path"):
+        mcp_provider_receipt_store = SQLiteMCPProviderReceiptStore(
+            str(config["mcp_provider_receipt_store_path"])
+        )
+    if mcp_provider_receipt_store is not None and mcp_runtime is None:
+        raise ValueError("MCP receipt evidence store requires an MCP runtime")
     if mcp_runtime is not None and tool_execution_ledger is not None:
         mcp_runtime.bind_execution_ledger(tool_execution_ledger)
+    if mcp_runtime is not None and mcp_provider_receipt_store is not None:
+        mcp_runtime.bind_provider_receipt_store(mcp_provider_receipt_store)
 
     if approval_recovery_scanner is not None and not isinstance(
         approval_recovery_scanner, ApprovalRecoveryScanner
@@ -700,6 +710,7 @@ def build_conversation_runtime(
             if mcp_recovery_scanner is not None:
                 app = AuthenticatedMCPRecoveryAPI(
                     app, auth_service, mcp_recovery_scanner,
+                    receipt_store=mcp_provider_receipt_store,
                 )
         if recurring_jobs is not None:
             app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_jobs)
