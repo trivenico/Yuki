@@ -418,6 +418,7 @@ class TaskStore:
                 if existing:
                     if existing["owner_hash"] != owner_hash or existing["session_hash"] != session_hash:
                         raise ValueError("idempotency_key is already bound to another task identity")
+                    self._verify_event_chain(db, existing["id"])
                     return self._decode(existing)
             db.execute("""
                 INSERT INTO agent_tasks(
