@@ -15,7 +15,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
         execution_id = __import__("hashlib").sha256(
             ("yuki-approved-execution:v1:" + candidate.pending_id_hash).encode()
         ).hexdigest()
-        return {"execution_id": execution_id, "tool_names": (candidate.skill_id,)}
+        return {"execution_id": execution_id, "calls": (("call_1", candidate.skill_id),)}
 
     def _ledger(self, tmp, pending_id, skill_id, state):
         ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
