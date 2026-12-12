@@ -80,6 +80,12 @@ class ConversationApplicationRuntime:
                 close()
             except Exception as exc:
                 errors.append(exc)
+                if _name == "conversations":
+                    # The conversation service is the admission barrier for all
+                    # downstream resources. If it cannot close (for example,
+                    # because a reply is still active), keep its dependencies
+                    # alive and retry the whole dependent shutdown later.
+                    break
             else:
                 setattr(self, flag, True)
         if errors:
