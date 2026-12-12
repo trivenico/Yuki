@@ -298,7 +298,9 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
         self.store.heartbeat = blocked_heartbeat
         worker = TaskWorkerCoordinator(
             task_store=self.store, worker_id="worker-heartbeat-lifecycle",
-            handlers={"read_only": lambda *_args, **_kwargs: {"finished": True}},
+            handlers={"read_only": lambda *_args, **_kwargs: (
+                heartbeat_entered.wait(timeout=2) or {"finished": True}
+            )},
             lease_seconds=1,
         )
 
