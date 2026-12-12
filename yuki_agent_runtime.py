@@ -683,6 +683,21 @@ class TaskStore:
                         if not isinstance(audit_details, dict):
                             raise ValueError("task-plan recovery audit event is malformed")
                         recovery_audits.append(audit_details)
+                    audit_step_ids = [
+                        audit.get("step_id") for audit in recovery_audits
+                    ]
+                    if (any(not isinstance(step_id, str) or not step_id.strip()
+                            for step_id in audit_step_ids)
+                            or len(set(audit_step_ids)) != len(audit_step_ids)):
+                        raise ValueError("task-plan recovery audit history has duplicate or invalid step identities")
+                    recovered_step_ids = {
+                        step_id for step_id, record in stored_records.items()
+                        if isinstance(record, dict)
+                        and isinstance(record.get("provenance"), dict)
+                        and record["provenance"].get("origin") == "operator_recovery"
+                    }
+                    if set(audit_step_ids) != recovered_step_ids:
+                        raise ValueError("task-plan recovery audit history does not exactly cover recovered results")
                     projected_bytes = 0
                     for step_id in plan_step_ids:
                         stored_record = validate_step_result_record(
