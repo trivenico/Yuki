@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from core.task_plan import ready_task_steps, validate_task_plan
 from core.task_plan_results import build_step_result_record, validate_step_result_record
-from core.task_worker_coordinator import RetryableTaskError
+from core.task_errors import RetryableTaskError
 from yuki_agent_runtime import TaskStore
 
 def _validate_resumed_plan_state(
