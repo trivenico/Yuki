@@ -206,6 +206,12 @@ class ProviderManager:
             self._closed = True
 
     def probe_provider(self, name: str) -> bool:
+        with self._lock:
+            if self._closed:
+                return False
+            return self._probe_provider_locked(name)
+
+    def _probe_provider_locked(self, name: str) -> bool:
         """Probe one configured provider without changing the active selection.
 
         A fresh adapter is constructed for the named provider, checked once,
@@ -254,14 +260,18 @@ class ProviderManager:
         return ProviderAgentAdapter(provider)
 
     def current(self) -> Optional[ProviderInfo]:
-        return self._providers.get(self._selected)
+        with self._lock:
+            return self._providers.get(self._selected)
 
     def catalog(self):
         """Return sanitized provider/model metadata without making network calls."""
-        from providers.catalog import build_provider_catalog
-        return build_provider_catalog(
-            config=self._config, environ=self._environ, provider_manager=self
-        )
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_manager_closed")
+            from providers.catalog import build_provider_catalog
+            return build_provider_catalog(
+                config=self._config, environ=self._environ, provider_manager=self
+            )
 
     def routing_registry(self):
         """Return a capability-filtered registry for explicit, policy-aware routing."""
@@ -269,7 +279,15 @@ class ProviderManager:
         return registry_from_catalog(self.catalog())
 
     def create_routed_adapter(self, *, required=("text",), preference=(), allow_cloud=False):
-        """Create the explicitly routed adapter; never fall back after selection.
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_manager_closed")
+            return self._create_routed_adapter_locked(
+                required=required, preference=preference, allow_cloud=allow_cloud,
+            )
+
+    def _create_routed_adapter_locked(self, *, required=("text",), preference=(), allow_cloud=False):
+        """Create an explicitly routed adapter; caller owns its lifecycle.
 
         Cloud providers require allow_cloud=True. The capability catalog is
         metadata-only; this method performs the selected adapter's availability
