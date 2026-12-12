@@ -38,6 +38,10 @@ class DesktopServiceLifecycle:
                         self._before_close_complete = True
                     except Exception as exc:
                         errors.append(exc)
+                        # Keep auth/session dependencies alive until revocation succeeds.
+                        raise DesktopShutdownError(
+                            "Desktop session revocation failed; dependent resources remain open for retry."
+                        ) from exc
 
             seen: set[int] = set()
             all_resources_closed = True
