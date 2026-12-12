@@ -262,6 +262,53 @@ def test_negated_fact_cannot_be_covered_by_opposite_polarity_claim():
 
 
 
+def test_untrusted_task_output_claim_requires_explicit_attribution():
+    answer = "The service has 3 replicas."
+    evidence = [{
+        "kind": "source_excerpt",
+        "source": "task_result",
+        "source_record_id": "task-9",
+        "trust": "untrusted_reference",
+    }]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0,)),
+    )
+    assert result["valid"] is False
+    assert result["uncertain_claims"] == [answer]
+
+
+def test_untrusted_task_output_is_accepted_when_answer_attributes_it():
+    answer = "The task result reports that the service has 3 replicas."
+    evidence = [{
+        "kind": "source_excerpt",
+        "source": "task_result",
+        "source_record_id": "task-9",
+        "trust": "untrusted_reference",
+    }]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0,)),
+    )
+    assert result["valid"] is True
+    assert result["supported_count"] == 1
+
+
+def test_untrusted_task_step_output_requires_attribution():
+    answer = "The deploy step completed successfully."
+    evidence = [{
+        "kind": "task_plan_step_result",
+        "source": "task_plan_step_result",
+        "source_record_id": "task-9",
+        "step_id": "deploy",
+        "origin": "handler_execution",
+        "trust": "untrusted_reference",
+    }]
+    result = validate_semantic_verification(
+        answer, evidence, _report(claim=answer, refs=(0,)),
+    )
+    assert result["valid"] is False
+    assert result["uncertain_claims"] == [answer]
+
+
 def test_operator_recovered_step_claim_requires_explicit_recovery_wording():
     answer = "The publish step completed."
     evidence = [
