@@ -94,6 +94,20 @@ class MCPRecoveryAPITests(unittest.TestCase):
         self.assertEqual(payload["decision"], "unresolved")
         self.assertTrue(self.audit.verify_chain())
 
+    def test_final_decision_requires_configured_provider_receipt_verifier(self):
+        path = f"/v1/integrations/mcp/recovery/{self.candidate.pending_id_hash}/{self.candidate.started_event_id}"
+        status, payload = self.request(
+            "POST", path,
+            body=json.dumps({
+                "decision": "executed", "reason": "Remote provider receipt supplied",
+                "provider_receipt": "provider-signed-receipt",
+            }).encode(),
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(payload["error"], "recovery_not_authorized")
+        self.assertTrue(self.audit.verify_chain())
+        self.assertEqual(len(self.scanner.scan()), 2)
+
     def test_non_admin_is_rejected(self):
         status, payload = self.request(
             "GET", "/v1/integrations/mcp/recovery", token="member-token-1234567890",
