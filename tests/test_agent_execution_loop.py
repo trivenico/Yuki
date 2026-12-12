@@ -128,6 +128,35 @@ class AgentExecutionLoopTests(unittest.TestCase):
             loop.run("Hello", tools=["not-an-object"])
         self.assertEqual(model_calls, [])
 
+    def test_completed_tool_evidence_is_returned_with_exact_batch_identity(self):
+        import re
+
+        model_calls = []
+
+        def model(**kwargs):
+            model_calls.append(kwargs)
+            if len(model_calls) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "evidence-call", "name": "echo", "arguments": {"value": "verified payload"}}
+                ]}}
+            return {"text": "The tool returned verified payload.", "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(model, self.protocol).run(
+            "Use the echo tool", tools=self.tools,
+            tool_execution_id="f" * 64,
+        )
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.tool_calls, 1)
+        self.assertEqual(len(result.tool_evidence), 1)
+        evidence = result.tool_evidence[0]
+        self.assertEqual(evidence["id"], "evidence-call")
+        self.assertEqual(evidence["name"], "echo")
+        self.assertEqual(evidence["output"], '{"value":"verified payload"}')
+        self.assertEqual(evidence["trust"], "untrusted_tool_output")
+        self.assertRegex(evidence["batch_execution_id"], re.compile(r"^[0-9a-f]{64}$"))
+        self.assertIn(evidence["output"], model_calls[1]["messages"][-1]["content"])
+
     def test_recovered_completed_tool_action_stops_before_another_model_turn(self):
         import hashlib
         import tempfile
