@@ -324,6 +324,31 @@ class YukiCliTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertEqual(output, ["answer", "Yuki: Provider cleanup failed."])
+    def test_default_provider_commands_use_shared_application_runtime(self):
+        provider = FakeProvider(answer="shared runtime answer")
+
+        class Runtime:
+            def __init__(self):
+                self.adapter = SimpleNamespace(provider=provider)
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime) as builder:
+            code = run_cli(
+                ["ask", "hello"],
+                config_loader=lambda: {"workspace": "/tmp/yuki-cli-test"},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(output, ["shared runtime answer"])
+        builder.assert_called_once()
+        self.assertTrue(runtime.closed)
+        self.assertFalse(provider.closed)
+
     def test_provider_initialization_failure_is_sanitized(self):
         output = []
         code = run_cli(
