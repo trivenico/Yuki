@@ -54,12 +54,17 @@ class CompanionApplicationService:
         )
 
     def respond(self, message: str) -> ConversationReply:
-        """Respond using only explicitly enabled, relevant saved-memory context."""
-        try:
-            context = self.memory.context_entries(query=message)
-        except Exception as exc:
-            raise ConversationError("Yuki could not safely read saved-memory context; no request was sent.") from exc
-        return self.session.respond(message, memory_context=context)
+        """Reject the legacy direct-provider path in favor of the verified Brain runtime.
+
+        This compatibility service predates durable evidence validation and
+        semantic-verification provenance. Returning its raw provider response
+        would create a user-facing route that bypasses the Brain's safeguards.
+        """
+        raise ConversationError(
+            "This legacy conversation path is disabled because it bypasses "
+            "Yuki Brain evidence and verification checks. Use the durable "
+            "conversation runtime instead."
+        )
 
     def propose_agent_task(
         self, *, actor_id: str, idempotency_key: str, goal: str,
