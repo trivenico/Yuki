@@ -124,9 +124,21 @@ class TaskEventCheckpointArchiver:
             },
         }
         payload_bytes = _canonical(payload)
-        signature = self.signer.sign(payload_bytes)
-        if not isinstance(signature, bytes) or not signature:
-            raise ValueError("task_event_checkpoint_signature_invalid")
+        try:
+            signature = self.signer.sign(payload_bytes)
+            if not isinstance(signature, bytes) or not signature:
+                raise ValueError("task_event_checkpoint_signature_invalid")
+        except Exception as exc:
+            try:
+                self.store.release_task_event_anchor_claim(
+                    event_sequence=sequence, claim_token=claim_token,
+                )
+            except Exception:
+                pass
+            return {
+                "event_sequence": sequence, "task_id": item["task_id"],
+                "status": "failed", "reason": str(exc)[:160],
+            }
         envelope = {
             "payload": payload,
             "signature": base64.b64encode(signature).decode("ascii"),
