@@ -388,6 +388,43 @@ class ConversationServiceTests(unittest.TestCase):
             tools=[],
         )
 
+    def test_tool_answer_is_not_released_without_durable_execution_evidence(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        self.service.tool_execution_ledger = None
+        model_result = SimpleNamespace(
+            status="completed",
+            text="The tool says the account balance is $500.",
+            model_turns=1,
+            tool_calls=1,
+            pending_approval_ids=(),
+            tool_evidence=(),
+        )
+        with patch.object(self.loop, "run", return_value=model_result):
+            result = self.send(
+                text="Check my account balance",
+                request="missing-tool-evidence-ledger",
+            )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn("$500", result["answer"])
+        self.assertIn("could not be verified", result["answer"])
+        self.assertEqual(
+            result["verification"]["reason"],
+            "tool_result_execution_identity_unavailable",
+        )
+        history = self.store.list_messages(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            limit=10,
+        )
+        self.assertEqual(history[-1]["content"], result["answer"])
+        self.assertEqual(
+            history[-1]["verification"]["reason"],
+            "tool_result_execution_identity_unavailable",
+        )
+
     def test_tool_recovery_status_reconciles_live_ledger_without_exposing_call_identity(self):
         class Ledger:
             def list_for_execution(self, execution_id):
