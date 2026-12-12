@@ -197,6 +197,7 @@ class MCPRuntimeService:
         finally:
             self._binding_lock.release()
 
+    @_binding_synchronized
     def capture_binding_state(self):
         """Capture mutable application bindings for composition rollback."""
         scanner = self._recovery_scanner
@@ -218,6 +219,7 @@ class MCPRuntimeService:
             "provider_receipt_store": getattr(self, "_provider_receipt_store", None),
         }
 
+    @_binding_synchronized
     def restore_binding_state(self, state) -> None:
         """Restore exact pre-composition bindings without closing caller resources."""
         if not isinstance(state, dict):
@@ -436,6 +438,7 @@ class MCPRuntimeService:
         self._execution_ledger = execution_ledger
 
     @property
+    @_binding_synchronized
     def recovery_scanner(self):
         """Expose the scanner bound to this runtime's exact audit and ledger stores."""
         return self._recovery_scanner
