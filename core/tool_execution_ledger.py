@@ -167,6 +167,9 @@ class SQLiteToolExecutionLedger:
         ):
             raise ValueError("execution_id must be a lowercase SHA-256 identifier.")
         with self._connect() as db:
+            # Both tables must be read from one SQLite snapshot while writers may
+            # continue to append lifecycle transitions on other connections.
+            db.execute("BEGIN")
             event_query = """SELECT event_id,execution_id,call_id,event_type,tool_name,
                 payload_hash,result_sha256,created_at,previous_hash,event_hash
                 FROM tool_execution_events"""
@@ -183,6 +186,7 @@ class SQLiteToolExecutionLedger:
                 record_rows = db.execute(
                     record_query + " WHERE execution_id=? ORDER BY call_id", (execution_id,)
                 ).fetchall()
+            db.execute("COMMIT")
 
         previous_by_execution: dict[str, str] = {}
         events_by_call: dict[tuple[str, str], list[dict[str, Any]]] = {}
