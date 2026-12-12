@@ -191,7 +191,7 @@ class SQLiteApprovalAuditLog:
             })
         return candidates
 
-    def append_recovery_resolution(self, *, candidate, operator_id: str, decision: str, reason: str) -> int:
+    def _append_recovery_resolution(self, *, candidate, operator_id: str, decision: str, reason: str) -> int:
         """Append a privileged, reasoned resolution without exposing bearer IDs."""
         if not isinstance(candidate, dict) or set(candidate) != {"pending_id_hash", "actor_hash", "skill_id", "started_event_id"}:
             raise ValueError("invalid_recovery_candidate")
