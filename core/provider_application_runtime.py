@@ -13,6 +13,7 @@ from typing import Any, Mapping
 from core.agent_execution_loop import AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
@@ -34,6 +35,8 @@ class ProviderApplicationRuntime:
         manager: ProviderRuntimeManager,
         adapter: ProviderAgentAdapter,
         agent_loop: AgentExecutionLoop,
+        *,
+        initial_provider: Any | None = None,
     ) -> None:
         if manager is None or not callable(getattr(manager, "close", None)):
             raise TypeError("manager must expose close()")
@@ -42,14 +45,16 @@ class ProviderApplicationRuntime:
         self.manager = manager
         self.adapter = adapter
         self.agent_loop = agent_loop
-        self._closed = False
+        # The provider passed into ProviderRuntimeManager is caller-owned; the
+        # manager owns only providers it creates during persisted selection/switches.
+        self._lifecycle = ResourceLifecycle((initial_provider, manager))
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        return self._lifecycle.closed
 
     def catalog(self) -> list[dict[str, Any]]:
-        if self._closed:
+        if self.closed:
             raise RuntimeError("provider_application_runtime_closed")
         return self.manager.catalog()
 
@@ -59,10 +64,12 @@ class ProviderApplicationRuntime:
         return self.manager.select(provider_name)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self.manager.close()
-        self._closed = True
+        try:
+            self._lifecycle.close()
+        except ResourceShutdownError as exc:
+            raise RuntimeError(
+                "Provider application shutdown failed; successful cleanup is retained for retry."
+            ) from exc
 
 
 def build_provider_application_runtime(
@@ -84,8 +91,9 @@ def build_provider_application_runtime(
         manager = ProviderRuntimeManager(
             config, adapter, Path(state_path).expanduser(), environ=environment,
         )
-        # The manager owns the initial provider and every subsequently selected
-        # provider. Do not close the initial provider separately after this point.
+        # The manager owns providers it creates during selection. The initial
+        # provider remains separately owned by this application runtime.
+        initial_provider = provider
         provider = None
         protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
         agent_loop = AgentExecutionLoop(
@@ -96,13 +104,18 @@ def build_provider_application_runtime(
             max_tool_calls=1,
             max_duration_seconds=120,
         )
-        return ProviderApplicationRuntime(manager, adapter, agent_loop)
+        return ProviderApplicationRuntime(
+            manager, adapter, agent_loop, initial_provider=initial_provider,
+        )
     except Exception:
         if manager is not None:
-            try:
-                manager.close()
-            except Exception:
-                pass
+            for resource in (manager, provider):
+                close = getattr(resource, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
         elif provider is not None:
             close = getattr(provider, "close", None)
             if callable(close):
