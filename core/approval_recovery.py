@@ -218,6 +218,7 @@ class ApprovalRecoveryScanner:
         ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
+    @_scanner_binding_synchronized
     def resolve(self, candidate: ApprovalRecoveryCandidate, *, request_context=None,
                 principal=None, decision: str, reason: str, provider_receipt_digest: str | None = None) -> int:
         """Record an admin-authorized decision; this never dispatches or retries."""
