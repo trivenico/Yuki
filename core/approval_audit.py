@@ -359,8 +359,12 @@ class MCPExecutionAudit:
             raise ValueError("invalid_mcp_invocation_id")
         if not isinstance(tool_name, str) or not tool_name.strip() or len(tool_name) > 128:
             raise ValueError("invalid_mcp_tool_name")
-        identity = json.dumps([self._provider, self._account, tool_name], separators=(",", ":"))
-        skill_id = "mcp:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        scope = json.dumps([self._provider, self._account], separators=(",", ":"))
+        tool_digest = hashlib.sha256(tool_name.encode("utf-8")).hexdigest()
+        scope_digest = hashlib.sha256(scope.encode("utf-8")).hexdigest()[:32]
+        # Keep a verifiable tool-name digest and a non-reversible provider/account
+        # scope digest within the audit schema's bounded skill_id field.
+        skill_id = "mcp:" + tool_digest + ":" + scope_digest
         return self._log.append(event_type=event, pending_id=invocation_id,
                                 actor=self._owner, skill_id=skill_id,
                                 payload_hash=payload_hash, execution_id=execution_id,
