@@ -114,7 +114,8 @@ class OAuthMCPConnectionManager:
         try:
             return self._client_factory(endpoint, allowed_hosts=allowed_hosts, allowed_tools=allowed_tools,
                 approver=approver, access_token_provider=access_token_provider,
-                execution_audit=execution_audit, execution_ledger=execution_ledger,\n                provider_receipt_sink=provider_receipt_sink, timeout=timeout)
+                execution_audit=execution_audit, execution_ledger=execution_ledger,
+                provider_receipt_sink=provider_receipt_sink, timeout=timeout)
         except OAuthMCPConnectionError:
             raise
         except Exception:
