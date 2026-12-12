@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 import json
+import hashlib
 
 from core.structured_evidence import normalize_source_claims
 
@@ -106,6 +107,7 @@ class ConversationStore:
                     role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
                     content TEXT NOT NULL,
                     verification_json TEXT,
+                    verification_answer_sha256 TEXT,
                     idempotency_key TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     UNIQUE(conversation_id, sequence),
@@ -165,6 +167,8 @@ class ConversationStore:
             message_columns = {row["name"] for row in db.execute("PRAGMA table_info(conversation_messages)")}
             if "verification_json" not in message_columns:
                 db.execute("ALTER TABLE conversation_messages ADD COLUMN verification_json TEXT")
+            if "verification_answer_sha256" not in message_columns:
+                db.execute("ALTER TABLE conversation_messages ADD COLUMN verification_answer_sha256 TEXT")
             generation_columns = {row["name"] for row in db.execute("PRAGMA table_info(conversation_generation_runs)")}
             if "request_fingerprint" not in generation_columns:
                 db.execute("ALTER TABLE conversation_generation_runs ADD COLUMN request_fingerprint TEXT")
@@ -193,16 +197,35 @@ class ConversationStore:
 
     @staticmethod
     def _message(row: sqlite3.Row) -> dict[str, Any]:
+        verification_raw = row["verification_json"] if "verification_json" in row.keys() else None
+        verification_digest = (
+            row["verification_answer_sha256"]
+            if "verification_answer_sha256" in row.keys() else None
+        )
+        verification = _read_verification(verification_raw)
+        if row["role"] == "assistant" and verification is not None:
+            # Existing rows created before answer binding are explicitly
+            # downgraded. New provenance is released only when its digest binds
+            # it to the exact UTF-8 answer bytes stored in this message.
+            if verification_digest is None:
+                verification = _legacy_verification()
+            elif (
+                not isinstance(verification_digest, str)
+                or len(verification_digest) != 64
+                or any(char not in "0123456789abcdef" for char in verification_digest)
+                or hashlib.sha256(row["content"].encode("utf-8")).hexdigest()
+                   != verification_digest
+            ):
+                raise ValueError("stored verification provenance does not match its answer content.")
+        elif verification_digest is not None:
+            raise ValueError("answer digest exists without assistant verification provenance.")
         return {
             "message_id": row["message_id"],
             "conversation_id": row["conversation_id"],
             "sequence": row["sequence"],
             "role": row["role"],
             "content": row["content"],
-            "verification": (
-                (_read_verification(row["verification_json"]) if "verification_json" in row.keys() else None)
-                or (_legacy_verification() if row["role"] == "assistant" else None)
-            ),
+            "verification": verification or (_legacy_verification() if row["role"] == "assistant" else None),
             "created_at": row["created_at"],
             **ConversationStore._memory_status_from_row(row),
         }
@@ -479,6 +502,10 @@ class ConversationStore:
             verification = _legacy_verification()
         normalized_verification = _normalize_verification(verification)
         verification_json = json.dumps(normalized_verification, sort_keys=True, separators=(",", ":")) if normalized_verification is not None else None
+        verification_answer_sha256 = (
+            hashlib.sha256(content.encode("utf-8")).hexdigest()
+            if normalized_verification is not None else None
+        )
         now, message_id = self._now(), str(uuid.uuid4())
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -527,9 +554,11 @@ class ConversationStore:
                 sequence = conversation["version"] + 1
                 db.execute(
                     """INSERT INTO conversation_messages
-                       (message_id, conversation_id, sequence, role, content, verification_json, idempotency_key, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (message_id, conversation_id, sequence, role, content, verification_json, idempotency_key.strip(), now),
+                       (message_id, conversation_id, sequence, role, content, verification_json,
+                        verification_answer_sha256, idempotency_key, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (message_id, conversation_id, sequence, role, content, verification_json,
+                     verification_answer_sha256, idempotency_key.strip(), now),
                 )
                 title = conversation["title"]
                 if role == "user" and sequence == 1 and title == "New conversation":
