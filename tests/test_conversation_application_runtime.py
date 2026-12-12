@@ -148,6 +148,64 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             self.assertEqual(verifier.close_calls, 1)
 
 
+
+    def test_failed_composition_closes_all_owned_resources_once(self):
+        from unittest.mock import patch
+
+        class Closeable:
+            def __init__(self):
+                self.close_calls = 0
+            def close(self):
+                self.close_calls += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            memory = Closeable()
+            owner = Closeable()
+            verifier = Closeable()
+            store = Closeable()
+            with patch(
+                "core.conversation_application_runtime.ConversationService",
+                side_effect=RuntimeError("synthetic service composition failure"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "synthetic service composition failure"):
+                    build_conversation_application_runtime(
+                        {}, agent_loop=_agent_loop(),
+                        store_factory=lambda config: store,
+                        memory_for_owner=memory,
+                        owner_loop_lifecycle=owner,
+                        semantic_verifier=verifier,
+                    )
+
+            self.assertEqual(store.close_calls, 1)
+            self.assertEqual(verifier.close_calls, 1)
+            self.assertEqual(memory.close_calls, 1)
+            self.assertEqual(owner.close_calls, 1)
+
+    def test_failed_composition_deduplicates_shared_cleanup_resources(self):
+        from unittest.mock import patch
+
+        class Closeable:
+            def __init__(self):
+                self.close_calls = 0
+            def close(self):
+                self.close_calls += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            shared = Closeable()
+            with patch(
+                "core.conversation_application_runtime.ConversationService",
+                side_effect=RuntimeError("synthetic service composition failure"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "synthetic service composition failure"):
+                    build_conversation_application_runtime(
+                        {}, agent_loop=_agent_loop(),
+                        store_factory=lambda config: shared,
+                        memory_for_owner=shared,
+                        owner_loop_lifecycle=shared,
+                        semantic_verifier=shared,
+                    )
+            self.assertEqual(shared.close_calls, 1)
+
     def test_api_runtime_can_leave_owner_resolution_to_authenticated_surface(self):
         with tempfile.TemporaryDirectory() as directory:
             store = ConversationStore(Path(directory) / "api.sqlite3")
