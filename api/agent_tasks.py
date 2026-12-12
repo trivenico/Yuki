@@ -199,7 +199,7 @@ class AuthenticatedAgentTaskAPI:
                 "requires_approval",
             }:
                 raise RuntimeError("executive proposal task schema is invalid")
-            if (not isinstance(item["task_id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", item["task_id"])
+            if (not isinstance(item["task_id"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", item["task_id"])
                     or not isinstance(item["description"], str) or not item["description"].strip()
                     or len(item["description"]) > 1000
                     or not isinstance(item["required_capabilities"], list)
