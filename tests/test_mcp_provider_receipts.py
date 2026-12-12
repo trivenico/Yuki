@@ -79,6 +79,17 @@ class Ed25519MCPProviderReceiptVerifierTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.verifier(self.candidate, "executed", self._receipt(issued_at=future))
 
+    def test_replayed_receipt_is_rejected(self):
+        receipt = self._receipt()
+        self.verifier(self.candidate, "executed", receipt)
+        with self.assertRaises(PermissionError):
+            self.verifier(self.candidate, "executed", receipt)
+
+    def test_expired_receipt_is_rejected(self):
+        from datetime import timedelta
+        expired = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        with self.assertRaises(PermissionError):
+            self.verifier(self.candidate, "executed", self._receipt(issued_at=expired))
     def test_duplicate_json_keys_are_rejected(self):
         with self.assertRaises(ValueError):
             self.verifier(self.candidate, "executed", '{"claims":{},"claims":{},"signature":"x"}')
