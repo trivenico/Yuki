@@ -12,6 +12,8 @@ import hashlib
 import json
 from pathlib import Path
 import uuid
+import threading
+from functools import wraps
 from types import MappingProxyType
 from typing import Mapping
 from urllib.parse import urlsplit
@@ -82,6 +84,16 @@ class MCPTrustedToolDefinition:
             raise ValueError("trusted_mcp_tool_scopes_duplicate")
 
 
+
+def _binding_synchronized(method):
+    """Serialize operations that read or mutate live MCP dependency bindings."""
+    @wraps(method)
+    def synchronized(self, *args, **kwargs):
+        with self._binding_lock:
+            return method(self, *args, **kwargs)
+    return synchronized
+
+
 class MCPRuntimeService:
     """Build policy-bound clients from host-owned dependencies only.
 
@@ -119,6 +131,7 @@ class MCPRuntimeService:
                 raise TypeError("trusted_mcp_provider_config_required")
             if getattr(manager, "_provider_id", None) != provider_id:
                 raise ValueError("mcp_manager_provider_identity_mismatch")
+        self._binding_lock = threading.RLock()
         self._managers = MappingProxyType(dict(connection_managers))
         self._configs = MappingProxyType(dict(provider_configs))
         self._policies = policy_store
@@ -163,6 +176,26 @@ class MCPRuntimeService:
             normalized[key] = definition
         self._trusted_tool_definitions = MappingProxyType(normalized)
         self._audit = audit_log
+
+    def begin_binding_transaction(self):
+        """Lock binding readers until API composition commits or rolls back."""
+        self._binding_lock.acquire()
+        try:
+            return self.capture_binding_state()
+        except BaseException:
+            self._binding_lock.release()
+            raise
+
+    def commit_binding_transaction(self) -> None:
+        """Publish a completed composition by releasing its binding lock."""
+        self._binding_lock.release()
+
+    def rollback_binding_transaction(self, state) -> None:
+        """Restore the prior dependency graph and release the transaction lock."""
+        try:
+            self.restore_binding_state(state)
+        finally:
+            self._binding_lock.release()
 
     def capture_binding_state(self):
         """Capture mutable application bindings for composition rollback."""
@@ -209,6 +242,7 @@ class MCPRuntimeService:
         if verifier is not None:
             verifier._replay_guard = state["verifier_replay_guard"]
 
+    @_binding_synchronized
     def bind_provider_receipt_store(self, receipt_store, *, key_references=None, secret_resolver=None) -> None:
         """Bind durable evidence capture and replay claims before serving clients."""
         from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
@@ -380,6 +414,7 @@ class MCPRuntimeService:
             actor=owner_id, skill_id=skill_id,
         )
 
+    @_binding_synchronized
     def bind_execution_ledger(self, execution_ledger) -> None:
         """Bind the application-owned durable ledger before any MCP client is created."""
         from core.tool_execution_ledger import SQLiteToolExecutionLedger
@@ -405,6 +440,7 @@ class MCPRuntimeService:
         """Expose the scanner bound to this runtime's exact audit and ledger stores."""
         return self._recovery_scanner
 
+    @_binding_synchronized
     def create_client(
         self,
         *,
