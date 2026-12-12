@@ -15,7 +15,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
         execution_id = __import__("hashlib").sha256(
             ("yuki-approved-execution:v1:" + candidate.pending_id_hash).encode()
         ).hexdigest()
-        payload_hash = __import__("hashlib").sha256(b\'{"operation":"verified"}\').hexdigest()
+        payload_hash = __import__("hashlib").sha256(b'{"operation":"verified"}').hexdigest()
         return {"execution_id": execution_id, "calls": (("call_1", candidate.skill_id, payload_hash),)}
 
     def _ledger(self, tmp, pending_id, skill_id, state):
