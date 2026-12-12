@@ -62,6 +62,58 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertEqual(len(managers), 1)
         self.assertEqual(managers[0].close_count, 1)
 
+    def test_create_app_wires_persistent_owner_memory_with_consent_off_by_default(self):
+        import tempfile
+        from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+
+        class Provider:
+            def generate_chat(self, **kwargs):
+                return {"text": "ready", "tool_calls": {"tool_calls": []}}
+            def close(self):
+                pass
+
+        class Manager:
+            def __init__(self, *args, **kwargs):
+                pass
+            def catalog(self):
+                return []
+            def select(self, name):
+                return {"name": name}
+            def close(self):
+                pass
+
+        captured = {}
+        def build_runtime(*args, **kwargs):
+            captured.update(kwargs)
+            return object()
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "load_config", return_value={"workspace": directory}
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "create_provider", return_value=Provider()
+        ), patch.object(
+            launcher, "ProviderRuntimeManager", side_effect=Manager
+        ), patch.object(
+            launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "InferenceJobService", return_value=object()
+        ), patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=build_runtime
+        ):
+            launcher.create_app()
+
+        consent = captured["memory_consent_store"]
+        memory_factory = captured["memory_for_owner"]
+        self.assertIsInstance(consent, MemoryConsentStore)
+        self.assertIsInstance(memory_factory, OwnerMemoryContextFactory)
+        self.assertFalse(consent.is_enabled("first-owner"))
+        self.assertFalse(consent.is_enabled("second-owner"))
+        self.assertTrue(memory_factory("first-owner").context_enabled is False)
+
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
         run = Mock()

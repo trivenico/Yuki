@@ -55,6 +55,12 @@ class OwnerMemoryContextTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         factory(owner_id)
 
+    def test_context_query_without_searchable_terms_returns_no_notes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memory.json")
+            store.add("A note that should not be injected for punctuation")
+            self.assertEqual(store.context_entries(query="!!! I", limit=10), [])
+
     def test_memory_store_marks_explicitly_saved_notes_and_ranks_matches(self):
         with tempfile.TemporaryDirectory() as directory:
             store = MemoryStore(Path(directory) / "memory.json")

@@ -1,0 +1,128 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from api.conversations import YukiConversationAPI
+from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from core.agent_execution_loop import AgentExecutionLoop
+from core.auth import BuiltInAuthService
+from core.conversation_service import ConversationService
+from core.conversation_store import ConversationStore
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.structured_tool_protocol import StructuredToolProtocol
+
+
+class _NoApprovals:
+    def authorize_tool(self, name):
+        return False
+
+
+def _loop():
+    def model(**kwargs):
+        return {"text": "ready", "tool_calls": {"tool_calls": []}}
+    return AgentExecutionLoop(model, StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals())))
+
+
+class MemoryConsentApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.auth = BuiltInAuthService(
+            str(self.root / "auth.sqlite"), password_iterations=100_000,
+        )
+        self.user = self.auth.create_account("memory-user", "long-enough-test-password")
+        self.other = self.auth.create_account("other-user", "long-enough-test-password")
+        self.token = self.auth.authenticate(
+            "memory-user", "long-enough-test-password",
+        ).token
+        self.other_token = self.auth.authenticate(
+            "other-user", "long-enough-test-password",
+        ).token
+        self.consent = MemoryConsentStore(self.root / "consent.json")
+        memory_factory = OwnerMemoryContextFactory(
+            self.root / "owner-memory", consent_for_owner=self.consent.is_enabled,
+        )
+        self.store = ConversationStore(str(self.root / "conversations.sqlite"))
+        self.service = ConversationService(
+            self.store, _loop(), memory_for_owner=memory_factory,
+        )
+        self.app = YukiConversationAPI(
+            self.auth, self.service, memory_consent_store=self.consent,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def request(self, method, path, token, payload=None):
+        body = json.dumps(payload or {}).encode("utf-8")
+        events = [{"type": "http.request", "body": body, "more_body": False}]
+        sent = []
+
+        async def receive():
+            return events.pop(0)
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http", "method": method, "path": path,
+            "headers": [(b"authorization", ("Bearer " + token).encode("ascii"))],
+        }
+        asyncio.run(self.app(scope, receive, send))
+        response = next(item for item in sent if item["type"] == "http.response.body")
+        status = next(item["status"] for item in sent if item["type"] == "http.response.start")
+        return status, json.loads(response["body"])
+
+    def test_consent_defaults_off_and_is_scoped_to_authenticated_user(self):
+        status, payload = self.request("GET", "/v1/memory/consent", self.token)
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["enabled"])
+
+        status, payload = self.request(
+            "PUT", "/v1/memory/consent", self.token,
+            {"enabled": True, "confirm": True},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["enabled"])
+
+        status, payload = self.request("GET", "/v1/memory/consent", self.other_token)
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["enabled"])
+
+    def test_consent_update_requires_explicit_confirmation_and_boolean(self):
+        for payload in (
+            {"enabled": True},
+            {"enabled": True, "confirm": False},
+            {"enabled": "true", "confirm": True},
+            {"enabled": 1, "confirm": True},
+        ):
+            with self.subTest(payload=payload):
+                status, response = self.request(
+                    "PUT", "/v1/memory/consent", self.token, payload,
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(response["error"], "explicit_confirmation_required")
+        self.assertFalse(self.consent.is_enabled(self.user.user_id))
+
+    def test_missing_consent_store_fails_closed(self):
+        app = YukiConversationAPI(self.auth, self.service)
+        body = b"{}"
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        asyncio.run(app({
+            "type": "http", "method": "GET", "path": "/v1/memory/consent",
+            "headers": [(b"authorization", ("Bearer " + self.token).encode("ascii"))],
+        }, receive, send))
+        self.assertEqual(next(item["status"] for item in sent if item["type"] == "http.response.start"), 503)
+
+
+if __name__ == "__main__":
+    unittest.main()

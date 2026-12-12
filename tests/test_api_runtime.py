@@ -67,6 +67,23 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.conversations.memory_for_owner, factory)
             runtime.close()
 
+    def test_runtime_wires_memory_consent_store_to_authenticated_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            class Consent:
+                def is_enabled(self, owner_id):
+                    return False
+                def set_enabled(self, owner_id, enabled):
+                    return None
+            consent = Consent()
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                memory_consent_store=consent,
+            )
+            self.assertIs(runtime.app.memory_consent_store, consent)
+            runtime.close()
+
     def test_runtime_rejects_invalid_memory_factory(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
