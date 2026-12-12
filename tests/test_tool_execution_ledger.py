@@ -116,10 +116,17 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
         self.ledger.claim(self.execution_id, "call_1")
         self.ledger.mark_started(self.execution_id, "call_1")
         self.ledger.complete(self.execution_id, "call_1", "sent")
-        recovered = SQLiteToolExecutionLedger(self.path).get_result(self.execution_id, "call_1")
+        reopened = SQLiteToolExecutionLedger(self.path)
+        recovered = reopened.get_result(self.execution_id, "call_1")
+        records = reopened.list_for_execution(self.execution_id)
         self.assertEqual(recovered["output"], "sent")
         self.assertEqual(recovered["result_version"], 1)
         self.assertEqual(recovered["result_status"], "completed")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["execution_id"], recovered["execution_id"])
+        self.assertEqual(records[0]["call_id"], recovered["call_id"])
+        self.assertEqual(records[0]["tool_name"], recovered["tool_name"])
+        self.assertEqual(records[0]["state"], "completed")
 
     def test_corrupt_completed_result_fails_closed(self):
         self.prepare()
