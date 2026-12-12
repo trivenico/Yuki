@@ -11,6 +11,7 @@ from typing import Any, Callable
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store_factory import create_conversation_store
+from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
 
 
 @dataclass
@@ -21,51 +22,26 @@ class ConversationApplicationRuntime:
     store: Any
     owner_id: str | None = None
     owned_resources: tuple[Any, ...] = ()
-    _closed_resources: set[int] = field(default_factory=set)
-    _store_closed: bool = False
-    _closed: bool = False
+    _lifecycle: ResourceLifecycle = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        # Preserve the established teardown order: close the store first, then
+        # owned dependencies in reverse construction order.
+        self._lifecycle = ResourceLifecycle((*self.owned_resources, self.store))
 
     @property
     def closed(self) -> bool:
         """Expose lifecycle state without allowing callers to mutate it."""
-        return self._closed
+        return self._lifecycle.closed
 
     def close(self) -> None:
-        """Close storage and owned dependencies in reverse order; retry failures."""
-        if self._closed:
-            return
-        errors: list[Exception] = []
-        if not self._store_closed:
-            close_store = getattr(self.store, "close", None)
-            try:
-                if callable(close_store):
-                    close_store()
-                self._store_closed = True
-            except Exception as exc:
-                errors.append(exc)
-        seen: set[int] = set()
-        for resource in reversed(self.owned_resources):
-            if resource is None or id(resource) in seen or id(resource) in self._closed_resources:
-                continue
-            seen.add(id(resource))
-            close_resource = getattr(resource, "close", None)
-            if not callable(close_resource):
-                self._closed_resources.add(id(resource))
-                continue
-            try:
-                close_resource()
-                self._closed_resources.add(id(resource))
-            except Exception as exc:
-                errors.append(exc)
-        self._closed = self._store_closed and all(
-            resource is None or id(resource) in self._closed_resources
-            or not callable(getattr(resource, "close", None))
-            for resource in self.owned_resources
-        )
-        if errors:
+        """Close storage and owned dependencies; retain failed resources for retry."""
+        try:
+            self._lifecycle.close()
+        except ResourceShutdownError as exc:
             raise RuntimeError(
-                f"{len(errors)} conversation runtime shutdown resource(s) failed; cleanup can be retried."
-            ) from errors[0]
+                "Conversation runtime shutdown failed; successful cleanup is retained for retry."
+            ) from exc
 
 
 def build_conversation_application_runtime(
