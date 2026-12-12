@@ -2013,6 +2013,16 @@ class ConversationService:
                                 if len(matching) != 1:
                                     raise ValueError("tool evidence has no unique durable ledger record")
                                 ledger_record = matching[0]
+                                verify_call_history = getattr(
+                                    self.tool_execution_ledger, "verify_call_history", None,
+                                )
+                                if (
+                                    not callable(verify_call_history)
+                                    or verify_call_history(
+                                        item["batch_execution_id"], item["id"],
+                                    ) is not True
+                                ):
+                                    raise ValueError("durable tool execution history failed validation")
                                 durable_result = self.tool_execution_ledger.get_result(
                                     item["batch_execution_id"], item["id"]
                                 )
