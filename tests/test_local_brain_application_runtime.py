@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from automation.local_worker_runtime import LocalWorkerRuntime
+from core.brain_runtime import BrainRuntime
 from core.local_brain_application_runtime import (
     LocalBrainApplicationRuntime,
     build_local_brain_application_runtime,
@@ -57,7 +58,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         provider_runtime.closed = False
         runtime = LocalBrainApplicationRuntime(
             provider_runtime, self._workers(),
-            __import__("core.brain_runtime", fromlist=["BrainRuntime"]).BrainRuntime(
+            BrainRuntime(
                 Mock(), self._workers()
             ),
         )
