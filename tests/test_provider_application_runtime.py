@@ -28,11 +28,10 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
             )
         self.assertIsInstance(runtime, ProviderApplicationRuntime)
         self.assertIs(runtime.adapter, adapter)
-        self.assertIs(runtime.agent_loop.adapter, adapter)
+        self.assertIs(runtime.agent_loop.model, adapter)
         self.assertEqual(runtime.agent_loop.max_model_turns, 8)
         self.assertEqual(runtime.agent_loop.max_tool_calls, 1)
         self.assertEqual(runtime.agent_loop.max_duration_seconds, 120)
-        manager.assert_not_called() if False else None
 
     def test_runtime_delegates_catalog_selection_and_close(self):
         manager = Mock()
