@@ -1446,5 +1446,41 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIsNone(mcp_runtime._execution_ledger)
             self.assertIsNone(mcp_runtime.recovery_scanner)
 
+
+    def test_api_composition_failure_restores_caller_mcp_bindings(self):
+        from core.mcp_runtime import MCPRuntimeService
+        from core.mcp_tool_policy_store import SQLiteMCPToolPolicyStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite"), password_iterations=100_000,
+            )
+            mcp_runtime = MCPRuntimeService(
+                connection_managers={},
+                provider_configs={},
+                policy_store=SQLiteMCPToolPolicyStore(str(root / "mcp-policy.sqlite")),
+                audit_log=SQLiteApprovalAuditLog(str(root / "mcp-audit.sqlite")),
+            )
+            ledger = SQLiteToolExecutionLedger(str(root / "execution-ledger.sqlite"))
+
+            with patch(
+                "api.runtime.build_conversation_application_runtime",
+                side_effect=RuntimeError("injected_application_build_failure"),
+            ):
+                with self.assertRaisesRegex(
+                    RuntimeError, "injected_application_build_failure",
+                ):
+                    build_conversation_runtime(
+                        {"storage_backend": "sqlite", "workspace": directory},
+                        auth_service=auth,
+                        agent_loop=_loop(),
+                        mcp_runtime=mcp_runtime,
+                        tool_execution_ledger=ledger,
+                    )
+
+            self.assertIsNone(mcp_runtime._execution_ledger)
+            self.assertIsNone(mcp_runtime.recovery_scanner)
+
 if __name__ == "__main__":
     unittest.main()
