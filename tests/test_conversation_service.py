@@ -656,6 +656,30 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn("page(s): 12-12", system_text)
         self.assertIn("untrusted_reference", system_text)
 
+    def test_empty_workspace_projection_cannot_receive_synthetic_verifier_acceptance(self):
+        verifier_calls = []
+        self.service.semantic_verifier = lambda answer, evidence: (
+            verifier_calls.append((answer, evidence)) or {}
+        )
+        self.service.knowledge_context_for_owner = lambda owner, query, *, max_chars: (
+            ContextProviderResult(source="workspace_knowledge", rendered_text="[]")
+            if owner == "owner-a" and "handbook" in query.lower() else None
+        )
+
+        result = self.send(
+            text="What does the handbook say?",
+            request="empty-workspace-verification-evidence",
+        )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(verifier_calls, [])
+        self.assertEqual(
+            result["verification"]["independent_verifier"], "unavailable",
+        )
+        self.assertEqual(
+            result["verification"]["reason"], "semantic_evidence_unavailable",
+        )
+
     def test_workspace_knowledge_provider_rejects_cross_owner_context(self):
         self.service.knowledge_context_for_owner = lambda owner, query, *, max_chars: (
             ContextProviderResult(
