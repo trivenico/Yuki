@@ -414,6 +414,26 @@ def _worker_shutdown_confirmed(runtime):
     return True
 
 
+def _shutdown_cli_resources(local_workers, task_runtime, conversation_runtime, provider, *, timeout_seconds=30.0):
+    """Stop dependent workers before closing their runtimes and shared provider."""
+    worker_stopped = True
+    if local_workers is not None:
+        try:
+            worker_stopped = bool(
+                local_workers.controller.stop(timeout_seconds=timeout_seconds)
+            )
+        except Exception:
+            worker_stopped = False
+        if not worker_stopped:
+            print(
+                "Yuki > Worker shutdown could not be confirmed; dependent runtime "
+                "and provider cleanup will remain deferred."
+            )
+    _close_runtime_resources(task_runtime, conversation_runtime)
+    _close_provider_safely(provider)
+    return worker_stopped
+
+
 def _close_runtime_resources(task_runtime=None, conversation_runtime=None):
     """Close durable runtimes only after every registered dependent worker stops."""
     for label, runtime in (("durable task runtime", task_runtime), ("durable conversation storage", conversation_runtime)):
@@ -585,6 +605,12 @@ def main():
         ) from exc
     # The conversation runtime already has an earlier fallback registration.
     atexit.register(_close_runtime_resources, task_runtime, None)
+    # This final composition-root hook runs first at interpreter shutdown: stop
+    # workers, then close task/chat runtimes and their shared provider in order.
+    atexit.register(
+        _shutdown_cli_resources, local_workers, task_runtime,
+        conversation_runtime, ai.provider,
+    )
     # The Brain task agent is the handler owned by the durable task runtime;
     # do not expose the legacy direct-provider task agent as a parallel path.
     task_agent = getattr(task_runtime, "agent_handler", None)
@@ -700,19 +726,19 @@ def main():
             command = input("\nYou > ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nYuki > Goodbye.")
-            if local_workers is not None and not local_workers.controller.stop(timeout_seconds=10.0):
-                print("Yuki > Worker shutdown is still waiting for an in-flight operation; process exit may terminate it.")
-            _close_runtime_resources(task_runtime, conversation_runtime)
-            _close_provider_safely(ai.provider)
+            _shutdown_cli_resources(
+                local_workers, task_runtime, conversation_runtime, ai.provider,
+                timeout_seconds=10.0,
+            )
             return
         if not command:
             continue
         if command in {"/quit", "/exit"}:
             print("Yuki > Goodbye.")
-            if local_workers is not None and not local_workers.controller.stop(timeout_seconds=10.0):
-                print("Yuki > Worker shutdown is still waiting for an in-flight operation; process exit may terminate it.")
-            _close_runtime_resources(task_runtime, conversation_runtime)
-            _close_provider_safely(ai.provider)
+            _shutdown_cli_resources(
+                local_workers, task_runtime, conversation_runtime, ai.provider,
+                timeout_seconds=10.0,
+            )
             return
         if command == "/help":
             print_help()
