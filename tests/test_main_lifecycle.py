@@ -124,6 +124,49 @@ def test_cli_brain_response_displays_each_verification_dimension_without_claimin
     assert "semantic_entailment=" in source
     assert "Verification provenance unavailable; no verification claim is made." in source
 
+def test_brain_startup_rejects_disconnected_core_dependencies():
+    import pytest
+    from main import _assert_brain_core_dependencies_connected
+
+    keys = (
+        "answer_evidence_validation", "conversation_provider", "task_orchestrator",
+        "task_plan_registry", "task_provider", "task_tool_protocol", "task_store",
+        "task_audit_recovery", "executive_planner", "knowledge_memory",
+        "workspace_knowledge_chat", "recovery_approval_gate", "recovery_audit_sink",
+    )
+    audit = {"checks": [{"key": key, "status": "connected"} for key in keys]}
+    _assert_brain_core_dependencies_connected(audit)
+
+    audit["checks"].append({"key": "specialist_runtime_identity", "status": "disconnected"})
+    # Optional specialist runtime failures do not prevent core Brain chat.
+    _assert_brain_core_dependencies_connected(audit)
+
+    audit["checks"][0]["status"] = "disconnected"
+    with pytest.raises(RuntimeError, match="answer_evidence_validation"):
+        _assert_brain_core_dependencies_connected(audit)
+
+
+def test_brain_startup_requires_independent_verifier_only_when_configured():
+    import pytest
+    from main import _assert_brain_core_dependencies_connected
+
+    audit = {"checks": [
+        {"key": key, "status": "connected"}
+        for key in (
+            "answer_evidence_validation", "conversation_provider", "task_orchestrator",
+            "task_plan_registry", "task_provider", "task_tool_protocol", "task_store",
+            "task_audit_recovery", "executive_planner", "knowledge_memory",
+            "workspace_knowledge_chat", "recovery_approval_gate", "recovery_audit_sink",
+        )
+    ] + [
+        {"key": "semantic_claim_verification", "status": "disabled"},
+        {"key": "semantic_verification_audit", "status": "connected"},
+    ]}
+    _assert_brain_core_dependencies_connected(audit)
+    with pytest.raises(RuntimeError, match="semantic_claim_verification"):
+        _assert_brain_core_dependencies_connected(audit, require_semantic_verifier=True)
+
+
 def test_cli_required_semantic_verifier_policy_is_fail_closed():
     from pathlib import Path
 
