@@ -98,8 +98,9 @@ def build_conversation_application_runtime(
     if any(resource is None or not callable(getattr(resource, "close", None))
            for resource in owned_resources):
         raise TypeError("each owned resource must expose close()")
-    store = store_factory(config)
+    store = None
     try:
+        store = store_factory(config)
         conversations = ConversationService(store, agent_loop, agent_loop_for_owner=agent_loop_for_owner)
         return ConversationApplicationRuntime(
             conversations=conversations, store=store, owner_id=owner_id,
@@ -108,7 +109,10 @@ def build_conversation_application_runtime(
     except Exception:
         close = getattr(store, "close", None)
         if callable(close):
-            close()
+            try:
+                close()
+            except Exception:
+                pass
         for resource in reversed(tuple(owned_resources)):
             close_resource = getattr(resource, "close", None)
             if callable(close_resource):
