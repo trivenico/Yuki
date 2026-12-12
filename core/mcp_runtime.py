@@ -201,6 +201,12 @@ class MCPRuntimeService:
     def capture_binding_state(self):
         """Capture mutable application bindings for composition rollback."""
         scanner = self._recovery_scanner
+        if scanner is not None:
+            with scanner._binding_lock:
+                scanner_ledger = scanner._execution_ledger
+                scanner_verifier = scanner._provider_receipt_verifier
+        else:
+            scanner_ledger = scanner_verifier = None
         verifier = self._provider_receipt_verifier
         return {
             "execution_ledger": self._execution_ledger,
@@ -257,7 +263,8 @@ class MCPRuntimeService:
             raise ValueError("mcp_execution_ledger_required_for_receipt_recovery")
         # Stage all validation and verifier construction before mutating the
         # live runtime. A rejected bind must leave the prior runtime usable.
-        verifier = self._recovery_scanner._provider_receipt_verifier
+        with self._recovery_scanner._binding_lock:
+            verifier = self._recovery_scanner._provider_receipt_verifier
         if verifier is None and key_references is not None:
             from core.mcp_provider_key_config import build_provider_receipt_verifier
             verifier = build_provider_receipt_verifier(
