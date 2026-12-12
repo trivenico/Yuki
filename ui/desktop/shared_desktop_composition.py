@@ -16,6 +16,16 @@ from ui.desktop.shared_conversation_session import (
 from ui.desktop.shared_desktop_controller import SharedDesktopControllerBridge
 
 
+class _LogoutCleanupResource:
+    """Retain a logout-only cleanup action for the outer retry lifecycle."""
+
+    def __init__(self, controller: Any) -> None:
+        self.controller = controller
+
+    def close(self) -> None:
+        self.controller.logout()
+
+
 def build_shared_desktop_controller(
     config: dict[str, Any],
     *,
@@ -48,16 +58,21 @@ def build_shared_desktop_controller(
         )
         chat = SharedDesktopChatController(conversation_session)
         return SharedDesktopControllerBridge(chat, specialist_controller)
-    except Exception:
-        # A failed chat composition must not leave the already-authenticated
-        # legacy controller or its memory-consent state alive.
+    except Exception as composition_error:
+        # A failed chat composition must not leave authenticated state alive.
+        # Retain failed cleanup handles on the original exception so the desktop
+        # window can retry them during its normal shutdown path.
+        cleanup_failures = []
         if conversation_session is not None:
             try:
                 conversation_session.close()
             except Exception:
-                pass
+                cleanup_failures.append(conversation_session)
         try:
             specialist_controller.logout()
         except Exception:
-            pass
+            cleanup_failures.append(_LogoutCleanupResource(specialist_controller))
+        if cleanup_failures:
+            existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
+            composition_error.yuki_cleanup_failures = existing + tuple(cleanup_failures)
         raise
