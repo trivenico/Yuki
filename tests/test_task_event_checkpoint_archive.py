@@ -51,6 +51,8 @@ class MemoryImmutableTaskArchive:
                 "retention_until": retention_until.isoformat(),
                 "archived_at": datetime.now(timezone.utc).isoformat(),
                 "content_sha256": digest,
+                "write_mode": "create_only",
+                "retention_enforced": True,
             }
             self.objects[object_key] = existing
         return {
@@ -59,6 +61,8 @@ class MemoryImmutableTaskArchive:
             "content_sha256": existing["content_sha256"],
             "retention_until": existing["retention_until"],
             "archived_at": existing["archived_at"],
+            "write_mode": existing["write_mode"],
+            "retention_enforced": existing["retention_enforced"],
         }
 
     def get(self, *, object_key, version_id):
