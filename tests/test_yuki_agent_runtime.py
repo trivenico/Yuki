@@ -1687,5 +1687,88 @@ class TaskStoreTests(unittest.TestCase):
         events = [event["event"] for event in self.store.events(task["id"])]
         self.assertIn("task_plan_checkpoint_invalid_worker_deadline_expired", events)
 
+    def test_task_plan_retry_release_requires_exact_dispatch_capability(self):
+        import hashlib
+        import json
+
+        plan = {"schema_version": 1, "steps": [
+            {"id": "research", "title": "Research", "depends_on": []},
+        ]}
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False,
+        )
+        claimed = self.store.claim_next("worker-a")
+        self.assertEqual(claimed["id"], task["id"])
+        initial = self.store.initialize_task_plan(task["id"], "worker-a", plan)
+        nonce = "retry-capability-unique"
+        pending = json.loads(json.dumps(initial["checkpoint"]))
+        pending["pending_step_id"] = "research"
+        pending["working_state"]["task_plan_dispatch_nonce_sha256"] = hashlib.sha256(
+            nonce.encode("utf-8")
+        ).hexdigest()
+        encoded, digest = self.store._validate_checkpoint(pending)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET version=2,checkpoint_json=?,digest=? WHERE task_id=?",
+                (encoded, digest, task["id"]),
+            )
+
+        with self.assertRaisesRegex(ValueError, "does not match the durable"):
+            self.store.release_task_plan_step_for_retry(
+                task["id"], "worker-a", "research",
+                expected_version=2, dispatch_nonce="wrong-capability",
+            )
+        unchanged = self.store.get_checkpoint(task["id"], "worker-a")
+        self.assertEqual(unchanged["version"], 2)
+        self.assertEqual(unchanged["checkpoint"]["pending_step_id"], "research")
+
+        released = self.store.release_task_plan_step_for_retry(
+            task["id"], "worker-a", "research",
+            expected_version=2, dispatch_nonce=nonce,
+        )
+        self.assertEqual(released["version"], 3)
+        self.assertIsNone(released["checkpoint"]["pending_step_id"])
+        self.assertNotIn(
+            "task_plan_dispatch_nonce_sha256",
+            released["checkpoint"]["working_state"],
+        )
+        events = self.store.events(task["id"])
+        self.assertEqual(events[-1]["event"], "task_plan_step_retry_scheduled")
+        self.assertEqual(events[-1]["details"]["version"], 3)
+
+    def test_task_plan_retry_release_rejects_stale_checkpoint_version(self):
+        import hashlib
+        import json
+
+        plan = {"schema_version": 1, "steps": [
+            {"id": "research", "title": "Research", "depends_on": []},
+        ]}
+        task = self.store.submit(
+            "agent", {"task_plan": plan}, approval_required=False,
+        )
+        self.store.claim_next("worker-a")
+        initial = self.store.initialize_task_plan(task["id"], "worker-a", plan)
+        nonce = "retry-capability-stale"
+        pending = json.loads(json.dumps(initial["checkpoint"]))
+        pending["pending_step_id"] = "research"
+        pending["working_state"]["task_plan_dispatch_nonce_sha256"] = hashlib.sha256(
+            nonce.encode("utf-8")
+        ).hexdigest()
+        encoded, digest = self.store._validate_checkpoint(pending)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_checkpoints SET version=2,checkpoint_json=?,digest=? WHERE task_id=?",
+                (encoded, digest, task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "checkpoint version conflict"):
+            self.store.release_task_plan_step_for_retry(
+                task["id"], "worker-a", "research",
+                expected_version=1, dispatch_nonce=nonce,
+            )
+        checkpoint = self.store.get_checkpoint(task["id"], "worker-a")
+        self.assertEqual(checkpoint["version"], 2)
+        self.assertEqual(checkpoint["checkpoint"]["pending_step_id"], "research")
+
+
 if __name__ == "__main__":
     unittest.main()
