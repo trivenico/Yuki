@@ -94,7 +94,16 @@ class IndependentSemanticVerifier:
             "what the task or specialist output reported, not independent truth. Any "
             "answer claim relying on such a record must explicitly attribute the claim "
             "to the task result, task output, task report, or specialist report. "
-            "Do not infer facts from outside the supplied evidence."
+            "Stored owner_memory claims must be attributed as saved memory, stored "
+            "memory, memory record, or saved note; working_memory claims must be "
+            "attributed as working memory, working note, scratchpad, or working record. "
+            "conversation_continuity claims must be attributed to what the user said "
+            "earlier, a previous message, or conversation history. workspace_knowledge "
+            "claims must be attributed to the document, file, retrieved source, or "
+            "workspace source. When a claim cites more than one of these source classes, "
+            "explicitly attribute every distinct source class in that claim; mentioning "
+            "only one cited source is insufficient. Do not infer facts from outside "
+            "the supplied evidence."
         )
         response = self.provider.generate_chat(
             messages=[
