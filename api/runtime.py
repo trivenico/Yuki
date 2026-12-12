@@ -384,6 +384,12 @@ def build_conversation_runtime(
 
     Provider/auth construction belongs to the caller. API owner identity is
     always derived by the authenticated API from its session, never from config.
+
+    ``agent_loop_for_owner`` remains a host-owned factory: returned loops are
+    never individually closed by this builder. If the host transfers lifecycle
+    ownership, ``owner_loop_lifecycle`` must coordinate shutdown of every loop
+    it creates before the shared provider is closed. Provider ownership is
+    transferred separately through ``provider_resource`` and its ownership flag.
     """
     if not isinstance(auth_service, BuiltInAuthService):
         raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -537,6 +543,8 @@ def build_conversation_runtime(
         def resolve_owner_loop(owner_id: str) -> AgentExecutionLoop:
             # Resolve and validate before mutating caller-owned loop bindings or
             # publishing owner/tracker registrations into the shared caches.
+            # The resolver retains loop ownership unless the host has separately
+            # registered those instances with its owner_loop_lifecycle.
             loop = owner_loop_resolver(owner_id)
             if not isinstance(loop, AgentExecutionLoop):
                 raise TypeError("owner loop resolver must return an AgentExecutionLoop.")
