@@ -213,18 +213,33 @@ class SQLiteConversationToolRecoveryAuditLog:
 
     def latest_event(self, *, owner_id: str, conversation_id: str,
                      execution_id: str, call_id: str) -> dict | None:
-        """Return the latest per-call decision without exposing operator text."""
-        event_id = self.latest_event_id(
-            owner_id=owner_id, conversation_id=conversation_id,
-            execution_id=execution_id, call_id=call_id,
-        )
-        if not event_id:
-            return None
+        """Return a verified latest per-call decision with its complete binding."""
+        for name, value, limit in (
+            ("owner_id", owner_id, 200), ("conversation_id", conversation_id, 64),
+            ("call_id", call_id, 64),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                raise ValueError("invalid_" + name)
+        if not isinstance(execution_id, str) or not _HEX64.fullmatch(execution_id):
+            raise ValueError("invalid_execution_id")
         with self._connect() as db:
-            row = db.execute("""SELECT event_id,decision,created_at,event_hash
-                FROM conversation_tool_recovery_events WHERE event_id=?""",
-                (event_id,)).fetchone()
+            db.execute("BEGIN")
+            try:
+                if not self._verify_chain_db(db):
+                    raise ConversationToolRecoveryAuditError("audit_integrity_check_failed")
+                row = db.execute("""SELECT event_id,owner_id,conversation_id,request_id,
+                    execution_id,call_id,action_digest,tool_name,decision,created_at,event_hash
+                    FROM conversation_tool_recovery_events
+                    WHERE owner_id=? AND conversation_id=? AND execution_id=? AND call_id=?
+                    ORDER BY event_id DESC LIMIT 1""",                    (owner_id, conversation_id, execution_id, call_id)).fetchone()
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
         if row is None:
-            raise ConversationToolRecoveryAuditError("recovery_audit_event_disappeared")
-        return {"event_id": row[0], "decision": row[1],
-                "created_at": row[2], "event_hash": row[3]}
+            return None
+        return {"event_id": row[0], "owner_id": row[1],
+                "conversation_id": row[2], "request_id": row[3],
+                "execution_id": row[4], "call_id": row[5],
+                "action_digest": row[6], "tool_name": row[7],
+                "decision": row[8], "created_at": row[9], "event_hash": row[10]}
