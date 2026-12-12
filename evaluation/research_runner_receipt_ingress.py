@@ -113,6 +113,41 @@ class SQLiteResearchRunnerIdentityRegistry:
                     "ALTER TABLE research_runner_identity_events "
                     "ADD COLUMN event_digest TEXT"
                 )
+            if "event_digest" not in event_columns or "previous_event_digest" not in event_columns:
+                # The prior release had append-only rows but no hashes. Preserve
+                # their order and contents while anchoring a new local chain.
+                db.execute("DROP TRIGGER IF EXISTS research_runner_identity_events_no_update")
+                previous_digest = "0" * 64
+                legacy_rows = db.execute(
+                    "SELECT * FROM research_runner_identity_events ORDER BY event_id"
+                ).fetchall()
+                for legacy in legacy_rows:
+                    event = {
+                        "certificate_sha256": legacy["certificate_sha256"],
+                        "spiffe_id": legacy["spiffe_id"], "owner_id": legacy["owner_id"],
+                        "runner_id": legacy["runner_id"], "key_id": legacy["key_id"],
+                        "action": legacy["action"], "occurred_at_unix": legacy["occurred_at_unix"],
+                        "previous_event_digest": previous_digest,
+                    }
+                    canonical = json.dumps(
+                        event, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                    ).encode("ascii")
+                    digest = hashlib.sha256(canonical).hexdigest()
+                    db.execute(
+                        "UPDATE research_runner_identity_events "
+                        "SET previous_event_digest=?,event_digest=? WHERE event_id=?",
+                        (previous_digest, digest, legacy["event_id"]),
+                    )
+                    previous_digest = digest
+                db.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_research_runner_identity_event_digest "
+                    "ON research_runner_identity_events(event_digest)"
+                )
+                db.execute("""
+                    CREATE TRIGGER IF NOT EXISTS research_runner_identity_events_no_update
+                    BEFORE UPDATE ON research_runner_identity_events
+                    BEGIN SELECT RAISE(ABORT, 'research_runner_identity_event_immutable'); END
+                """)
 
     def _connect(self):
         self.database_path = prepare_private_sqlite_path(self.database_path)
