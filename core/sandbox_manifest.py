@@ -6,6 +6,7 @@ container, authenticate an approver, or attest that a runtime enforces policy.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 from dataclasses import dataclass
@@ -112,5 +113,5 @@ def require_matching_approval(
         raise TypeError("manifest must be a SandboxExecutionManifest")
     if not isinstance(approval, SandboxApprovalBinding):
         raise TypeError("approval must be a SandboxApprovalBinding")
-    if not hashlib.compare_digest(manifest.digest, approval.manifest_digest):
+    if not hmac.compare_digest(manifest.digest, approval.manifest_digest):
         raise SandboxManifestError("approval does not match the exact execution manifest")
