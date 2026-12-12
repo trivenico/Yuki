@@ -9,6 +9,7 @@ from core.portable_paths import desktop_data_root
 from ui.desktop.migration import migrate_data, preview_migration
 
 from companion.application import CompanionApplicationService
+from companion.conversation import ConversationError
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 
@@ -40,7 +41,14 @@ class DesktopCompanionController:
     def respond(self, message: str) -> str:
         if self.sessions.current_identity() != self.identity:
             raise PermissionError("The desktop session expired. Sign in again.")
-        return self.application.respond(message).message
+        # This legacy controller is retained for specialist/task operations.
+        # Chat must go through the canonical ConversationService so evidence,
+        # citation checks, semantic verification, persistence and provenance
+        # are applied before any answer is released to the UI.
+        raise ConversationError(
+            "This legacy chat path bypasses Yuki Brain evidence verification; "
+            "use the metadata-aware conversation controller."
+        )
 
     def set_memory_context(self, enabled: bool) -> None:
         if self.sessions.current_identity() != self.identity:
