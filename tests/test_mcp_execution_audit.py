@@ -56,14 +56,14 @@ class MCPExecutionAuditTests(unittest.TestCase):
                              ["execution_started", "outcome_unknown"])
             self.assertEqual(transport.calls, 1)
 
-    def test_explicit_remote_error_is_failure_not_unknown(self):
+    def test_explicit_remote_error_is_unknown_and_requires_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             transport = FakeTransport("remote_error")
             with self.assertRaises(MCPError):
                 self._client(log, transport).call_tool("publish", {})
             self.assertEqual([e["event_type"] for e in reversed(log.list_events())],
-                             ["execution_started", "execution_failed"])
+                             ["execution_started", "outcome_unknown"])
             self.assertEqual(transport.calls, 1)
 
     def test_mcp_tool_level_error_is_unknown_and_requires_reconciliation(self):
