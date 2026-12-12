@@ -124,6 +124,10 @@ class MCPRuntimeService:
             if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
                 raise TypeError("durable_sqlite_mcp_execution_ledger_required")
         self._execution_ledger = execution_ledger
+        self._recovery_scanner = None
+        if execution_ledger is not None:
+            from core.approval_recovery import ApprovalRecoveryScanner
+            self._recovery_scanner = ApprovalRecoveryScanner(audit_log, execution_ledger)
         definitions = {} if trusted_tool_definitions is None else trusted_tool_definitions
         if not isinstance(definitions, Mapping):
             raise TypeError("trusted_mcp_tool_definitions_mapping_required")
@@ -280,6 +284,16 @@ class MCPRuntimeService:
         if self._execution_ledger is not None and self._execution_ledger is not execution_ledger:
             raise ValueError("mcp_execution_ledger_already_bound")
         self._execution_ledger = execution_ledger
+        if self._recovery_scanner is None:
+            from core.approval_recovery import ApprovalRecoveryScanner
+            self._recovery_scanner = ApprovalRecoveryScanner(self._audit, execution_ledger)
+        elif self._recovery_scanner.execution_ledger is not execution_ledger:
+            self._recovery_scanner.attach_execution_ledger(execution_ledger)
+
+    @property
+    def recovery_scanner(self):
+        """Expose the scanner bound to this runtime's exact audit and ledger stores."""
+        return self._recovery_scanner
 
     def create_client(
         self,
