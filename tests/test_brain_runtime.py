@@ -59,7 +59,7 @@ class BrainRuntimeTests(unittest.TestCase):
         )
 
     def test_create_plan_rejects_invalid_idempotency_key_before_planning(self):
-        for key in ("", "  ", "x" * 181, None if False else "\\x00"):
+        for key in ("", "  ", "x" * 181, chr(0)):
             with self.subTest(key=key):
                 with self.assertRaises(ValueError):
                     self.brain.create_plan("Research topic", idempotency_key=key)
