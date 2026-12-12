@@ -336,6 +336,31 @@ class TaskOrchestratorTests(unittest.TestCase):
         self.assertEqual(saved["checkpoint"]["pending_step_id"], "a")
         self.assertEqual(self.calls, [])
 
+
+    def test_started_event_failure_never_invokes_step_handler(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "publish", "title": "Publish", "depends_on": []},
+        ]}
+        self.claim("worker-a")
+        calls = []
+
+        def fail_event(event, details):
+            raise OSError("event ledger unavailable")
+
+        runner = TaskOrchestrator(
+            task_store=self.store,
+            handlers={"publish": lambda **_: calls.append("called") or {"status": "completed"}},
+        )
+        result = runner.run(
+            self.task["id"], "worker-a", plan, on_step_event=fail_event,
+        )
+        self.assertEqual(result["status"], "recovery_required")
+        self.assertEqual(result["reason"], "step_started_event_failed_after_intent")
+        self.assertEqual(result["error_type"], "OSError")
+        self.assertEqual(calls, [])
+        saved = self.store.get_checkpoint(self.task["id"], "worker-a")
+        self.assertEqual(saved["checkpoint"]["pending_step_id"], "publish")
+
     def test_handler_exception_preserves_pending_step_for_reconciliation(self):
         plan = {"schema_version": 1, "steps": [
             {"id": "side_effect", "title": "Side effect", "depends_on": []}]}
