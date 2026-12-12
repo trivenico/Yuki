@@ -583,3 +583,21 @@ def test_optional_component_does_not_mask_unexpected_programming_error():
             lambda: (_ for _ in ()).throw(TypeError("programming defect")),
             lambda: object(),
         )
+
+
+def test_optional_component_can_degrade_declared_domain_error(capsys):
+    from main import _build_optional_component
+
+    class OptionalSetupError(RuntimeError):
+        pass
+
+    fallback = object()
+    result = _build_optional_component(
+        "optional adapter",
+        lambda: (_ for _ in ()).throw(OptionalSetupError("not configured")),
+        lambda: fallback,
+        expected_errors=(OptionalSetupError,),
+    )
+
+    assert result is fallback
+    assert "Optional optional adapter unavailable (OptionalSetupError)" in capsys.readouterr().out
