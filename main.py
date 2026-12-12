@@ -325,6 +325,26 @@ def build_agent(config):
     return YukiCoreAgent(registry=registry, permission_gate=PermissionGate(_ask_approval))
 
 
+
+def _build_optional_tts(config):
+    """Keep unsupported optional voice backends from blocking Brain startup."""
+    try:
+        return LocalTTS(
+            enabled=config["voice_enabled"],
+            rate=config["tts_rate"],
+            backend=config["tts_backend"],
+            model_path=config["piper_model_path"] or None,
+        )
+    except Exception as exc:
+        print(
+            "Yuki > Optional TTS unavailable ({}) ; voice output is disabled while Brain chat remains available."
+            .format(type(exc).__name__)
+        )
+        # A known-valid, disabled adapter preserves the CLI voice command
+        # contract without pretending the configured backend is available.
+        return LocalTTS(enabled=False, rate=config["tts_rate"], backend="piper")
+
+
 def print_help():
     print("""Yuki guarded core
   /help                          Show commands
@@ -666,8 +686,7 @@ def main():
     )
     reminders = ReminderQueue(workspace / "yuki_reminders.json")
     evolution = DailyEvolutionCycle(workspace)
-    tts = LocalTTS(enabled=config["voice_enabled"], rate=config["tts_rate"],
-                    backend=config["tts_backend"], model_path=config["piper_model_path"] or None)
+    tts = _build_optional_tts(config)
     stt = FasterWhisperSTT(enabled=config["voice_enabled"], model_size=config["stt_model"])
     wakeword = WakeWordDetector(config["wakeword_model_path"], enabled=config["wakeword_enabled"]) if config["wakeword_model_path"] else None
     recon = NmapRecon(enabled=config["security_lab_enabled"], allowlisted_targets=config["recon_allowlisted_targets"],
