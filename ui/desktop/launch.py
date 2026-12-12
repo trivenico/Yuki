@@ -172,7 +172,7 @@ def _build_services():
     from core.auth import BuiltInAuthService, task_permission_authorizer
     from core.config import load_config
     from core.portable_paths import desktop_data_root
-    from providers.factory import create_provider
+    from core.provider_application_runtime import build_provider_application_runtime
     from companion.conversation import ConversationSession
     from ui.desktop.memory import create_desktop_memory
     from ui.desktop.storage import prepare_private_desktop_root
@@ -208,11 +208,17 @@ def _build_services():
     )
     auth = BuiltInAuthService(str(root / "auth.sqlite3"))
     sessions = DesktopSessionManager(auth, keyring)
-    provider = None
+    provider_runtime = None
     startup_resources = [auth, sessions]
     try:
-        provider = create_provider(config)
-        startup_resources.append(provider)
+        # One process-owned provider stack is shared by desktop chat and legacy
+        # session services. The authenticated session still gates every action;
+        # encrypted memory and its per-session context consent remain unchanged.
+        provider_runtime = build_provider_application_runtime(
+            config, state_path=root / "provider-selection.json",
+        )
+        startup_resources.append(provider_runtime)
+        provider = provider_runtime.adapter.provider
         permission_check = task_permission_authorizer(
             auth,
             session_token_provider=lambda: (
@@ -235,7 +241,7 @@ def _build_services():
             runtime, task_db, built_in_agents, authorize=permission_check,
         )
         startup_resources.append(coordinator)
-        lifecycle = DesktopServiceLifecycle((auth, sessions, provider, runtime, coordinator))
+        lifecycle = DesktopServiceLifecycle((auth, sessions, provider_runtime, runtime, coordinator))
         return auth, sessions, provider, coordinator, runtime, lifecycle
     except Exception as startup_error:
         # Release every successfully constructed resource in reverse order.
