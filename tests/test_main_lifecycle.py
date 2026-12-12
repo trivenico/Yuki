@@ -234,6 +234,17 @@ def test_composition_root_atexit_hook_is_registered_after_required_runtime_compo
     assert task_registration < ordered_shutdown
 
 
+def test_verifier_cleanup_is_registered_before_optional_provider_construction():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    registration = source.index("atexit.register(_close_verifier_resources)")
+    provider_creation = source.index("verifier_provider = create_provider(verifier_config, environ=verifier_env)")
+    assert registration < provider_creation
+    assert "elif verifier_provider is not None:" in source
+    assert "semantic_verifier.close()" in source
+
+
 def test_worker_shutdown_is_registered_before_required_task_runtime_build():
     from pathlib import Path
 
