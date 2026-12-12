@@ -114,7 +114,7 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
 
         def text_model(**_kwargs):
             calls["count"] += 1
-            return {"text": "The durable answer.", "tool_calls": None}
+            return {"text": "The durable answer.", "tool_calls": {"tool_calls": []}}
 
         loop = AgentExecutionLoop(text_model, self.protocol)
         handler = AgentTaskHandler(
@@ -188,7 +188,7 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
                 ("2000-01-01T00:00:00+00:00", task["id"]),
             )
         claimed["deadline_at"] = "2000-01-01T00:00:00+00:00"
-        with self.assertRaisesRegex(RuntimeError, "deadline expired before model dispatch"):
+        with self.assertRaisesRegex(RuntimeError, "deadline expired before handler dispatch"):
             handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
         self.assertEqual(model_calls, [])
 
@@ -451,7 +451,7 @@ class AgentTaskHandlerIntegrationTests(unittest.TestCase):
             approval_required=False, owner_id="owner-a", session_id="session-a",
         )
         claimed = self.store.claim_next("worker-bound-plan")
-        with self.assertRaisesRegex(PermissionError, "requires an executive proposal binding"):
+        with self.assertRaisesRegex(PermissionError, "require an executive proposal binding"):
             handler(claimed, cancel_check=lambda: False, on_event=lambda *_: None)
         self.assertEqual(calls, [])
         self.store.fail(task["id"], "worker-bound-plan", "test cleanup", retryable=False)
