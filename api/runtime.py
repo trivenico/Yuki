@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, Callable
+import asyncio
 import threading
 import weakref
 
@@ -81,7 +82,7 @@ from automation.recurring_job_store import RecurringJobStore
 class ConversationRuntime:
     """Own the authenticated API and shared conversation application lifecycle."""
 
-    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None, *, task_execution_runtime: TaskExecutionRuntime | None = None, task_plan_recovery_service: TaskPlanRecoveryService | None = None, task_worker_deployment: TaskWorkerDeployment | None = None):
+    def __init__(self, app: Any, application: ConversationApplicationRuntime, incident_scheduler_deployment: SpecialistIncidentSchedulerDeployment | None = None, *, task_execution_runtime: TaskExecutionRuntime | None = None, task_plan_recovery_service: TaskPlanRecoveryService | None = None, task_worker_deployment: TaskWorkerDeployment | None = None, request_drain_timeout_seconds: float = 30.0):
         self.app = app
         self.web = YukiWebApplication(app)
         self.application = application
@@ -89,6 +90,12 @@ class ConversationRuntime:
         self._closed = False
         self._closing = False
         self._close_lock = threading.Lock()
+        if isinstance(request_drain_timeout_seconds, bool) or not isinstance(request_drain_timeout_seconds, (int, float)) or request_drain_timeout_seconds <= 0:
+            raise ValueError("request_drain_timeout_seconds must be a positive number.")
+        self._request_drain_timeout_seconds = float(request_drain_timeout_seconds)
+        self._request_condition = threading.Condition()
+        self._active_http_requests = 0
+        self._request_drain_error = None
         self.incident_scheduler_deployment = incident_scheduler_deployment
         if task_plan_recovery_service is not None:
             if task_execution_runtime is None:
@@ -113,7 +120,11 @@ class ConversationRuntime:
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
-            if self._closing or self._application_closed:
+            with self._request_condition:
+                admitted = not self._closing and not self._application_closed
+                if admitted:
+                    self._active_http_requests += 1
+            if not admitted:
                 body = b'{"error":"runtime_unavailable"}'
                 await send({
                     "type": "http.response.start",
@@ -126,7 +137,13 @@ class ConversationRuntime:
                 })
                 await send({"type": "http.response.body", "body": body})
                 return
-            await self.web(scope, receive, send)
+            try:
+                await self.web(scope, receive, send)
+            finally:
+                with self._request_condition:
+                    self._active_http_requests -= 1
+                    if self._active_http_requests == 0:
+                        self._request_condition.notify_all()
             return
         if scope.get("type") != "lifespan":
             raise RuntimeError("ConversationRuntime supports HTTP and ASGI lifespan scopes.")
@@ -154,7 +171,7 @@ class ConversationRuntime:
                     await send({"type": "lifespan.startup.complete"})
                 except Exception:
                     try:
-                        self.close()
+                        await asyncio.to_thread(self.close)
                     except Exception as cleanup_error:
                         # Keep a sanitized, observable signal that startup
                         # cleanup remains retryable on this runtime handle.
@@ -165,7 +182,7 @@ class ConversationRuntime:
                     return
             elif message["type"] == "lifespan.shutdown":
                 try:
-                    self.close()
+                    await asyncio.to_thread(self.close)
                 except Exception:
                     await send({
                         "type": "lifespan.shutdown.failed",
@@ -214,7 +231,13 @@ class ConversationRuntime:
             "shutdown_error": self._incident_scheduler_shutdown_error,
             "task_worker_shutdown_error": self._task_worker_shutdown_error,
             "startup_cleanup_error": self._startup_cleanup_error,
+            "active_http_requests": self._active_http_request_count(),
+            "request_drain_error": self._request_drain_error,
         }
+
+    def _active_http_request_count(self) -> int:
+        with self._request_condition:
+            return self._active_http_requests
 
     def close(self) -> None:
         """Serialize shutdown; timed-out shutdown remains safe to retry."""
@@ -225,7 +248,16 @@ class ConversationRuntime:
         """Stop owned resources once, retaining retry state after timeouts."""
         if self._closed:
             return
-        self._closing = True
+        with self._request_condition:
+            self._closing = True
+            drained = self._request_condition.wait_for(
+                lambda: self._active_http_requests == 0,
+                timeout=self._request_drain_timeout_seconds,
+            )
+            if not drained:
+                self._request_drain_error = "http_request_drain_timeout"
+                raise RuntimeError("API runtime shutdown timed out draining active HTTP requests.")
+            self._request_drain_error = None
         if self.task_plan_recovery_service is not None:
             self.task_plan_recovery_service.set_available(False)
 
@@ -779,6 +811,7 @@ def build_conversation_runtime(
             task_execution_runtime=task_execution_runtime,
             task_plan_recovery_service=task_plan_recovery_service,
             task_worker_deployment=task_worker_deployment,
+            request_drain_timeout_seconds=config.get("api_request_drain_timeout_seconds", 30.0),
         )
     except Exception as composition_error:
         # Preserve the original wiring failure and retain the application handle
