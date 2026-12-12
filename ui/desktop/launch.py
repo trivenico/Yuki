@@ -311,6 +311,7 @@ def _build_services():
 
 def run() -> int:
     """Start Yuki Desktop, or run a display-independent packaged-runtime smoke test."""
+    from core.terminal_output import sanitize_terminal_text
     if "--smoke-test" in sys.argv[1:]:
         # Exercise bundled first-run resources and Qt without touching the
         # runner's normal profile. Frozen windowed executables have no console,
@@ -1007,8 +1008,8 @@ def run() -> int:
                 "Initial safety limits: 20,000 files and 2 GiB total.",
                 "For more than 200 files, only the first 200 paths are displayed.",
             ])
-            self.migration_preview_view.setPlainText("\
-".join(lines))
+            self.migration_preview_view.setPlainText(sanitize_terminal_text("\
+".join(lines)))
             self.migration_status.setText(
                 "Preview complete. Review the source, destination, size, file count and displayed paths."
             )
@@ -1639,8 +1640,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
                     f"  Status: {task.status}",
                     "",
                 ])
-            self.plan_details.setPlainText("\
-".join(lines))
+            self.plan_details.setPlainText(sanitize_terminal_text("\
+".join(lines)))
             self.plan_dispatch_button.setEnabled(
                 bool(plan.subtasks) and all(task.status == "pending" for task in plan.subtasks)
             )
@@ -1733,8 +1734,8 @@ Updated: {task.updated_at}"
                     )
                     for update in updates
                 ]
-                self.task_progress_view.setPlainText("\
-".join(lines))
+                self.task_progress_view.setPlainText(sanitize_terminal_text("\
+".join(lines)))
             except Exception as exc:
                 self.task_progress_view.setPlainText(
                     "Task progress unavailable (" + type(exc).__name__ + ")."
@@ -1804,8 +1805,8 @@ Updated: {task.updated_at}"
             layout = QVBoxLayout(dialog)
             review = QPlainTextEdit()
             review.setReadOnly(True)
-            review.setPlainText("\
-".join(lines))
+            review.setPlainText(sanitize_terminal_text("\
+".join(lines)))
             layout.addWidget(review, 1)
             buttons = QDialogButtonBox(
                 QDialogButtonBox.Ok | QDialogButtonBox.Cancel
