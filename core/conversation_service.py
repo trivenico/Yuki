@@ -1851,6 +1851,40 @@ class ConversationService:
                                     or item.get("execution_origin") not in {"recovered", "not_dispatched", "dispatched"}
                                 ):
                                     raise ValueError("guarded tool evidence failed validation")
+                                # The agent result is an in-memory projection. Re-read
+                                # the durable ledger and verify its checksum before
+                                # treating any tool output as verifier evidence.
+                                ledger_records = self.tool_execution_ledger.list_for_execution(
+                                    item["batch_execution_id"]
+                                )
+                                matching = [
+                                    record for record in ledger_records
+                                    if isinstance(record, Mapping)
+                                    and record.get("call_id") == item["id"]
+                                ]
+                                if len(matching) != 1:
+                                    raise ValueError("tool evidence has no unique durable ledger record")
+                                ledger_record = matching[0]
+                                durable_result = self.tool_execution_ledger.get_result(
+                                    item["batch_execution_id"], item["id"]
+                                )
+                                if (
+                                    not isinstance(durable_result, Mapping)
+                                    or ledger_record.get("execution_id") != item["batch_execution_id"]
+                                    or ledger_record.get("tool_name") != item["name"]
+                                    or ledger_record.get("state") != "completed"
+                                    or durable_result.get("execution_id") != item["batch_execution_id"]
+                                    or durable_result.get("call_id") != item["id"]
+                                    or durable_result.get("tool_name") != item["name"]
+                                    or durable_result.get("state") != "completed"
+                                    or not isinstance(durable_result.get("output"), str)
+                                    or len(durable_result["output"].encode("utf-8")) > 3_600
+                                    or hashlib.sha256(
+                                        durable_result["output"].encode("utf-8")
+                                    ).hexdigest() != durable_result.get("result_sha256")
+                                ):
+                                    raise ValueError("durable tool result failed identity or checksum validation")
+                                durable_output = durable_result["output"]
                                 semantic_evidence.append({
                                     "kind": "tool_result",
                                     "source": "guarded_tool",
@@ -1858,13 +1892,11 @@ class ConversationService:
                                     "execution_id": item["batch_execution_id"],
                                     "call_id": item["id"],
                                     "tool_name": item["name"],
-                                    "status": item["status"],
+                                    "status": durable_result["result_status"],
                                     "execution_origin": item["execution_origin"],
                                     "trust": "untrusted_tool_output",
-                                    "content_sha256": hashlib.sha256(
-                                        item["output"].encode("utf-8")
-                                    ).hexdigest(),
-                                    "content": item["output"],
+                                    "content_sha256": durable_result["result_sha256"],
+                                    "content": durable_output,
                                 })
                             if len(semantic_evidence) > 32:
                                 raise ValueError("combined tool and source evidence exceeds verifier limit")
