@@ -18,6 +18,7 @@ from core.readiness import build_readiness_report
 from providers.factory import create_provider
 from core.provider_application_runtime import build_provider_application_runtime
 from core.provider_setup import run_provider_setup
+from core.provider_readiness import build_provider_readiness
 from core.local_brain_application_runtime import build_local_brain_application_runtime
 from core.yuki_application_runtime import build_yuki_application_runtime
 
@@ -256,8 +257,17 @@ def run_cli(
 
     if args.command == "doctor":
         report = readiness_builder().to_dict()
+        try:
+            report["provider"] = build_provider_readiness(config_loader())
+        except Exception as exc:
+            report["provider"] = {
+                "provider": "unknown",
+                "status": "configuration_error",
+                "verified": False,
+                "detail": f"Configuration could not be loaded ({type(exc).__name__}).",
+            }
         _write_json(report, output_fn)
-        return 0
+        return 0 if report["provider"]["status"] != "configuration_error" else 2
 
     if args.command == "brain":
         runtime = None
