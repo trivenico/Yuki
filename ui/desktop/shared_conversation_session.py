@@ -90,11 +90,13 @@ def build_authenticated_desktop_conversation(
             runtime, identity=identity, sessions=sessions, memory=memory,
         )
         return DesktopConversationSession(runtime, facade)
-    except Exception:
-        # Keep the facade/composition failure actionable if runtime cleanup
-        # also fails; the outer process still owns provider shutdown.
+    except Exception as composition_error:
+        # Preserve the original composition failure while retaining the
+        # runtime handle if its cleanup also fails. The desktop window owns
+        # the retry lifecycle for handles attached to this exception.
         try:
             runtime.close()
         except Exception:
-            pass
+            existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
+            composition_error.yuki_cleanup_failures = existing + (runtime,)
         raise
