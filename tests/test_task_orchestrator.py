@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from core.task_orchestrator import TaskOrchestrator
+from core.task_orchestrator import TaskOrchestrator, _validate_resumed_plan_state
 from yuki_agent_runtime import TaskStore
 
 class TaskOrchestratorTests(unittest.TestCase):
@@ -269,6 +269,30 @@ class TaskOrchestratorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "65536 bytes"):
             runner.run(self.task["id"], "worker-a", plan, context={"large": "x" * 70000})
         self.assertEqual(self.calls, [])
+
+
+    def test_pending_dispatch_nonce_digest_must_be_lowercase_sha256_hex(self):
+        plan = {"schema_version": 1, "steps": [
+            {"id": "a", "title": "A", "depends_on": []},
+        ]}
+        import hashlib
+        import json
+        canonical = json.dumps(
+            plan, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        plan_digest = hashlib.sha256(canonical).hexdigest()
+        checkpoint = {
+            "pending_step_id": "a",
+            "working_state": {
+                "task_plan_dispatch_nonce_sha256": "z" * 64,
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "invalid capability digest"):
+            _validate_resumed_plan_state(
+                plan, checkpoint, task_id=self.task["id"],
+                plan_digest=plan_digest, max_result_bytes=16384,
+            )
 
     def test_interrupted_pending_step_requires_recovery_without_replay(self):
         plan = {"schema_version": 1, "steps": [
