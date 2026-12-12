@@ -537,7 +537,7 @@ class TaskStore:
                 pending_plan_step, invalid_plan_checkpoint = self._task_plan_recovery_state(db, row)
 
                 requires_recovery = (
-                    unresolved_action or (claimed_action and not row["cancel_requested"])
+                    unresolved_action or claimed_action
                     or pending_plan_step or invalid_plan_checkpoint
                 )
                 if requires_recovery:
