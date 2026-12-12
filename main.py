@@ -115,12 +115,21 @@ def _authenticate_specialist_reviewer():
 _CLOSED_PROVIDERS = []
 _CLOSED_SEMANTIC_VERIFIERS = []
 _PROVIDER_WORKER_GUARDS = {}
+_PROVIDER_RUNTIME_GUARDS = {}
 
 
 def _register_provider_worker_guard(provider, controller):
     """Keep a shared provider alive while a supervised worker can still use it."""
     if provider is not None and controller is not None:
         _PROVIDER_WORKER_GUARDS.setdefault(id(provider), []).append(controller)
+
+
+def _register_provider_runtime_guard(provider, runtime):
+    """Keep a shared provider alive until every dependent runtime closes."""
+    if provider is not None and runtime is not None:
+        _PROVIDER_RUNTIME_GUARDS.setdefault(id(provider), []).append(
+            lambda _runtime=runtime: getattr(_runtime, "closed", False) is True
+        )
 
 
 def _close_provider_safely(provider):
@@ -135,6 +144,14 @@ def _close_provider_safely(provider):
                 return
         except Exception:
             print("Yuki > Provider cleanup deferred: worker state could not be confirmed.")
+            return
+    for runtime_closed in _PROVIDER_RUNTIME_GUARDS.get(id(provider), ()):
+        try:
+            if runtime_closed() is not True:
+                print("Yuki > Provider cleanup deferred: a dependent runtime is not confirmed closed.")
+                return
+        except Exception:
+            print("Yuki > Provider cleanup deferred: dependent runtime state could not be confirmed.")
             return
     close = getattr(provider, "close", None)
     if callable(close):
@@ -661,6 +678,9 @@ def main():
         raise RuntimeError(
             f"Required Yuki Brain conversation runtime could not be composed ({type(exc).__name__}); refusing degraded startup."
         ) from exc
+    # Provider closure must follow successful conversation-runtime shutdown;
+    # a failed close leaves its provider alive for the registered atexit retry.
+    _register_provider_runtime_guard(ai.provider, conversation_runtime)
     # Register conversation cleanup before optional worker composition can fail.
     atexit.register(_close_runtime_resources, None, conversation_runtime)
     # Specialist workers are an optional capability: a storage/provider setup
