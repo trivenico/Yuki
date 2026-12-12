@@ -150,5 +150,15 @@ class MCPRuntimeServiceTests(unittest.TestCase):
                     )
 
 
+    def test_runtime_binds_recovery_scanner_to_same_audit_and_ledger(self):
+        from core.approval_recovery import ApprovalRecoveryScanner
+        ledger = SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "ledger.sqlite3"))
+        self.assertIsNone(self.service.recovery_scanner)
+        self.service.bind_execution_ledger(ledger)
+        self.assertIsInstance(self.service.recovery_scanner, ApprovalRecoveryScanner)
+        self.assertIs(self.service.recovery_scanner.audit_log, self.audit_log)
+        self.assertIs(self.service.recovery_scanner.execution_ledger, ledger)
+
+
 if __name__ == "__main__":
     unittest.main()
