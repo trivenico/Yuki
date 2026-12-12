@@ -161,6 +161,34 @@ class TaskStoreTests(unittest.TestCase):
             )
         self.assertFalse(self.store.get(task["id"])["awaiting_tool_approval"])
 
+    def test_approved_tool_action_claim_refuses_corrupted_event_history(self):
+        task = self.store.submit(
+            "tool-approval", {}, approval_required=False,
+            owner_id="owner", session_id="session",
+        )
+        self.store.claim_next("worker-a")
+        action = {
+            "kind": "structured_tool_call", "tool_name": "calendar.create",
+            "call_id": "integrity-claim", "arguments": {"title": "Review"},
+        }
+        pending = self.store.request_tool_approval(
+            task["id"], "worker-a", action,
+            owner_id="owner", session_id="session",
+        )
+        self.store.approve_tool_action(
+            task["id"], owner_id="owner", session_id="session",
+            action_digest=pending["action_digest"], approved_by="owner",
+        )
+        self.store.claim_next("worker-b")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=? AND event='claimed'",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.get_approved_tool_action(task["id"], "worker-b")
+        self.assertIsNone(self.store.tool_action_recovery_metadata(task["id"])["claimed_at"])
+
     def test_tool_action_approval_refuses_corrupted_event_history(self):
         task = self.store.submit(
             "tool-approval", {}, approval_required=False,
