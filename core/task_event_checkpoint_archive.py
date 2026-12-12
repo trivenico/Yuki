@@ -1,0 +1,251 @@
+"""Independent signatures and immutable archival for durable task-event anchors.
+
+The host supplies a signer backed by a protected private key, a verifier backed by
+an independently provisioned public-key trust store, and an immutable archive.
+No private key, cloud SDK, or provider credential is stored in TaskStore.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any, Protocol, runtime_checkable
+
+from yuki_agent_runtime import TaskStore
+
+
+@runtime_checkable
+class TaskEventCheckpointSigner(Protocol):
+    """Private-key signing adapter; key material must live outside the task DB."""
+
+    @property
+    def key_id(self) -> str: ...
+
+    def sign(self, payload: bytes) -> bytes: ...
+
+
+@runtime_checkable
+class TaskEventCheckpointVerifier(Protocol):
+    """Verifier backed by an independently provisioned trusted public key."""
+
+    def verify(self, *, key_id: str, payload: bytes, signature: bytes) -> bool: ...
+
+
+@runtime_checkable
+class ImmutableTaskEventArchive(Protocol):
+    """Provider adapter must enforce retention and deterministic create-only writes."""
+
+    supports_immutable_retention: bool
+
+    def put_immutable(
+        self, *, object_key: str, content: bytes, retention_until: datetime,
+        content_sha256: str, metadata: dict[str, str],
+    ) -> dict[str, str]: ...
+
+    def get(self, *, object_key: str, version_id: str) -> bytes: ...
+
+
+def _canonical(value: Any) -> bytes:
+    return json.dumps(
+        value, ensure_ascii=False, allow_nan=False, sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8", errors="strict")
+
+
+class TaskEventCheckpointArchiver:
+    """Sign, immutably archive, read back, verify, then receipt an event anchor."""
+
+    def __init__(
+        self, *, store: TaskStore, signer: TaskEventCheckpointSigner,
+        verifier: TaskEventCheckpointVerifier, archive: ImmutableTaskEventArchive,
+        retention_days: int = 365,
+    ):
+        if not isinstance(store, TaskStore):
+            raise TypeError("task_event_checkpoint_store_invalid")
+        key_id = getattr(signer, "key_id", None)
+        if not isinstance(key_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", key_id,
+        ):
+            raise ValueError("task_event_checkpoint_key_id_invalid")
+        if not callable(getattr(signer, "sign", None)):
+            raise TypeError("task_event_checkpoint_signer_invalid")
+        if not callable(getattr(verifier, "verify", None)):
+            raise TypeError("task_event_checkpoint_verifier_invalid")
+        if getattr(archive, "supports_immutable_retention", False) is not True:
+            raise ValueError("task_event_archive_must_enforce_immutable_retention")
+        if not callable(getattr(archive, "put_immutable", None)) or not callable(
+            getattr(archive, "get", None)
+        ):
+            raise TypeError("task_event_archive_adapter_invalid")
+        if type(retention_days) is not int or not 1 <= retention_days <= 36500:
+            raise ValueError("task_event_retention_days_out_of_range")
+        self.store, self.signer, self.verifier, self.archive = store, signer, verifier, archive
+        self.key_id, self.retention_days = key_id, retention_days
+
+    def archive_pending(self, *, limit: int = 100, now: datetime | None = None) -> dict[str, Any]:
+        current = now or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("task_event_archive_now_must_be_timezone_aware")
+        current = current.astimezone(timezone.utc)
+        items = self.store.pending_task_event_anchors(limit=limit)
+        results = []
+        for item in items:
+            results.append(self._archive_one(item, current))
+        return {
+            "processed": len(results),
+            "archived": sum(result["status"] == "archived" for result in results),
+            "failed": sum(result["status"] == "failed" for result in results),
+            "results": results,
+        }
+
+    def _archive_one(self, item: dict[str, Any], current: datetime) -> dict[str, Any]:
+        sequence = item["event_sequence"]
+        payload = {
+            "schema_version": 1,
+            "key_id": self.key_id,
+            "task_id": item["task_id"],
+            "event_sequence": sequence,
+            "chain_version": item["chain_version"],
+            "previous_hash": item["previous_hash"],
+            "event_hash": item["event_hash"],
+            "created_at": item["created_at"],
+            "event": {
+                "at": item["at"],
+                "name": item["event"],
+                "details": item["details"],
+            },
+        }
+        payload_bytes = _canonical(payload)
+        signature = self.signer.sign(payload_bytes)
+        if not isinstance(signature, bytes) or not signature:
+            raise ValueError("task_event_checkpoint_signature_invalid")
+        envelope = {
+            "payload": payload,
+            "signature": base64.b64encode(signature).decode("ascii"),
+        }
+        content = _canonical(envelope)
+        digest = hashlib.sha256(content).hexdigest()
+        object_key = (
+            f"yuki/task-event-checkpoints/{self.key_id}/"
+            f"{item['task_id']}/{sequence}-{item['event_hash']}.json"
+        )
+        retention_until = current + timedelta(days=self.retention_days)
+        try:
+            raw = self.archive.put_immutable(
+                object_key=object_key, content=content, retention_until=retention_until,
+                content_sha256=digest,
+                metadata={
+                    "key_id": self.key_id,
+                    "task_id": item["task_id"],
+                    "event_sequence": str(sequence),
+                    "event_hash": item["event_hash"],
+                },
+            )
+            required = {"object_key", "version_id", "content_sha256", "retention_until", "archived_at"}
+            if not isinstance(raw, dict) or set(raw) != required:
+                raise ValueError("task_event_archive_receipt_invalid")
+            if raw["object_key"] != object_key or raw["content_sha256"] != digest:
+                raise ValueError("task_event_archive_receipt_mismatch")
+            version_id = raw["version_id"]
+            if not isinstance(version_id, str) or not version_id.strip() or len(version_id) > 512:
+                raise ValueError("task_event_archive_version_invalid")
+            returned_retention = datetime.fromisoformat(raw["retention_until"])
+            archived_at = datetime.fromisoformat(raw["archived_at"])
+            if (returned_retention.tzinfo is None or archived_at.tzinfo is None
+                    or returned_retention.astimezone(timezone.utc) < retention_until):
+                raise ValueError("task_event_archive_retention_invalid")
+
+            readback = self.archive.get(object_key=object_key, version_id=version_id)
+            if not isinstance(readback, bytes) or hashlib.sha256(readback).hexdigest() != digest:
+                raise ValueError("task_event_archive_readback_digest_mismatch")
+            restored = json.loads(readback.decode("utf-8"))
+            if restored != envelope:
+                raise ValueError("task_event_archive_readback_content_mismatch")
+            restored_payload = _canonical(restored["payload"])
+            restored_signature = base64.b64decode(restored["signature"], validate=True)
+            if not self.verifier.verify(
+                key_id=self.key_id, payload=restored_payload, signature=restored_signature,
+            ):
+                raise ValueError("task_event_checkpoint_signature_verification_failed")
+            if restored["payload"] != payload:
+                raise ValueError("task_event_checkpoint_identity_mismatch")
+
+            receipt = {
+                "object_key": object_key,
+                "version_id": version_id,
+                "content_sha256": digest,
+                "key_id": self.key_id,
+                "signature": envelope["signature"],
+                "retention_until": returned_retention.astimezone(timezone.utc).isoformat(),
+                "archived_at": archived_at.astimezone(timezone.utc).isoformat(),
+            }
+            persisted = self.store.mark_task_event_anchor_archived(
+                event_sequence=sequence,
+                expected_event_hash=item["event_hash"],
+                receipt=receipt,
+            )
+            return {
+                "event_sequence": sequence,
+                "task_id": item["task_id"],
+                "status": persisted["status"],
+                "object_key": object_key,
+                "version_id": version_id,
+            }
+        except Exception as exc:
+            return {
+                "event_sequence": sequence,
+                "task_id": item["task_id"],
+                "status": "failed",
+                "reason": str(exc)[:160],
+            }
+
+    def verify_receipt(self, receipt: dict[str, Any]) -> dict[str, Any]:
+        """Verify an archived object using the external public-key trust adapter."""
+        required = {
+            "object_key", "version_id", "content_sha256", "key_id",
+            "signature", "retention_until", "archived_at",
+        }
+        if not isinstance(receipt, dict) or set(receipt) != required:
+            raise ValueError("task_event_archive_receipt_invalid")
+        if receipt["key_id"] != self.key_id:
+            raise ValueError("task_event_archive_key_id_untrusted")
+        object_key, version_id = receipt["object_key"], receipt["version_id"]
+        digest = receipt["content_sha256"]
+        if not isinstance(object_key, str) or not object_key.startswith(
+            f"yuki/task-event-checkpoints/{self.key_id}/"
+        ):
+            raise ValueError("task_event_archive_object_key_invalid")
+        if not isinstance(version_id, str) or not version_id.strip() or len(version_id) > 512:
+            raise ValueError("task_event_archive_version_invalid")
+        if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
+            raise ValueError("task_event_archive_digest_invalid")
+        content = self.archive.get(object_key=object_key, version_id=version_id)
+        if not isinstance(content, bytes) or hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError("task_event_archive_readback_digest_mismatch")
+        envelope = json.loads(content.decode("utf-8"))
+        if not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}:
+            raise ValueError("task_event_checkpoint_envelope_invalid")
+        payload = envelope["payload"]
+        signature = base64.b64decode(envelope["signature"], validate=True)
+        if payload.get("key_id") != self.key_id or envelope["signature"] != receipt["signature"]:
+            raise ValueError("task_event_checkpoint_receipt_identity_mismatch")
+        if not self.verifier.verify(
+            key_id=self.key_id, payload=_canonical(payload), signature=signature,
+        ):
+            raise ValueError("task_event_checkpoint_signature_verification_failed")
+        if not object_key.endswith(
+            f"/{payload.get('task_id')}/{payload.get('event_sequence')}-{payload.get('event_hash')}.json"
+        ):
+            raise ValueError("task_event_checkpoint_object_identity_mismatch")
+        return {
+            "valid": True,
+            "signature_verified": True,
+            "task_id": payload["task_id"],
+            "event_sequence": payload["event_sequence"],
+            "event_hash": payload["event_hash"],
+            "object_key": object_key,
+            "version_id": version_id,
+            "content_sha256": digest,
+        }
