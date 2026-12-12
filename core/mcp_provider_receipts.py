@@ -31,11 +31,15 @@ class Ed25519MCPProviderReceiptVerifier:
     The JSON receipt contains exactly claims and signature. Signature is unpadded
     base64url Ed25519 over canonical UTF-8 JSON claims. Keys are host-injected.
     """
-    def __init__(self, trusted_public_keys: dict[tuple[str, str], bytes], *, clock_skew: timedelta = timedelta(minutes=5)):
+    def __init__(self, trusted_public_keys: dict[tuple[str, str], bytes], *, replay_guard, clock_skew: timedelta = timedelta(minutes=5), max_age: timedelta = timedelta(hours=24)):
         if not isinstance(trusted_public_keys, dict) or not trusted_public_keys:
             raise ValueError("trusted_provider_receipt_keys_required")
+        if not callable(replay_guard):
+            raise ValueError("durable_provider_receipt_replay_guard_required")
         if not isinstance(clock_skew, timedelta) or clock_skew < timedelta(0) or clock_skew > timedelta(minutes=15):
             raise ValueError("provider_receipt_clock_skew_invalid")
+        if not isinstance(max_age, timedelta) or max_age <= timedelta(0) or max_age > timedelta(days=7):
+            raise ValueError("provider_receipt_max_age_invalid")
         normalized = {}
         for identity, key in trusted_public_keys.items():
             if (not isinstance(identity, tuple) or len(identity) != 2
@@ -45,6 +49,8 @@ class Ed25519MCPProviderReceiptVerifier:
             normalized[identity] = bytes(key)
         self._keys = MappingProxyType(normalized)
         self._clock_skew = clock_skew
+        self._max_age = max_age
+        self._replay_guard = replay_guard
 
     def __call__(self, candidate: ApprovalRecoveryCandidate, decision: str, receipt: str) -> dict:
         if not isinstance(candidate, ApprovalRecoveryCandidate) or decision not in {"executed", "not_executed"}:
@@ -82,8 +88,11 @@ class Ed25519MCPProviderReceiptVerifier:
         if issued_at.tzinfo is None:
             raise ValueError("provider_receipt_timestamp_invalid")
         now = datetime.now(timezone.utc)
-        if issued_at.astimezone(timezone.utc) > now + self._clock_skew:
+        normalized_issued_at = issued_at.astimezone(timezone.utc)
+        if normalized_issued_at > now + self._clock_skew:
             raise PermissionError("provider_receipt_timestamp_in_future")
+        if now - normalized_issued_at > self._max_age:
+            raise PermissionError("provider_receipt_expired")
         if not isinstance(signature, str) or not _B64URL.fullmatch(signature):
             raise ValueError("provider_receipt_signature_invalid")
         try:
@@ -92,4 +101,10 @@ class Ed25519MCPProviderReceiptVerifier:
             Ed25519PublicKey.from_public_bytes(key).verify(raw_signature, _canonical(claims))
         except Exception as exc:
             raise PermissionError("provider_receipt_signature_verification_failed") from exc
+        try:
+            first_use = self._replay_guard(provider_id, account_id, claims["receipt_id"])
+        except Exception as exc:
+            raise PermissionError("provider_receipt_replay_check_unavailable") from exc
+        if first_use is not True:
+            raise PermissionError("provider_receipt_replayed")
         return {"provider_id": provider_id, "account_id": account_id, "receipt_id": claims["receipt_id"], "outcome": decision, "verified_at": now.isoformat()}
