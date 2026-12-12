@@ -73,7 +73,7 @@ class OAuthMCPConnectionManager:
 
     def create_client(self, *, owner_id: str, account_id: str, endpoint: str, allowed_hosts,
                       allowed_tools, approver, required_scopes=(), execution_audit=None,
-                      execution_ledger=None, timeout: float = 10):
+                      execution_ledger=None, provider_receipt_sink=None, timeout: float = 10):
         """Create a client with a private just-in-time OAuth token callback."""
         if not isinstance(owner_id, str) or not _IDENTIFIER.fullmatch(owner_id):
             raise OAuthMCPConnectionError("authenticated_owner_invalid")
