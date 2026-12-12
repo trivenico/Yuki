@@ -249,7 +249,7 @@ class ProviderManager:
 
     def probe_provider(self, name: str) -> bool:
         with self._lock:
-            if self._closed:
+            if self._closed or self._closing:
                 return False
             return self._probe_provider_locked(name)
 
@@ -310,7 +310,7 @@ class ProviderManager:
     def catalog(self):
         """Return sanitized provider/model metadata without making network calls."""
         with self._lock:
-            if self._closed:
+            if self._closed or self._closing:
                 raise RuntimeError("provider_manager_closed")
             from providers.catalog import build_provider_catalog
             return build_provider_catalog(
