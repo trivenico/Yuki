@@ -6,6 +6,7 @@ from threading import Condition, RLock
 
 
 class HybridProvider:
+    supports_concurrent_calls = True
     """Route explicitly named cloud tasks to cloud; all other work stays local.
 
     Child provider lifecycle is external by default and can be transferred to
