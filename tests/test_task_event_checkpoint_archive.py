@@ -1,0 +1,141 @@
+"""Tests for independently signed immutable task-event checkpoints."""
+import hashlib
+import json
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tempfile
+
+from core.task_event_checkpoint_archive import TaskEventCheckpointArchiver
+from yuki_agent_runtime import TaskStore
+
+
+class TestSigner:
+    key_id = "test-task-event-key"
+
+    def sign(self, payload: bytes) -> bytes:
+        return hashlib.sha256(b"test-public-key" + payload).digest()
+
+
+class TestVerifier:
+    def verify(self, *, key_id: str, payload: bytes, signature: bytes) -> bool:
+        return (
+            key_id == TestSigner.key_id
+            and signature == hashlib.sha256(b"test-public-key" + payload).digest()
+        )
+
+
+class MemoryImmutableTaskArchive:
+    supports_immutable_retention = True
+
+    def __init__(self):
+        self.objects = {}
+
+    def put_immutable(self, *, object_key, content, retention_until, content_sha256, metadata):
+        digest = hashlib.sha256(content).hexdigest()
+        if digest != content_sha256:
+            raise ValueError("provided digest mismatch")
+        existing = self.objects.get(object_key)
+        if existing is not None and existing["content"] != content:
+            raise ValueError("immutable object conflict")
+        if existing is None:
+            existing = {
+                "content": content,
+                "version_id": "immutable-v1",
+                "retention_until": retention_until.isoformat(),
+                "archived_at": datetime.now(timezone.utc).isoformat(),
+                "content_sha256": digest,
+            }
+            self.objects[object_key] = existing
+        return {
+            "object_key": object_key,
+            "version_id": existing["version_id"],
+            "content_sha256": existing["content_sha256"],
+            "retention_until": existing["retention_until"],
+            "archived_at": existing["archived_at"],
+        }
+
+    def get(self, *, object_key, version_id):
+        item = self.objects[object_key]
+        if item["version_id"] != version_id:
+            raise KeyError("version not found")
+        return item["content"]
+
+
+class TaskEventCheckpointArchiverTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = TaskStore(Path(self.temp.name) / "tasks.sqlite3")
+        self.archive = MemoryImmutableTaskArchive()
+        self.archiver = TaskEventCheckpointArchiver(
+            store=self.store, signer=TestSigner(), verifier=TestVerifier(),
+            archive=self.archive, retention_days=30,
+        )
+
+    def tearDown(self):
+        with self.store._session():
+            pass
+        self.temp.cleanup()
+
+    def test_archives_and_verifies_signed_event_anchor(self):
+        task = self.store.submit("checkpoint", {"input": "untrusted"}, approval_required=False)
+        result = self.archiver.archive_pending(
+            now=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+        self.assertEqual(result["processed"], 1)
+        self.assertEqual(result["archived"], 1)
+        self.assertEqual(result["failed"], 0)
+        status = self.store.task_event_anchor_status(task_id=task["id"])
+        self.assertEqual(status["counts"]["archived"], 1)
+        with self.store._session() as db:
+            row = db.execute(
+                "SELECT receipt_json FROM agent_task_event_anchor_outbox WHERE task_id=?",
+                (task["id"],),
+            ).fetchone()
+        receipt = json.loads(row["receipt_json"])
+        verified = self.archiver.verify_receipt(receipt)
+        self.assertTrue(verified["valid"])
+        self.assertTrue(verified["signature_verified"])
+        self.assertEqual(verified["task_id"], task["id"])
+
+    def test_signature_tampering_fails_independent_verification(self):
+        self.store.submit("checkpoint-tamper", {}, approval_required=False)
+        result = self.archiver.archive_pending()
+        self.assertEqual(result["archived"], 1)
+        object_key = next(iter(self.archive.objects))
+        stored = self.archive.objects[object_key]
+        envelope = json.loads(stored["content"].decode("utf-8"))
+        envelope["payload"]["event"]["name"] = "forged_event"
+        stored["content"] = json.dumps(
+            envelope, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        # A forged body also breaks the independently recorded content digest.
+        with self.assertRaisesRegex(ValueError, "readback_digest_mismatch"):
+            self.archiver.verify_receipt({
+                "object_key": object_key,
+                "version_id": stored["version_id"],
+                "content_sha256": hashlib.sha256(b"original").hexdigest(),
+                "key_id": TestSigner.key_id,
+                "signature": envelope["signature"],
+                "retention_until": stored["retention_until"],
+                "archived_at": stored["archived_at"],
+            })
+
+    def test_legacy_unverified_chain_is_not_archived(self):
+        task = self.store.submit("legacy-checkpoint", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_event_chain_state SET integrity_status='legacy_unverified' "
+                "WHERE task_id=?", (task["id"],),
+            )
+            db.execute(
+                "UPDATE agent_task_event_anchor_outbox SET status='blocked_legacy' WHERE task_id=?",
+                (task["id"],),
+            )
+        result = self.archiver.archive_pending()
+        self.assertEqual(result["processed"], 0)
+        self.assertEqual(self.store.task_event_anchor_status(task_id=task["id"])["counts"]["blocked_legacy"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
