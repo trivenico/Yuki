@@ -584,7 +584,7 @@ class AgentExecutionLoop:
                 batch_evidence = decoded_results.get("tool_results") if isinstance(decoded_results, Mapping) else None
                 if not isinstance(batch_evidence, list) or len(batch_evidence) != len(results):
                     raise AgentExecutionError("formatted tool evidence is invalid.")
-                tool_evidence.extend(dict(item) for item in batch_evidence)
+                tool_evidence.extend({**dict(item), "batch_execution_id": batch_execution_id} for item in batch_evidence)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc
