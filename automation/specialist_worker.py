@@ -222,12 +222,20 @@ def build_handlers_from_provider_manager(
                     return selected_factory()
 
         def invoke(request: str, *, _factory=adapter_factory, _role=role,
-                   _preferences=preferences):
+                   _preferences=preferences, _selected_name=selected_name):
             routed_lease = getattr(provider_manager, "lease_routed_adapter", None)
             selected_lease = getattr(provider_manager, "lease_selected_adapter", None)
             if _preferences and callable(routed_lease):
                 context = routed_lease(
                     required=("text",), preference=_preferences,
+                    allow_cloud=allow_cloud,
+                )
+            elif (not _preferences and callable(routed_lease)
+                  and isinstance(_selected_name, str) and _selected_name):
+                # The selected provider is still subject to the explicit privacy
+                # gate; selection alone must not silently authorize cloud routing.
+                context = routed_lease(
+                    required=("text",), preference=(_selected_name,),
                     allow_cloud=allow_cloud,
                 )
             elif not _preferences and callable(selected_lease):
