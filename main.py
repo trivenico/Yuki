@@ -512,6 +512,18 @@ def main():
     # explicitly configures a separate provider and model identity.
     semantic_verifier = None
     verifier_provider = None
+
+    def _close_verifier_resources():
+        """Retry cleanup for the optional verifier or its partially built provider."""
+        if semantic_verifier is not None:
+            try:
+                semantic_verifier.close()
+            except Exception:
+                print("Yuki > Independent verifier cleanup could not complete cleanly.")
+        elif verifier_provider is not None:
+            _close_provider_safely(verifier_provider)
+
+    atexit.register(_close_verifier_resources)
     verifier_provider_name = os.environ.get("YUKI_VERIFIER_PROVIDER", "").strip().lower()
     verifier_model = os.environ.get("YUKI_VERIFIER_MODEL", "").strip()
     if verifier_provider_name or verifier_model:
@@ -531,15 +543,9 @@ def main():
                 else:
                     verifier_config["ollama_base_url"] = os.environ["YUKI_VERIFIER_BASE_URL"]
             verifier_provider = create_provider(verifier_config, environ=verifier_env)
-            # If verifier construction fails, this independent provider still
-            # has a process-level retry hook; successful composition transfers
-            # cleanup ownership to the verifier object below.
-            atexit.register(_close_provider_safely, verifier_provider)
             semantic_verifier = IndependentSemanticVerifier(
                 verifier_provider, answer_provider=ai.provider,
             )
-            atexit.unregister(_close_provider_safely, verifier_provider)
-            atexit.register(semantic_verifier.close)
             print("Yuki > Independent semantic verifier configured.")
         except Exception as exc:
             if verifier_provider is not None:
