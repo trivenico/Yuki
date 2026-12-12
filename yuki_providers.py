@@ -204,17 +204,46 @@ class ProviderManager:
                 required=required, preference=preference, allow_cloud=allow_cloud,
             )
             self._active_leases += 1
-        try:
-            yield adapter
-        finally:
+        def close_or_retain():
+            close = getattr(adapter, "close", None)
+            if not callable(close):
+                return
             try:
-                close = getattr(adapter, "close", None)
-                if callable(close):
-                    close()
-            finally:
+                close()
+            except Exception:
+                # A failed temporary-adapter close remains manager-owned so
+                # ProviderManager.close() can retry it after all leases drain.
                 with self._condition:
-                    self._active_leases -= 1
-                    self._condition.notify_all()
+                    if (all(adapter is not item for item in self._retired_adapters)
+                            and all(adapter is not item for item in self._closed_adapters)):
+                        self._retired_adapters.append(adapter)
+                raise
+
+        try:
+            try:
+                yield adapter
+            except BaseException as primary_error:
+                try:
+                    close_or_retain()
+                except Exception as cleanup_error:
+                    failures = list(getattr(primary_error, "yuki_cleanup_failures", ()))
+                    failures.append(cleanup_error)
+                    try:
+                        primary_error.yuki_cleanup_failures = tuple(failures)
+                    except Exception:
+                        add_note = getattr(primary_error, "add_note", None)
+                        if callable(add_note):
+                            add_note(
+                                "Routed provider cleanup also failed: "
+                                f"{type(cleanup_error).__name__}"
+                            )
+                raise
+            else:
+                close_or_retain()
+        finally:
+            with self._condition:
+                self._active_leases -= 1
+                self._condition.notify_all()
 
     def _retire_selected_locked(self) -> None:
         previous = self._selected_adapter
