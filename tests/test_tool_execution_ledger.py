@@ -146,7 +146,8 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
             events[-1]["result_sha256"],
             self.ledger.get_result(self.execution_id, "call_1")["result_sha256"],
         )
-        self.assertTrue(self.ledger.verify_event_chain())
+        self.assertTrue(self.ledger.verify_event_chain(self.execution_id))
+        self.assertTrue(self.ledger.verify_call_history(self.execution_id, "call_1"))
 
     def test_lifecycle_event_chain_detects_tampering(self):
         self.prepare()
@@ -156,6 +157,17 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
                 "UPDATE tool_execution_events SET tool_name='calendar.delete' WHERE event_id=1"
             )
         self.assertFalse(self.ledger.verify_event_chain())
+
+    def test_missing_event_history_invalidates_existing_ledger_record(self):
+        self.prepare()
+        self.ledger.claim(self.execution_id, "call_1")
+        with self.ledger._connect() as db:
+            db.execute(
+                "DELETE FROM tool_execution_events WHERE execution_id=? AND call_id=?",
+                (self.execution_id, "call_1"),
+            )
+        self.assertTrue(self.ledger.verify_event_chain(self.execution_id))
+        self.assertFalse(self.ledger.verify_call_history(self.execution_id, "call_1"))
 
     def test_recovery_fence_and_audit_receipt_are_recorded_once(self):
         self.prepare()
@@ -168,7 +180,8 @@ class SQLiteToolExecutionLedgerTests(unittest.TestCase):
             [event["event_type"] for event in events],
             ["prepared", "fenced_not_executed", "recovery_audited"],
         )
-        self.assertTrue(self.ledger.verify_event_chain())
+        self.assertTrue(self.ledger.verify_event_chain(self.execution_id))
+        self.assertTrue(self.ledger.verify_call_history(self.execution_id, "call_1"))
 
     def test_corrupt_completed_result_fails_closed(self):
         self.prepare()
