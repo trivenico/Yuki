@@ -112,7 +112,7 @@ def run_provider_setup(
 ) -> int:
     """Prompt for provider/model only; credentials stay in the OS environment."""
     try:
-        provider = input_fn("Provider [openai/ollama/gemini] (default openai): ").strip().lower() or "openai"
+        provider = input_fn("Provider [openai/ollama/gemini/hybrid] (default openai): ").strip().lower() or "openai"
         if provider not in PROVIDERS:
             output_fn("Yuki setup: choose openai, ollama, or gemini.")
             return 2
