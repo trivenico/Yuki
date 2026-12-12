@@ -1896,6 +1896,7 @@ class TaskStore:
         not verify external systems or grant operator permissions by itself.
         """
         from core.task_plan import advance_task_plan_checkpoint, ready_task_steps, validate_task_plan
+        from core.task_plan_results import validate_step_result_record
 
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty text")
@@ -1983,6 +1984,17 @@ class TaskStore:
             if not any(item["id"] == step_id for item in ready):
                 raise ValueError("pending recovery step is not dependency-ready")
             if resolution == "confirmed_completed":
+                validated_result = validate_step_result_record(
+                    step_result, task_id=task_id, step_id=step_id,
+                    plan_digest=plan_digest,
+                )
+                provenance = validated_result["provenance"]
+                if provenance.get("origin") != "operator_recovery":
+                    raise ValueError("recovered task result lacks operator recovery provenance")
+                if (provenance.get("actor_id") != actor_id.strip()
+                        or provenance.get("resolution_reference") != resolution_reference):
+                    raise ValueError("recovered task result provenance does not match the audit operation")
+                step_result = validated_result
                 updated = advance_task_plan_checkpoint(canonical_plan, current, step_id)
                 updated["working_state"].pop("task_plan_dispatch_nonce_sha256", None)
                 results = updated["working_state"].setdefault("task_plan_step_results", {})
