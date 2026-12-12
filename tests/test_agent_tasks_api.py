@@ -169,9 +169,10 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
         self.assertLessEqual(body["task"]["result_bytes"], 16_384)
         self.assertEqual(body["task"]["result_assurance"], {
             "execution": "recorded",
+            "task_status": "succeeded",
             "evidence_validation": "not_performed",
             "semantic_verification": "not_performed",
-            "claim": "Task completion records execution; it does not establish factual correctness.",
+            "claim": "Task output is execution data; it does not establish factual correctness.",
         })
         status, events = self.request(
             "GET", f"/v1/agent/tasks/{task_id}/events",
@@ -235,6 +236,22 @@ class AuthenticatedAgentTaskAPITests(unittest.TestCase):
                          token=self.two_session.token),
             (404, {"error": "not_found"}),
         )
+
+    def test_failed_task_output_is_not_reported_as_successful_execution(self):
+        task = {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "status": "failed",
+            "result": {"partial_output": "untrusted"},
+            "payload": {},
+        }
+        value = AuthenticatedAgentTaskAPI._task(task)
+        self.assertEqual(value["result_assurance"], {
+            "execution": "failed",
+            "task_status": "failed",
+            "evidence_validation": "not_performed",
+            "semantic_verification": "not_performed",
+            "claim": "Task output is execution data; it does not establish factual correctness.",
+        })
 
     def test_rejects_extra_request_fields_and_duplicate_query_values(self):
         self.assertEqual(
