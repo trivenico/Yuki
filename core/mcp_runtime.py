@@ -96,6 +96,7 @@ class MCPRuntimeService:
         provider_configs: Mapping[str, MCPProviderConnectionConfig],
         policy_store: SQLiteMCPToolPolicyStore,
         audit_log: SQLiteApprovalAuditLog,
+        execution_ledger=None,
         trusted_tool_definitions: Mapping[tuple[str, str], "MCPTrustedToolDefinition"] | None = None,
     ):
         if not isinstance(connection_managers, Mapping) or not isinstance(provider_configs, Mapping):
@@ -118,6 +119,11 @@ class MCPRuntimeService:
         self._managers = MappingProxyType(dict(connection_managers))
         self._configs = MappingProxyType(dict(provider_configs))
         self._policies = policy_store
+        if execution_ledger is not None:
+            from core.tool_execution_ledger import SQLiteToolExecutionLedger
+            if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
+                raise TypeError("durable_sqlite_mcp_execution_ledger_required")
+        self._execution_ledger = execution_ledger
         definitions = {} if trusted_tool_definitions is None else trusted_tool_definitions
         if not isinstance(definitions, Mapping):
             raise TypeError("trusted_mcp_tool_definitions_mapping_required")
@@ -323,5 +329,6 @@ class MCPRuntimeService:
             audit=policy_audit,
             current_revision=current_revision,
             execution_audit=execution_audit,
+            execution_ledger=self._execution_ledger,
             timeout=timeout,
         )
