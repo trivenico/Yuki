@@ -326,6 +326,9 @@ def build_conversation_runtime(
     token_usage_tracker_for_owner: Callable[[str], TokenUsageTracker] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
     owner_loop_lifecycle: Any | None = None,
+    owns_memory_provider: bool = True,
+    owns_semantic_verifier: bool = True,
+    owns_owner_loop_lifecycle: bool = True,
     memory_embedding_provider: Any | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
@@ -382,6 +385,13 @@ def build_conversation_runtime(
     """
     if not isinstance(auth_service, BuiltInAuthService):
         raise TypeError("auth_service must be a BuiltInAuthService.")
+    for name, value in (
+        ("owns_memory_provider", owns_memory_provider),
+        ("owns_semantic_verifier", owns_semantic_verifier),
+        ("owns_owner_loop_lifecycle", owns_owner_loop_lifecycle),
+    ):
+        if type(value) is not bool:
+            raise TypeError(f"{name} must be a boolean.")
     if not isinstance(agent_loop, AgentExecutionLoop):
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
     if token_usage_tracker_for_owner is not None:
@@ -720,6 +730,9 @@ def build_conversation_runtime(
             memory_for_owner=memory_for_owner,
             task_result_context_for_owner=task_result_context_for_owner,
             owner_loop_lifecycle=owner_loop_lifecycle,
+            owns_memory_provider=owns_memory_provider,
+            owns_semantic_verifier=owns_semantic_verifier,
+            owns_owner_loop_lifecycle=owns_owner_loop_lifecycle,
             approval_recovery_scanner=approval_recovery_scanner,
             mcp_recovery_scanner=mcp_recovery_scanner,
             tool_execution_ledger=tool_execution_ledger,
