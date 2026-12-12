@@ -56,6 +56,26 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.conversations.agent_loop_for_owner, factory)
             runtime.close()
 
+    def test_runtime_wires_owner_scoped_memory_factory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            factory = lambda owner_id: None
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), memory_for_owner=factory,
+            )
+            self.assertIs(runtime.app.conversations.memory_for_owner, factory)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_memory_factory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "memory_for_owner"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), memory_for_owner=object(),
+                )
+
     def test_runtime_rejects_invalid_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)

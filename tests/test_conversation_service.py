@@ -111,6 +111,72 @@ class ConversationServiceTests(unittest.TestCase):
             lease_token="replacement-lease-token",
         )
 
+    def test_owner_scoped_memory_is_added_only_for_new_authorized_turn(self):
+        memory_calls = []
+        model_contexts = []
+
+        class Memory:
+            context_enabled = True
+
+            def context_entries(self, *, query, limit):
+                memory_calls.append((query, limit))
+                return [{
+                    "id": "pref-1", "category": "preference",
+                    "provenance": "owner_explicit", "text": "Use concise answers",
+                }]
+
+        def model(*, messages, tools, tool_choice):
+            model_contexts.append(messages[0]["content"])
+            return {"text": "Memory-aware answer", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+
+        def memory_for_owner(owner_id):
+            self.assertEqual(owner_id, "owner-a")
+            return Memory()
+
+        service = ConversationService(
+            self.store, loop, memory_for_owner=memory_for_owner,
+        )
+        first = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="How should I respond?", request_id="memory-turn",
+            expected_version=0, tools=[],
+        )
+        replay = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="How should I respond?", request_id="memory-turn",
+            expected_version=0, tools=[],
+        )
+        self.assertEqual(first["answer"], "Memory-aware answer")
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(memory_calls, [("How should I respond?", 10)])
+        self.assertIn("Use concise answers", str(model_contexts[0]))
+        self.assertIn("owner_explicit", str(model_contexts[0]))
+
+    def test_memory_failure_fails_before_user_turn_is_persisted(self):
+        calls = []
+
+        def broken_memory(owner_id):
+            calls.append(owner_id)
+            raise RuntimeError("private memory backend detail")
+
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=broken_memory,
+        )
+        with self.assertRaisesRegex(RuntimeError, "private memory backend detail"):
+            service.reply(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                user_text="Do not persist this turn", request_id="memory-failure",
+                expected_version=0, tools=[],
+            )
+        self.assertEqual(calls, ["owner-a"])
+        self.assertEqual(self.store.list_messages(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+
     def test_reply_persists_user_and_assistant_and_returns_version(self):
         result = self.send()
         self.assertEqual(result["status"], "completed")
