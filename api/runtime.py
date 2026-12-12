@@ -98,6 +98,7 @@ class ConversationRuntime:
         self.task_worker_deployment = task_worker_deployment
         self._task_worker_shutdown_error = None
         self._incident_scheduler_shutdown_error = None
+        self._startup_cleanup_error = None
         self._application_closed = False
         self._task_execution_closed = task_execution_runtime is None
         self._incident_scheduler_stopped = incident_scheduler_deployment is None
@@ -152,10 +153,12 @@ class ConversationRuntime:
                 except Exception:
                     try:
                         self.close()
-                    except Exception:
-                        # Startup remains failed; cleanup is best-effort and
-                        # the sanitized ASGI error must still reach the host.
-                        pass
+                    except Exception as cleanup_error:
+                        # Keep a sanitized, observable signal that startup
+                        # cleanup remains retryable on this runtime handle.
+                        self._startup_cleanup_error = type(cleanup_error).__name__
+                    else:
+                        self._startup_cleanup_error = None
                     await send({"type": "lifespan.startup.failed", "message": "runtime_startup_failed"})
                     return
             elif message["type"] == "lifespan.shutdown":
@@ -207,6 +210,7 @@ class ConversationRuntime:
             },
             "shutdown_error": self._incident_scheduler_shutdown_error,
             "task_worker_shutdown_error": self._task_worker_shutdown_error,
+            "startup_cleanup_error": self._startup_cleanup_error,
         }
 
     def close(self) -> None:
@@ -266,6 +270,8 @@ class ConversationRuntime:
             and self._incident_scheduler_stopped
             and task_worker_stopped
         )
+        if self._closed:
+            self._startup_cleanup_error = None
 
 
 def build_conversation_runtime(
