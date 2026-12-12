@@ -55,6 +55,77 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "does not support structured agent chat"):
             manager.create_selected_agent_model()
 
+    def test_selected_provider_lease_blocks_shutdown_until_invocation_finishes(self):
+        import threading
+        from yuki_providers import ProviderInfo
+
+        class CloseableProvider:
+            def __init__(self):
+                self.closed = threading.Event()
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+            def close(self):
+                self.closed.set()
+
+        manager = ProviderManager({"provider": "openai"}, environ={})
+        provider = CloseableProvider()
+        manager.register(
+            ProviderInfo("openai", ("test",), True),
+            factory=lambda: provider,
+        )
+        entered = threading.Event()
+        release = threading.Event()
+
+        def invoke():
+            with manager.lease_selected_adapter() as active:
+                self.assertIs(active, provider)
+                entered.set()
+                release.wait(3)
+
+        worker = threading.Thread(target=invoke)
+        worker.start()
+        self.assertTrue(entered.wait(2))
+        closer = threading.Thread(target=manager.close)
+        closer.start()
+        self.assertFalse(provider.closed.wait(0.05))
+        release.set()
+        worker.join(2)
+        closer.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(closer.is_alive())
+        self.assertTrue(provider.closed.is_set())
+
+    def test_routed_provider_lease_closes_ephemeral_adapter(self):
+        from yuki_providers import ProviderInfo
+
+        class CloseableProvider:
+            def __init__(self):
+                self.closed = False
+            def generate(self, prompt):
+                return "ok"
+            def is_available(self):
+                return True
+            def close(self):
+                self.closed = True
+
+        manager = ProviderManager(
+            {"provider": "openai", "openai_model": "test-model"},
+            environ={"OPENAI_API_KEY": "test-key"},
+        )
+        provider = CloseableProvider()
+        manager.register(
+            ProviderInfo("openai", ("test",), True),
+            factory=lambda: provider,
+        )
+        with manager.lease_routed_adapter(
+            required=("text",), preference=("openai",), allow_cloud=True,
+        ) as active:
+            self.assertIs(active, provider)
+            self.assertFalse(provider.closed)
+        self.assertTrue(provider.closed)
+
     def test_unimplemented_provider_does_not_change_selection(self):
         manager = ProviderManager(environ={})
         message = manager.select("anthropic")
