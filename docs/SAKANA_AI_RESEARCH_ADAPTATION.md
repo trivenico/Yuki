@@ -227,3 +227,10 @@ The receipt-ledger regression suite now covers recovery after reopening the SQLi
 ### Monotonic runner identity revocation
 
 The SQLite operator identity registry now serializes revocation with BEGIN IMMEDIATE, reads the active registration timestamp, and rejects a revocation timestamp earlier than registration. The authorization mapping remains active after a rejected backdated revocation; a valid revocation is committed atomically and immediately affects subsequent registry lookups. Regression coverage for backdated revocation and continued authorization has been authored but not executed. This protects registry timestamp ordering; it does not make the registry tamper-proof against an operator or attacker with direct database-file write access.
+
+
+### Operator identity lifecycle audit trail
+
+The SQLite research-runner registry now records registration and revocation as append-only lifecycle events in the same write transaction as the corresponding identity mutation. Event rows preserve the certificate fingerprint, SPIFFE identity, owner, runner ID, signing key ID, action, and operator-supplied event timestamp. Database triggers reject event updates and deletes, and a fingerprint index supports incident review. Registration or revocation rolls back if its audit event cannot be persisted.
+
+This is an application-level audit trail, not tamper-proof external evidence: an actor with direct database/schema control can still alter or replace the database. The registry does not yet implement same-principal certificate rollover; its unique SPIFFE mapping means operators must provision a distinct SPIFFE identity for a replacement record until a reviewed schema migration and rollover protocol are implemented. Signing-key trust remains constructor-pinned in the receipt store, and the TLS CA/CRL remain loaded into the listener context at construction, so a key or certificate trust change still requires a coordinated supervised restart. No automatic rotation or runner execution is enabled.
