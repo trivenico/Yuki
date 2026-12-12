@@ -348,9 +348,19 @@ class ExecutionReceiptStore:
         expected_benchmark_id: str, expected_benchmark_version: int,
         expected_benchmark_digest: str, expected_runner_id: str,
         expected_runner_config_digest: str, expected_manifest_digest: str,
+        expected_certificate_sha256: str | None = None, expected_spiffe_id: str | None = None,
         now_unix: int | None = None,
     ) -> StoredExecutionReceipt:
-        """Verify raw signed bytes with a constructor-pinned key, then consume nonce atomically."""
+        """Verify signed bytes and, when configured, atomically fence registry revocation.
+
+        The identity registry must share this SQLite database. BEGIN IMMEDIATE
+        then serializes this authorization read against registry revoke/rotate.
+        """
+        if (expected_certificate_sha256 is not None or expected_spiffe_id is not None):
+            if (type(expected_certificate_sha256) is not str
+                    or not re.fullmatch(r"[a-f0-9]{64}", expected_certificate_sha256)
+                    or type(expected_spiffe_id) is not str or not expected_spiffe_id):
+                raise SandboxRuntimeError("atomic runner identity binding is invalid")
         public_key = self._trusted_runner_keys.get(expected_key_id)
         if public_key is None:
             raise SandboxRuntimeError("execution receipt key identity is not operator-trusted")
@@ -380,6 +390,16 @@ class ExecutionReceiptStore:
             try:
                 with closing(self._connect()) as db:
                     db.execute("BEGIN IMMEDIATE")
+                    if expected_certificate_sha256 is not None:
+                        active_identity = db.execute(
+                            """SELECT owner_id,runner_id,key_id FROM research_runner_identities
+                            WHERE certificate_sha256=? AND spiffe_id=? AND active=1""",
+                            (expected_certificate_sha256, expected_spiffe_id),
+                        ).fetchone()
+                        if active_identity is None or (
+                            active_identity["owner_id"], active_identity["runner_id"], active_identity["key_id"]
+                        ) != (expected_owner_id, expected_runner_id, expected_key_id):
+                            raise PermissionError("research_runner_identity_not_active_at_receipt_commit")
                     challenge = db.execute(
                         "SELECT * FROM execution_receipt_challenges WHERE nonce_digest=?",
                         (nonce_digest,),
