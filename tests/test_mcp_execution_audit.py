@@ -100,6 +100,22 @@ class MCPExecutionAuditTests(unittest.TestCase):
                              ["execution_started", "outcome_unknown"])
             self.assertEqual(transport.calls, 1)
 
+    def test_transport_failure_preserves_structured_execution_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            transport = FakeTransport("transport")
+            execution_id = "c" * 64
+            with self.assertRaises(Exception):
+                self._client(log, transport).call_tool(
+                    "publish", {"x": 1}, execution_id=execution_id, call_id="call-transport"
+                )
+            events = list(reversed(log.list_events()))
+            self.assertEqual([e["event_type"] for e in events],
+                             ["execution_started", "outcome_unknown"])
+            self.assertTrue(all(e["execution_id"] == execution_id
+                                and e["call_id"] == "call-transport" for e in events))
+            self.assertTrue(log.verify_chain())
+
     def test_explicit_remote_error_is_unknown_and_requires_reconciliation(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
