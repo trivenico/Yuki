@@ -33,8 +33,8 @@ class Ed25519MCPProviderReceiptVerifierTests(unittest.TestCase):
             execution_id=self.execution_id, call_id=self.call_id, payload_hash=self.payload_hash,
         )
         self.used_receipts = set()
-        def replay_guard(provider_id, account_id, receipt_id):
-            identity = (provider_id, account_id, receipt_id)
+        def replay_guard(provider_id, account_id, receipt_id, execution_id, call_id):
+            identity = (provider_id, account_id, receipt_id, execution_id, call_id)
             if identity in self.used_receipts:
                 return False
             self.used_receipts.add(identity)
