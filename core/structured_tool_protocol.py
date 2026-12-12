@@ -187,7 +187,16 @@ class StructuredToolProtocol:
                     raise ToolProtocolError("execution ledger returned mismatched prepared evidence.")
 
                 def recovery_result(message: str) -> StructuredToolResult:
-                    record = execution_ledger.get(execution_id, call.call_id)
+                    try:
+                        record = execution_ledger.get(execution_id, call.call_id)
+                    except Exception:
+                        # A failed recovery read is not evidence that the call is
+                        # absent or safe to replay. Surface an unresolved outcome.
+                        return StructuredToolResult(
+                            call.call_id, call.name,
+                            "The execution ledger could not establish the prior action state.",
+                            "ledger_conflict", execution_id, call_digest, "unknown",
+                        )
                     if (not isinstance(record, Mapping)
                             or record.get("execution_id") != execution_id
                             or record.get("call_id") != call.call_id
