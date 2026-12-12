@@ -104,7 +104,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             ledger.prepare(execution_id, "call_1", "mail.send", {"to": "private@example.test"})
             ledger.claim(execution_id, "call_1")
             ledger.mark_started(execution_id, "call_1")
-            ledger.complete(execution_id, "call_1")
+            ledger.complete(execution_id, "call_1", "Provider result durably recorded")
             audit.append(event_type="execution_started", pending_id=pending_id,
                          actor="owner", skill_id="mail.send")
             candidate = ApprovalRecoveryScanner(audit, ledger).scan()[0]
