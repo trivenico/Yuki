@@ -67,6 +67,7 @@ class ConversationApplicationRuntime:
         if self._closed:
             return
         errors: list[Exception] = []
+        provider_dependencies_closed = True
         # A partial shutdown must not re-close resources that already succeeded.
         resources = (
             ("conversations", self.conversations, "_conversations_closed"),
@@ -77,6 +78,8 @@ class ConversationApplicationRuntime:
             ("store", self.store, "_store_closed"),
         )
         for _name, resource, flag in resources:
+            if _name == "provider_resource" and not provider_dependencies_closed:
+                continue
             if getattr(self, flag):
                 continue
             close = getattr(resource, "close", None)
@@ -87,6 +90,8 @@ class ConversationApplicationRuntime:
                 close()
             except Exception as exc:
                 errors.append(exc)
+                if _name in {"memory_provider", "semantic_verifier", "owner_loop_lifecycle"}:
+                    provider_dependencies_closed = False
                 if _name == "conversations":
                     # The conversation service is the admission barrier for all
                     # downstream resources. If it cannot close (for example,
