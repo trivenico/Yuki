@@ -582,6 +582,22 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 500)
         self.assertEqual(data, {"error": "conversation_integrity_failure"})
 
+    def test_authenticated_tool_definitions_are_snapshotted_per_request(self):
+        configured = [{
+            "type": "function",
+            "function": {"name": "safe_lookup", "parameters": {"properties": {"q": {"type": "string"}}}},
+        }]
+        original_factory = self.app.tools_for_user
+        self.app.tools_for_user = lambda _user: configured
+        try:
+            snapshot = self.app._snapshot_tools(self.user)
+        finally:
+            self.app.tools_for_user = original_factory
+        configured[0]["function"]["name"] = "privileged_lookup"
+        configured[0]["function"]["parameters"]["properties"]["q"]["type"] = "object"
+        self.assertEqual(snapshot[0]["function"]["name"], "safe_lookup")
+        self.assertEqual(snapshot[0]["function"]["parameters"]["properties"]["q"]["type"], "string")
+
     def test_sse_reports_failed_generation_as_failed_not_completed(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
