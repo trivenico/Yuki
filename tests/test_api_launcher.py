@@ -8,6 +8,52 @@ from api import launcher
 
 
 class ApiLauncherTests(unittest.TestCase):
+    def test_create_app_closes_provider_if_manager_construction_fails(self):
+        import tempfile
+        class Provider:
+            def __init__(self):
+                self.close_count = 0
+            def close(self):
+                self.close_count += 1
+
+        provider = Provider()
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "load_config", return_value={"workspace": directory}
+        ), patch.object(launcher, "BuiltInAuthService", return_value=object()), patch.object(
+            launcher, "create_provider", return_value=provider
+        ), patch.object(
+            launcher, "ProviderRuntimeManager", side_effect=RuntimeError("manager failed")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "manager failed"):
+                launcher.create_app()
+        self.assertEqual(provider.close_count, 1)
+
+    def test_create_app_closes_manager_if_api_composition_fails(self):
+        import tempfile
+        class Provider:
+            def close(self):
+                pass
+        class Manager:
+            def __init__(self, *args, **kwargs):
+                self.close_count = 0
+            def close(self):
+                self.close_count += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(
+                launcher, "load_config", return_value={"workspace": directory}
+            ), patch.object(launcher, "BuiltInAuthService", return_value=object()), patch.object(
+                launcher, "create_provider", return_value=Provider()
+            ), patch.object(launcher, "ProviderRuntimeManager", Manager), patch.object(
+                launcher, "DevicePairingService", return_value=object()
+            ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
+                launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+            ), patch.object(
+                launcher, "build_conversation_runtime", side_effect=RuntimeError("API failed")
+            ):
+                with self.assertRaisesRegex(RuntimeError, "API failed"):
+                    launcher.create_app()
+
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
         run = Mock()
