@@ -92,6 +92,14 @@ class ApprovalRecoveryScanner:
         # A broken audit chain invalidates recovery conclusions. Fail closed.
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
+        if self._execution_ledger is not None:
+            verify_ledger_chain = getattr(self._execution_ledger, "verify_event_chain", None)
+            try:
+                ledger_chain_valid = callable(verify_ledger_chain) and verify_ledger_chain()
+            except Exception:
+                ledger_chain_valid = False
+            if not ledger_chain_valid:
+                raise RuntimeError("tool_execution_ledger_integrity_check_failed")
         rows = self._audit_log.list_recovery_candidates(limit=limit)
         candidates = []
         for row in rows:
