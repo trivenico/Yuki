@@ -202,6 +202,8 @@ def load_config(path=None):
     archive_retention_raw = os.environ.get(
         "YUKI_TASK_EVENT_ARCHIVE_RETENTION_DAYS", raw.get("task_event_archive_retention_days", 365),
     )
+    if isinstance(archive_retention_raw, bool):
+        raise RuntimeError("task_event_archive_retention_days must be an integer.")
     try:
         archive_retention_days = int(archive_retention_raw)
     except (TypeError, ValueError) as exc:
@@ -210,6 +212,8 @@ def load_config(path=None):
     archive_batch_raw = os.environ.get(
         "YUKI_TASK_EVENT_ARCHIVE_BATCH_SIZE", raw.get("task_event_archive_batch_size", 50),
     )
+    if isinstance(archive_batch_raw, bool):
+        raise RuntimeError("task_event_archive_batch_size must be an integer.")
     try:
         archive_batch_size = int(archive_batch_raw)
     except (TypeError, ValueError) as exc:
