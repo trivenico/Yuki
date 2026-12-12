@@ -229,9 +229,11 @@ class ApprovalRecoveryScanner:
         ledger_records = ()
         execution_id = None
         if decision in {"executed", "not_executed"}:
-            if (not isinstance(provider_receipt_digest, str)
-                    or not re.fullmatch(r"[a-f0-9]{64}", provider_receipt_digest)):
-                raise PermissionError("Provider-native receipt verification is required for a final decision.")
+            if candidate.skill_id.startswith("mcp:") and (
+                not isinstance(provider_receipt_digest, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", provider_receipt_digest)
+            ):
+                raise PermissionError("Provider-native receipt verification is required for a final MCP decision.")
             if self._execution_ledger is None:
                 raise PermissionError("Durable execution evidence is required for a final recovery decision.")
             binding = self._ledger_binding(candidate)
