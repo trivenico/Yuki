@@ -537,7 +537,10 @@ def _shutdown_cli_resources(
                 "Yuki > Worker shutdown could not be confirmed; dependent runtime "
                 "and provider cleanup will remain deferred."
             )
-    _close_runtime_resources(task_runtime, conversation_runtime)
+    if worker_stopped:
+        _close_runtime_resources(task_runtime, conversation_runtime)
+    else:
+        print("Yuki > Runtime cleanup deferred until worker shutdown is confirmed.")
     # The verifier owns an independent provider/client and must be released
     # synchronously on rollback, before the shared answer provider.
     _close_semantic_verifier_resources(semantic_verifier, verifier_provider)
@@ -716,8 +719,8 @@ def main():
                 # so LIFO shutdown retries the dependency first.
                 atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
         _close_semantic_verifier_resources(semantic_verifier, verifier_provider)
-        _close_runtime_resources(None, conversation_runtime)
         if worker_stopped:
+            _close_runtime_resources(None, conversation_runtime)
             _close_provider_safely(ai.provider)
         else:
             print("Yuki > Provider cleanup deferred until dependent worker shutdown is confirmed.")
@@ -870,8 +873,8 @@ def main():
                     worker_stopped = bool(local_workers.controller.stop(timeout_seconds=5.0))
                 except Exception:
                     worker_stopped = False
-            _close_runtime_resources(task_runtime, conversation_runtime)
             if worker_stopped:
+                _close_runtime_resources(task_runtime, conversation_runtime)
                 _close_provider_safely(ai.provider)
             else:
                 print("Yuki > Provider cleanup deferred until dependent worker shutdown is confirmed.")
