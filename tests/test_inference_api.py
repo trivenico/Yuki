@@ -116,6 +116,12 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual(body["job"]["status"], "succeeded")
         status, body = self.request("GET", f"/v1/inference/jobs/{job_id}", token=self.owner_one.token)
         self.assertEqual((status, body["job"]["result_text"]), (200, "finished"))
+        self.assertEqual(body["job"]["result_assurance"], {
+            "execution": "worker_result_recorded",
+            "evidence_validation": "not_performed",
+            "semantic_verification": "not_performed",
+            "claim": "A paired worker submitted this result; Yuki has not independently established its correctness.",
+        })
         status, body = self.request("GET", "/v1/inference/jobs", token=self.owner_one.token)
         self.assertEqual(status, 200)
         self.assertNotIn("result_text", body["jobs"][0])
