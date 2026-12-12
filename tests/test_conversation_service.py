@@ -388,6 +388,48 @@ class ConversationServiceTests(unittest.TestCase):
             tools=[],
         )
 
+    def test_tool_answer_is_not_released_without_independent_verifier(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class Ledger:
+            def list_for_execution(self, execution_id):
+                return []
+            def get_result(self, execution_id, call_id):
+                return None
+
+        self.service.tool_execution_ledger = Ledger()
+        model_result = SimpleNamespace(
+            status="completed",
+            text="The tool says the account balance is $500.",
+            model_turns=1,
+            tool_calls=1,
+            pending_approval_ids=(),
+            tool_evidence=({
+                "id": "call-1",
+                "name": "safe_lookup",
+                "output": "balance=$500",
+                "status": "completed",
+                "execution_origin": "dispatched",
+                "trust": "untrusted_tool_output",
+                "batch_execution_id": "a" * 64,
+                "batch_turn": 1,
+            },),
+        )
+        with patch.object(self.loop, "run", return_value=model_result):
+            result = self.send(
+                text="Check my account balance",
+                request="missing-independent-tool-verifier",
+            )
+
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn("$500", result["answer"])
+        self.assertIn("independent verification is not configured", result["answer"])
+        self.assertEqual(
+            result["verification"]["reason"],
+            "verifier_not_configured",
+        )
+
     def test_tool_answer_is_not_released_without_durable_execution_evidence(self):
         from types import SimpleNamespace
         from unittest.mock import patch
