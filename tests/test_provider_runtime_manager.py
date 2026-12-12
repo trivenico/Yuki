@@ -74,8 +74,8 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                     raise RuntimeError("temporary close failure")
 
         with tempfile.TemporaryDirectory() as directory:
-            original = CloseOnce()
-            active = CloseOnce(fail_first=True)
+            original = CloseOnce(fail_first=True)
+            active = CloseOnce()
             created = iter([active])
             adapter = SimpleNamespace(provider=original)
             manager = ProviderRuntimeManager(
@@ -95,13 +95,14 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(original.close_calls, 1)
 
             manager.close()
-            self.assertEqual(active.close_calls, 2)
-            self.assertEqual(original.close_calls, 1)
+            self.assertEqual(active.close_calls, 1)
+            self.assertEqual(original.close_calls, 2)
             with self.assertRaisesRegex(RuntimeError, "manager_closed"):
                 manager.catalog()
             with self.assertRaisesRegex(RuntimeError, "manager_closed"):
                 manager.select("ollama")
-\n    def test_corrupt_persisted_state_fails_closed(self):
+
+    def test_corrupt_persisted_state_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "provider-selection.json"
             path.write_text('{"provider":"ollama","schema_version":99}')
