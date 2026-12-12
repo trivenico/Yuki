@@ -36,6 +36,14 @@ class Session:
         self.close_count += 1
 
 
+class SessionWith:
+    def __init__(self, conversation):
+        self.conversation = conversation
+        self.close_count = 0
+    def close(self):
+        self.close_count += 1
+
+
 class SharedDesktopChatControllerTests(unittest.TestCase):
     def test_respond_delegates_to_authenticated_shared_conversation(self):
         session = Session()
@@ -245,6 +253,29 @@ class SharedDesktopChatControllerTests(unittest.TestCase):
             controller.logout()
         controller.logout()
         self.assertEqual(session.close_count, 1)
+
+    def test_completed_turn_without_verification_provenance_is_rejected(self):
+        class MissingProvenanceConversation(Conversation):
+            def send(self, message, **kwargs):
+                return {"status": "completed", "answer": "unverified"}
+        controller = SharedDesktopChatController(SessionWith(MissingProvenanceConversation()))
+        with self.assertRaisesRegex(RuntimeError, "verification provenance"):
+            controller.respond_with_metadata("Check provenance")
+
+    def test_completed_turn_with_malformed_verification_provenance_is_rejected(self):
+        class MalformedProvenanceConversation(Conversation):
+            def send(self, message, **kwargs):
+                return {
+                    "status": "completed", "answer": "unverified",
+                    "verification": {
+                        "schema": "unknown", "citation_integrity": "passed",
+                        "independent_verifier": "accepted",
+                        "semantic_entailment": "proven", "reason": "verified",
+                    },
+                }
+        controller = SharedDesktopChatController(SessionWith(MalformedProvenanceConversation()))
+        with self.assertRaisesRegex(RuntimeError, "verification provenance"):
+            controller.respond_with_metadata("Check schema")
 
     def test_non_completed_turn_is_not_presented_as_success(self):
         class FailedConversation(Conversation):
