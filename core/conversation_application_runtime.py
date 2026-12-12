@@ -145,8 +145,12 @@ def build_conversation_application_runtime(
         not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128
     ):
         raise ValueError("owner_id must be non-empty text of at most 128 characters.")
-    store = store_factory(config)
+    store = None
     try:
+        # Store construction is part of composition, not a precondition outside
+        # its cleanup boundary: factories may fail after other owned resources
+        # (memory/verifier/owner loop) have already been supplied.
+        store = store_factory(config)
         conversations = ConversationService(
             store, agent_loop, agent_loop_for_owner=agent_loop_for_owner,
             memory_for_owner=memory_for_owner,
@@ -162,10 +166,11 @@ def build_conversation_application_runtime(
         )
     except Exception:
         # Composition owns every closeable dependency passed into the runtime,
-        # even when construction fails before the runtime object is returned.
-        # Close in reverse acquisition order and de-duplicate shared instances.
+        # even when a store factory fails before returning a store. Close the
+        # store first (when acquired), then the remaining supplied resources;
+        # de-duplicate shared instances and preserve the original exception.
         closed_ids = set()
-        for resource in (store, semantic_verifier, memory_for_owner, owner_loop_lifecycle):
+        for resource in (store, owner_loop_lifecycle, semantic_verifier, memory_for_owner):
             if resource is None or id(resource) in closed_ids:
                 continue
             closed_ids.add(id(resource))
