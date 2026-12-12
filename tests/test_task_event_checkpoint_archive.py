@@ -133,7 +133,9 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
         self.assertEqual(first["failed"], 1)
         self.assertEqual(len(self.archive.objects), 1)
         self.store.mark_task_event_anchor_archived = original
-        second = self.archiver.archive_pending()
+        second = self.archiver.archive_pending(
+            now=datetime.now(timezone.utc) + timedelta(seconds=3),
+        )
         self.assertEqual(second["archived"], 1)
         self.assertEqual(len(self.archive.objects), 1)
 
