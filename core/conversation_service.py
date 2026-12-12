@@ -207,6 +207,7 @@ def _build_semantic_verification_evidence(
                 raise ValueError("workspace verification record failed validation")
             evidence.append({
                 "kind": "source_excerpt",
+                "provider_source": "workspace_knowledge",
                 "source": source,
                 "source_record_id": record_id,
                 "page_start": page_start,
