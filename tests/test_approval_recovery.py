@@ -182,7 +182,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             visible = scanner.scan()
             self.assertEqual(len(visible), 1)
             self.assertEqual(visible[0].status, "unresolved")
-            scanner.resolve(visible[0], operator_id="admin-2", decision="executed",
+            scanner.resolve(visible[0], request_context="trusted-admin", decision="executed",
                             reason="Later verified receipt confirms execution")
             self.assertEqual(scanner.scan(), ())
 
