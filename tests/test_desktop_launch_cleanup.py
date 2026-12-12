@@ -20,6 +20,25 @@ class Controller:
 
 
 class DesktopLaunchCleanupTests(unittest.TestCase):
+    def test_expired_session_is_revoked_when_controller_was_never_composed(self):
+        class Sessions:
+            def __init__(self):
+                self.logout_calls = 0
+            def logout(self):
+                self.logout_calls += 1
+
+        sessions = Sessions()
+        self.assertIsNone(_close_expired_controller(None, sessions))
+        self.assertEqual(sessions.logout_calls, 1)
+
+    def test_expired_session_revocation_failure_is_returned_for_retry(self):
+        failure = OSError("session store unavailable")
+        class Sessions:
+            def logout(self):
+                raise failure
+
+        self.assertIs(_close_expired_controller(None, Sessions()), failure)
+
     def test_partial_startup_cleanup_is_reverse_order_deduplicated_and_best_effort(self):
         events = []
 
