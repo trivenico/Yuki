@@ -335,6 +335,26 @@ class TaskResultContextProviderTests(unittest.TestCase):
                 "task-123", owner_id="owner-a", session_id="conversation-a",
             )
 
+    def test_succeeded_result_rejects_completion_journal_timestamp_mismatch(self):
+        class DivergentCompletionStore(FakeTaskStore):
+            def get_completion_event_for_owner(self, task_id, *, owner_id, session_id, task_type=None):
+                event = super().get_completion_event_for_owner(
+                    task_id, owner_id=owner_id, session_id=session_id, task_type=task_type,
+                )
+                event["at"] = "2026-12-08T11:29:59+00:00"
+                return event
+
+        provider = TaskResultContextProvider(DivergentCompletionStore({
+            "status": "succeeded",
+            "created_at": "2026-12-01T10:00:00+00:00",
+            "updated_at": "2026-12-08T11:30:00+00:00",
+            "result": {"ok": True},
+        }))
+        with self.assertRaisesRegex(TaskResultContextError, "does not match"):
+            provider.get_context(
+                "task-123", owner_id="owner-a", session_id="conversation-a",
+            )
+
     def test_succeeded_result_rejects_completion_before_creation(self):
         provider = TaskResultContextProvider(FakeTaskStore({
             "status": "succeeded",
