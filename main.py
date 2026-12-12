@@ -311,6 +311,7 @@ def print_help():
   /task-run-once                 Process at most one already-approved durable task
   /task-durable GOAL             Queue and approve a durable model-only task
   /plan GOAL                     Inspect a bounded Executive Planner proposal (no dispatch)
+  /plan-run GOAL                 Execute a reviewed plan with separate explicit approvals
   /chat MESSAGE                  Send a message to persistent Brain chat
   /ask PROMPT                    Send a message through verified Brain chat
   /status                        Show capability status
@@ -334,9 +335,8 @@ def print_help():
   /recovery actions               List approved recovery handlers
   /recovery run NAME | REASON     Request approval for a recovery handler
   /skills                        List registered skills
-  /ask PROMPT                    Send a message through verified Brain chat
   /task GOAL                      Queue a durable model-only task; explicit approval required
-  /ask-cloud TASK | PROMPT       Explicitly send an allow-listed task prompt to cloud
+  /ask-cloud TASK | PROMPT       Disabled: direct cloud answers bypass Brain verification
   /skill NAME [ARG]              Request one registered skill
   /plan GOAL                     Inspect an Executive Planner proposal (no dispatch)
   /plan-basic GOAL                Propose a basic local-memory-informed plan
@@ -1096,12 +1096,14 @@ def main():
                     config["security_lab_enabled"] or config["sandbox_enabled"] or config["firewall_enabled"]
                 ),
             )
+            print("Yuki Brain core readiness: ready (required startup dependency gate passed)")
             print(f"Yuki Brain composition: {report['status']} (runtime probes: {report['runtime_probe']})")
             for component in report["components"]:
                 print(f"- {component['name']}: {component['status']} — {component['detail']}")
             print(f"- Tool execution: {report['tool_execution']} — {report['tool_execution_detail']}")
         elif command == "/brain dependencies":
             audit = brain_dependency_audit
+            print("Yuki Brain core readiness: ready (required startup dependency gate passed)")
             print(f"Yuki Brain dependency graph: {audit['status']} (side effects: {audit['side_effects']})")
             for check in audit["checks"]:
                 print(f"- {check['key']}: {check['status']} — {check['detail']}")
@@ -1156,12 +1158,18 @@ def main():
             )
         elif command.startswith("/skill "):
             parts = command.split(maxsplit=2)
+            if len(parts) < 2 or not parts[1].strip():
+                print("Yuki > Use /skill NAME [ARG].")
+                continue
             name, argument = parts[1], parts[2] if len(parts) > 2 else ""
-            response = agent.run_skill(name, argument)
-            print(f"Yuki > Skill execution result (not independently semantically verified): {response.message}")
-            if response.ok and response.data is not None:
-                print("Skill output (tool-provided data; verify before relying on factual claims):")
-                print(response.data)
+            try:
+                response = agent.run_skill(name, argument)
+                print(f"Yuki > Skill execution result (not independently semantically verified): {response.message}")
+                if response.ok and response.data is not None:
+                    print("Skill output (tool-provided data; verify before relying on factual claims):")
+                    print(response.data)
+            except Exception as exc:
+                print(f"Yuki > Skill operation failed safely ({type(exc).__name__}).")
         elif command.startswith("/plan-basic "):
             goal = command[len("/plan-basic "):].strip()
             try:
