@@ -1417,6 +1417,7 @@ class ConversationRuntimeTests(unittest.TestCase):
 
 
     def test_late_api_validation_failure_does_not_bind_caller_mcp_runtime(self):
+        from unittest.mock import patch
         from core.mcp_runtime import MCPRuntimeService
         from core.mcp_tool_policy_store import SQLiteMCPToolPolicyStore
 
@@ -1439,6 +1440,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                     auth_service=auth,
                     agent_loop=_loop(),
                     mcp_runtime=mcp_runtime,
+                    oauth_connections=SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite")),
                     tool_execution_ledger=ledger,
                     income_opportunities=object(),
                 )
@@ -1476,6 +1478,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                         auth_service=auth,
                         agent_loop=_loop(),
                         mcp_runtime=mcp_runtime,
+                        oauth_connections=SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite")),
                         tool_execution_ledger=ledger,
                     )
 
@@ -1537,6 +1540,7 @@ class ConversationRuntimeTests(unittest.TestCase):
                             auth_service=auth,
                             agent_loop=_loop(),
                             mcp_runtime=mcp_runtime,
+                            oauth_connections=SQLiteOAuthConnectionRegistry(str(root / "oauth.sqlite")),
                             tool_execution_ledger=ledger,
                         )
 
