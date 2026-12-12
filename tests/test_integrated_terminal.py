@@ -16,6 +16,17 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         _close_owned_provider(provider)
         self.assertEqual(provider.close_calls, 1)
 
+    def test_closes_shared_provider_runtime(self):
+        class Runtime:
+            def __init__(self):
+                self.close_calls = 0
+            def close(self):
+                self.close_calls += 1
+
+        runtime = Runtime()
+        _close_owned_provider(runtime)
+        self.assertEqual(runtime.close_calls, 1)
+
     def test_provider_without_close_is_supported(self):
         _close_owned_provider(object())
 
