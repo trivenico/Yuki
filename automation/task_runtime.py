@@ -237,7 +237,14 @@ class TaskRuntime:
                         run.run_id, expected_version=run.version,
                         to_state="cancelled", error_code="session_revoked",
                         event_kind="task.cancelled", actor_id=run.approved_by,
-                        event_payload={"state_version": run.version + 1, "reason": "session_revoked"},
+                        event_payload={
+                            "state_version": run.version + 1,
+                            "reason": "session_revoked",
+                            "prior_state": run.state,
+                        },
+                        # Running work is fenced by its exact live lease. If the
+                        # lease expired or changed, recovery—not logout—owns it.
+                        expected_lease_owner=run.lease_owner if run.state == "running" else None,
                     )
                 except WorkflowConflict:
                     # A concurrent worker/state change won the race; never
