@@ -1907,13 +1907,29 @@ class ConversationService:
                         try:
                             semantic_check = run_semantic_verifier(self.semantic_verifier, answer, semantic_evidence)
                         except Exception:
-                            verification = _verification_provenance(citation_integrity="passed", independent_verifier="unavailable", reason="verifier_unavailable")
-                            self.semantic_verification_audit.record(
-                                owner_id=owner_id, conversation_id=conversation_id,
-                                answer=answer, evidence=semantic_evidence,
-                                verifier_identity=getattr(self.semantic_verifier, "identity", ()),
-                                report=None, reason_code="verifier_execution_or_report_error",
+                            verification = _verification_provenance(
+                                citation_integrity="passed",
+                                independent_verifier="unavailable",
+                                reason="verifier_unavailable",
                             )
+                            try:
+                                self.semantic_verification_audit.record(
+                                    owner_id=owner_id, conversation_id=conversation_id,
+                                    answer=answer, evidence=semantic_evidence,
+                                    verifier_identity=getattr(self.semantic_verifier, "identity", ()),
+                                    report=None, reason_code="verifier_execution_or_report_error",
+                                )
+                            except Exception:
+                                # Preserve the stronger failure: neither the
+                                # verification result nor its audit record is
+                                # durably available. The outer handler returns
+                                # a generic failed response and persists this
+                                # explicit provenance.
+                                verification = _verification_provenance(
+                                    citation_integrity="passed",
+                                    independent_verifier="unavailable",
+                                    reason="audit_persistence_failed",
+                                )
                             raise
                         verification = _verification_provenance(
                             citation_integrity="passed",
