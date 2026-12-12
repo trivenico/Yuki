@@ -225,7 +225,7 @@ class SQLiteApprovalAuditLog:
             })
         return candidates
 
-    def _append_recovery_resolution(self, *, candidate, operator_id: str, decision: str, reason: str) -> int:
+    def _append_recovery_resolution(self, *, candidate, operator_id: str, decision: str, reason: str, evidence_digest: str | None = None) -> int:
         """Append a privileged, reasoned resolution without exposing bearer IDs."""
         if not isinstance(candidate, dict) or set(candidate) != {"pending_id_hash", "actor_hash", "skill_id", "started_event_id"}:
             raise ValueError("invalid_recovery_candidate")
@@ -242,6 +242,12 @@ class SQLiteApprovalAuditLog:
             raise ValueError("invalid_recovery_decision")
         if not isinstance(reason, str) or len(reason.strip()) < 12 or len(reason) > 2000:
             raise ValueError("recovery_reason_required")
+        if evidence_digest is not None and (
+            not isinstance(evidence_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", evidence_digest)
+        ):
+            raise ValueError("invalid_recovery_evidence_digest")
+        if decision in {"executed", "not_executed"} and evidence_digest is None:
+            raise ValueError("provider_receipt_evidence_required")
         event_type = {"executed": "recovery_resolved_executed", "not_executed": "recovery_resolved_not_executed", "unresolved": "recovery_unresolved"}[decision]
         created_at = datetime.now(timezone.utc).isoformat()
         operator_hash = self._digest(operator_id)
@@ -295,10 +301,12 @@ class SQLiteApprovalAuditLog:
                 previous_hash = previous[0] if previous else _ZERO_HASH
                 event_hash = self._event_hash(event_type, candidate["pending_id_hash"], operator_hash,
                     candidate["skill_id"], created_at, previous_hash, reason_hash,
-                    candidate["actor_hash"], candidate["started_event_id"])
-                cursor = db.execute("INSERT INTO approval_audit_events (event_type,pending_id,actor_hash,skill_id,created_at,previous_hash,event_hash,pending_id_hash,resolution_reason_hash,subject_actor_hash,resolution_started_event_id) VALUES (?,'[redacted]',?,?,?,?,?,?,?,?,?)",
+                    candidate["actor_hash"], candidate["started_event_id"],
+                    payload_hash=evidence_digest)
+                cursor = db.execute("INSERT INTO approval_audit_events (event_type,pending_id,actor_hash,skill_id,created_at,previous_hash,event_hash,pending_id_hash,resolution_reason_hash,subject_actor_hash,resolution_started_event_id,payload_hash) VALUES (?,'[redacted]',?,?,?,?,?,?,?,?,?,?)",
                     (event_type, operator_hash, candidate["skill_id"], created_at, previous_hash,
-                     event_hash, candidate["pending_id_hash"], reason_hash, candidate["actor_hash"], candidate["started_event_id"]))
+                     event_hash, candidate["pending_id_hash"], reason_hash, candidate["actor_hash"],
+                     candidate["started_event_id"], evidence_digest))
                 db.execute("COMMIT")
                 return int(cursor.lastrowid)
             except Exception:
