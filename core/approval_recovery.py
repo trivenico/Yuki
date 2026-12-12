@@ -108,6 +108,30 @@ class ApprovalRecoveryScanner:
             raise PermissionError("Administrator recovery permission is required.")
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
+
+        execution_id = hashlib.sha256(
+            ("yuki-approved-execution:v1:" + candidate.pending_id_hash).encode("utf-8")
+        ).hexdigest()
+        ledger_records = ()
+        if decision in {"executed", "not_executed"}:
+            if self._execution_ledger is None:
+                raise PermissionError("Durable execution evidence is required for a final recovery decision.")
+            ledger_records = tuple(self._execution_ledger.list_for_execution(execution_id))
+            if not ledger_records:
+                raise PermissionError("Execution ledger contains no evidence for this recovery candidate.")
+            if any(item["tool_name"] != candidate.skill_id for item in ledger_records):
+                raise RuntimeError("recovery_ledger_tool_identity_mismatch")
+            if decision == "executed":
+                if any(item["state"] != "completed" for item in ledger_records):
+                    raise PermissionError("Execution cannot be confirmed without completed ledger records.")
+                for item in ledger_records:
+                    self._execution_ledger.get_result(execution_id, item["call_id"])
+            else:
+                if any(item["state"] not in {"prepared", "claimed"} for item in ledger_records):
+                    raise PermissionError("Non-execution cannot be confirmed after execution has started.")
+                for item in ledger_records:
+                    self._execution_ledger.fence_not_executed(execution_id, item["call_id"])
+
         event_id = self._audit_log.append_recovery_resolution(
             candidate={
                 "pending_id_hash": candidate.pending_id_hash,
@@ -119,4 +143,9 @@ class ApprovalRecoveryScanner:
         )
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
+        if decision == "not_executed":
+            for item in ledger_records:
+                self._execution_ledger.mark_recovery_audited(
+                    execution_id, item["call_id"], event_id
+                )
         return event_id
