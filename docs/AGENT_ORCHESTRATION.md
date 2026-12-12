@@ -22,7 +22,7 @@ Agent registration is a trust decision: a handler executes Python in Yuki's proc
 
 The approval gate is a policy checkpoint, not process isolation. High-risk handlers still require their own least-privilege interfaces and operating-system isolation. The orchestrator does not grant a capability merely because a task requests it.
 
-The handler result is returned to the caller and may contain arbitrary Python objects. Callers must validate and safely serialize results before persisting them, displaying them, or passing them to another trust boundary.
+The orchestrator validates every handler result before marking its task complete or exposing it to dependent tasks. Results must use exact built-in JSON types (`null`, booleans, bounded integers, finite floats, strings, lists, and dictionaries with string keys). Tuples, sets, custom objects, non-finite numbers, invalid Unicode, and circular references are rejected. The default limits are 64 KiB of compact UTF-8 JSON, nesting depth 8, and 1,000 visited values. Invalid output fails the task with a sanitized reason and stops the plan. The validated result is detached through a JSON round trip; callers must still apply context-specific escaping and authorization before displaying or persisting it.
 
 ## Integration gates
 
