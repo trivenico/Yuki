@@ -1,0 +1,65 @@
+"""Application service for Yuki Brain planning and durable specialist dispatch.
+
+This layer coordinates the deterministic planner with the durable worker
+runtime. It never executes specialist work; approval and execution remain
+owned by the supervised worker dashboard.
+"""
+from __future__ import annotations
+
+from secrets import token_hex
+from typing import Any
+
+from automation.agent_coordinator import SubtaskSpec
+
+
+class BrainRuntime:
+    """Small composition service shared by interactive Brain commands."""
+
+    def __init__(self, planner: Any, worker_runtime: Any) -> None:
+        if not callable(getattr(planner, "decompose", None)):
+            raise TypeError("planner must provide decompose().")
+        coordinator = getattr(worker_runtime, "coordinator", None)
+        actor_id = getattr(worker_runtime, "operator_actor_id", None)
+        if not callable(getattr(coordinator, "submit", None)):
+            raise TypeError("worker_runtime must provide a specialist coordinator.")
+        if not isinstance(actor_id, str) or not actor_id.strip():
+            raise TypeError("worker_runtime must provide an operator actor identity.")
+        self._planner = planner
+        self._coordinator = coordinator
+        self._actor_id = actor_id
+
+    def create_plan(self, goal: str):
+        """Persist a bounded plan and make dependency-ready tasks visible.
+
+        A fresh idempotency key is generated for each explicit user command;
+        retries inside the coordinator remain idempotent for that request.
+        """
+        tasks = self._planner.decompose(goal)
+        subtasks = [
+            SubtaskSpec(
+                subtask_id=task.task_id,
+                description=task.description,
+                required_capabilities=task.required_capabilities,
+                depends_on=task.depends_on,
+                requires_approval=task.requires_approval,
+            )
+            for task in tasks
+        ]
+        plan = self._coordinator.submit(
+            actor_id=self._actor_id,
+            idempotency_key="brain:" + token_hex(16),
+            subtasks=subtasks,
+        )
+        return self._coordinator.advance(
+            actor_id=self._actor_id,
+            plan_id=plan.plan_id,
+        )
+
+    def get_plan(self, plan_id: str):
+        """Read a persisted plan under the local operator authorization."""
+        if not isinstance(plan_id, str) or not plan_id.strip() or len(plan_id) > 200:
+            raise ValueError("plan_id must be non-empty bounded text.")
+        return self._coordinator.get_plan(
+            actor_id=self._actor_id,
+            plan_id=plan_id.strip(),
+        )
