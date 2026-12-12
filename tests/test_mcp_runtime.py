@@ -70,9 +70,9 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         public_key = private_key.public_key().public_bytes(
             encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw,
         )
-        verifier = Ed25519MCPProviderReceiptVerifier(
-            {("provider", "account"): public_key}, replay_guard=lambda *_: True,
-        )
+        import base64
+        import os
+        from unittest.mock import patch
         service = MCPRuntimeService(
             connection_managers={"provider": self.manager},
             provider_configs={"provider": MCPProviderConnectionConfig(
@@ -80,10 +80,17 @@ class MCPRuntimeServiceTests(unittest.TestCase):
                 required_scopes=("profile:read",),
             )},
             policy_store=self.policy_store, audit_log=self.audit_log,
-            execution_ledger=self.default_ledger, provider_receipt_verifier=verifier,
+            execution_ledger=self.default_ledger,
         )
         store = SQLiteMCPProviderReceiptStore(str(Path(self.tmp.name) / "receipts.sqlite3"))
-        service.bind_provider_receipt_store(store)
+        with patch.dict(os.environ, {
+            "YUKI_TEST_PROVIDER_RECEIPT_PUBLIC_KEY": base64.b64encode(public_key).decode("ascii"),
+        }):
+            service.bind_provider_receipt_store(
+                store,
+                key_references={("provider", "account"): "YUKI_TEST_PROVIDER_RECEIPT_PUBLIC_KEY"},
+            )
+        verifier = service._provider_receipt_verifier
         self.assertIs(verifier._replay_guard.__self__, store)
         self.assertIsNotNone(service._provider_receipt_sink)
         service._provider_receipt_sink(
