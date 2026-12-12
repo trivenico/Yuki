@@ -1,0 +1,85 @@
+"""Local Brain application composition and ownership.
+
+The local terminal uses one object to compose its provider, durable specialist
+workers, planner, and Brain service. Worker services borrow the provider; this
+runtime retains ownership until the terminal exits. No worker cycle is started
+automatically.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from automation.local_worker_runtime import LocalWorkerRuntime, build_local_worker_runtime
+from core.brain_runtime import BrainRuntime
+from core.config import load_config
+from core.planner import Planner
+from core.provider_application_runtime import (
+    ProviderApplicationRuntime,
+    build_provider_application_runtime,
+)
+
+
+class LocalBrainApplicationRuntime:
+    """Own the local Brain's provider lifecycle and expose composed services."""
+
+    def __init__(
+        self,
+        provider_runtime: ProviderApplicationRuntime,
+        workers: LocalWorkerRuntime,
+        brain: BrainRuntime,
+    ) -> None:
+        if not callable(getattr(provider_runtime, "close", None)):
+            raise TypeError("provider_runtime must expose close()")
+        if not isinstance(workers, LocalWorkerRuntime):
+            raise TypeError("workers must be a LocalWorkerRuntime")
+        if not isinstance(brain, BrainRuntime):
+            raise TypeError("brain must be a BrainRuntime")
+        self.provider_runtime = provider_runtime
+        self.workers = workers
+        self.brain = brain
+
+    @property
+    def provider(self) -> Any:
+        """Return the currently selected provider as a borrowed resource."""
+        if self.provider_runtime.closed:
+            raise RuntimeError("local_brain_application_runtime_closed")
+        return self.provider_runtime.adapter.provider
+
+    @property
+    def closed(self) -> bool:
+        return self.provider_runtime.closed
+
+    def close(self) -> None:
+        """Close the provider runtime after all borrowed worker use has stopped."""
+        self.provider_runtime.close()
+
+
+def build_local_brain_application_runtime(
+    config: dict[str, Any] | None = None,
+    *,
+    workspace: str | Path | None = None,
+) -> LocalBrainApplicationRuntime:
+    """Compose local provider, durable workers and Brain with startup rollback."""
+    resolved_config = load_config() if config is None else config
+    if not isinstance(resolved_config, dict):
+        raise TypeError("config must be a dictionary")
+    root = Path(
+        workspace if workspace is not None else resolved_config.get("workspace", ".")
+    ).expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+
+    provider_runtime = build_provider_application_runtime(
+        resolved_config,
+        state_path=root / "provider-selection.json",
+    )
+    try:
+        workers = build_local_worker_runtime(root, provider=provider_runtime.adapter.provider)
+        brain = BrainRuntime(Planner(max_steps=resolved_config["max_agent_steps"]), workers)
+        return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
+    except Exception:
+        try:
+            provider_runtime.close()
+        except Exception:
+            pass
+        raise
