@@ -78,7 +78,8 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
     items = conversations.list(owner_id=owner_id, limit=1)
     current = items[0] if items else conversations.create(owner_id=owner_id)
     output_fn(
-        "Yuki persistent chat. /new, /list, /use ID, /history, /help, /quit. "
+        "Yuki persistent chat. /new, /list, /use ID, /history, "
+        "/memory context status|enable|disable, /help, /quit. "
         "Tool execution is disabled."
     )
 
@@ -96,7 +97,10 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
         if lowered in {"/quit", "/exit"}:
             return 0
         if lowered == "/help":
-            output_fn("Commands: /new, /list, /use ID, /history, /quit.")
+            output_fn(
+                "Commands: /new, /list, /use ID, /history, "
+                "/memory context status|enable|disable, /quit."
+            )
             continue
         if lowered == "/new":
             current = conversations.create(owner_id=owner_id)
