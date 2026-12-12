@@ -220,6 +220,10 @@ class TaskRuntime:
         if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
             raise ValueError("session_id must be non-empty bounded text.")
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        # Commit the revocation marker before scanning. claim_next and approve
+        # share SQLite's write lock, so a concurrent worker either claims first
+        # (and is then cancelled below) or observes the marker and cannot claim.
+        self.store.revoke_approval_session(session_hash)
         revoked: list[TaskRecord] = []
         # Page by stable creation cursor, not a fixed recent-task window. Only
         # queued tasks approved by this exact session are ever considered.
