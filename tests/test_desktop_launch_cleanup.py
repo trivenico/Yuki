@@ -39,6 +39,24 @@ class DesktopLaunchCleanupTests(unittest.TestCase):
 
         self.assertIs(_close_expired_controller(None, Sessions()), failure)
 
+    def test_failed_composition_cleanup_handles_can_be_retried_by_startup_cleanup(self):
+        events = []
+        class RetryHandle:
+            def __init__(self):
+                self.attempts = 0
+            def close(self):
+                self.attempts += 1
+                events.append("close")
+                if self.attempts == 1:
+                    raise OSError("temporary close failure")
+
+        handle = RetryHandle()
+        remaining = _close_startup_resources((handle,))
+        self.assertEqual(remaining, (handle,))
+        remaining = _close_startup_resources(remaining)
+        self.assertEqual(remaining, ())
+        self.assertEqual(events, ["close", "close"])
+
     def test_partial_startup_cleanup_is_reverse_order_deduplicated_and_best_effort(self):
         events = []
 
