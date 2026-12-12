@@ -1822,10 +1822,18 @@ class ConversationService:
                         # Without a durable execution ledger and one exact
                         # validated record per dispatched call, the tool output
                         # cannot be bound to an authenticated execution identity.
+                        # Do not release a model answer that may rely on those
+                        # unbound results; persist only a safe failure response.
                         verification = _verification_provenance(
                             citation_integrity="passed",
                             independent_verifier="unavailable",
                             reason="tool_result_execution_identity_unavailable",
+                        )
+                        status = "failed"
+                        answer = (
+                            "I could not safely present that answer because the "
+                            "guarded tool results could not be verified against "
+                            "their durable execution records."
                         )
                     elif semantic_check_required and self.semantic_verifier is None:
                         verification = _verification_provenance(citation_integrity="passed", independent_verifier="unavailable", reason="verifier_not_configured")
