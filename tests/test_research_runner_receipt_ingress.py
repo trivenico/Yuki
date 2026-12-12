@@ -373,3 +373,81 @@ def test_runner_identity_rotation_rejects_backdated_and_reused_certificates(tmp_
             spiffe_id=spiffe, owner_id="owner-a", runner_id="runner-validation",
             key_id="key-validation", now_unix=702,
         )
+
+
+
+def test_runner_identity_rotation_migration_is_idempotent_and_limits_active_principals(tmp_path):
+    path = tmp_path / "runner-identities-rotation-idempotent.sqlite3"
+    fingerprint = _sha("runner-rotation-idempotent")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-idempotent"
+    first = RotatingSQLiteResearchRunnerIdentityRegistry(path)
+    first.register(
+        certificate_sha256=fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-idempotent", key_id="key-idempotent",
+        now_unix=800,
+    )
+
+    # Reopening must not rebuild or disturb the already-migrated table/events.
+    reopened = RotatingSQLiteResearchRunnerIdentityRegistry(path)
+    assert reopened.authorize(
+        certificate_sha256=fingerprint, spiffe_id=spiffe,
+    ) == AuthorizedResearchRunner("owner-a", "runner-idempotent", "key-idempotent")
+    assert reopened.verify_identity_audit_chain() == {"valid": True, "event_count": 1}
+
+    import sqlite3
+    with sqlite3.connect(path) as db:
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(
+                """INSERT INTO research_runner_identities
+                (certificate_sha256,spiffe_id,owner_id,runner_id,key_id,active,created_at_unix)
+                VALUES (?,?,?,?,?,1,?)""",
+                (_sha("second-active-cert"), spiffe, "owner-a", "runner-idempotent", "key-idempotent", 801),
+            )
+        db.rollback()
+
+
+def test_concurrent_runner_identity_rotations_have_one_winner(tmp_path):
+    path = tmp_path / "runner-identities-rotation-concurrent.sqlite3"
+    old_fingerprint = _sha("runner-old-cert-concurrent")
+    replacements = [_sha("runner-new-cert-concurrent-a"), _sha("runner-new-cert-concurrent-b")]
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-concurrent"
+    registry = RotatingSQLiteResearchRunnerIdentityRegistry(path)
+    registry.register(
+        certificate_sha256=old_fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-concurrent", key_id="key-concurrent",
+        now_unix=900,
+    )
+
+    def rotate(replacement):
+        local_registry = RotatingSQLiteResearchRunnerIdentityRegistry(path)
+        try:
+            local_registry.rotate(
+                old_certificate_sha256=old_fingerprint,
+                new_certificate_sha256=replacement,
+                spiffe_id=spiffe, owner_id="owner-a", runner_id="runner-concurrent",
+                key_id="key-concurrent", now_unix=901,
+            )
+            return "rotated"
+        except KeyError:
+            return "stale"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(rotate, replacements))
+    assert sorted(outcomes) == ["rotated", "stale"]
+    active = [
+        fingerprint for fingerprint in [old_fingerprint, *replacements]
+        if _is_runner_identity_active(path, fingerprint)
+    ]
+    assert len(active) == 1
+    assert active[0] in replacements
+    assert registry.verify_identity_audit_chain() == {"valid": True, "event_count": 3}
+
+
+def _is_runner_identity_active(path, fingerprint):
+    import sqlite3
+    with sqlite3.connect(path) as db:
+        row = db.execute(
+            "SELECT active FROM research_runner_identities WHERE certificate_sha256=?",
+            (fingerprint,),
+        ).fetchone()
+    return row is not None and row[0] == 1
