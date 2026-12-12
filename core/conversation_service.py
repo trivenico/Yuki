@@ -1810,20 +1810,51 @@ class ConversationService:
                             "evidence references were invalid or a conflict was not fully represented. "
                             "Please retry after the evidence sources are checked."
                         )
-                    elif tool_calls > 0:
-                        # Tool outputs are deliberately treated as untrusted input,
-                        # but they are not yet bound into the verifier's structured
-                        # evidence envelope. Never report independent verification
-                        # as accepted when the final answer may rely on those outputs.
+                    elif tool_calls > 0 and (
+                        self.tool_execution_ledger is None
+                        or tool_execution_id is None
+                        or len(getattr(result, "tool_evidence", ()) or ()) != tool_calls
+                    ):
+                        # Without a durable execution ledger and one exact
+                        # validated record per dispatched call, the tool output
+                        # cannot be bound to an authenticated execution identity.
                         verification = _verification_provenance(
                             citation_integrity="passed",
                             independent_verifier="unavailable",
-                            reason="tool_result_evidence_not_bound",
+                            reason="tool_result_execution_identity_unavailable",
                         )
                     elif semantic_check_required and self.semantic_verifier is None:
                         verification = _verification_provenance(citation_integrity="passed", independent_verifier="unavailable", reason="verifier_not_configured")
                     elif semantic_check_required:
                         semantic_evidence = _build_semantic_verification_evidence(provider_results, reconciled_claims)
+                        if tool_calls > 0:
+                            for item in (getattr(result, "tool_evidence", ()) or ()):
+                                if (
+                                    not isinstance(item, Mapping)
+                                    or set(item) != {"id", "name", "output", "status", "execution_origin", "trust"}
+                                    or not isinstance(item.get("id"), str) or not item["id"]
+                                    or not isinstance(item.get("name"), str) or not item["name"]
+                                    or not isinstance(item.get("output"), str)
+                                    or len(item["output"]) > 3_700
+                                    or item.get("trust") != "untrusted_tool_output"
+                                ):
+                                    raise ValueError("guarded tool evidence failed validation")
+                                semantic_evidence.append({
+                                    "kind": "tool_result",
+                                    "source": "guarded_tool",
+                                    "execution_id": tool_execution_id,
+                                    "call_id": item["id"],
+                                    "tool_name": item["name"],
+                                    "status": item["status"],
+                                    "execution_origin": item["execution_origin"],
+                                    "trust": "untrusted_tool_output",
+                                    "content_sha256": hashlib.sha256(
+                                        item["output"].encode("utf-8")
+                                    ).hexdigest(),
+                                    "content": item["output"],
+                                })
+                            if len(semantic_evidence) > 32:
+                                raise ValueError("combined tool and source evidence exceeds verifier limit")
                         try:
                             semantic_check = run_semantic_verifier(self.semantic_verifier, answer, semantic_evidence)
                         except Exception:
