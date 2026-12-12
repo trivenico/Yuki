@@ -57,7 +57,7 @@ class TaskToolRecoveryServiceTests(unittest.TestCase):
         if state == "unknown":
             self.ledger.mark_unknown(self.execution_id, self.call_id)
         if state == "completed":
-            self.ledger.complete(self.execution_id, self.call_id)
+            self.ledger.complete(self.execution_id, self.call_id, "safe output")
         if confirm_task:
             self.tasks.mark_approved_tool_action_completed(
                 self.task["id"], "worker", self.ledger,
