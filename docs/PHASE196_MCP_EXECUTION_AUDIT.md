@@ -53,3 +53,8 @@ Both MCP entrypoints now expose a recovery scanner bound to the exact audit and 
 ### Mandatory API policy-bound execution ledger
 
 The OAuth/policy-bound MCP runtime now refuses to create a dispatch-capable client unless a durable SQLite execution ledger has been injected or bound by the application. Discovery and policy inspection remain available without a ledger, but tool invocation cannot proceed through the compatibility-only path. API deployments must configure `tool_execution_ledger_path` or inject the application's shared ledger before creating MCP clients. This is a fail-closed runtime guard; it does not automatically coordinate separate processes unless they are configured to use the same protected database files.
+
+
+### Distinct durable store files
+
+The policy registry, approval audit log, and tool execution ledger must use distinct SQLite database paths. The MCP runtime rejects aliased paths during startup so migrations and transaction/failure domains cannot silently overlap. They may reside in the same protected state directory, but each authority owns its own database file.
