@@ -61,7 +61,51 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(config["provider"], "openai")
             self.assertFalse((Path(directory) / "selection.json").exists())
 
-    def test_corrupt_persisted_state_fails_closed(self):
+
+    def test_retired_provider_waits_for_shutdown_and_close_retries_only_failures(self):
+        class CloseOnce:
+            def __init__(self, fail_first=False):
+                self.close_calls = 0
+                self.fail_first = fail_first
+
+            def close(self):
+                self.close_calls += 1
+                if self.fail_first and self.close_calls == 1:
+                    raise RuntimeError("temporary close failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            original = CloseOnce()
+            active = CloseOnce(fail_first=True)
+            created = iter([active])
+            adapter = SimpleNamespace(provider=original)
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"}, adapter,
+                Path(directory) / "selection.json",
+                environ={}, provider_factory=lambda cfg, environ: next(created),
+                catalog_factory=_catalog,
+            )
+
+            manager.select("ollama") if False else None
+            # Use a ready provider without changing the catalog contract.
+            manager.catalog_factory = lambda *, config, environ: [
+                {"name": "ollama", "implemented": True, "ready": True}
+            ]
+            manager.select("ollama")
+            self.assertEqual(original.close_calls, 0)
+
+            with self.assertRaisesRegex(RuntimeError, "shutdown was incomplete"):
+                manager.close()
+            self.assertEqual(active.close_calls, 1)
+            self.assertEqual(original.close_calls, 1)
+
+            manager.close()
+            self.assertEqual(active.close_calls, 2)
+            self.assertEqual(original.close_calls, 1)
+            with self.assertRaisesRegex(RuntimeError, "manager_closed"):
+                manager.catalog()
+            with self.assertRaisesRegex(RuntimeError, "manager_closed"):
+                manager.select("ollama")
+\n    def test_corrupt_persisted_state_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "provider-selection.json"
             path.write_text('{"provider":"ollama","schema_version":99}')
