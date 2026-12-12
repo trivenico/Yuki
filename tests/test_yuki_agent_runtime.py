@@ -320,6 +320,37 @@ class TaskStoreTests(unittest.TestCase):
             )
         self.assertTrue(self.store.worker_should_stop(task["id"], "worker-a"))
 
+    def test_administrative_task_listing_refuses_corrupted_event_history(self):
+        task = self.store.submit("admin-list", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=?",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.list_tasks()
+
+    def test_recovery_inventory_marks_corrupted_event_history_invalid(self):
+        task = self.store.submit("recovery-inventory", {"task_plan": {
+            "schema_version": 1, "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+            ],
+        }}, approval_required=False)
+        self.store.claim_next("worker-a")
+        from core.task_plan import validate_task_plan
+        plan = validate_task_plan(self.store.get(task["id"])["payload"]["task_plan"])
+        self.store.initialize_task_plan(task["id"], "worker-a", plan)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=? AND event='claimed'",
+                (task["id"],),
+            )
+        candidates = self.store.list_task_plan_recovery_candidates()
+        candidate = next(item for item in candidates if item["task_id"] == task["id"])
+        self.assertEqual(candidate["integrity_status"], "invalid")
+        self.assertIsNone(candidate["pending_step_id"])
+        self.assertIsNone(candidate["plan_digest"])
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
