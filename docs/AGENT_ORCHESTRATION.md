@@ -6,13 +6,13 @@
 
 ## Contracts
 
-- `AgentRegistry` registers named specialists with one or more explicit capabilities.
+- `AgentRegistry` registers named specialists with one or more explicit capabilities. Production construction should use `AgentRegistry.from_config(agents, config)`, which requires every handler name to appear in the explicit `agent_allowlist` setting. An empty allow-list authorizes no agents. The lower-level constructor without an allow-list remains available for trusted in-process tests and controlled embedding; it must not be used as the production registration path.
 - A capability may have only one owner when it is resolved. Ambiguous ownership fails closed.
 - One specialist must provide every capability requested by a task. The orchestrator does not silently split a task across handlers.
 - `AgentOrchestrator` accepts only `PlanTask` objects validated by `Planner.validate_tasks`.
 - Plans are limited to ten tasks by default, have unique IDs, and must form an acyclic dependency graph.
 - Tasks run sequentially in stable plan order. No background workers, parallel fan-out, recursive agent spawning, or hidden model calls are started.
-- Each task marked `requires_approval=True` needs a fresh positive `PermissionGate` decision immediately before its handler is invoked. Missing approvers and denied requests fail closed.
+- Each task marked `requires_approval=True` needs a fresh positive `PermissionGate` decision immediately before its handler is invoked. The request carries the exact task ID, agent name, action, and risk so the approver can make a task-scoped decision. Missing approvers and denied requests fail closed. An optional audit sink receives structured decision events without task descriptions or free-form reasons; if audit persistence fails, approval fails closed and the handler is not invoked.
 - A task can consume results only from its declared completed dependencies.
 - A missing specialist, ambiguous capability, denied approval, or handler exception stops the plan. Exception details are sanitized in the result.
 
@@ -28,8 +28,8 @@ The orchestrator validates every handler result before marking its task complete
 
 Before connecting this primitive to the runtime:
 
-1. Add an explicit configuration allow-list for agent registrations and capability ownership.
-2. Bind approvals to a stable task/agent/action summary and record decisions in the existing audit system.
+1. Wire `agent_allowlist` into production registry construction and review capability ownership before startup.
+2. Connect the permission gate's structured audit sink to durable audit storage; audit write failure must continue to fail closed.
 3. Add result size/type limits and structured, schema-validated outputs.
 4. Add cancellation and execution deadlines for handlers that support cooperative cancellation.
 5. Add a durable task store only when restart recovery is required; do not introduce a queue service for an in-process MVP without measured need.
