@@ -87,7 +87,7 @@ def create_app():
             device_pairing=device_pairing,
             inference_jobs=inference_jobs,
             income_opportunities=income_opportunities,
-            owned_resources=(provider_manager, auth),
+            owned_resources=(provider_manager,),
         )
     except Exception:
         # Roll back every resource whose construction completed. Cleanup is
