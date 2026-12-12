@@ -20,8 +20,8 @@ class BrainRuntime:
             raise TypeError("planner must provide decompose().")
         coordinator = getattr(worker_runtime, "coordinator", None)
         actor_id = getattr(worker_runtime, "operator_actor_id", None)
-        if not callable(getattr(coordinator, "submit", None)):
-            raise TypeError("worker_runtime must provide a specialist coordinator.")
+        if not all(callable(getattr(coordinator, method, None)) for method in ("submit", "advance", "get_plan")):
+            raise TypeError("worker_runtime must provide a complete specialist coordinator.")
         if not isinstance(actor_id, str) or not actor_id.strip():
             raise TypeError("worker_runtime must provide an operator actor identity.")
         self._planner = planner
