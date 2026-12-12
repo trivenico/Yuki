@@ -91,5 +91,10 @@ def build_authenticated_desktop_conversation(
         )
         return DesktopConversationSession(runtime, facade)
     except Exception:
-        runtime.close()
+        # Keep the facade/composition failure actionable if runtime cleanup
+        # also fails; the outer process still owns provider shutdown.
+        try:
+            runtime.close()
+        except Exception:
+            pass
         raise
