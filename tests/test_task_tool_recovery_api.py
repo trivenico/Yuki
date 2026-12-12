@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from api.task_tool_recovery import AuthenticatedTaskToolRecoveryAPI
 from core.task_tool_audit import SQLiteTaskToolAuditLog
-from core.task_tool_recovery import TaskToolRecoveryService
+from core.task_tool_recovery import TaskToolRecoveryError, TaskToolRecoveryService
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
 from yuki_agent_runtime import TaskStore
 
@@ -93,6 +93,21 @@ class TaskToolRecoveryAPITests(unittest.TestCase):
     def test_member_and_unauthenticated_requests_are_rejected(self):
         self.assertEqual(self.request("GET", "/v1/task-tool-recovery", token="member")[0], 403)
         self.assertEqual(self.request("GET", "/v1/task-tool-recovery", token="missing")[0], 401)
+
+    def test_pending_audit_receipt_failure_returns_service_unavailable(self):
+        candidate = self.recovery.scan()[0]
+        path = f"/v1/task-tool-recovery/{candidate['task_id']}/{candidate['execution_id']}"
+
+        def fail_resolution(*args, **kwargs):
+            raise TaskToolRecoveryError("recovery_audit_receipt_pending_reconciliation")
+
+        self.recovery.resolve = fail_resolution
+        status, payload = self.request("POST", path, body=json.dumps({
+            "decision": "not_executed",
+            "reason": "Ledger remained claimed and handler was never started.",
+        }).encode())
+        self.assertEqual(status, 503)
+        self.assertEqual(payload["error"], "recovery_evidence_unavailable")
 
     def test_duplicate_json_keys_are_rejected(self):
         candidate = self.recovery.scan()[0]
