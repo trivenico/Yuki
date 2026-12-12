@@ -59,7 +59,17 @@ class ProviderAgentAdapter:
             return leased_events()
         stream = getattr(self.provider, "generate_chat_stream", None)
         if not callable(stream):
-            raise RuntimeError("configured provider does not support native streaming.")
+            # Provider selection may change after AgentExecutionLoop snapshots
+            # supports_streaming. Preserve the current provider lease and the
+            # same response validation contract by degrading to one bounded
+            # non-streaming request rather than failing the entire Brain turn.
+            def non_streaming_events():
+                response = self(
+                    messages=messages, tools=tools, tool_choice=tool_choice,
+                    timeout_seconds=timeout_seconds,
+                )
+                yield {"type": "response", "response": dict(response)}
+            return non_streaming_events()
         # Reuse the same strict, detached input snapshot as non-streaming calls.
         normalized_messages, normalized_tools = self._validate_inputs(messages, tools, tool_choice)
         kwargs = {"messages": normalized_messages, "tools": normalized_tools, "tool_choice": tool_choice}
