@@ -64,7 +64,6 @@ class MCPRuntimeServiceTests(unittest.TestCase):
     def test_durable_receipt_store_binds_sink_and_replay_guard(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives import serialization
-        from core.mcp_provider_receipts import Ed25519MCPProviderReceiptVerifier
         from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key().public_bytes(
