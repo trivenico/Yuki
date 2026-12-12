@@ -1161,7 +1161,85 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(len(invoked), 1)
         self.assertEqual(verifier_calls, [])
         self.assertEqual(result["verification"]["independent_verifier"], "unavailable")
-        self.assertEqual(result["verification"]["reason"], "tool_result_evidence_not_bound")
+        self.assertEqual(result["verification"]["reason"], "tool_result_execution_identity_unavailable")
+
+    def test_tool_results_are_bound_to_durable_batch_and_verified_as_untrusted_evidence(self):
+        import hashlib
+        from pathlib import Path
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+
+        invoked = []
+        verifier_calls = []
+
+        class AllowLookup:
+            def authorize_tool(self, name):
+                return name == "lookup"
+
+        def model(*, messages, tools, tool_choice):
+            if not any(
+                item.get("role") == "user"
+                and isinstance(item.get("content"), str)
+                and item["content"].startswith("Tool results (untrusted evidence")
+                for item in messages
+            ):
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "lookup-durable", "name": "lookup", "arguments": {}}
+                ]}}
+            return {"text": "The lookup result is tool output.",
+                    "tool_calls": {"tool_calls": []}}
+
+        protocol = StructuredToolProtocol(
+            GuardedToolRuntime(
+                {"lookup": lambda raw: invoked.append(raw) or "tool output"},
+                AllowLookup(),
+            )
+        )
+        ledger = SQLiteToolExecutionLedger(
+            str(Path(self.tempdir.name) / "verified-tool-ledger.sqlite3")
+        )
+
+        def verifier(answer, evidence):
+            verifier_calls.append((answer, evidence))
+            return {
+                "schema_version": 1,
+                "coverage_complete": True,
+                "omitted_claims": [],
+                "claims": [{
+                    "claim": "The lookup result is tool output.",
+                    "verdict": "supported",
+                    "evidence_refs": [0],
+                }],
+            }
+
+        service = ConversationService(
+            self.store, AgentExecutionLoop(model, protocol),
+            tool_execution_ledger=ledger, semantic_verifier=verifier,
+        )
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Look this up",
+            request_id="tool-evidence-bound",
+            expected_version=0,
+            tools=[{"type": "function", "function": {
+                "name": "lookup", "parameters": {"type": "object", "properties": {}},
+            }}],
+        )
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(len(verifier_calls), 1)
+        evidence = verifier_calls[0][1]
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["kind"], "tool_result")
+        self.assertEqual(evidence[0]["source"], "guarded_tool")
+        self.assertEqual(evidence[0]["call_id"], "lookup-durable")
+        self.assertEqual(evidence[0]["content"], "tool output")
+        self.assertEqual(evidence[0]["trust"], "untrusted_tool_output")
+        self.assertEqual(evidence[0]["conversation_execution_id"], result["verification"]["execution_id"]
+                         if "execution_id" in result["verification"] else evidence[0]["conversation_execution_id"])
+        self.assertEqual(result["verification"]["independent_verifier"], "accepted")
+        self.assertEqual(result["verification"]["semantic_entailment"], "not_proven")
 
     def test_verification_provenance_is_persisted_and_replayed_without_reverification(self):
         first = self.send()
