@@ -189,13 +189,22 @@ class AuthenticatedCodingTaskAPI:
 
     @staticmethod
     def _task(task):
-        return {
+        value = {
             "task_id": task.task_id, "goal": task.goal, "workspace": task.workspace,
             "state": task.state, "plan": task.plan, "patch": task.patch,
             "patch_sha256": task.patch_sha256, "review": task.review,
             "created_at": task.created_at, "updated_at": task.updated_at,
             "version": task.version,
         }
+        if task.patch is not None:
+            value["artifact_assurance"] = {
+                "artifact": "patch_proposed",
+                "execution": "not_performed",
+                "review": "pending_or_recorded_separately",
+                "semantic_verification": "not_performed",
+                "claim": "A proposed patch is not proof that code was applied, executed, or correct.",
+            }
+        return value
 
     @staticmethod
     async def _respond(send, status, payload):
