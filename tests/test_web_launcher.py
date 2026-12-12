@@ -71,6 +71,23 @@ class WebLauncherTests(unittest.TestCase):
                     run_web.create_app()
         self.assertEqual(raised.exception.yuki_cleanup_failures, (resource,))
 
+    def test_provider_manager_is_owned_by_conversation_runtime(self):
+        class _CloseableProvider(_Provider):
+            def __init__(self):
+                self.close_calls = 0
+            def close(self):
+                self.close_calls += 1
+
+        provider = _CloseableProvider()
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(run_web, "load_config", return_value={
+                "workspace": directory, "storage_backend": "sqlite",
+                "provider": "openai",
+            }), patch.object(run_web, "create_provider", return_value=provider):
+                app = run_web.create_app()
+            app.close()
+        self.assertEqual(provider.close_calls, 1)
+
     def test_default_tool_policy_denies_all_tools(self):
         self.assertFalse(run_web.DenyAllTools.authorize_tool("anything"))
 
