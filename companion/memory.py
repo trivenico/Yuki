@@ -4,10 +4,13 @@ Memory is opt-in at the call site. No network, embeddings, or model training occ
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
+from typing import Callable, Any
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
@@ -45,8 +48,13 @@ class MemoryStore:
             raise ValueError("category must be note, preference, or lesson.")
         with self._lock, file_lock(self.path):
             entries = self._load()
-            item = {"id": uuid4().hex, "created_at": datetime.now(timezone.utc).isoformat(),
-                    "category": category, "text": text.strip()}
+            item = {
+                "id": uuid4().hex,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "category": category,
+                "provenance": "owner_explicit",
+                "text": text.strip(),
+            }
             entries.append(item)
             self._save(entries)
             return dict(item)
@@ -56,6 +64,31 @@ class MemoryStore:
             raise ValueError("limit must be between 1 and 200.")
         with self._lock, file_lock(self.path):
             return [dict(item) for item in self._load()[-limit:]]
+
+    def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
+        """Return bounded lexical matches; callers must gate this with consent."""
+        if not isinstance(query, str) or len(query) > 20_000:
+            raise ValueError("query must be text up to 20000 characters.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
+            raise ValueError("limit must be between 1 and 10.")
+        tokens = set(re.findall(r"[a-z0-9_]{2,}", query.casefold()))
+        with self._lock, file_lock(self.path):
+            entries = [dict(item) for item in self._load()]
+        ranked = []
+        for position, item in enumerate(entries):
+            text_tokens = set(re.findall(r"[a-z0-9_]{2,}", item["text"].casefold()))
+            overlap = len(tokens & text_tokens)
+            if tokens and overlap == 0:
+                continue
+            ranked.append((overlap, position, item))
+        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        return [
+            {key: item[key] for key in (
+                "id", "category", "provenance", "created_at", "updated_at",
+                "confidence", "correction_history", "text",
+            ) if key in item}
+            for _, _, item in ranked[:limit]
+        ]
 
     def delete(self, memory_id: str) -> bool:
         if not isinstance(memory_id, str) or not memory_id.strip():
@@ -74,3 +107,49 @@ class MemoryStore:
             entries = self._load()
             self._save([])
             return len(entries)
+
+
+class MemoryContextAdapter:
+    """Expose a store to conversations only when explicit consent is enabled."""
+
+    def __init__(self, store: MemoryStore, *, enabled: bool):
+        if not isinstance(store, MemoryStore):
+            raise TypeError("store must be a MemoryStore.")
+        if type(enabled) is not bool:
+            raise TypeError("enabled must be a boolean consent decision.")
+        self.store = store
+        self.context_enabled = enabled
+
+    def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
+        if not self.context_enabled:
+            return []
+        return self.store.context_entries(query=query, limit=limit)
+
+
+class OwnerMemoryContextFactory:
+    """Create isolated memory context adapters for authenticated owners.
+
+    The consent callback must read an explicit, authoritative owner preference.
+    This factory deliberately does not create, infer, or persist consent itself.
+    """
+
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        consent_for_owner: Callable[[str], bool],
+    ):
+        if not callable(consent_for_owner):
+            raise TypeError("consent_for_owner must be callable.")
+        self.root = Path(root).expanduser().resolve()
+        self.consent_for_owner = consent_for_owner
+
+    def __call__(self, owner_id: str) -> MemoryContextAdapter:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
+            raise ValueError("owner_id must be non-empty text up to 256 characters.")
+        enabled = self.consent_for_owner(owner_id)
+        if type(enabled) is not bool:
+            raise TypeError("owner memory consent must resolve to a boolean.")
+        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        store = MemoryStore(self.root / owner_key / "memory.json")
+        return MemoryContextAdapter(store, enabled=enabled)
