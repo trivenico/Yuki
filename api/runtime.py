@@ -328,6 +328,8 @@ def build_conversation_runtime(
     owner_loop_lifecycle: Any | None = None,
     owns_memory_provider: bool = True,
     owns_semantic_verifier: bool = True,
+    provider_resource: Any | None = None,
+    owns_provider_resource: bool = False,
     owns_owner_loop_lifecycle: bool = True,
     memory_embedding_provider: Any | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
@@ -388,6 +390,7 @@ def build_conversation_runtime(
     for name, value in (
         ("owns_memory_provider", owns_memory_provider),
         ("owns_semantic_verifier", owns_semantic_verifier),
+        ("owns_provider_resource", owns_provider_resource),
         ("owns_owner_loop_lifecycle", owns_owner_loop_lifecycle),
     ):
         if type(value) is not bool:
@@ -771,6 +774,8 @@ def build_conversation_runtime(
             owner_loop_lifecycle=owner_loop_lifecycle,
             owns_memory_provider=owns_memory_provider,
             owns_semantic_verifier=owns_semantic_verifier,
+            provider_resource=provider_resource,
+            owns_provider_resource=owns_provider_resource,
             owns_owner_loop_lifecycle=owns_owner_loop_lifecycle,
             approval_recovery_scanner=approval_recovery_scanner,
             mcp_recovery_scanner=mcp_recovery_scanner,
