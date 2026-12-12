@@ -56,6 +56,51 @@ def test_repeated_shutdown_closes_each_runtime_only_once(capsys):
     assert capsys.readouterr().out == ""
 
 
+
+def test_provider_cleanup_waits_for_registered_worker_to_stop(capsys):
+    from main import _close_provider_safely, _register_provider_worker_guard
+
+    calls = []
+
+    class Provider:
+        def close(self):
+            calls.append("provider")
+
+    class Controller:
+        alive = True
+        def status(self):
+            return {"thread_alive": self.alive}
+
+    provider = Provider()
+    controller = Controller()
+    _register_provider_worker_guard(provider, controller)
+    _close_provider_safely(provider)
+    assert calls == []
+    assert "cleanup deferred" in capsys.readouterr().out
+
+    controller.alive = False
+    _close_provider_safely(provider)
+    _close_provider_safely(provider)
+    assert calls == ["provider"]
+
+
+def test_runtime_close_can_retry_after_worker_shutdown(capsys):
+    from main import _close_runtime_resources
+
+    class Runtime:
+        def __init__(self):
+            self.calls = 0
+        def close(self):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("worker still active")
+
+    runtime = Runtime()
+    _close_runtime_resources(runtime, None)
+    assert "could not close cleanly" in capsys.readouterr().out
+    _close_runtime_resources(runtime, None)
+    assert runtime.calls == 2
+
 def test_cli_help_does_not_advertise_disabled_cloud_answer_path():
     from pathlib import Path
 
