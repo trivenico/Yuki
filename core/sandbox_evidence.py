@@ -218,6 +218,20 @@ class SandboxEvidenceVerifier:
             raise SandboxEvidenceError("evidence does not match challenge")
         if report.schema_version != 1 or report.issuer_id not in self._keys:
             raise SandboxEvidenceError("evidence schema or issuer is not trusted")
+        if type(report.runtime_id) is not str or not _RUNTIME_ID.fullmatch(report.runtime_id):
+            raise SandboxEvidenceError("runtime identity is malformed")
+        if type(report.host_boot_id) is not str or not _HEX_256.fullmatch(report.host_boot_id):
+            raise SandboxEvidenceError("host boot identity is malformed")
+        if type(report.process_id) is not int or report.process_id <= 0:
+            raise SandboxEvidenceError("process identity is malformed")
+        if type(report.process_start_time_ticks) is not int or report.process_start_time_ticks <= 0:
+            raise SandboxEvidenceError("process start identity is malformed")
+        if type(report.observed_at_unix_ns) is not int or report.observed_at_unix_ns <= 0:
+            raise SandboxEvidenceError("observation timestamp is malformed")
+        if type(report.unknown_controls) is not tuple or len(report.unknown_controls) > 64:
+            raise SandboxEvidenceError("unknown control list is malformed")
+        if any(type(item) is not str or not item or len(item) > 256 for item in report.unknown_controls):
+            raise SandboxEvidenceError("unknown control labels are malformed")
         if report.observed_at_unix_ns > now or report.observed_at_unix_ns > challenge.expires_at_unix_ns:
             raise SandboxEvidenceError("evidence observation is stale or from the future")
         if now - report.observed_at_unix_ns > 30_000_000_000:
