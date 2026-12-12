@@ -2456,6 +2456,8 @@ class TaskStore:
 
     def events(self, task_id: str) -> list[dict[str, Any]]:
         with self._session() as db:
+            if db.execute("SELECT 1 FROM agent_tasks WHERE id=?", (task_id,)).fetchone() is None:
+                raise KeyError("task not found")
             self._verify_event_chain(db, task_id)
             rows = db.execute(
                 "SELECT sequence,task_id,at,event,details_json,chain_version,previous_hash,event_hash "
@@ -2469,4 +2471,6 @@ class TaskStore:
 
     def event_chain_status(self, task_id: str) -> dict[str, Any]:
         with self._session() as db:
+            if db.execute("SELECT 1 FROM agent_tasks WHERE id=?", (task_id,)).fetchone() is None:
+                raise KeyError("task not found")
             return self._verify_event_chain(db, task_id)
