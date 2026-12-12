@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from automation.local_worker_runtime import LocalWorkerRuntime
 from core.brain_runtime import BrainRuntime
+from automation.specialist_catalog import SpecialistIntentPlanner
 from core.local_brain_application_runtime import (
     LocalBrainApplicationRuntime,
     build_local_brain_application_runtime,
@@ -47,11 +48,29 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         self.assertIsInstance(runtime, LocalBrainApplicationRuntime)
         self.assertIs(runtime.provider, provider)
         self.assertIs(runtime.workers, workers)
-        self.assertIs(runtime.brain._planner, planner)
+        self.assertIs(runtime.brain._planner.planner, planner)
         build_provider.assert_called_once()
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")
         build_workers.assert_called_once_with(directory, provider=provider)
+
+    def test_brain_planner_is_wrapped_with_specialist_capability_routing(self):
+        from core.planner import Planner
+
+        planner = SpecialistIntentPlanner(Planner(max_steps=5))
+        tasks = planner.decompose("Research the market size and customer demand")
+        research = next(task for task in tasks if task.task_id == "research")
+        self.assertEqual(research.required_capabilities, ("market_research",))
+
+    def test_factory_rejects_step_limit_above_planner_bound(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime"
+        ) as build_provider:
+            with self.assertRaisesRegex(ValueError, "1 to 10"):
+                build_local_brain_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 11}
+                )
+        build_provider.assert_not_called()
 
     def test_close_delegates_to_provider_owner(self):
         provider_runtime = Mock()
