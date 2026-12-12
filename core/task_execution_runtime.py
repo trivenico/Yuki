@@ -134,6 +134,7 @@ class TaskExecutionRuntime:
         self._deployment_lock = threading.RLock()
         self._worker_deployment_owner = None
         self._host_runtime_owner = None
+        self._recovery_lock = threading.RLock()
         self._recovery_candidate_count: int | None = None
         self._task_plan_recovery_candidates: tuple[dict[str, Any], ...] | None = None
         self._task_plan_integrity_review_count: int | None = None
@@ -149,26 +150,28 @@ class TaskExecutionRuntime:
         return self.worker.run_once(owner_id=owner_id, session_id=session_id)
 
     def refresh_recovery(self) -> int:
-        """Verify the task audit chain and cache a bounded operator-review count."""
-        if self._closed:
-            raise RuntimeError("task_execution_runtime_closed")
-        # Invalidate the previous snapshot before reading either authority.
-        # If either read fails, health must not combine a fresh result with
-        # stale data from the preceding successful refresh.
-        self._recovery_candidate_count = None
-        self._task_plan_recovery_candidates = None
-        self._task_plan_integrity_review_count = None
-        candidates = self.recovery.scan(limit=1000)
-        plan_candidates = self.task_store.list_task_plan_recovery_candidates(limit=1000)
-        sanitized_plan_candidates = tuple(dict(item) for item in plan_candidates)
-        integrity_review_count = sum(
-            item.get("integrity_status") == "invalid" for item in sanitized_plan_candidates
-        )
-        # Publish the new inventory only after both scans and sanitization pass.
-        self._recovery_candidate_count = len(candidates)
-        self._task_plan_recovery_candidates = sanitized_plan_candidates
-        self._task_plan_integrity_review_count = integrity_review_count
-        return len(candidates) + len(sanitized_plan_candidates)
+        """Verify both recovery authorities and publish one serialized snapshot."""
+        with self._recovery_lock:
+            if self._closed:
+                raise RuntimeError("task_execution_runtime_closed")
+            # Invalidate the previous snapshot before reading either authority.
+            # Readers share this lock, so they see either the previous complete
+            # snapshot or the not-checked state after a failed refresh.
+            self._recovery_candidate_count = None
+            self._task_plan_recovery_candidates = None
+            self._task_plan_integrity_review_count = None
+            candidates = self.recovery.scan(limit=1000)
+            plan_candidates = self.task_store.list_task_plan_recovery_candidates(limit=1000)
+            sanitized_plan_candidates = tuple(dict(item) for item in plan_candidates)
+            integrity_review_count = sum(
+                item.get("integrity_status") == "invalid"
+                for item in sanitized_plan_candidates
+            )
+            # Publish only after both authorities and sanitization succeed.
+            self._recovery_candidate_count = len(candidates)
+            self._task_plan_recovery_candidates = sanitized_plan_candidates
+            self._task_plan_integrity_review_count = integrity_review_count
+            return len(candidates) + len(sanitized_plan_candidates)
 
     def claim_task_plan_recovery(
         self, task_id: str, worker_id: str, *, expected_version: int,
@@ -183,42 +186,43 @@ class TaskExecutionRuntime:
         )
 
     def get_task_plan_recovery_candidates(self) -> list[dict[str, Any]]:
-        """Return the last startup/refresh inventory to a trusted operator host."""
-        if self._task_plan_recovery_candidates is None:
-            raise RuntimeError("task_plan_recovery_inventory_not_refreshed")
-        return [dict(item) for item in self._task_plan_recovery_candidates]
+        """Return one complete recovery inventory snapshot to a trusted host."""
+        with self._recovery_lock:
+            if self._task_plan_recovery_candidates is None:
+                raise RuntimeError("task_plan_recovery_inventory_not_refreshed")
+            return [dict(item) for item in self._task_plan_recovery_candidates]
 
     @property
     def health(self) -> dict[str, Any]:
         """Return static, non-sensitive composition/lifecycle metadata."""
-        return {
-            "status": "closed" if self._closed else "ready",
-            "worker_mode": "host_supervised_run_once",
-            "agent_task_type": self.agent_task_type,
-            "task_plan": {
-                "status": "enabled" if self.task_orchestrator is not None else "disabled",
-                "registered_steps": sorted(self.task_orchestrator.registered_step_ids) if self.task_orchestrator is not None else [],
-                "capability_manifest_ids": sorted(self.task_plan_capabilities),
-            },
-            "recovery": {
-                "status": (
-                    "not_checked" if (
-                        self._recovery_candidate_count is None
-                        or self._task_plan_recovery_candidates is None
-                    )
-                    else "review_required" if (
-                        self._recovery_candidate_count
-                        or self._task_plan_recovery_candidates
-                    ) else "clear"
-                ),
-                "candidate_count": self._recovery_candidate_count,
-                "task_plan_candidate_count": (
-                    None if self._task_plan_recovery_candidates is None
-                    else len(self._task_plan_recovery_candidates)
-                ),
-                "integrity_review_count": self._task_plan_integrity_review_count,
-            },
-        }
+        with self._recovery_lock:
+            plan_candidates = self._task_plan_recovery_candidates
+            return {
+                "status": "closed" if self._closed else "ready",
+                "worker_mode": "host_supervised_run_once",
+                "agent_task_type": self.agent_task_type,
+                "task_plan": {
+                    "status": "enabled" if self.task_orchestrator is not None else "disabled",
+                    "registered_steps": sorted(self.task_orchestrator.registered_step_ids) if self.task_orchestrator is not None else [],
+                    "capability_manifest_ids": sorted(self.task_plan_capabilities),
+                },
+                "recovery": {
+                    "status": (
+                        "not_checked" if (
+                            self._recovery_candidate_count is None
+                            or plan_candidates is None
+                        )
+                        else "review_required" if (
+                            self._recovery_candidate_count or plan_candidates
+                        ) else "clear"
+                    ),
+                    "candidate_count": self._recovery_candidate_count,
+                    "task_plan_candidate_count": (
+                        None if plan_candidates is None else len(plan_candidates)
+                    ),
+                    "integrity_review_count": self._task_plan_integrity_review_count,
+                },
+            }
 
     def close(self, *, owner: Any | None = None) -> None:
         """Stop accepting work after the host owner has stopped its worker."""
@@ -229,4 +233,5 @@ class TaskExecutionRuntime:
             deployment = self._worker_deployment_owner
             if deployment is not None and deployment.health.get("thread_alive"):
                 raise RuntimeError("task_worker_must_stop_before_runtime_close")
-            self._closed = True
+            with self._recovery_lock:
+                self._closed = True
