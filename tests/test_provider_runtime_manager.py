@@ -72,6 +72,35 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                     catalog_factory=_catalog,
                 )
 
+    def test_close_releases_active_provider_once_and_blocks_selection(self):
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+                self.close_count = 0
+            def close(self):
+                self.close_count += 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            original = Provider("original")
+            active = Provider("active")
+            config = {"provider": "openai"}
+            manager = ProviderRuntimeManager(
+                config, SimpleNamespace(provider=original),
+                Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: active,
+                catalog_factory=_catalog,
+            )
+            manager.select("ollama")
+            manager.close()
+            manager.close()
+            self.assertEqual(original.close_count, 0)
+            self.assertEqual(active.close_count, 1)
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                manager.select("openai")
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                manager.catalog()
+
 
 if __name__ == "__main__":
     unittest.main()
