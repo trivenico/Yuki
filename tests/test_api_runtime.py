@@ -1033,6 +1033,8 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.health["task_execution"]["worker_mode"], "host_supervised_run_once")
             runtime.close()
             self.assertEqual(task_runtime.health["status"], "closed")
+            self.assertTrue(runtime._application_closed)
+            self.assertTrue(runtime.application.closed)
 
     def test_task_execution_runtime_has_one_api_host_and_owner_only_close(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1271,6 +1273,8 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertFalse(runtime._closed)
             self.assertEqual(runtime.health["task_worker_shutdown_error"], "task_worker_shutdown_timeout")
             self.assertEqual(task_runtime.health["status"], "ready")
+            self.assertFalse(runtime._application_closed)
+            self.assertFalse(runtime.application.closed)
 
             runtime.close()
             self.assertTrue(runtime._closed)
