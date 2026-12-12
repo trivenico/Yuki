@@ -675,26 +675,29 @@ def build_conversation_runtime(
         ))
         if task_execution_runtime is not None else None
     )
-    # Bind caller-owned MCP state only after all static API configuration
-    # validation has succeeded. Earlier validation failures must not leave an
-    # otherwise reusable MCP runtime partially configured.
-    if mcp_runtime is not None and tool_execution_ledger is not None:
-        mcp_runtime.bind_execution_ledger(tool_execution_ledger)
-    if mcp_runtime is not None and mcp_provider_receipt_store is not None:
-        mcp_runtime.bind_provider_receipt_store(
-            mcp_provider_receipt_store,
-            key_references=config.get("mcp_provider_receipt_key_refs"),
-        )
-    mcp_recovery_scanner = (
-        mcp_runtime.recovery_scanner if mcp_runtime is not None else None
+    # Snapshot caller-owned MCP bindings before mutating them. Composition
+    # failures must restore the exact pre-call references, including scanner
+    # and verifier internals, without closing caller-owned resources.
+    mcp_binding_state = (
+        mcp_runtime.capture_binding_state() if mcp_runtime is not None else None
     )
-    if mcp_runtime is not None and tool_execution_ledger is not None:
-        if mcp_recovery_scanner is None:
-            raise ValueError("MCP runtime must expose its shared durable recovery scanner.")
-        if mcp_recovery_scanner.execution_ledger is not tool_execution_ledger:
-            raise ValueError("MCP recovery scanner must share the API execution ledger.")
     application = None
     try:
+        if mcp_runtime is not None and tool_execution_ledger is not None:
+            mcp_runtime.bind_execution_ledger(tool_execution_ledger)
+        if mcp_runtime is not None and mcp_provider_receipt_store is not None:
+            mcp_runtime.bind_provider_receipt_store(
+                mcp_provider_receipt_store,
+                key_references=config.get("mcp_provider_receipt_key_refs"),
+            )
+        mcp_recovery_scanner = (
+            mcp_runtime.recovery_scanner if mcp_runtime is not None else None
+        )
+        if mcp_runtime is not None and tool_execution_ledger is not None:
+            if mcp_recovery_scanner is None:
+                raise ValueError("MCP runtime must expose its shared durable recovery scanner.")
+            if mcp_recovery_scanner.execution_ledger is not tool_execution_ledger:
+                raise ValueError("MCP recovery scanner must share the API execution ledger.")
         # Include shared application construction in the API composition
         # rollback boundary. The application builder performs its own
         # dependency cleanup, while this layer owns the returned handle.
@@ -834,4 +837,10 @@ def build_conversation_runtime(
             except Exception:
                 existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
                 composition_error.yuki_cleanup_failures = existing + (application,)
+        if mcp_runtime is not None and mcp_binding_state is not None:
+            try:
+                mcp_runtime.restore_binding_state(mcp_binding_state)
+            except Exception as rollback_error:
+                existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
+                composition_error.yuki_cleanup_failures = existing + (rollback_error,)
         raise
