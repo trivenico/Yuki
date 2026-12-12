@@ -148,6 +148,92 @@ def test_runtime_cleanup_fails_closed_when_worker_status_is_unknown(capsys):
     assert "cleanup deferred" in capsys.readouterr().out
 
 
+def test_composition_root_shutdown_stops_workers_before_closing_runtime_and_provider(capsys):
+    from main import (
+        _register_provider_worker_guard, _register_runtime_worker_guard,
+        _shutdown_cli_resources,
+    )
+
+    events = []
+    class Controller:
+        def stop(self, *, timeout_seconds):
+            events.append("worker")
+            return True
+        def status(self):
+            return {"thread_alive": False}
+
+    class Runtime:
+        def __init__(self, name):
+            self.name = name
+        def close(self):
+            events.append(self.name)
+
+    class Provider:
+        def close(self):
+            events.append("provider")
+
+    controller = Controller()
+    workers = type("Workers", (), {"controller": controller})()
+    task = Runtime("task")
+    conversation = Runtime("conversation")
+    provider = Provider()
+    _register_runtime_worker_guard(task, controller)
+    _register_runtime_worker_guard(conversation, controller)
+    _register_provider_worker_guard(provider, controller)
+
+    assert _shutdown_cli_resources(workers, task, conversation, provider)
+    assert events == ["worker", "task", "conversation", "provider"]
+    assert capsys.readouterr().out == ""
+
+
+def test_composition_root_defers_runtime_and_provider_when_worker_stop_is_unconfirmed(capsys):
+    from main import (
+        _register_provider_worker_guard, _register_runtime_worker_guard,
+        _shutdown_cli_resources,
+    )
+
+    events = []
+    class Controller:
+        alive = True
+        def stop(self, *, timeout_seconds):
+            events.append("worker")
+            return not self.alive
+        def status(self):
+            return {"thread_alive": self.alive}
+
+    class Runtime:
+        def close(self):
+            events.append("runtime")
+
+    class Provider:
+        def close(self):
+            events.append("provider")
+
+    controller = Controller()
+    workers = type("Workers", (), {"controller": controller})()
+    runtime = Runtime()
+    provider = Provider()
+    _register_runtime_worker_guard(runtime, controller)
+    _register_provider_worker_guard(provider, controller)
+
+    assert not _shutdown_cli_resources(workers, runtime, None, provider)
+    assert events == ["worker"]
+    assert "cleanup will remain deferred" in capsys.readouterr().out
+
+    controller.alive = False
+    assert _shutdown_cli_resources(workers, runtime, None, provider)
+    assert events == ["worker", "worker", "runtime", "provider"]
+
+
+def test_composition_root_atexit_hook_is_registered_after_required_runtime_composition():
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    task_registration = source.index("atexit.register(_close_runtime_resources, task_runtime, None)")
+    ordered_shutdown = source.index("_shutdown_cli_resources, local_workers, task_runtime,")
+    assert task_registration < ordered_shutdown
+
+
 def test_worker_shutdown_is_registered_before_required_task_runtime_build():
     from pathlib import Path
 
