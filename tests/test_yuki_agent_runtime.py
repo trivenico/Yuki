@@ -124,6 +124,92 @@ class TaskStoreTests(unittest.TestCase):
             self.store.cancel(task["id"], requested_by="operator")
         self.assertEqual(self.store.get(task["id"])["status"], "queued")
 
+    def test_owner_approval_refuses_corrupted_event_history(self):
+        task = self.store.submit(
+            "owner-approval", {}, owner_id="owner", session_id="session",
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET details_json=? WHERE task_id=?",
+                ('{"forged":true}', task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.approve_owner_task(
+                task["id"], owner_id="owner", session_id="session",
+            )
+        self.assertFalse(self.store.get(task["id"])["approved"])
+
+    def test_tool_approval_request_refuses_corrupted_event_history(self):
+        task = self.store.submit(
+            "tool-approval", {}, approval_required=False,
+            owner_id="owner", session_id="session",
+        )
+        self.store.claim_next("worker-a")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=? AND event='claimed'",
+                (task["id"],),
+            )
+        action = {
+            "kind": "structured_tool_call", "tool_name": "calendar.create",
+            "call_id": "integrity-call", "arguments": {"title": "Review"},
+        }
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.request_tool_approval(
+                task["id"], "worker-a", action,
+                owner_id="owner", session_id="session",
+            )
+        self.assertFalse(self.store.get(task["id"])["awaiting_tool_approval"])
+
+    def test_tool_action_approval_refuses_corrupted_event_history(self):
+        task = self.store.submit(
+            "tool-approval", {}, approval_required=False,
+            owner_id="owner", session_id="session",
+        )
+        self.store.claim_next("worker-a")
+        action = {
+            "kind": "structured_tool_call", "tool_name": "calendar.create",
+            "call_id": "integrity-approval", "arguments": {"title": "Review"},
+        }
+        pending = self.store.request_tool_approval(
+            task["id"], "worker-a", action,
+            owner_id="owner", session_id="session",
+        )
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET details_json=? WHERE task_id=? AND event='tool_approval_requested'",
+                ('{"forged":true}', task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.approve_tool_action(
+                task["id"], owner_id="owner", session_id="session",
+                action_digest=pending["action_digest"], approved_by="owner",
+            )
+        self.assertEqual(self.store.tool_action_recovery_metadata(task["id"])["status"], "pending")
+
+    def test_task_plan_step_commit_refuses_corrupted_event_history(self):
+        task = self.store.submit("agent", {"task_plan": {
+            "schema_version": 1, "steps": [
+                {"id": "research", "title": "Research", "depends_on": []},
+            ],
+        }}, approval_required=False)
+        self.store.claim_next("worker")
+        from core.task_plan import validate_task_plan
+        plan = validate_task_plan(self.store.get(task["id"])["payload"]["task_plan"])
+        self.store.initialize_task_plan(task["id"], "worker", plan)
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET event='forged' WHERE task_id=? AND event='task_plan_identity_pinned'",
+                (task["id"],),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.complete_task_plan_step(
+                task["id"], "worker", plan, "research",
+                expected_version=1, dispatch_nonce="integrity-dispatch",
+                step_result={"invalid": "unreached"},
+            )
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
