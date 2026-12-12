@@ -114,6 +114,31 @@ def test_completed_result_can_be_recorded_as_executed(tmp_path):
     assert audit.verify_chain()
 
 
+def test_resolution_does_not_acknowledge_unverified_audit_commit(tmp_path, monkeypatch):
+    service, ledger, audit, execution_id = _service(tmp_path)
+    ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
+    ledger.claim(execution_id, "call-1")
+    original = audit.latest_event
+    calls = {"count": 0}
+
+    def mismatched_readback(**kwargs):
+        calls["count"] += 1
+        event = original(**kwargs)
+        if calls["count"] > 1 and event is not None:
+            return {**event, "action_digest": "f" * 64}
+        return event
+
+    monkeypatch.setattr(audit, "latest_event", mismatched_readback)
+    with pytest.raises(ConversationToolRecoveryError, match="recovery_audit_commit_mismatch"):
+        service.resolve(
+            _candidate(service), operator_id="admin-1", decision="unresolved",
+            reason="Review remains inconclusive after evidence inspection.",
+        )
+    assert len(audit.list_events(
+        owner_id="owner-1", conversation_id="conversation-123456",
+    )) == 1
+
+
 def test_claimed_call_is_fenced_before_not_executed_receipt(tmp_path):
     service, ledger, audit, execution_id = _service(tmp_path)
     ledger.prepare(execution_id, "call-1", "safe.lookup", {"q": "x"})
