@@ -265,5 +265,38 @@ class ProviderAgentAdapterTests(unittest.TestCase):
                 messages=[{"role": "user", "content": "Hello"}], tools=[]
             ))
 
+
+    def test_closing_or_rejecting_normalized_stream_closes_provider_iterator(self):
+        class StreamingProvider(FakeChatProvider):
+            def __init__(self, malformed=False):
+                super().__init__()
+                self.closed = False
+                self.malformed = malformed
+
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                try:
+                    yield {"type": "text_delta", "text": "partial"}
+                    if self.malformed:
+                        yield {"type": "response", "unexpected": True}
+                    else:
+                        yield {"type": "text_delta", "text": "more"}
+                finally:
+                    self.closed = True
+
+        provider = StreamingProvider()
+        events = ProviderAgentAdapter(provider).stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[]
+        )
+        self.assertEqual(next(events), {"type": "text_delta", "text": "partial"})
+        events.close()
+        self.assertTrue(provider.closed)
+
+        malformed_provider = StreamingProvider(malformed=True)
+        with self.assertRaisesRegex(ValueError, "terminal response"):
+            list(ProviderAgentAdapter(malformed_provider).stream_model(
+                messages=[{"role": "user", "content": "Hello"}], tools=[]
+            ))
+        self.assertTrue(malformed_provider.closed)
+
 if __name__ == "__main__":
     unittest.main()
