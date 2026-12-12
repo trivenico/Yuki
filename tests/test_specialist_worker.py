@@ -502,6 +502,39 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(set(handlers), {"code-review", "qa-check"})
         self.assertEqual(handlers["code-review"]("Review this patch"), "provider result")
 
+    def test_specialist_handler_uses_provider_lease_and_closes_routed_adapter(self):
+        from contextlib import contextmanager
+
+        class LeasedManager:
+            def __init__(self):
+                self.provider = FakeProvider(output="leased result")
+                self.provider.close_calls = 0
+                self.calls = 0
+                def close():
+                    self.provider.close_calls += 1
+                self.provider.close = close
+            def create_selected_adapter(self):
+                return FakeProvider(output="selected")
+            @contextmanager
+            def lease_routed_adapter(self, *, required, preference, allow_cloud):
+                self.calls += 1
+                self.assertions = (required, preference, allow_cloud)
+                try:
+                    yield self.provider
+                finally:
+                    self.provider.close()
+
+        manager = LeasedManager()
+        handlers = build_handlers_from_provider_manager(
+            manager, {"research-agent": "research"},
+            provider_preferences={"research-agent": ("openai",)},
+            allow_cloud=True,
+        )
+        self.assertEqual(handlers["research-agent"]("Research this"), "leased result")
+        self.assertEqual(manager.calls, 1)
+        self.assertEqual(manager.assertions, (("text",), ("openai",), True))
+        self.assertEqual(manager.provider.close_calls, 1)
+
     def test_provider_route_is_revalidated_for_each_specialist_invocation(self):
         class MutableRouteManager:
             def __init__(self):
