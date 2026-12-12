@@ -601,3 +601,38 @@ def test_optional_component_can_degrade_declared_domain_error(capsys):
 
     assert result is fallback
     assert "Optional optional adapter unavailable (OptionalSetupError)" in capsys.readouterr().out
+
+
+def test_provider_cleanup_when_agent_adapter_validation_fails(monkeypatch):
+    import pytest
+    import main
+
+    events = []
+
+    class InvalidProvider:
+        def close(self):
+            events.append("provider_closed")
+
+    provider = InvalidProvider()
+    registered = []
+    monkeypatch.setattr(
+        main.atexit, "register",
+        lambda callback, *args, **kwargs: registered.append((callback, args, kwargs)),
+    )
+
+    class InvalidAgent:
+        def __init__(self, supplied):
+            assert supplied is provider
+            events.append("agent_validation")
+            raise TypeError("provider adapter contract is invalid")
+
+    monkeypatch.setattr(main, "YukiAgent", InvalidAgent)
+
+    with pytest.raises(TypeError, match="provider adapter contract"):
+        main._build_managed_yuki_agent(lambda: provider)
+
+    assert events == ["agent_validation", "provider_closed"]
+    assert len(registered) == 1
+    assert registered[0][0] is main._close_provider_safely
+    assert registered[0][1] == (provider,)
+
