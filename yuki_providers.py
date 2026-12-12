@@ -4,7 +4,7 @@ import os
 from contextlib import contextmanager
 from itertools import islice
 from dataclasses import dataclass
-from threading import RLock
+from threading import Condition, RLock
 from typing import Callable, Optional
 from providers import BaseProvider, create_provider
 from providers.gemini_cli import GeminiCLIProvider
@@ -22,6 +22,8 @@ class ProviderManager:
         self._environ = os.environ if environ is None else environ
         self._providers: dict[str, ProviderInfo] = {}
         self._lock = RLock()
+        self._condition = Condition(self._lock)
+        self._active_leases = 0
         self._retired_adapters: list[BaseProvider] = []
         self._closed_adapters: list[BaseProvider] = []
         self._closed = False
@@ -110,6 +112,8 @@ class ProviderManager:
     def _select_locked(self, name: str) -> str:
         if self._closed:
             raise RuntimeError("provider_manager_closed")
+        while self._active_leases:
+            self._condition.wait()
         if not isinstance(name, str) or not name.strip():
             return "Provide a provider name."
         key = name.strip().lower()
@@ -150,28 +154,40 @@ class ProviderManager:
 
     @contextmanager
     def lease_selected_adapter(self):
-        """Hold provider selection stable until the active invocation exits."""
-        with self._lock:
+        """Lease the selected provider without serializing concurrent invocations."""
+        with self._condition:
             adapter = self._create_selected_adapter_locked()
             if adapter is None:
                 raise RuntimeError("No provider is selected.")
+            self._active_leases += 1
+        try:
             yield adapter
+        finally:
+            with self._condition:
+                self._active_leases -= 1
+                self._condition.notify_all()
 
     @contextmanager
     def lease_routed_adapter(self, *, required=("text",), preference=(), allow_cloud=False):
         """Own a short-lived routed adapter for exactly one invocation."""
-        with self._lock:
+        with self._condition:
             if self._closed:
                 raise RuntimeError("provider_manager_closed")
             adapter = self.create_routed_adapter(
                 required=required, preference=preference, allow_cloud=allow_cloud,
             )
+            self._active_leases += 1
+        try:
+            yield adapter
+        finally:
             try:
-                yield adapter
-            finally:
                 close = getattr(adapter, "close", None)
                 if callable(close):
                     close()
+            finally:
+                with self._condition:
+                    self._active_leases -= 1
+                    self._condition.notify_all()
 
     def _retire_selected_locked(self) -> None:
         previous = self._selected_adapter
@@ -180,9 +196,11 @@ class ProviderManager:
 
     def close(self) -> None:
         """Close selected and retired providers after active leases have drained."""
-        with self._lock:
+        with self._condition:
             if self._closed:
                 return
+            while self._active_leases:
+                self._condition.wait()
             resources = [self._selected_adapter, *self._retired_adapters]
             remaining = []
             seen = set()
