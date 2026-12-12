@@ -1144,6 +1144,15 @@ class TaskStore:
             raise ValueError("task_type must be bounded non-empty text")
         owner_hash, session_hash = self._approval_identity(owner_id, session_id)
         with self._session() as db:
+            db.execute("BEGIN")
+            owned = db.execute(
+                "SELECT 1 FROM agent_tasks WHERE id=? AND owner_hash=? AND session_hash=? "
+                "AND (? IS NULL OR task_type=?)",
+                (task_id, owner_hash, session_hash, task_type, task_type),
+            ).fetchone()
+            if owned is None:
+                return None
+            self._verify_event_chain(db, task_id)
             row = db.execute(
                 """SELECT e.sequence,e.task_id,e.at,e.event,
                           CASE WHEN length(CAST(e.details_json AS BLOB)) <= 4096
@@ -1219,6 +1228,7 @@ class TaskStore:
             ).fetchone()
             if owned is None:
                 return None
+            self._verify_event_chain(db, task_id)
             rows = db.execute(
                 """SELECT sequence,task_id,at,event,
                           CASE WHEN length(CAST(details_json AS BLOB)) <= 4096
@@ -1520,6 +1530,7 @@ class TaskStore:
             task = db.execute('SELECT status,worker_id,lease_expires_at FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
             if task is None:
                 raise KeyError('task not found')
+            self._verify_event_chain(db, task_id)
             if task['status'] != 'running' or task['worker_id'] != worker_id.strip():
                 raise ValueError('task is not owned by this running worker')
             if _lease_expired(task['lease_expires_at'], now):
@@ -1615,6 +1626,7 @@ class TaskStore:
             ).fetchone()
             if row is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if row["status"] != "running" or row["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             if _lease_expired(row["lease_expires_at"], now):
@@ -2151,6 +2163,7 @@ class TaskStore:
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             if _lease_expired(task["lease_expires_at"], now):
@@ -2290,6 +2303,7 @@ class TaskStore:
             ).fetchone()
             if task is None:
                 raise KeyError("task not found")
+            self._verify_event_chain(db, task_id)
             if task["status"] != "running" or task["worker_id"] != worker_id.strip():
                 raise ValueError("task is not owned by this running worker")
             if _lease_expired(task["lease_expires_at"], _now()):
