@@ -49,8 +49,9 @@ def _validate_resumed_plan_state(
         ready = ready_task_steps(plan, validated_prefix)
         if not ready or ready[0]["id"] != pending:
             raise ValueError("stored task-plan pending step is not dependency-ready")
-        if not isinstance(nonce_digest, str) or len(nonce_digest) != 64:
-            raise ValueError("stored task-plan pending dispatch has no capability digest")
+        if (not isinstance(nonce_digest, str) or len(nonce_digest) != 64
+                or any(char not in "0123456789abcdef" for char in nonce_digest)):
+            raise ValueError("stored task-plan pending dispatch has an invalid capability digest")
     return validated_prefix
 
 
