@@ -160,8 +160,11 @@ class MCPHTTPClient:
         try:
             result = self._rpc("tools/call", {"name": name, "arguments": arguments})
         except MCPRemoteError:
+            # A JSON-RPC error is an application-level response, but it does
+            # not prove that the provider performed no partial side effect.
+            # Preserve the invocation for reconciliation rather than retry.
             try:
-                self._record_execution("execution_failed", invocation_id, name)
+                self._record_execution("outcome_unknown", invocation_id, name)
             except Exception:
                 pass
             raise
