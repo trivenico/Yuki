@@ -49,6 +49,8 @@ class ProviderRuntimeManager:
 
     def catalog(self) -> list[dict[str, Any]]:
         with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_runtime_manager_closed")
             return self.catalog_factory(config=self.config, environ=self.environ)
 
     def select(self, provider_name: str) -> dict[str, Any]:
@@ -124,11 +126,10 @@ class ProviderRuntimeManager:
         close = getattr(provider, "close", None)
         if not callable(close):
             return
-        try:
-            close()
-        except Exception:
-            if all(provider is not item for item in self._retired_providers):
-                self._retired_providers.append(provider)
+        # Do not close a provider during selection: an in-flight request may
+        # still be using it. Retain it until the owning runtime shuts down.
+        if all(provider is not item for item in self._retired_providers):
+            self._retired_providers.append(provider)
 
     def close(self) -> None:
         """Close active and previously retired providers, retaining failures for retry."""
