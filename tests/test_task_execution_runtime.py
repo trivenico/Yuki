@@ -164,7 +164,7 @@ class TaskExecutionRuntimeTests(unittest.TestCase):
         )
         recovery.resolve(
             task["id"], claimed["worker_id"], plan, "publish",
-            actor_id="operator-runtime-test", expected_version=claimed["version"],
+            actor_id="operator-runtime-test", expected_version=checkpoint["version"],
             resolution="confirmed_not_executed", resolution_reference="runtime-restart-test",
         )
         resumed = second_runtime.run_once()
