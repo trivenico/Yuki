@@ -27,7 +27,9 @@ class ConversationApplicationRuntime:
     semantic_verifier: Any = None
     owner_loop_lifecycle: Any = None
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None
+    mcp_recovery_scanner: ApprovalRecoveryScanner | None = None
     recovery_candidates: tuple[ApprovalRecoveryCandidate, ...] = ()
+    mcp_recovery_candidates: tuple[ApprovalRecoveryCandidate, ...] = ()
     _closed: bool = False
     _conversations_closed: bool = False
     _memory_closed: bool = False
@@ -48,6 +50,10 @@ class ConversationApplicationRuntime:
             self.recovery_candidates = ()
         else:
             self.recovery_candidates = self.approval_recovery_scanner.scan()
+        if self.mcp_recovery_scanner is None:
+            self.mcp_recovery_candidates = ()
+        else:
+            self.mcp_recovery_candidates = self.mcp_recovery_scanner.scan()
         return self.recovery_candidates
 
     def close(self) -> None:
@@ -92,6 +98,7 @@ def build_conversation_application_runtime(
     task_result_context_for_owner: Callable[[str], Any] | None = None,
     owner_loop_lifecycle: Any = None,
     approval_recovery_scanner: ApprovalRecoveryScanner | None = None,
+    mcp_recovery_scanner: ApprovalRecoveryScanner | None = None,
     tool_execution_ledger: Any = None,
     semantic_verifier: Callable[..., Any] | None = None,
 ) -> ConversationApplicationRuntime:
@@ -139,6 +146,13 @@ def build_conversation_application_runtime(
         raise TypeError("task_result_context_for_owner must be callable.")
     if approval_recovery_scanner is not None and not isinstance(approval_recovery_scanner, ApprovalRecoveryScanner):
         raise TypeError("approval_recovery_scanner must be an ApprovalRecoveryScanner.")
+    if mcp_recovery_scanner is not None and not isinstance(mcp_recovery_scanner, ApprovalRecoveryScanner):
+        raise TypeError("mcp_recovery_scanner must be an ApprovalRecoveryScanner.")
+    if mcp_recovery_scanner is not None and (
+        tool_execution_ledger is None
+        or mcp_recovery_scanner.execution_ledger is not tool_execution_ledger
+    ):
+        raise ValueError("MCP recovery scanner must share the configured execution ledger.")
     if owner_loop_lifecycle is not None and not callable(getattr(owner_loop_lifecycle, "close", None)):
         raise TypeError("owner_loop_lifecycle must provide close().")
     if owner_id is not None and (
@@ -163,6 +177,7 @@ def build_conversation_application_runtime(
             memory_provider=memory_for_owner, semantic_verifier=semantic_verifier,
             owner_loop_lifecycle=owner_loop_lifecycle,
             approval_recovery_scanner=approval_recovery_scanner,
+            mcp_recovery_scanner=mcp_recovery_scanner,
         )
     except Exception as composition_error:
         # Composition owns every closeable dependency passed into the runtime,
