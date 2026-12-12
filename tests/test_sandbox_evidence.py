@@ -2,7 +2,7 @@ import unittest
 
 from core.sandbox_evidence import (
     SandboxEvidenceChallenge, SandboxEvidenceError, SandboxEvidenceVerifier,
-    sign_host_evidence,
+    create_sandbox_evidence_challenge, sign_host_evidence,
 )
 from core.sandbox_manifest import SandboxExecutionManifest
 from core.sandbox_policy import SandboxPolicy
@@ -53,6 +53,20 @@ class SandboxEvidenceTests(unittest.TestCase):
 
     def verifier(self):
         return SandboxEvidenceVerifier(issuer_keys={ISSUER: KEY})
+
+    def test_challenge_factory_uses_random_nonce_and_bounds_ttl(self):
+        first = create_sandbox_evidence_challenge(
+            self.manifest, execution_id="exec-factory", ttl_seconds=10, now_unix_ns=NOW
+        )
+        second = create_sandbox_evidence_challenge(
+            self.manifest, execution_id="exec-factory", ttl_seconds=10, now_unix_ns=NOW
+        )
+        self.assertNotEqual(first.nonce, second.nonce)
+        self.assertEqual(first.expires_at_unix_ns, NOW + 10_000_000_000)
+        with self.assertRaises(SandboxEvidenceError):
+            create_sandbox_evidence_challenge(
+                self.manifest, execution_id="exec-factory", ttl_seconds=61, now_unix_ns=NOW
+            )
 
     def test_valid_evidence_is_bound_to_nonce_manifest_and_single_use(self):
         report = self.report()
