@@ -92,14 +92,6 @@ class ApprovalRecoveryScanner:
         # A broken audit chain invalidates recovery conclusions. Fail closed.
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
-        if self._execution_ledger is not None:
-            verify_ledger_chain = getattr(self._execution_ledger, "verify_event_chain", None)
-            try:
-                ledger_chain_valid = callable(verify_ledger_chain) and verify_ledger_chain()
-            except Exception:
-                ledger_chain_valid = False
-            if not ledger_chain_valid:
-                raise RuntimeError("tool_execution_ledger_integrity_check_failed")
         rows = self._audit_log.list_recovery_candidates(limit=limit)
         candidates = []
         for row in rows:
@@ -108,6 +100,8 @@ class ApprovalRecoveryScanner:
             if self._execution_ledger is not None:
                 try:
                     binding = self._ledger_binding(ApprovalRecoveryCandidate(**row))
+                    if not self._execution_ledger.verify_event_chain(binding["execution_id"]):
+                        raise RuntimeError("tool_execution_ledger_integrity_check_failed")
                     records = self._execution_ledger.list_for_execution(binding["execution_id"])
                     if (
                         any(binding["calls"].get(item.get("call_id")) != (item.get("tool_name"), item.get("payload_hash")) for item in records)
@@ -127,6 +121,12 @@ class ApprovalRecoveryScanner:
                     )
                 except PermissionError:
                     ledger_status = "identity_unbound"
+                except RuntimeError as exc:
+                    ledger_status = (
+                        "ledger_integrity_failed"
+                        if str(exc) == "tool_execution_ledger_integrity_check_failed"
+                        else "identity_or_ledger_invalid"
+                    )
                 except Exception:
                     ledger_status = "identity_or_ledger_invalid"
             candidates.append(ApprovalRecoveryCandidate(
@@ -164,11 +164,13 @@ class ApprovalRecoveryScanner:
                 raise PermissionError("Durable execution evidence is required for a final recovery decision.")
             binding = self._ledger_binding(candidate)
             execution_id = binding["execution_id"]
+            if not self._execution_ledger.verify_event_chain(execution_id):
+                raise RuntimeError("tool_execution_ledger_integrity_check_failed")
             ledger_records = tuple(self._execution_ledger.list_for_execution(execution_id))
             if not ledger_records:
                 raise PermissionError("Execution ledger contains no evidence for this recovery candidate.")
             if (
-                any(binding["calls"].get(item.get("call_id")) != item.get("tool_name") for item in ledger_records)
+                any(binding["calls"].get(item.get("call_id")) != (item.get("tool_name"), item.get("payload_hash")) for item in ledger_records)
                 or {item.get("call_id") for item in ledger_records} != set(binding["calls"])
             ):
                 raise RuntimeError("recovery_ledger_tool_identity_mismatch")
