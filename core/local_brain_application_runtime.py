@@ -64,9 +64,13 @@ def build_local_brain_application_runtime(
     resolved_config = load_config() if config is None else config
     if not isinstance(resolved_config, dict):
         raise TypeError("config must be a dictionary")
-    root = Path(
-        workspace if workspace is not None else resolved_config.get("workspace", ".")
-    ).expanduser()
+    configured_workspace = workspace if workspace is not None else resolved_config.get("workspace")
+    if not isinstance(configured_workspace, (str, Path)) or not str(configured_workspace).strip():
+        raise ValueError("workspace must be a non-empty path")
+    max_steps = resolved_config.get("max_agent_steps")
+    if type(max_steps) is not int or not 1 <= max_steps <= 100:
+        raise ValueError("max_agent_steps must be an integer from 1 to 100")
+    root = Path(configured_workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
 
     provider_runtime = build_provider_application_runtime(
@@ -75,7 +79,7 @@ def build_local_brain_application_runtime(
     )
     try:
         workers = build_local_worker_runtime(root, provider=provider_runtime.adapter.provider)
-        brain = BrainRuntime(Planner(max_steps=resolved_config["max_agent_steps"]), workers)
+        brain = BrainRuntime(Planner(max_steps=max_steps), workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
     except Exception:
         try:
