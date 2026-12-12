@@ -317,3 +317,43 @@ if __name__ == "__main__":
 
         self.assertIsNone(service._execution_ledger)
         self.assertIs(scanner.execution_ledger, already_bound)
+
+
+    def test_failed_receipt_store_binding_does_not_publish_verifier_or_sink(self):
+        import base64
+        import os
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization
+        from core.mcp_provider_receipt_store import SQLiteMCPProviderReceiptStore
+
+        service = MCPRuntimeService(
+            connection_managers={"provider": self.manager},
+            provider_configs={"provider": MCPProviderConnectionConfig(
+                endpoint="https://mcp.example/mcp",
+                allowed_hosts=("mcp.example",),
+                required_scopes=("profile:read",),
+            )},
+            policy_store=self.policy_store,
+            audit_log=self.audit_log,
+        )
+        service.bind_execution_ledger(self.default_ledger)
+        private_key = Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        store = SQLiteMCPProviderReceiptStore(str(Path(self.tmp.name) / "audit.sqlite3"))
+        with patch.dict(os.environ, {
+            "YUKI_TEST_PROVIDER_RECEIPT_PUBLIC_KEY": base64.b64encode(public_key).decode("ascii"),
+        }):
+            with self.assertRaisesRegex(ValueError, "distinct_database_paths"):
+                service.bind_provider_receipt_store(
+                    store,
+                    key_references={("provider", "account"): "YUKI_TEST_PROVIDER_RECEIPT_PUBLIC_KEY"},
+                )
+
+        self.assertIsNone(service._provider_receipt_verifier)
+        self.assertIsNone(service.recovery_scanner._provider_receipt_verifier)
+        self.assertIsNone(service._provider_receipt_sink)
+        self.assertIsNone(service._provider_receipt_store)
