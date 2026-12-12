@@ -152,7 +152,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
                 scanner.resolve(candidate, request_context="trusted-admin", decision="retry", reason="Enough evidence to resolve this incident")
             scanner.resolve(candidate, request_context="trusted-admin", decision="not_executed",
                             reason="Provider confirms no side effect occurred")
-            with self.assertRaisesRegex(ValueError, "recovery_already_resolved"):
+            with self.assertRaises(PermissionError):
                 scanner.resolve(candidate, request_context="trusted-admin", decision="executed",
                                 reason="A conflicting later review was attempted")
 
@@ -204,6 +204,63 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             scanner.resolve(visible[0], request_context="trusted-admin", decision="executed",
                             reason="Later verified receipt confirms execution")
             self.assertEqual(scanner.scan(), ())
+
+    def test_final_resolution_requires_ledger_evidence_and_fences_non_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-no-ledger",
+                         actor="owner-1", skill_id="mail.send")
+            candidate = ApprovalRecoveryScanner(audit).scan()[0]
+            admin = lambda _: AuthenticatedPrincipal(
+                "admin-1", "session-admin",
+                frozenset({"approval:recovery:resolve"}), "admin",
+            )
+            with self.assertRaisesRegex(PermissionError, "Durable execution evidence"):
+                ApprovalRecoveryScanner(audit, principal_resolver=admin).resolve(
+                    candidate, request_context="trusted", decision="executed",
+                    reason="Provider receipt confirms the message was delivered",
+                )
+            self.assertEqual(ApprovalRecoveryScanner(audit).scan()[0], candidate)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-fenced",
+                         actor="owner-1", skill_id="mail.send")
+            ledger = self._ledger(tmp, "pending-fenced", "mail.send", "claimed")
+            scanner = ApprovalRecoveryScanner(audit, ledger, principal_resolver=admin)
+            candidate = scanner.scan()[0]
+            event_id = scanner.resolve(
+                candidate, request_context="trusted", decision="not_executed",
+                reason="Provider confirms no operation was dispatched",
+            )
+            execution_id = __import__("hashlib").sha256(
+                ("yuki-approved-execution:v1:" + candidate.pending_id_hash).encode()
+            ).hexdigest()
+            fence = ledger.get_recovery_fence(execution_id, "call_1")
+            self.assertEqual(fence["decision"], "not_executed")
+            self.assertFalse(fence["audit_pending"])
+            self.assertEqual(fence["audit_event_id"], event_id)
+            self.assertIsNone(ledger.mark_started(execution_id, "call_1"))
+
+    def test_executed_resolution_rejects_incomplete_ledger_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-incomplete",
+                         actor="owner-1", skill_id="mail.send")
+            ledger = self._ledger(tmp, "pending-incomplete", "mail.send", "started")
+            scanner = ApprovalRecoveryScanner(
+                audit, ledger,
+                principal_resolver=lambda _: AuthenticatedPrincipal(
+                    "admin-1", "session-admin",
+                    frozenset({"approval:recovery:resolve"}), "admin",
+                ),
+            )
+            with self.assertRaisesRegex(PermissionError, "completed ledger records"):
+                scanner.resolve(
+                    scanner.scan()[0], request_context="trusted",
+                    decision="executed",
+                    reason="Provider receipt confirms the message was delivered",
+                )
 
     def test_resolution_requires_trusted_admin_principal(self):
         with tempfile.TemporaryDirectory() as tmp:
