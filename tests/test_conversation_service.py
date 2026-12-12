@@ -1165,6 +1165,7 @@ class ConversationServiceTests(unittest.TestCase):
 
     def test_tool_results_are_bound_to_durable_batch_and_verified_as_untrusted_evidence(self):
         import hashlib
+        import json
         from pathlib import Path
         from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
@@ -1236,8 +1237,17 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(evidence[0]["call_id"], "lookup-durable")
         self.assertEqual(evidence[0]["content"], "tool output")
         self.assertEqual(evidence[0]["trust"], "untrusted_tool_output")
-        self.assertEqual(evidence[0]["conversation_execution_id"], result["verification"]["execution_id"]
-                         if "execution_id" in result["verification"] else evidence[0]["conversation_execution_id"])
+        execution_identity = json.dumps(
+            ["yuki-conversation-tool-execution:v1", "owner-a",
+             self.conversation["conversation_id"], "tool-evidence-bound"],
+            ensure_ascii=False, separators=(",", ":"),
+        )
+        expected_execution_id = hashlib.sha256(execution_identity.encode("utf-8")).hexdigest()
+        expected_batch_id = hashlib.sha256(
+            ("yuki-agent-tool-batch:v1:" + expected_execution_id + ":1").encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(evidence[0]["conversation_execution_id"], expected_execution_id)
+        self.assertEqual(evidence[0]["execution_id"], expected_batch_id)
         self.assertEqual(result["verification"]["independent_verifier"], "accepted")
         self.assertEqual(result["verification"]["semantic_entailment"], "not_proven")
 
