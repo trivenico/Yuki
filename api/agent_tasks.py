@@ -222,6 +222,14 @@ class AuthenticatedAgentTaskAPI:
                 "proposal_digest": binding["proposal_digest"],
                 "tasks": binding["proposal_tasks"],
             }
+            value["proposal_assurance"] = {
+                "state": "proposal_only",
+                "execution": "not_started",
+                "evidence_validation": "not_performed",
+                "semantic_verification": "not_performed",
+                "approval": "required",
+                "claim": "This is a planner-generated proposal, not an executed or independently verified result.",
+            }
         if "payload_bytes" in task:
             value["payload_bytes"] = task["payload_bytes"]
         if value.get("result") is not None:
