@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from core.linux_host_verifier import inspect_linux_sandbox_process
-from core.sandbox_policy import SandboxPolicy, SandboxPolicyError
+from core.sandbox_policy import SandboxPolicy
 from core.sandbox_runtime import SandboxRuntimeError
 
 
@@ -69,15 +69,15 @@ class LinuxHostVerifierTests(unittest.TestCase):
     def test_detects_privilege_and_resource_policy_violations(self):
         status = self.proc / "4321" / "status"
         status.write_text(
-            "Uid:\\t0\\t0\\t0\\t0\\nGid:\\t1001\\t1001\\t1001\\t1001\\n"
-            "NoNewPrivs:\\t0\\nSeccomp:\\t0\\nCapEff:\\t0000000000000001\\n",
+            "Uid:\t0\t0\t0\t0\nGid:\t1001\t1001\t1001\t1001\n"
+            "NoNewPrivs:\t0\nSeccomp:\t0\nCapEff:\t0000000000000001\n",
             encoding="ascii",
         )
         leaf = self.cg / "yuki" / "task-1"
-        (leaf / "cpu.max").write_text("max 100000\\n", encoding="ascii")
-        (leaf / "memory.max").write_text("max\\n", encoding="ascii")
-        (leaf / "memory.swap.max").write_text("max\\n", encoding="ascii")
-        (leaf / "pids.max").write_text("max\\n", encoding="ascii")
+        (leaf / "cpu.max").write_text("max 100000\n", encoding="ascii")
+        (leaf / "memory.max").write_text("max\n", encoding="ascii")
+        (leaf / "memory.swap.max").write_text("max\n", encoding="ascii")
+        (leaf / "pids.max").write_text("max\n", encoding="ascii")
         result = self.inspect()
         self.assertIn("run_as_non_root", result.failed_controls)
         self.assertIn("seccomp_filter_mode", result.failed_controls)
