@@ -89,10 +89,13 @@ class TaskEventCheckpointArchiver:
         if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
             raise ValueError("task_event_archive_now_must_be_timezone_aware")
         current = current.astimezone(timezone.utc)
-        items = self.store.pending_task_event_anchors(limit=limit)
+        claim_token = secrets.token_urlsafe(32)
+        items = self.store.claim_task_event_anchors(
+            claim_token=claim_token, limit=limit, lease_seconds=300, now=current,
+        )
         results = []
         for item in items:
-            results.append(self._archive_one(item, current))
+            results.append(self._archive_one(item, current, claim_token))
         return {
             "processed": len(results),
             "archived": sum(result["status"] == "archived" for result in results),
@@ -100,7 +103,9 @@ class TaskEventCheckpointArchiver:
             "results": results,
         }
 
-    def _archive_one(self, item: dict[str, Any], current: datetime) -> dict[str, Any]:
+    def _archive_one(
+        self, item: dict[str, Any], current: datetime, claim_token: str,
+    ) -> dict[str, Any]:
         sequence = item["event_sequence"]
         payload = {
             "schema_version": 1,
@@ -185,6 +190,7 @@ class TaskEventCheckpointArchiver:
                 event_sequence=sequence,
                 expected_event_hash=item["event_hash"],
                 receipt=receipt,
+                claim_token=claim_token,
             )
             return {
                 "event_sequence": sequence,
@@ -194,6 +200,13 @@ class TaskEventCheckpointArchiver:
                 "version_id": version_id,
             }
         except Exception as exc:
+            try:
+                self.store.release_task_event_anchor_claim(
+                    event_sequence=sequence, claim_token=claim_token,
+                )
+            except Exception:
+                # The lease expiry is the crash-safe fallback when release itself fails.
+                pass
             return {
                 "event_sequence": sequence,
                 "task_id": item["task_id"],
