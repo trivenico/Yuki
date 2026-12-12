@@ -90,6 +90,10 @@ class IndependentSemanticVerifier:
             "recovery, not that a specialist handler executed the step. Claims about "
             "recovered steps must explicitly say operator-confirmed. "
             "A partial task_plan_projection_status means task history is incomplete. "
+            "Task execution result records marked untrusted_reference establish only "
+            "what the task or specialist output reported, not independent truth. Any "
+            "answer claim relying on such a record must explicitly attribute the claim "
+            "to the task result, task output, task report, or specialist report. "
             "Do not infer facts from outside the supplied evidence."
         )
         response = self.provider.generate_chat(
