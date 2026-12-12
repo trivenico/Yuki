@@ -72,6 +72,11 @@ class BrainRuntimeTests(unittest.TestCase):
             BrainRuntime(self.planner, SimpleNamespace(
                 coordinator=self.coordinator, operator_actor_id=""
             ))
+        with self.assertRaises(TypeError):
+            BrainRuntime(self.planner, SimpleNamespace(
+                coordinator=SimpleNamespace(submit=Mock()),
+                operator_actor_id="local-operator",
+            ))
 
 
 if __name__ == "__main__":
