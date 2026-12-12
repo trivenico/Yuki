@@ -36,51 +36,77 @@ def create_app():
     workspace = Path(config["workspace"]).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
 
-    auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
-    bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
-    bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
-    if bootstrap_username or bootstrap_password:
-        if not bootstrap_username or not bootstrap_password:
-            raise RuntimeError(
-                "Set both YUKI_BOOTSTRAP_ADMIN_USERNAME and YUKI_BOOTSTRAP_ADMIN_PASSWORD."
-            )
-        try:
-            auth.bootstrap_admin(bootstrap_username, bootstrap_password)
-        except PermissionError as exc:
-            if str(exc) != "Initial administrator already exists.":
-                raise
+    startup_resources = []
+    provider = None
+    provider_manager = None
+    try:
+        auth = BuiltInAuthService(str(workspace / "auth.sqlite3"))
+        startup_resources.append(auth)
+        bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
+        bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
+        if bootstrap_username or bootstrap_password:
+            if not bootstrap_username or not bootstrap_password:
+                raise RuntimeError(
+                    "Set both YUKI_BOOTSTRAP_ADMIN_USERNAME and YUKI_BOOTSTRAP_ADMIN_PASSWORD."
+                )
+            try:
+                auth.bootstrap_admin(bootstrap_username, bootstrap_password)
+            except PermissionError as exc:
+                if str(exc) != "Initial administrator already exists.":
+                    raise
 
-    provider = create_provider(config)
-    adapter = ProviderAgentAdapter(provider)
-    provider_manager = ProviderRuntimeManager(
-        config, adapter, workspace / "provider-selection.json", environ=os.environ,
-    )
-    protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
-    agent_loop = AgentExecutionLoop(
-        adapter,
-        protocol,
-        stream_model=adapter.stream_model,
-        max_model_turns=8,
-        max_tool_calls=1,
-        max_duration_seconds=120,
-    )
-    inference_database = workspace / "inference.sqlite3"
-    device_pairing = DevicePairingService(inference_database)
-    inference_jobs = InferenceJobService(inference_database, device_pairing)
-    income_opportunities = SQLiteIncomeOpportunityStore(
-        str(workspace / "income-opportunities.sqlite3")
-    )
-    return build_conversation_runtime(
-        config,
-        auth_service=auth,
-        agent_loop=agent_loop,
-        provider_catalog=provider_manager.catalog,
-        provider_selector=provider_manager.select,
-        device_pairing=device_pairing,
-        inference_jobs=inference_jobs,
-        income_opportunities=income_opportunities,
-        owned_resources=(provider_manager,),
-    )
+        provider = create_provider(config)
+        adapter = ProviderAgentAdapter(provider)
+        provider_manager = ProviderRuntimeManager(
+            config, adapter, workspace / "provider-selection.json", environ=os.environ,
+        )
+        # The manager now owns the initial provider and every later selection.
+        startup_resources.append(provider_manager)
+        provider = None
+        protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
+        agent_loop = AgentExecutionLoop(
+            adapter,
+            protocol,
+            stream_model=adapter.stream_model,
+            max_model_turns=8,
+            max_tool_calls=1,
+            max_duration_seconds=120,
+        )
+        inference_database = workspace / "inference.sqlite3"
+        device_pairing = DevicePairingService(inference_database)
+        inference_jobs = InferenceJobService(inference_database, device_pairing)
+        income_opportunities = SQLiteIncomeOpportunityStore(
+            str(workspace / "income-opportunities.sqlite3")
+        )
+        return build_conversation_runtime(
+            config,
+            auth_service=auth,
+            agent_loop=agent_loop,
+            provider_catalog=provider_manager.catalog,
+            provider_selector=provider_manager.select,
+            device_pairing=device_pairing,
+            inference_jobs=inference_jobs,
+            income_opportunities=income_opportunities,
+            owned_resources=(provider_manager, auth),
+        )
+    except Exception:
+        # Roll back every resource whose construction completed. Cleanup is
+        # best-effort here so the original startup exception remains primary.
+        if provider is not None:
+            close = getattr(provider, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+        for resource in reversed(startup_resources):
+            close = getattr(resource, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+        raise
 
 
 def main() -> int:
