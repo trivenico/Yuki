@@ -357,6 +357,14 @@ class TaskResultContextProvider:
             raise TaskResultContextError("Task completion journal timestamp is invalid.") from exc
         if parsed_event_at < parsed_lifecycle["created_at"]:
             raise TaskResultContextError("Task completion journal predates task creation.")
+        # The terminal task update and succeeded event are committed in one
+        # transaction. Their timestamps must therefore identify the same
+        # instant; accepting a mismatch would create contradictory lifecycle
+        # provenance for downstream grounding and semantic verification.
+        if parsed_event_at != parsed_lifecycle["completed_at"]:
+            raise TaskResultContextError(
+                "Task completion journal timestamp does not match the terminal task timestamp."
+            )
         lifecycle["completion_event"] = {
             "sequence": completion_event["sequence"],
             "at": event_at,
