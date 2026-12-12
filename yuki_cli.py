@@ -27,8 +27,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="yuki", description="Yuki AI assistant")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("doctor", help="Report local runtime and Ollama readiness")
-    sub.add_parser("setup", help="Choose a provider and save non-secret preferences")
+    sub.add_parser("doctor", help="Report local runtime and selected-provider setup readiness")
+    sub.add_parser("setup", help="Choose OpenAI, Ollama, Gemini CLI, or explicit Hybrid routing")
     sub.add_parser("provider-status", help="Check the configured provider")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
 
