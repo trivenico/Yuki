@@ -20,6 +20,48 @@ class TaskWorkerCoordinatorTests(unittest.TestCase):
             task_type, {"value": "payload"}, approval_required=False
         )
 
+
+    def test_task_plan_recovery_preserves_only_sanitized_error_type(self):
+        task = self.store.submit(
+            "agent", {"task_plan": {"schema_version": 1, "steps": []}},
+            approval_required=False,
+        )
+
+        def handler(_claimed, *, cancel_check, on_event):
+            return {
+                "status": "recovery_required",
+                "reason": "dispatch_preparation_failed_after_intent",
+                "error_type": "OSError",
+                "message": "must never be exposed",
+            }
+
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-plan-recovery",
+            handlers={"agent": handler},
+        )
+        result = worker.run_once()
+        self.assertEqual(result["status"], "recovery_required")
+        self.assertEqual(result["error_type"], "OSError")
+        self.assertNotIn("message", result)
+        self.assertNotIn("must never be exposed", repr(result))
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+
+    def test_task_plan_recovery_rejects_unbounded_error_type(self):
+        task = self.store.submit(
+            "agent", {"task_plan": {"schema_version": 1, "steps": []}},
+            approval_required=False,
+        )
+        worker = TaskWorkerCoordinator(
+            task_store=self.store, worker_id="worker-plan-recovery-invalid",
+            handlers={"agent": lambda *_args, **_kwargs: {
+                "status": "recovery_required", "error_type": "OSError\nsecret",
+            }},
+        )
+        result = worker.run_once()
+        self.assertEqual(result["status"], "recovery_required")
+        self.assertNotIn("error_type", result)
+        self.assertEqual(self.store.get(task["id"])["status"], "running")
+
     def test_runs_only_registered_handler_and_persists_result(self):
         task = self._task()
         invoked = []
