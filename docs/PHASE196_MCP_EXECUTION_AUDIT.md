@@ -58,3 +58,8 @@ The OAuth/policy-bound MCP runtime now refuses to create a dispatch-capable clie
 ### Distinct durable store files
 
 The policy registry, approval audit log, and tool execution ledger must use distinct SQLite database paths. The MCP runtime rejects aliased paths during startup so migrations and transaction/failure domains cannot silently overlap. They may reside in the same protected state directory, but each authority owns its own database file.
+
+
+### API startup recovery integration
+
+When an API host composes an MCP runtime with the shared tool execution ledger, it now passes that runtime's exact MCP recovery scanner into the conversation application lifecycle. ASGI startup refreshes both the primary approval recovery scanner and the MCP-specific scanner. MCP candidates are retained separately as metadata for operator reconciliation; startup never replays or retries an ambiguous remote call. The scanner is required to reference the exact same ledger object as the API runtime.
