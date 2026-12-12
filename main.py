@@ -60,7 +60,8 @@ from yuki_agent_runtime import TaskStore
 def build_task_event_archive_worker(
     task_runtime, *, signer: TaskEventCheckpointSigner,
     verifier: TaskEventCheckpointVerifier, archive: ImmutableTaskEventArchive,
-    batch_size: int = 50, start: bool = False,
+    batch_size: int = 50, idle_interval_seconds: float = 2.0,
+    start: bool = False,
 ) -> TaskEventArchiveWorker:
     """Compose the optional signed-event archive worker from host-owned adapters.
 
@@ -73,7 +74,9 @@ def build_task_event_archive_worker(
     archiver = TaskEventCheckpointArchiver(
         store=store, signer=signer, verifier=verifier, archive=archive,
     )
-    worker = TaskEventArchiveWorker(archiver, batch_size=batch_size)
+    worker = TaskEventArchiveWorker(
+        archiver, batch_size=batch_size, idle_interval_seconds=idle_interval_seconds,
+    )
     if type(start) is not bool:
         raise TypeError("task_event_archive_start_flag_must_be_boolean")
     if start:
@@ -82,6 +85,51 @@ def build_task_event_archive_worker(
         # Registered after the composition-root cleanup hook, so LIFO shutdown
         # stops this worker before any task-store cleanup hook can run.
         atexit.register(worker.stop, timeout_seconds=30.0)
+    return worker
+
+
+def build_configured_task_event_archive_worker(
+    task_runtime, config, *, signer=None, verifier=None, archive=None,
+) -> TaskEventArchiveWorker | None:
+    """Build and start archival only when explicitly enabled and fully provisioned.
+
+    The host owns all adapters and their credentials. This function never creates
+    keys, discovers providers, or starts an archive worker during ordinary startup.
+    """
+    if not isinstance(config, dict):
+        raise TypeError("task_event_archive_config_must_be_mapping")
+    enabled = config.get("task_event_archive_enabled", False)
+    if type(enabled) is not bool:
+        raise ValueError("task_event_archive_enabled_must_be_boolean")
+    if not enabled:
+        return None
+    if signer is None or verifier is None or archive is None:
+        raise RuntimeError("task_event_archive_enabled_but_trusted_adapters_missing")
+    retention_days = config.get("task_event_archive_retention_days", 365)
+    batch_size = config.get("task_event_archive_batch_size", 50)
+    poll_interval = config.get("task_event_archive_poll_interval_seconds", 2.0)
+    if type(retention_days) is not int or not 1 <= retention_days <= 36500:
+        raise ValueError("task_event_archive_retention_days_invalid")
+    if type(batch_size) is not int or not 1 <= batch_size <= 500:
+        raise ValueError("task_event_archive_batch_size_invalid")
+    if (isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float))
+            or not 0.1 <= poll_interval <= 3600):
+        raise ValueError("task_event_archive_poll_interval_seconds_invalid")
+    store = getattr(task_runtime, "task_store", None)
+    if not isinstance(store, TaskStore):
+        raise ValueError("durable_task_runtime_required_for_event_archive")
+    # Validate retention before starting the thread; the lower-level archiver
+    # accepts this setting directly and keeps its default otherwise.
+    archiver = TaskEventCheckpointArchiver(
+        store=store, signer=signer, verifier=verifier, archive=archive,
+        retention_days=retention_days,
+    )
+    worker = TaskEventArchiveWorker(
+        archiver, batch_size=batch_size, idle_interval_seconds=float(poll_interval),
+    )
+    worker.start()
+    _register_runtime_worker_guard(task_runtime, worker)
+    atexit.register(worker.stop, timeout_seconds=30.0)
     return worker
 
 
