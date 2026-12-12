@@ -8,6 +8,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import re
 import sqlite3
@@ -52,6 +53,18 @@ class SQLiteToolExecutionLedger:
             for name, declaration in (("result_output", "TEXT"), ("result_sha256", "TEXT"), ("result_status", "TEXT"), ("result_version", "INTEGER")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE tool_execution_ledger ADD COLUMN {name} {declaration}")
+            db.execute("""CREATE TABLE IF NOT EXISTS tool_execution_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                execution_id TEXT NOT NULL,
+                call_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                tool_name TEXT NOT NULL,
+                payload_hash TEXT NOT NULL,
+                result_sha256 TEXT,
+                created_at TEXT NOT NULL,
+                previous_hash TEXT NOT NULL,
+                event_hash TEXT NOT NULL
+            )""")
             db.execute("""CREATE INDEX IF NOT EXISTS idx_tool_execution_state
                 ON tool_execution_ledger(state, updated_at)""")
             db.execute("""CREATE TABLE IF NOT EXISTS tool_execution_recovery_fences (
@@ -114,6 +127,65 @@ class SQLiteToolExecutionLedger:
         record["idempotency_supported"] = bool(record["idempotency_supported"])
         return record
 
+    @staticmethod
+    def _event_digest(event: dict[str, Any]) -> str:
+        canonical = json.dumps(event, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(("yuki-tool-execution-event:v1:" + canonical).encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _append_event(cls, db, *, execution_id: str, call_id: str, event_type: str,
+                      tool_name: str, payload_hash: str, created_at: str,
+                      result_sha256: str | None = None) -> int:
+        previous = db.execute(
+            "SELECT event_hash FROM tool_execution_events ORDER BY event_id DESC LIMIT 1"
+        ).fetchone()
+        previous_hash = previous[0] if previous else "0" * 64
+        event = {
+            "execution_id": execution_id, "call_id": call_id, "event_type": event_type,
+            "tool_name": tool_name, "payload_hash": payload_hash,
+            "result_sha256": result_sha256, "created_at": created_at,
+            "previous_hash": previous_hash,
+        }
+        event_hash = cls._event_digest(event)
+        cursor = db.execute("""INSERT INTO tool_execution_events
+            (execution_id,call_id,event_type,tool_name,payload_hash,result_sha256,
+             created_at,previous_hash,event_hash) VALUES (?,?,?,?,?,?,?,?,?)""",
+            (execution_id, call_id, event_type, tool_name, payload_hash, result_sha256,
+             created_at, previous_hash, event_hash))
+        return int(cursor.lastrowid)
+
+    def verify_event_chain(self) -> bool:
+        """Verify the append-only execution event hash chain."""
+        with self._connect() as db:
+            rows = db.execute("""SELECT execution_id,call_id,event_type,tool_name,
+                payload_hash,result_sha256,created_at,previous_hash,event_hash
+                FROM tool_execution_events ORDER BY event_id""").fetchall()
+        previous_hash = "0" * 64
+        for row in rows:
+            event = {
+                "execution_id": row[0], "call_id": row[1], "event_type": row[2],
+                "tool_name": row[3], "payload_hash": row[4], "result_sha256": row[5],
+                "created_at": row[6], "previous_hash": previous_hash,
+            }
+            if row[7] != previous_hash or not hmac.compare_digest(
+                self._event_digest(event), row[8]
+            ):
+                return False
+            previous_hash = row[8]
+        return True
+
+    def list_events(self, execution_id: str, call_id: str) -> list[dict[str, Any]]:
+        self._validate_identity(execution_id, call_id)
+        with self._connect() as db:
+            rows = db.execute("""SELECT event_id,event_type,tool_name,payload_hash,
+                result_sha256,created_at,previous_hash,event_hash
+                FROM tool_execution_events WHERE execution_id=? AND call_id=?
+                ORDER BY event_id""", (execution_id, call_id)).fetchall()
+        keys = ("event_id", "event_type", "tool_name", "payload_hash",
+                "result_sha256", "created_at", "previous_hash", "event_hash")
+        return [dict(zip(keys, row)) for row in rows]
+
     def prepare(self, execution_id: str, call_id: str, tool_name: str,
                 arguments: Any, *, idempotency_supported: bool = False) -> dict[str, Any]:
         self._validate(execution_id, call_id, tool_name)
@@ -133,8 +205,15 @@ class SQLiteToolExecutionLedger:
                     idempotency_supported,created_at,updated_at
                     FROM tool_execution_ledger WHERE execution_id=? AND call_id=?""",
                     (execution_id, call_id)).fetchone()
+                if db.execute("SELECT changes()").fetchone()[0] == 1:
+                    self._append_event(db, execution_id=execution_id, call_id=call_id,
+                                       event_type="prepared", tool_name=tool_name,
+                                       payload_hash=digest, created_at=now)
                 if row[2] != tool_name or row[3] != digest or bool(row[5]) != idempotency_supported:
                     raise ExecutionLedgerConflict("execution identity already exists with different content.")
+                self._append_event(db, execution_id=execution_id, call_id=call_id,
+                                   event_type="fenced_not_executed", tool_name=row[2],
+                                   payload_hash=row[3], created_at=now)
                 db.execute("COMMIT")
                 return self._record(row)
             except Exception:
@@ -159,6 +238,10 @@ class SQLiteToolExecutionLedger:
                 row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
                     idempotency_supported,created_at,updated_at FROM tool_execution_ledger
                     WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
+                if changed:
+                    self._append_event(db, execution_id=execution_id, call_id=call_id,
+                                       event_type=target, tool_name=row[2],
+                                       payload_hash=row[3], created_at=now)
                 db.execute("COMMIT")
                 if not changed:
                     return None
@@ -198,6 +281,11 @@ class SQLiteToolExecutionLedger:
                 row = db.execute("""SELECT execution_id,call_id,tool_name,payload_hash,state,
                     idempotency_supported,created_at,updated_at FROM tool_execution_ledger
                     WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
+                if changed:
+                    self._append_event(db, execution_id=execution_id, call_id=call_id,
+                                       event_type="completed", tool_name=row[2],
+                                       payload_hash=row[3], created_at=now,
+                                       result_sha256=digest)
                 db.execute("COMMIT")
                 return self._record(row) if changed else None
             except Exception:
@@ -287,6 +375,13 @@ class SQLiteToolExecutionLedger:
                     SET audit_pending=0,audit_event_id=?
                     WHERE execution_id=? AND call_id=?""",
                     (audit_event_id, execution_id, call_id))
+                ledger_row = db.execute("""SELECT tool_name,payload_hash FROM tool_execution_ledger
+                    WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
+                if ledger_row is None:
+                    raise ExecutionLedgerConflict("recovery_ledger_record_not_found")
+                self._append_event(db, execution_id=execution_id, call_id=call_id,
+                                   event_type="recovery_audited", tool_name=ledger_row[0],
+                                   payload_hash=ledger_row[1], created_at=self._now())
                 db.execute("COMMIT")
                 return {"audit_pending": False, "audit_event_id": audit_event_id}
             except Exception:
