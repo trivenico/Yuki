@@ -215,7 +215,7 @@ class TaskRuntime:
         return self._record(approved)
 
     def revoke_session_approvals(self, session_id: str) -> list[TaskRecord]:
-        """Cancel queued tasks whose approval was granted by the exact revoked session."""
+        """Cancel queued and in-flight tasks whose approval was granted by the exact revoked session."""
         import hashlib
         if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
             raise ValueError("session_id must be non-empty bounded text.")
