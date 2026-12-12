@@ -93,6 +93,15 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         )
         self.assertIs(client.kwargs["execution_ledger"], ledger)
 
+    def test_application_ledger_binding_is_single_authority(self):
+        ledger = SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "bound-ledger.sqlite3"))
+        self.service.bind_execution_ledger(ledger)
+        self.service.bind_execution_ledger(ledger)
+        with self.assertRaisesRegex(ValueError, "already_bound"):
+            self.service.bind_execution_ledger(
+                SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "other-ledger.sqlite3"))
+            )
+
     def test_policy_change_fences_existing_client(self):
         self.policy_store.set_policy(
             owner_id="owner", provider_id="provider", account_id="account",
