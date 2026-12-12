@@ -926,7 +926,6 @@ def test_task_event_archive_worker_composition_is_explicit_and_uses_task_runtime
     assert worker.health().status == "idle"
     assert not worker.health().thread_alive
     assert worker.stop()
-    store.close()
 
 
 def test_task_event_archive_worker_composition_rejects_missing_durable_runtime():
