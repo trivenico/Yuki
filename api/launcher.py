@@ -20,6 +20,7 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
+from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 
 
 class DenyAllTools:
@@ -55,6 +56,12 @@ def create_app():
                 if str(exc) != "Initial administrator already exists.":
                     raise
 
+        memory_consent_store = MemoryConsentStore(workspace / "memory-consent.json")
+        memory_for_owner = OwnerMemoryContextFactory(
+            workspace / "owner-memory",
+            consent_for_owner=memory_consent_store.is_enabled,
+        )
+
         provider = create_provider(config)
         adapter = ProviderAgentAdapter(provider)
         provider_manager = ProviderRuntimeManager(
@@ -87,6 +94,8 @@ def create_app():
             device_pairing=device_pairing,
             inference_jobs=inference_jobs,
             income_opportunities=income_opportunities,
+            memory_for_owner=memory_for_owner,
+            memory_consent_store=memory_consent_store,
             owned_resources=(provider_manager,),
         )
     except Exception:
