@@ -29,16 +29,19 @@ class ApprovalRecoveryScanner:
 
     RESOLVE_PERMISSION = "approval:recovery:resolve"
 
-    def __init__(self, audit_log: SQLiteApprovalAuditLog, execution_ledger: SQLiteToolExecutionLedger | None = None, *, principal_resolver=None):
+    def __init__(self, audit_log: SQLiteApprovalAuditLog, execution_ledger: SQLiteToolExecutionLedger | None = None, *, principal_resolver=None, ledger_binding_resolver=None):
         if not isinstance(audit_log, SQLiteApprovalAuditLog):
             raise TypeError("trusted_sqlite_approval_audit_required")
         if execution_ledger is not None and not isinstance(execution_ledger, SQLiteToolExecutionLedger):
             raise TypeError("execution_ledger_must_be_durable_sqlite")
         if principal_resolver is not None and not callable(principal_resolver):
             raise TypeError("principal_resolver_must_be_callable")
+        if ledger_binding_resolver is not None and not callable(ledger_binding_resolver):
+            raise TypeError("ledger_binding_resolver_must_be_callable")
         self._audit_log = audit_log
         self._execution_ledger = execution_ledger
         self._principal_resolver = principal_resolver
+        self._ledger_binding_resolver = ledger_binding_resolver
 
     @property
     def audit_log(self):
@@ -56,6 +59,29 @@ class ApprovalRecoveryScanner:
             raise ValueError("recovery_scanner_already_uses_a_different_execution_ledger")
         self._execution_ledger = ledger
 
+    def _ledger_binding(self, candidate: ApprovalRecoveryCandidate) -> dict[str, Any]:
+        """Resolve an explicit trusted link between audit and ledger identities."""
+        if self._ledger_binding_resolver is None:
+            raise PermissionError("Approval-to-ledger execution identity is not configured.")
+        try:
+            binding = self._ledger_binding_resolver(candidate)
+        except Exception as exc:
+            raise PermissionError("Approval-to-ledger identity resolution failed closed.") from exc
+        if not isinstance(binding, dict) or set(binding) != {"execution_id", "tool_names"}:
+            raise PermissionError("Approval-to-ledger identity binding is invalid.")
+        execution_id = binding["execution_id"]
+        tool_names = binding["tool_names"]
+        if (
+            not isinstance(execution_id, str) or len(execution_id) != 64
+            or any(char not in "0123456789abcdef" for char in execution_id)
+            or not isinstance(tool_names, (tuple, frozenset))
+            or not tool_names or len(tool_names) > 32
+            or any(not isinstance(name, str) or not name.strip() or len(name) > 128 for name in tool_names)
+            or len(set(tool_names)) != len(tool_names)
+        ):
+            raise PermissionError("Approval-to-ledger identity binding is invalid.")
+        return {"execution_id": execution_id, "tool_names": frozenset(tool_names)}
+
     def scan(self, *, limit: int = 1000) -> tuple[ApprovalRecoveryCandidate, ...]:
         # A broken audit chain invalidates recovery conclusions. Fail closed.
         if not self._audit_log.verify_chain():
@@ -66,21 +92,26 @@ class ApprovalRecoveryScanner:
             ledger_status = "not_configured"
             ledger_records: tuple[dict[str, Any], ...] = ()
             if self._execution_ledger is not None:
-                execution_id = hashlib.sha256(
-                    ("yuki-approved-execution:v1:" + row["pending_id_hash"]).encode("utf-8")
-                ).hexdigest()
-                records = self._execution_ledger.list_for_execution(execution_id)
-                ledger_records = tuple({
-                    "call_id": item["call_id"],
-                    "tool_name": item["tool_name"],
-                    "state": item["state"],
-                    "idempotency_supported": item["idempotency_supported"],
-                } for item in records)
-                states = {item["state"] for item in records}
-                ledger_status = (
-                    "missing" if not records else
-                    next(iter(states)) if len(states) == 1 else "mixed"
-                )
+                try:
+                    binding = self._ledger_binding(ApprovalRecoveryCandidate(**row))
+                    records = self._execution_ledger.list_for_execution(binding["execution_id"])
+                    if any(item.get("tool_name") not in binding["tool_names"] for item in records):
+                        raise RuntimeError("recovery_ledger_tool_identity_mismatch")
+                    ledger_records = tuple({
+                        "call_id": item["call_id"],
+                        "tool_name": item["tool_name"],
+                        "state": item["state"],
+                        "idempotency_supported": item["idempotency_supported"],
+                    } for item in records)
+                    states = {item["state"] for item in records}
+                    ledger_status = (
+                        "missing" if not records else
+                        next(iter(states)) if len(states) == 1 else "mixed"
+                    )
+                except PermissionError:
+                    ledger_status = "identity_unbound"
+                except Exception:
+                    ledger_status = "identity_or_ledger_invalid"
             candidates.append(ApprovalRecoveryCandidate(
                 **row, ledger_status=ledger_status, ledger_records=ledger_records
             ))
@@ -109,17 +140,17 @@ class ApprovalRecoveryScanner:
         if not self._audit_log.verify_chain():
             raise RuntimeError("approval_audit_integrity_check_failed")
 
-        execution_id = hashlib.sha256(
-            ("yuki-approved-execution:v1:" + candidate.pending_id_hash).encode("utf-8")
-        ).hexdigest()
         ledger_records = ()
+        execution_id = None
         if decision in {"executed", "not_executed"}:
             if self._execution_ledger is None:
                 raise PermissionError("Durable execution evidence is required for a final recovery decision.")
+            binding = self._ledger_binding(candidate)
+            execution_id = binding["execution_id"]
             ledger_records = tuple(self._execution_ledger.list_for_execution(execution_id))
             if not ledger_records:
                 raise PermissionError("Execution ledger contains no evidence for this recovery candidate.")
-            if any(item["tool_name"] != candidate.skill_id for item in ledger_records):
+            if any(item.get("tool_name") not in binding["tool_names"] for item in ledger_records):
                 raise RuntimeError("recovery_ledger_tool_identity_mismatch")
             if decision == "executed":
                 if any(item["state"] != "completed" for item in ledger_records):
