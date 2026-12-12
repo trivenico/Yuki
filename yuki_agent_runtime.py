@@ -263,6 +263,10 @@ class TaskStore:
             raise ValueError("event details must be finite strict UTF-8 JSON") from exc
         if len(encoded_bytes) > 4096:
             raise ValueError("event details exceed the durable event limit")
+        # Never extend a chain from an unverified head. This check runs in
+        # the caller's write transaction, so the verified head and append are
+        # protected by the same SQLite transaction boundary.
+        cls._verify_event_chain(db, task_id)
         state = db.execute(
             "SELECT chain_version,event_count,head_hash,integrity_status "
             "FROM agent_task_event_chain_state WHERE task_id=?", (task_id,),
