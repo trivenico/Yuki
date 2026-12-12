@@ -445,7 +445,12 @@ class YukiConversationAPI:
                     # Separate delta frames could be consumed without provenance.
                     cancellation_requested=cancellation.is_set,
                 )
-                publish({"type": "cancelled" if result.get("status") == "cancelled" else "completed", "result": result})
+                terminal_status = result.get("status")
+                terminal_event = (
+                    terminal_status if terminal_status in {"completed", "failed", "cancelled"}
+                    else "failed"
+                )
+                publish({"type": terminal_event, "result": result})
             except TaskResultContextError:
                 publish({"type": "error", "error": "task_result_unavailable"})
             except ConversationNotFound:
