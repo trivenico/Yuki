@@ -257,9 +257,19 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         self.assertIsInstance(send_errors[0], PermissionError)
         self.assertEqual(self.provider.close_count, 0)
 
-    def test_facade_composition_preserves_original_error_when_runtime_close_fails(self):
+    def test_facade_composition_retains_runtime_when_cleanup_fails(self):
         from unittest.mock import patch
-        runtime = type("Runtime", (), {"close": lambda self: (_ for _ in ()).throw(OSError("cleanup failed"))})()
+
+        class Runtime:
+            def __init__(self):
+                self.close_attempts = 0
+
+            def close(self):
+                self.close_attempts += 1
+                if self.close_attempts == 1:
+                    raise OSError("cleanup failed")
+
+        runtime = Runtime()
         with patch(
             "ui.desktop.shared_conversation_session.build_desktop_conversation_runtime",
             return_value=runtime,
@@ -269,13 +279,18 @@ class AuthenticatedDesktopCompositionTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(
                 RuntimeError, "original facade composition failure",
-            ):
+            ) as raised:
                 build_authenticated_desktop_conversation(
                     {"workspace": self.tempdir.name},
                     provider=self.provider,
                     identity=self.identity,
                     sessions=self.sessions,
                 )
+
+        failures = raised.exception.yuki_cleanup_failures
+        self.assertEqual(failures, (runtime,))
+        failures[0].close()
+        self.assertEqual(runtime.close_attempts, 2)
 
     def test_desktop_memory_controls_are_owner_session_checked_and_consent_gated(self):
         memory = CompanionMemory(MemoryStore(Path(self.tempdir.name) / "desktop-memory.json"))
