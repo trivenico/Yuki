@@ -168,7 +168,10 @@ def _close_semantic_verifier_resources(semantic_verifier, verifier_provider):
             return True
         except Exception:
             print("Yuki > Independent verifier cleanup could not complete cleanly; retrying provider cleanup.")
-    return _close_provider_safely(verifier_provider)
+    if verifier_provider is None:
+        return False
+    _close_provider_safely(verifier_provider)
+    return any(closed is verifier_provider for closed in _CLOSED_PROVIDERS)
 
 
 def _reply_to_brain(conversation_runtime, prompt):
