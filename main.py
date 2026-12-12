@@ -79,6 +79,8 @@ def print_help():
   /ask-cloud TASK | PROMPT       Explicitly send an allow-listed task prompt to cloud
   /skill NAME [ARG]              Request one registered skill
   /plan GOAL                     Propose a bounded plan (no automatic execution)
+  /brain plan GOAL               Create supervised durable specialist tasks
+  /brain status PLAN_ID          Show a persisted specialist plan
   /memory add TEXT               Save a local note (approval required)
   /memory list | /memory search QUERY
   /memory delete ID | /memory clear
