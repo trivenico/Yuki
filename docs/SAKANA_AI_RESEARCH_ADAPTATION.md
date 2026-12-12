@@ -218,3 +218,8 @@ The authenticated ingress now re-reads the operator-managed runner identity regi
 The mTLS server loads its client CA and certificate-revocation list into an in-memory TLS context at construction. Replacing the CRL file alone does not refresh an already-running context; a supervised listener restart is required to load updated revocation material. The identity registry is queried per request and provides an additional live authorization check.
 
 The receipt nonce is consumed under a SQLite write transaction. Concurrent exact retransmissions resolve through the immutable receipt lookup and must converge on the original receipt ID; altered payloads remain rejected. Regression coverage for concurrent retransmission and a registry revocation between the two authorization checks has been authored but not executed.
+
+
+### Durable receipt recovery across process restarts
+
+The receipt-ledger regression suite now covers recovery after reopening the SQLite store: the accepted immutable receipt remains retrievable by owner and nonce, an exact signed retransmission resolves to the original receipt ID, and the challenge remains in the consumed state. It also checks that an expired challenge remains marked expired after reopening the ledger. These tests are authored but have not been executed. This validates local SQLite persistence and retry semantics; it does not establish backup/restore readiness, multi-host coordination, or trusted runner execution.
