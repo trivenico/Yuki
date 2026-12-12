@@ -894,3 +894,62 @@ def test_composition_shutdown_closes_semantic_verifier_before_answer_provider():
     )
 
     assert events == ["verifier", "answer_provider"]
+
+def test_task_event_archive_worker_composition_is_explicit_and_uses_task_runtime_store(tmp_path):
+    from main import build_task_event_archive_worker
+    from yuki_agent_runtime import TaskStore
+
+    class Runtime:
+        def __init__(self, store):
+            self.task_store = store
+
+    class Signer:
+        key_id = "test-main-event-key"
+        def sign(self, payload):
+            return b"signature"
+
+    class Verifier:
+        def verify(self, *, key_id, payload, signature):
+            return key_id == "test-main-event-key" and signature == b"signature"
+
+    class Archive:
+        supports_immutable_retention = True
+        def put_immutable(self, **kwargs):
+            raise AssertionError("empty outbox must not write")
+        def get(self, **kwargs):
+            raise AssertionError("empty outbox must not read")
+
+    store = TaskStore(tmp_path / "main-task-store.sqlite3")
+    worker = build_task_event_archive_worker(
+        Runtime(store), signer=Signer(), verifier=Verifier(), archive=Archive(),
+    )
+    assert worker.health().status == "idle"
+    assert not worker.health().thread_alive
+    assert worker.stop()
+    store.close()
+
+
+def test_task_event_archive_worker_composition_rejects_missing_durable_runtime():
+    import pytest
+    from main import build_task_event_archive_worker
+
+    class Signer:
+        key_id = "test-main-event-key"
+        def sign(self, payload):
+            return b"signature"
+
+    class Verifier:
+        def verify(self, **kwargs):
+            return True
+
+    class Archive:
+        supports_immutable_retention = True
+        def put_immutable(self, **kwargs):
+            return {}
+        def get(self, **kwargs):
+            return b""
+
+    with pytest.raises(ValueError, match="durable_task_runtime_required"):
+        build_task_event_archive_worker(
+            None, signer=Signer(), verifier=Verifier(), archive=Archive(),
+        )
