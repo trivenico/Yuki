@@ -210,6 +210,33 @@ def validate_semantic_verification(
             ):
                 claim_item["verdict"] = "uncertain"
 
+    # Task execution output is evidence of what a handler returned, not
+    # independent proof that the returned proposition is true. Require explicit
+    # attribution whenever a claim relies on task-result records. Operator-
+    # confirmed recovery wording is a separate, explicit provenance statement.
+    task_attribution_phrases = (
+        "task result", "task output", "task reported", "task returned",
+        "according to the task", "execution result", "specialist reported",
+        "operator-confirmed", "operator confirmed",
+    )
+    for claim_item in normalized:
+        relies_on_untrusted_task_output = any(
+            isinstance(evidence[ref], Mapping)
+            and evidence[ref].get("trust") == "untrusted_reference"
+            and evidence[ref].get("source") in {
+                "task_result", "task_plan_step_result",
+            }
+            for ref in claim_item["evidence_refs"]
+        )
+        if (
+            relies_on_untrusted_task_output
+            and not any(
+                phrase in claim_item["claim"].casefold()
+                for phrase in task_attribution_phrases
+            )
+        ):
+            claim_item["verdict"] = "uncertain"
+
     # A verifier cannot treat a partial task-plan projection as complete
     # execution history. Claims citing that task's result envelope, step
     # records, or projection-status record become uncertain. Unrelated
