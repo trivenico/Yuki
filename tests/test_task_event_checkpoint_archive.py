@@ -217,6 +217,43 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "payload_invalid"):
             self.archiver.verify_receipt(receipt)
 
+    def test_archive_rejects_provider_retention_metadata_not_in_compliance_mode(self):
+        original = self.archive.get_retention_metadata
+
+        def governance_metadata(**kwargs):
+            metadata = original(**kwargs)
+            metadata["retention_mode"] = "governance"
+            return metadata
+
+        self.archive.get_retention_metadata = governance_metadata
+        try:
+            task = self.store.submit("checkpoint-noncompliance-retention", {}, approval_required=False)
+            result = self.archiver.archive_pending()
+            self.assertEqual(result["failed"], 1)
+            self.assertEqual(
+                self.store.task_event_anchor_status(task_id=task["id"])["counts"]["pending"], 1,
+            )
+        finally:
+            self.archive.get_retention_metadata = original
+
+    def test_receipt_verification_rechecks_live_provider_retention_metadata(self):
+        task, receipt = self._archive_one_and_load_receipt("checkpoint-provider-retention-readback")
+        original = self.archive.get_retention_metadata
+
+        def shortened_metadata(**kwargs):
+            metadata = original(**kwargs)
+            metadata["retention_until"] = (
+                datetime.now(timezone.utc) + timedelta(days=1)
+            ).isoformat()
+            return metadata
+
+        self.archive.get_retention_metadata = shortened_metadata
+        try:
+            with self.assertRaisesRegex(ValueError, "provider_retention_too_short"):
+                self.archiver.verify_receipt(receipt)
+        finally:
+            self.archive.get_retention_metadata = original
+
     def test_archive_rejects_provider_receipt_without_immutability_attestation(self):
         original = self.archive.put_immutable
 
