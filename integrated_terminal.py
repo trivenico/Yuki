@@ -23,7 +23,7 @@ from voice.stt import FasterWhisperSTT, STTError
 from voice.tts import LocalTTS, TTSError
 from voice.wakeword import WakeWordDetector, WakeWordError
 from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
-from providers.factory import create_provider
+from core.provider_application_runtime import build_provider_application_runtime
 from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
@@ -143,8 +143,13 @@ def main():
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
-    provider = create_provider(config)
+    provider_runtime = build_provider_application_runtime(
+        config, state_path=workspace / "provider-selection.json",
+    )
     try:
+        # The shared runtime owns the provider, adapter, and bounded model loop.
+        # Legacy terminal agents borrow the currently selected provider.
+        provider = provider_runtime.adapter.provider
         ai = YukiAgent(provider)
         task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
         local_workers = build_local_worker_runtime(workspace, ai.provider)
@@ -630,7 +635,7 @@ def main():
                 print("Yuki > No live LLM is connected yet. Use /help for supported commands.")
 
     finally:
-        _close_owned_provider(provider)
+        _close_owned_provider(provider_runtime)
 
 
 if __name__ == "__main__":
