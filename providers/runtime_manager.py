@@ -43,6 +43,8 @@ class ProviderRuntimeManager:
         self.provider_factory = provider_factory
         self.catalog_factory = catalog_factory
         self._lock = threading.RLock()
+        self._retired_providers: list[Any] = []
+        self._closed = False
         self._load_persisted_selection()
 
     def catalog(self) -> list[dict[str, Any]]:
@@ -54,6 +56,8 @@ class ProviderRuntimeManager:
             raise ValueError("invalid_provider")
         name = provider_name.strip().lower()
         with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_runtime_manager_closed")
             entries = self.catalog_factory(config=self.config, environ=self.environ)
             selected = next((item for item in entries if item.get("name") == name), None)
             if selected is None or not selected.get("implemented"):
@@ -64,9 +68,20 @@ class ProviderRuntimeManager:
             candidate_config["provider"] = name
             # Construct before changing either active state or persisted state.
             candidate = self.provider_factory(candidate_config, environ=self.environ)
-            self._persist(name)
+            try:
+                self._persist(name)
+            except Exception as persistence_error:
+                close = getattr(candidate, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        persistence_error.yuki_cleanup_failures = (candidate,)
+                raise
+            previous = self.adapter.provider
             self.adapter.provider = candidate
             self.config["provider"] = name
+            self._retire_provider(previous)
             return next(
                 item for item in self.catalog_factory(config=self.config, environ=self.environ)
                 if item.get("name") == name
@@ -98,8 +113,46 @@ class ProviderRuntimeManager:
             candidate = self.provider_factory(candidate_config, environ=self.environ)
         except Exception as exc:
             raise RuntimeError("Cannot initialize the persisted Yuki provider selection.") from exc
+        previous = self.adapter.provider
         self.adapter.provider = candidate
         self.config["provider"] = name
+        self._retire_provider(previous)
+
+    def _retire_provider(self, provider: Any) -> None:
+        if provider is None or provider is self.adapter.provider:
+            return
+        close = getattr(provider, "close", None)
+        if not callable(close):
+            return
+        try:
+            close()
+        except Exception:
+            if all(provider is not item for item in self._retired_providers):
+                self._retired_providers.append(provider)
+
+    def close(self) -> None:
+        """Close active and previously retired providers, retaining failures for retry."""
+        with self._lock:
+            if self._closed:
+                return
+            resources = [self.adapter.provider, *self._retired_providers]
+            remaining = []
+            seen = set()
+            for resource in resources:
+                if resource is None or id(resource) in seen:
+                    continue
+                seen.add(id(resource))
+                close = getattr(resource, "close", None)
+                if not callable(close):
+                    continue
+                try:
+                    close()
+                except Exception:
+                    remaining.append(resource)
+            self._retired_providers = remaining
+            if remaining:
+                raise RuntimeError("Provider runtime manager shutdown was incomplete.")
+            self._closed = True
 
     def _persist(self, name: str) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
