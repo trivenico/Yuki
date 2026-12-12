@@ -49,6 +49,37 @@ from automation.agent_coordinator import SpecialistAgent
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.local_task_runtime import build_local_task_execution_runtime
 from core.terminal_output import sanitize_terminal_text
+from core.task_event_archive_worker import TaskEventArchiveWorker
+from core.task_event_checkpoint_archive import TaskEventCheckpointArchiver
+from core.task_event_checkpoint_archive import (
+    ImmutableTaskEventArchive, TaskEventCheckpointSigner, TaskEventCheckpointVerifier,
+)
+from yuki_agent_runtime import TaskStore
+
+
+def build_task_event_archive_worker(
+    task_runtime, *, signer: TaskEventCheckpointSigner,
+    verifier: TaskEventCheckpointVerifier, archive: ImmutableTaskEventArchive,
+    batch_size: int = 50, start: bool = False,
+) -> TaskEventArchiveWorker:
+    """Compose the optional signed-event archive worker from host-owned adapters.
+
+    Construction is inert by default. The host must explicitly opt in to start;
+    the worker is then registered for shutdown before task-runtime cleanup.
+    """
+    store = getattr(task_runtime, "task_store", None)
+    if not isinstance(store, TaskStore):
+        raise ValueError("durable_task_runtime_required_for_event_archive")
+    archiver = TaskEventCheckpointArchiver(
+        store=store, signer=signer, verifier=verifier, archive=archive,
+    )
+    worker = TaskEventArchiveWorker(archiver, batch_size=batch_size)
+    if type(start) is not bool:
+        raise TypeError("task_event_archive_start_flag_must_be_boolean")
+    if start:
+        worker.start()
+        atexit.register(worker.stop)
+    return worker
 
 
 def _ask_approval(request):
