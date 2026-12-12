@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 
 from core.task_event_checkpoint_archive import TaskEventCheckpointArchiver
+from core.task_event_archive_worker import TaskEventArchiveWorker
 from core.task_event_signing import (
     OSKeyringEd25519Signer, OSKeyringTaskEventKeyProvider,
     PinnedEd25519Verifier, TaskEventKeyStoreError,
@@ -219,6 +220,32 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
                 "retention_until": stored["retention_until"],
                 "archived_at": stored["archived_at"],
             })
+
+    def test_supervised_worker_is_inert_until_explicit_start_and_stops_cleanly(self):
+        worker = TaskEventArchiveWorker(
+            self.archiver, idle_interval_seconds=0.05,
+            error_backoff_initial_seconds=0.05,
+            error_backoff_max_seconds=0.1,
+        )
+        self.assertEqual(worker.health().status, "idle")
+        self.assertFalse(worker.health().thread_alive)
+        worker.start()
+        with self.assertRaisesRegex(RuntimeError, "already_started"):
+            worker.start()
+        self.assertTrue(worker.stop(timeout_seconds=2))
+        self.assertEqual(worker.health().status, "stopped")
+        self.assertFalse(worker.health().thread_alive)
+
+    def test_supervised_worker_run_once_archives_bounded_batch(self):
+        task = self.store.submit("checkpoint-worker", {}, approval_required=False)
+        worker = TaskEventArchiveWorker(self.archiver, batch_size=1)
+        result = worker.run_once()
+        self.assertEqual(result["archived"], 1)
+        self.assertEqual(worker.health().processed, 1)
+        self.assertEqual(worker.health().archived, 1)
+        self.assertEqual(
+            self.store.task_event_anchor_status(task_id=task["id"])["counts"]["archived"], 1,
+        )
 
     def test_legacy_unverified_chain_is_not_archived(self):
         task = self.store.submit("legacy-checkpoint", {}, approval_required=False)
