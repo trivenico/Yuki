@@ -44,6 +44,7 @@ class ProviderRuntimeManager:
         self.catalog_factory = catalog_factory
         self._lock = threading.RLock()
         self._retired_providers: list[Any] = []
+        self._closed_providers: list[Any] = []
         self._closed = False
         self._load_persisted_selection()
 
@@ -140,7 +141,8 @@ class ProviderRuntimeManager:
             remaining = []
             seen = set()
             for resource in resources:
-                if resource is None or id(resource) in seen:
+                if (resource is None or id(resource) in seen
+                        or any(resource is closed for closed in self._closed_providers)):
                     continue
                 seen.add(id(resource))
                 close = getattr(resource, "close", None)
@@ -149,10 +151,12 @@ class ProviderRuntimeManager:
                 try:
                     close()
                 except Exception:
-                    # Keep every failed resource (including the active provider)
-                    # reachable so a later close() can retry it. Successfully
-                    # closed resources are intentionally omitted from this list.
+                    # Keep failed resources reachable for a later close() retry.
                     remaining.append(resource)
+                else:
+                    # Remember successes across retries: the active provider is
+                    # still referenced by the adapter until shutdown completes.
+                    self._closed_providers.append(resource)
             self._retired_providers = remaining
             if remaining:
                 raise RuntimeError("Provider runtime manager shutdown was incomplete.")
