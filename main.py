@@ -35,7 +35,6 @@ from providers.factory import create_provider
 from providers.semantic_verifier import IndependentSemanticVerifier
 from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
-from core.task_agent import ApprovedTaskAgent
 from core.readiness import build_readiness_report
 from core.brain_status import build_brain_status
 from core.brain_dependencies import build_brain_dependency_audit
@@ -326,7 +325,7 @@ def print_help():
   /recovery run NAME | REASON     Request approval for a recovery handler
   /skills                        List registered skills
   /ask PROMPT                    Send a message through verified Brain chat
-  /task GOAL                      Bounded model-guided task; approve each skill call
+  /task GOAL                      Queue a durable model-only task; explicit approval required
   /ask-cloud TASK | PROMPT       Explicitly send an allow-listed task prompt to cloud
   /skill NAME [ARG]              Request one registered skill
   /plan GOAL                     Inspect an Executive Planner proposal (no dispatch)
@@ -497,7 +496,6 @@ def main():
         )
     # Register conversation cleanup before optional worker composition can fail.
     atexit.register(_close_runtime_resources, None, conversation_runtime)
-    task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
     # Specialist workers are an optional capability: a storage/provider setup
     # failure must not prevent the durable conversation loop from starting.
     local_workers = None
@@ -517,6 +515,9 @@ def main():
         print(f"Yuki > Durable task runtime unavailable ({type(exc).__name__}); legacy approval-gated tasks remain available.")
     # The conversation runtime already has an earlier fallback registration.
     atexit.register(_close_runtime_resources, task_runtime, None)
+    # The Brain task agent is the handler owned by the durable task runtime;
+    # do not expose the legacy direct-provider task agent as a parallel path.
+    task_agent = getattr(task_runtime, "agent_handler", None)
     if local_workers is not None:
         atexit.register(local_workers.controller.stop)
     memory_path = workspace / "yuki_memory.json"
@@ -1077,9 +1078,7 @@ def main():
             if not goal:
                 print("Yuki > Provide a task goal: /task summarize the available time and file skills")
                 continue
-            print("Yuki > Preparing a bounded plan. Every skill call requires fresh approval.")
-            result = task_agent.run(goal)
-            print(f"Yuki > Task execution output (not independently semantically verified): {result.message} [status={result.status}, steps={result.steps}]")
+            _run_durable_task(task_runtime, conversation_runtime, goal)
         elif command in {"/brain", "/brain status"}:
             report = build_brain_status(
                 brain_components,
