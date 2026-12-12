@@ -53,6 +53,16 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
                          "provider-selection.json")
         build_workers.assert_called_once_with(directory, provider=provider)
 
+    def test_factory_rejects_step_limit_above_planner_bound(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime"
+        ) as build_provider:
+            with self.assertRaisesRegex(ValueError, "1 to 10"):
+                build_local_brain_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 11}
+                )
+        build_provider.assert_not_called()
+
     def test_close_delegates_to_provider_owner(self):
         provider_runtime = Mock()
         provider_runtime.closed = False
