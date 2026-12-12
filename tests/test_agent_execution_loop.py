@@ -585,7 +585,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
     def test_tool_call_budget_prevents_dispatch(self):
         def model(**kwargs):
             return {"text": "", "tool_calls": {"tool_calls": [
-                {"id": "call_1", "name": "echo", "arguments": {"value": "x" * 1_000}},
+                {"id": "call_1", "name": "echo", "arguments": {"value": "x"}},
                 {"id": "call_2", "name": "echo", "arguments": {"value": "y"}},
             ]}}
         result = AgentExecutionLoop(model, self.protocol, max_tool_calls=1).run(
@@ -697,7 +697,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
         def model(**kwargs):
             calls.append(True)
             return {"text": "", "tool_calls": {"tool_calls": [
-                {"id": "call_1", "name": "echo", "arguments": {"value": "x"}}
+                {"id": "call_1", "name": "echo", "arguments": {"value": "x" * 1_000}}
             ]}}
         result = AgentExecutionLoop(
             model, self.protocol, max_model_turns=3, max_transcript_chars=3_000
