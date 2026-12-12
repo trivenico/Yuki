@@ -1,0 +1,146 @@
+"""Application-level composition shared by Yuki's local CLI surfaces.
+
+The canonical main.py launcher selects a surface; this runtime composes the
+local Brain and persistent conversation services behind that surface. The
+Brain runtime owns the provider. Conversation generation borrows that provider
+and owns only its conversation store, preventing duplicate provider lifetimes.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from core.agent_execution_loop import AgentExecutionLoop
+from core.conversation_application_runtime import (
+    ConversationApplicationRuntime,
+    build_conversation_application_runtime,
+)
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.local_brain_application_runtime import (
+    LocalBrainApplicationRuntime,
+    build_local_brain_application_runtime,
+)
+from core.local_owner_identity import load_or_create_local_owner_id
+from core.resource_lifecycle import ResourceLifecycle
+from core.structured_tool_protocol import StructuredToolProtocol
+from providers.agent_adapter import ProviderAgentAdapter
+
+
+class _DenyAllApplicationTools:
+    """Local conversation chat has no implicit tool execution permissions."""
+
+    def authorize_tool(self, name: str) -> bool:
+        return False
+
+
+class YukiApplicationRuntime:
+    """Own the shared local Brain and conversation application services."""
+
+    def __init__(
+        self,
+        brain_runtime: LocalBrainApplicationRuntime,
+        conversation_runtime: ConversationApplicationRuntime,
+        memory_consent_store: MemoryConsentStore,
+    ) -> None:
+        if not callable(getattr(brain_runtime, "close", None)):
+            raise TypeError("brain_runtime must expose close().")
+        if not callable(getattr(conversation_runtime, "close", None)):
+            raise TypeError("conversation_runtime must expose close().")
+        if not isinstance(memory_consent_store, MemoryConsentStore):
+            raise TypeError("memory_consent_store must be a MemoryConsentStore.")
+        self.brain_runtime = brain_runtime
+        self.conversation_runtime = conversation_runtime
+        self.memory_consent_store = memory_consent_store
+        # Constructed in this order; close conversation storage before releasing
+        # the provider borrowed by its model adapter.
+        self._lifecycle = ResourceLifecycle((brain_runtime, conversation_runtime))
+
+    @property
+    def brain(self):
+        return self.brain_runtime.brain
+
+    @property
+    def workers(self):
+        return self.brain_runtime.workers
+
+    @property
+    def provider(self):
+        return self.brain_runtime.provider
+
+    @property
+    def conversations(self):
+        return self.conversation_runtime.conversations
+
+    @property
+    def owner_id(self) -> str:
+        owner_id = self.conversation_runtime.owner_id
+        if not isinstance(owner_id, str) or not owner_id:
+            raise RuntimeError("local_conversation_owner_unavailable")
+        return owner_id
+
+    @property
+    def closed(self) -> bool:
+        return self._lifecycle.closed
+
+    def close(self) -> None:
+        """Close conversation storage, then the shared provider/Brain runtime."""
+        self._lifecycle.close()
+
+
+def build_yuki_application_runtime(
+    config: dict[str, Any] | None = None,
+) -> YukiApplicationRuntime:
+    """Build the default local CLI runtime with rollback and shared ownership."""
+    from core.config import load_config
+
+    resolved = load_config() if config is None else config
+    if not isinstance(resolved, dict):
+        raise TypeError("config must be a dictionary.")
+    workspace_value = resolved.get("workspace")
+    if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+        raise ValueError("workspace must be a non-empty path.")
+    max_turns = resolved.get("max_agent_steps", 8)
+    if type(max_turns) is not int or not 1 <= max_turns <= 100:
+        raise ValueError("max_agent_steps must be an integer from 1 to 100.")
+
+    workspace = Path(workspace_value).expanduser()
+    workspace.mkdir(parents=True, exist_ok=True)
+    brain_runtime = build_local_brain_application_runtime(resolved, workspace=workspace)
+    try:
+        owner_id = load_or_create_local_owner_id(workspace)
+        provider_adapter = ProviderAgentAdapter(brain_runtime.provider)
+        guarded_tools = GuardedToolRuntime({}, _DenyAllApplicationTools())
+        protocol = StructuredToolProtocol(guarded_tools)
+        agent_loop = AgentExecutionLoop(
+            provider_adapter,
+            protocol,
+            stream_model=(
+                provider_adapter.stream_model
+                if callable(getattr(brain_runtime.provider, "generate_chat_stream", None))
+                else None
+            ),
+            max_model_turns=max_turns,
+            max_tool_calls=1,
+            max_duration_seconds=120,
+        )
+        consent_store = MemoryConsentStore(workspace / "memory-consent.json")
+        memory_for_owner = OwnerMemoryContextFactory(
+            workspace / "owner-memory",
+            consent_for_owner=consent_store.is_enabled,
+        )
+        conversation_runtime = build_conversation_application_runtime(
+            resolved,
+            agent_loop=agent_loop,
+            owner_id=owner_id,
+            memory_for_owner=memory_for_owner,
+        )
+        return YukiApplicationRuntime(
+            brain_runtime, conversation_runtime, consent_store,
+        )
+    except Exception:
+        try:
+            brain_runtime.close()
+        except Exception:
+            pass
+        raise
