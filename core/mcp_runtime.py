@@ -272,6 +272,15 @@ class MCPRuntimeService:
             actor=owner_id, skill_id=skill_id,
         )
 
+    def bind_execution_ledger(self, execution_ledger) -> None:
+        """Bind the application-owned durable ledger before any MCP client is created."""
+        from core.tool_execution_ledger import SQLiteToolExecutionLedger
+        if not isinstance(execution_ledger, SQLiteToolExecutionLedger):
+            raise TypeError("durable_sqlite_mcp_execution_ledger_required")
+        if self._execution_ledger is not None and self._execution_ledger is not execution_ledger:
+            raise ValueError("mcp_execution_ledger_already_bound")
+        self._execution_ledger = execution_ledger
+
     def create_client(
         self,
         *,
