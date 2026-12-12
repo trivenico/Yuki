@@ -695,6 +695,7 @@ def main():
                 # Register the worker stop before the existing runtime fallback
                 # so LIFO shutdown retries the dependency first.
                 atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
+        _close_semantic_verifier_resources(semantic_verifier, verifier_provider)
         _close_runtime_resources(None, conversation_runtime)
         if worker_stopped:
             _close_provider_safely(ai.provider)
