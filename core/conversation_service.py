@@ -1986,6 +1986,25 @@ class ConversationService:
                                 ledger_records = self.tool_execution_ledger.list_for_execution(
                                     item["batch_execution_id"]
                                 )
+                                expected_batch_ids = [
+                                    candidate.get("id")
+                                    for candidate in (getattr(result, "tool_evidence", ()) or ())
+                                    if isinstance(candidate, Mapping)
+                                    and candidate.get("batch_execution_id") == item["batch_execution_id"]
+                                ]
+                                durable_batch_ids = [
+                                    record.get("call_id")
+                                    for record in ledger_records
+                                    if isinstance(record, Mapping)
+                                ] if isinstance(ledger_records, (list, tuple)) else []
+                                if (
+                                    not isinstance(ledger_records, (list, tuple))
+                                    or len(ledger_records) != len(expected_batch_ids)
+                                    or len(durable_batch_ids) != len(ledger_records)
+                                    or len(set(durable_batch_ids)) != len(durable_batch_ids)
+                                    or set(durable_batch_ids) != set(expected_batch_ids)
+                                ):
+                                    raise ValueError("durable tool batch membership does not match dispatched calls")
                                 matching = [
                                     record for record in ledger_records
                                     if isinstance(record, Mapping)
