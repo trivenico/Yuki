@@ -247,6 +247,55 @@ class ExecutionReceiptStoreTests(unittest.TestCase):
             runner_config_digest="d" * 64, manifest_digest="e" * 64,
         ))
 
+    def test_consumed_receipt_and_exact_retry_survive_store_restart(self):
+        payload, signature = self.signed()
+        stored = self.record(payload, signature)
+        reopened = ExecutionReceiptStore(
+            self.path,
+            trusted_runner_keys={"runner-key-1": self.private_key.public_key().public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )},
+        )
+        recovered = reopened.get_for_nonce(owner_id="owner-1", nonce=self.challenge.nonce)
+        self.assertEqual(recovered, stored)
+        retried = reopened.verify_existing_retry(
+            payload=payload, signature=signature,
+            expected_key_id="runner-key-1", expected_nonce=self.challenge.nonce,
+            expected_owner_id="owner-1", expected_experiment_id="experiment-1",
+            expected_evaluation_run_id="evaluation-run-1",
+            expected_candidate_id="candidate-1", expected_candidate_digest="b" * 64,
+            expected_benchmark_id="benchmark-1", expected_benchmark_version=1,
+            expected_benchmark_digest="c" * 64, expected_runner_id="runner-1",
+            expected_runner_config_digest="d" * 64, expected_manifest_digest="e" * 64,
+        )
+        self.assertEqual(retried.receipt_id, stored.receipt_id)
+        self.assertEqual(retried.payload_digest, stored.payload_digest)
+        with sqlite3.connect(self.path) as db:
+            status = db.execute(
+                "SELECT status FROM execution_receipt_challenges WHERE nonce_digest=?",
+                (self.store._nonce_digest(self.challenge.nonce),),
+            ).fetchone()[0]
+        self.assertEqual(status, "consumed")
+
+    def test_expired_challenge_state_is_durable(self):
+        payload, signature = self.signed()
+        with self.assertRaises(SandboxRuntimeError):
+            self.record(payload, signature, now_unix=self.challenge.expires_at_unix)
+        reopened = ExecutionReceiptStore(
+            self.path,
+            trusted_runner_keys={"runner-key-1": self.private_key.public_key().public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )},
+        )
+        with sqlite3.connect(self.path) as db:
+            status = db.execute(
+                "SELECT status FROM execution_receipt_challenges WHERE nonce_digest=?",
+                (reopened._nonce_digest(self.challenge.nonce),),
+            ).fetchone()[0]
+        self.assertEqual(status, "expired")
+
     def test_owner_scoping(self):
         payload, signature = self.signed()
         stored = self.record(payload, signature)
