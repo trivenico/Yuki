@@ -184,7 +184,13 @@ class SQLiteApprovalAuditLog:
                              AND resolution.subject_actor_hash = lifecycle.actor_hash
                              AND resolution.resolution_started_event_id = lifecycle.started_id) AS unresolved,
                        (SELECT created_at FROM approval_audit_events
-                        WHERE event_id = started_id) AS started_at
+                        WHERE event_id = started_id) AS started_at,
+                       (SELECT execution_id FROM approval_audit_events
+                        WHERE event_id = started_id) AS execution_id,
+                       (SELECT call_id FROM approval_audit_events
+                        WHERE event_id = started_id) AS call_id,
+                       (SELECT payload_hash FROM approval_audit_events
+                        WHERE event_id = started_id) AS payload_hash
                 FROM lifecycle
                 WHERE started_id IS NOT NULL
                   AND started_id > COALESCE(terminal_id, 0)
@@ -201,13 +207,16 @@ class SQLiteApprovalAuditLog:
                 LIMIT ?
             """, (limit,)).fetchall()
         candidates = []
-        for pending_hash, actor_hash, skill_id, started_id, unknown_id, unresolved, started_at in rows:
+        for pending_hash, actor_hash, skill_id, started_id, unknown_id, unresolved, started_at, execution_id, call_id, payload_hash in rows:
             candidates.append({
                 "pending_id_hash": pending_hash,
                 "actor_hash": actor_hash,
                 "skill_id": skill_id,
                 "started_event_id": started_id,
                 "started_at": started_at,
+                "execution_id": execution_id,
+                "call_id": call_id,
+                "payload_hash": payload_hash,
                 "status": (
                     "unresolved" if unresolved else
                     "outcome_unknown" if unknown_id is not None and unknown_id > started_id
