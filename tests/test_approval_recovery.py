@@ -7,6 +7,7 @@ from pathlib import Path
 from core.approval_audit import SQLiteApprovalAuditLog
 from core.approval_recovery import ApprovalRecoveryScanner
 from core.tool_execution_ledger import SQLiteToolExecutionLedger
+from automation.workflow_approval import AuthenticatedPrincipal
 
 
 class ApprovalRecoveryScannerTests(unittest.TestCase):
@@ -25,7 +26,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit.append(event_type="executed", pending_id="pending-complete",
                          actor="owner", skill_id="notes.write")
 
-            candidates = ApprovalRecoveryScanner(audit).scan()
+            candidates = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin")).scan()
             self.assertEqual([item.status for item in candidates],
                              ["interrupted", "outcome_unknown"])
             self.assertEqual(len(candidates), 2)
@@ -99,17 +100,17 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             with sqlite3.connect(path) as db:
                 db.execute("UPDATE approval_audit_events SET skill_id = 'tampered'")
             with self.assertRaisesRegex(RuntimeError, "integrity_check_failed"):
-                ApprovalRecoveryScanner(audit).scan()
+                ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin")).scan()
 
     def test_resolution_is_append_only_reasoned_and_removes_candidate_without_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-1",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit)
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             candidate = scanner.scan()[0]
             event_id = scanner.resolve(
-                candidate, operator_id="admin-1", decision="executed",
+                candidate, request_context="trusted-admin", decision="executed",
                 reason="Verified provider receipt and matching message identifier",
             )
             self.assertGreater(event_id, candidate.started_event_id)
@@ -127,16 +128,16 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-1",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit)
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             candidate = scanner.scan()[0]
             with self.assertRaisesRegex(ValueError, "recovery_reason_required"):
-                scanner.resolve(candidate, operator_id="admin", decision="executed", reason="no")
+                scanner.resolve(candidate, request_context="trusted-admin", decision="executed", reason="no")
             with self.assertRaisesRegex(ValueError, "invalid_recovery_decision"):
-                scanner.resolve(candidate, operator_id="admin", decision="retry", reason="Enough evidence to resolve this incident")
-            scanner.resolve(candidate, operator_id="admin", decision="not_executed",
+                scanner.resolve(candidate, request_context="trusted-admin", decision="retry", reason="Enough evidence to resolve this incident")
+            scanner.resolve(candidate, request_context="trusted-admin", decision="not_executed",
                             reason="Provider confirms no side effect occurred")
             with self.assertRaisesRegex(ValueError, "recovery_already_resolved"):
-                scanner.resolve(candidate, operator_id="admin2", decision="executed",
+                scanner.resolve(candidate, request_context="trusted-admin", decision="executed",
                                 reason="A conflicting later review was attempted")
 
     def test_resolution_rejects_candidate_after_execution_becomes_terminal(self):
@@ -144,13 +145,13 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-terminal",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit)
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             stale_candidate = scanner.scan()[0]
             audit.append(event_type="executed", pending_id="pending-terminal",
                          actor="owner-1", skill_id="email.send")
             with self.assertRaisesRegex(ValueError, "recovery_candidate_stale"):
                 scanner.resolve(
-                    stale_candidate, operator_id="admin-1", decision="executed",
+                    stale_candidate, request_context="trusted-admin", decision="executed",
                     reason="Verified provider receipt and matching message identifier",
                 )
 
@@ -159,13 +160,13 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-retry",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit)
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             stale_candidate = scanner.scan()[0]
             audit.append(event_type="execution_started", pending_id="pending-retry",
                          actor="owner-1", skill_id="email.send")
             with self.assertRaisesRegex(ValueError, "recovery_candidate_stale"):
                 scanner.resolve(
-                    stale_candidate, operator_id="admin-1", decision="not_executed",
+                    stale_candidate, request_context="trusted-admin", decision="not_executed",
                     reason="Provider confirms no side effect occurred",
                 )
 
@@ -174,9 +175,9 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             audit.append(event_type="execution_started", pending_id="pending-1",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit)
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             candidate = scanner.scan()[0]
-            scanner.resolve(candidate, operator_id="admin-1", decision="unresolved",
+            scanner.resolve(candidate, request_context="trusted-admin", decision="unresolved",
                             reason="Current provider evidence is inconclusive")
             visible = scanner.scan()
             self.assertEqual(len(visible), 1)
@@ -185,14 +186,53 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
                             reason="Later verified receipt confirms execution")
             self.assertEqual(scanner.scan(), ())
 
+    def test_resolution_requires_trusted_admin_principal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-auth",
+                         actor="owner-1", skill_id="email.send")
+            candidate = ApprovalRecoveryScanner(audit).scan()[0]
+            with self.assertRaisesRegex(PermissionError, "not configured"):
+                ApprovalRecoveryScanner(audit).resolve(
+                    candidate, request_context="untrusted", decision="executed",
+                    reason="Verified provider receipt and matching message identifier",
+                )
+            for principal in (
+                AuthenticatedPrincipal("user-1", "session-user", frozenset({"approval:recovery:resolve"}), "user"),
+                AuthenticatedPrincipal("operator-1", "session-operator", frozenset({"workflow:approve"}), "operator"),
+                AuthenticatedPrincipal("admin-2", "session-admin", frozenset({"workflow:approve"}), "admin"),
+            ):
+                scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _, p=principal: p)
+                with self.assertRaises(PermissionError):
+                    scanner.resolve(
+                        candidate, request_context="trusted", decision="executed",
+                        reason="Verified provider receipt and matching message identifier",
+                    )
+            self.assertEqual(ApprovalRecoveryScanner(audit).scan()[0], candidate)
+
+    def test_resolution_rejects_untrusted_resolver_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            audit.append(event_type="execution_started", pending_id="pending-forged",
+                         actor="owner-1", skill_id="email.send")
+            candidate = ApprovalRecoveryScanner(audit).scan()[0]
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: {
+                "actor_id": "forged", "permissions": ["approval:recovery:resolve"], "role": "admin"
+            })
+            with self.assertRaises(PermissionError):
+                scanner.resolve(
+                    candidate, request_context="forged", decision="executed",
+                    reason="Verified provider receipt and matching message identifier",
+                )
+
     def test_resolution_reason_hash_is_integrity_protected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "audit.sqlite3")
             audit = SQLiteApprovalAuditLog(path)
             audit.append(event_type="execution_started", pending_id="pending-1",
                          actor="owner-1", skill_id="email.send")
-            scanner = ApprovalRecoveryScanner(audit)
-            scanner.resolve(scanner.scan()[0], operator_id="admin",
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
+            scanner.resolve(scanner.scan()[0], request_context="trusted-admin",
                             decision="unresolved",
                             reason="Insufficient external evidence to determine outcome")
             import sqlite3
@@ -206,7 +246,7 @@ class ApprovalRecoveryScannerTests(unittest.TestCase):
     def test_scan_limit_is_validated(self):
         with tempfile.TemporaryDirectory() as tmp:
             audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
-            scanner = ApprovalRecoveryScanner(audit)
+            scanner = ApprovalRecoveryScanner(audit, principal_resolver=lambda _: AuthenticatedPrincipal("admin-1", "session-admin", frozenset({"approval:recovery:resolve"}), "admin"))
             for limit in (0, -1, 10001, True):
                 with self.assertRaises(ValueError):
                     scanner.scan(limit=limit)
