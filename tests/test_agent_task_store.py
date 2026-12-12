@@ -82,6 +82,40 @@ class AgentTaskStoreTests(unittest.TestCase):
         self.assertEqual(result.executions[0].status, "cancelled")
         self.assertEqual(calls, [])
 
+    def test_history_events_and_health_check(self):
+        self.store.create_execution("history-run", self.tasks)
+        self.store.transition("history-run", "research", "running", agent="researcher")
+        self.store.transition("history-run", "research", "failed", reason="controlled failure")
+        summary = self.store.list_executions(status="failed", limit=10)
+        self.assertEqual(summary[0]["execution_id"], "history-run")
+        events = self.store.list_events("history-run")
+        self.assertEqual([event["event"] for event in events],
+                         ["execution_created", "task_transition", "task_transition"])
+        health = self.store.health_check()
+        self.assertTrue(health["healthy"])
+        self.assertEqual(health["integrity"], "ok")
+        self.assertEqual(health["status_counts"]["failed"], 1)
+
+    def test_retry_requires_attribution_and_preserves_original_execution(self):
+        self.store.create_execution("source-run", self.tasks)
+        self.store.transition("source-run", "research", "running", agent="researcher")
+        self.store.transition("source-run", "research", "failed", reason="temporary issue")
+        self.assertTrue(self.store.prepare_retry(
+            "source-run", "retry-run", ["research"], approved_by="operator-1"
+        ))
+        self.assertEqual(self.store.get_execution("source-run")[0]["status"], "failed")
+        self.assertEqual(self.store.get_execution("retry-run")[0]["status"], "pending")
+        retry_events = self.store.list_events("retry-run")
+        self.assertEqual(retry_events[0]["event"], "retry_prepared")
+        self.assertEqual(retry_events[0]["actor"], "operator-1")
+
+    def test_completed_tasks_cannot_be_selected_for_retry(self):
+        self.store.create_execution("done-run", self.tasks)
+        self.store.transition("done-run", "research", "running")
+        self.store.transition("done-run", "research", "completed", result={"ok": True})
+        with self.assertRaisesRegex(ValueError, "non-completed terminal"):
+            self.store.prepare_retry("done-run", "bad-retry", ["research"], approved_by="operator-1")
+
 
 if __name__ == "__main__":
     unittest.main()
