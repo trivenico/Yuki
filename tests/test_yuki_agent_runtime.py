@@ -58,6 +58,42 @@ class TaskStoreTests(unittest.TestCase):
         events = self.store.events(task["id"])
         self.assertEqual([event["event"] for event in events], ["submitted"])
 
+    def test_task_event_hash_chain_detects_historical_mutation(self):
+        task = self.store.submit("integrity", {"scope": "task-events"}, approval_required=False)
+        status = self.store.event_chain_status(task["id"])
+        self.assertTrue(status["valid"])
+        self.assertEqual(status["integrity_status"], "verified")
+        events = self.store.events(task["id"])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["chain_version"], 1)
+        self.assertEqual(events[0]["previous_hash"], "0" * 64)
+        self.assertEqual(len(events[0]["event_hash"]), 64)
+
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET details_json=? WHERE task_id=?",
+                ('{"scope":"rewritten"}', task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "task event chain digest mismatch"):
+            self.store.events(task["id"])
+
+    def test_legacy_task_event_chain_is_explicitly_unverified_after_migration(self):
+        task = self.store.submit("legacy", {}, approval_required=False)
+        with self.store._session() as db:
+            db.execute(
+                "DELETE FROM agent_task_event_chain_state WHERE task_id=?",
+                (task["id"],),
+            )
+            db.execute(
+                "UPDATE agent_task_events SET chain_version=NULL,previous_hash=NULL,event_hash=NULL "
+                "WHERE task_id=?", (task["id"],),
+            )
+        reopened = TaskStore(self.store.database)
+        status = reopened.event_chain_status(task["id"])
+        self.assertTrue(status["valid"])
+        self.assertEqual(status["integrity_status"], "legacy_unverified")
+        self.assertEqual(status["event_count"], 1)
+
     def test_completion_persists_result_and_event_ledger(self):
         task = self.store.submit("test", {"n": 1}, approval_required=False)
         self.store.claim_next("worker")
