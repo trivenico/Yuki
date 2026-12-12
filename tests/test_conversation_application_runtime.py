@@ -41,6 +41,47 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
             reopened = ConversationStore(Path(directory) / "conversations.sqlite3")
             self.assertEqual(reopened.list_conversations(owner_id="local-owner-123"), [])
 
+    def test_active_conversation_shutdown_defers_all_dependent_resources(self):
+        class CloseOnce:
+            def __init__(self):
+                self.calls = 0
+            def close(self):
+                self.calls += 1
+
+        class TrackedStore(ConversationStore):
+            def __init__(self, path):
+                super().__init__(path)
+                self.close_calls = 0
+            def close(self):
+                self.close_calls += 1
+                super().close()
+
+        with tempfile.TemporaryDirectory() as directory:
+            memory = CloseOnce()
+            owner = CloseOnce()
+            store = TrackedStore(Path(directory) / "active-close.sqlite3")
+            runtime = build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), store_factory=lambda config: store,
+                memory_for_owner=memory, owner_loop_lifecycle=owner,
+            )
+            original_close = runtime.conversations.close
+
+            def refuse_close():
+                raise RuntimeError("conversation_service_has_active_replies")
+
+            runtime.conversations.close = refuse_close
+            with self.assertRaisesRegex(RuntimeError, "shutdown was incomplete"):
+                runtime.close()
+            self.assertEqual(memory.calls, 0)
+            self.assertEqual(owner.calls, 0)
+            self.assertEqual(store.close_calls, 0)
+
+            runtime.conversations.close = original_close
+            runtime.close()
+            self.assertEqual(memory.calls, 1)
+            self.assertEqual(owner.calls, 1)
+            self.assertEqual(store.close_calls, 1)
+
     def test_runtime_refreshes_approval_recovery_candidates(self):
         with tempfile.TemporaryDirectory() as directory:
             audit = SQLiteApprovalAuditLog(str(Path(directory) / "approval-audit.sqlite3"))
