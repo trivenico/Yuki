@@ -211,9 +211,6 @@ class SQLiteToolExecutionLedger:
                                        payload_hash=digest, created_at=now)
                 if row[2] != tool_name or row[3] != digest or bool(row[5]) != idempotency_supported:
                     raise ExecutionLedgerConflict("execution identity already exists with different content.")
-                self._append_event(db, execution_id=execution_id, call_id=call_id,
-                                   event_type="fenced_not_executed", tool_name=row[2],
-                                   payload_hash=row[3], created_at=now)
                 db.execute("COMMIT")
                 return self._record(row)
             except Exception:
@@ -334,9 +331,13 @@ class SQLiteToolExecutionLedger:
                     WHERE execution_id=? AND call_id=?""", (execution_id, call_id)).fetchone()
                 if row is None or row[4] not in {"prepared", "claimed"}:
                     raise ExecutionLedgerConflict("ledger_cannot_prove_non_execution")
-                db.execute("""INSERT OR IGNORE INTO tool_execution_recovery_fences
+                inserted = db.execute("""INSERT OR IGNORE INTO tool_execution_recovery_fences
                     (execution_id,call_id,decision,created_at) VALUES (?,?,?,?)""",
-                    (execution_id, call_id, "not_executed", now))
+                    (execution_id, call_id, "not_executed", now)).rowcount
+                if inserted:
+                    self._append_event(db, execution_id=execution_id, call_id=call_id,
+                                       event_type="fenced_not_executed", tool_name=row[2],
+                                       payload_hash=row[3], created_at=now)
                 db.execute("COMMIT")
                 return self._record(row)
             except Exception:
