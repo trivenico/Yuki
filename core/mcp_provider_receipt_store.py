@@ -30,7 +30,13 @@ class SQLiteMCPProviderReceiptStore:
                 PRIMARY KEY(owner_id, execution_id, call_id))""")
             db.execute("""CREATE TABLE IF NOT EXISTS mcp_provider_receipt_replays (
                 provider_id TEXT NOT NULL, account_id TEXT NOT NULL, receipt_id TEXT NOT NULL,
-                claimed_at TEXT NOT NULL, PRIMARY KEY(provider_id, account_id, receipt_id))""")
+                execution_id TEXT, call_id TEXT, claimed_at TEXT NOT NULL,
+                PRIMARY KEY(provider_id, account_id, receipt_id))""")
+            replay_columns = {row[1] for row in db.execute("PRAGMA table_info(mcp_provider_receipt_replays)")}
+            if "execution_id" not in replay_columns:
+                db.execute("ALTER TABLE mcp_provider_receipt_replays ADD COLUMN execution_id TEXT")
+            if "call_id" not in replay_columns:
+                db.execute("ALTER TABLE mcp_provider_receipt_replays ADD COLUMN call_id TEXT")
 
     @contextmanager
     def _connect(self):
@@ -102,15 +108,24 @@ class SQLiteMCPProviderReceiptStore:
         if hashlib.sha256(receipt.encode("utf-8")).hexdigest() != digest:
             raise RuntimeError("provider_receipt_store_integrity_failure")
         return receipt
-    def claim_replay(self, provider_id: str, account_id: str, receipt_id: str) -> bool:
+    def claim_replay(self, provider_id: str, account_id: str, receipt_id: str,
+                     execution_id: str, call_id: str) -> bool:
         for value, field in ((provider_id,"provider_id"),(account_id,"account_id"),
-                             (receipt_id,"receipt_id")):
+                             (receipt_id,"receipt_id"),(execution_id,"execution_id"),
+                             (call_id,"call_id")):
             self._validate_text(value, field)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            cursor = db.execute("""INSERT OR IGNORE INTO mcp_provider_receipt_replays
-                (provider_id,account_id,receipt_id,claimed_at) VALUES (?,?,?,?)""",
-                (provider_id,account_id,receipt_id,datetime.now(timezone.utc).isoformat()))
-            claimed = cursor.rowcount == 1
+            row = db.execute("""SELECT execution_id,call_id FROM mcp_provider_receipt_replays
+                WHERE provider_id=? AND account_id=? AND receipt_id=?""",
+                (provider_id,account_id,receipt_id)).fetchone()
+            if row is not None:
+                db.commit()
+                return row == (execution_id, call_id)
+            db.execute("""INSERT INTO mcp_provider_receipt_replays
+                (provider_id,account_id,receipt_id,execution_id,call_id,claimed_at)
+                VALUES (?,?,?,?,?,?)""",
+                (provider_id,account_id,receipt_id,execution_id,call_id,
+                 datetime.now(timezone.utc).isoformat()))
             db.commit()
-            return claimed
+            return True
