@@ -529,6 +529,18 @@ class ConversationAPITests(unittest.TestCase):
         self.assertIn("event: delta\n", stream)
         self.assertIn('"text":"Hello "', stream)
         self.assertIn("event: completed\n", stream)
+        completed_frame = next(
+            frame for frame in stream.split("\\n\\n")
+            if frame.startswith("event: completed\\n")
+        )
+        completed_payload = json.loads(
+            next(line[6:] for line in completed_frame.splitlines() if line.startswith("data: "))
+        )
+        self.assertIn("verification", completed_payload["result"])
+        self.assertEqual(
+            completed_payload["result"]["verification"]["semantic_entailment"],
+            "not_proven",
+        )
         history = self.app.conversations.history(
             owner_id=self.user.user_id, conversation_id=cid
         )
