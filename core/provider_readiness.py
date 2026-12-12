@@ -17,7 +17,7 @@ def build_provider_readiness(
     if not isinstance(config, Mapping):
         raise TypeError("config must be a mapping")
     env = os.environ if environ is None else environ
-    provider = str(env.get("YUKI_PROVIDER", config.get("provider", "openai"))).strip().lower()
+    provider = str(config.get("provider", "openai")).strip().lower()
     if provider not in {"openai", "ollama", "gemini", "hybrid"}:
         return {
             "provider": provider or "unknown",
@@ -56,10 +56,11 @@ def build_provider_readiness(
         executable = executable_finder("ollama")
         model = str(env.get("YUKI_OLLAMA_MODEL", config.get("ollama_model", ""))).strip()
         raw_tasks = str(env.get("YUKI_CLOUD_TASKS", "")).strip()
+        cloud_model = str(env.get("YUKI_CLOUD_MODEL", "")).strip()
         cloud_key_env = str(env.get("YUKI_CLOUD_API_KEY_ENV", "OPENAI_API_KEY")).strip()
         cloud_key_present = bool(str(env.get(cloud_key_env, "")).strip()) if cloud_key_env.isidentifier() else False
         ready = bool(executable and model)
-        cloud_ready = bool(raw_tasks and cloud_key_present)
+        cloud_ready = bool(raw_tasks and cloud_model and cloud_key_present)
         detail = (
             "Local Ollama route is configured; explicitly allow-listed cloud tasks "
             + ("also have credentials configured." if cloud_ready else "are not fully configured.")
