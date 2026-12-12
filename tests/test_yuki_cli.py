@@ -60,7 +60,7 @@ class YukiCliTests(unittest.TestCase):
             def reply(self, **kwargs):
                 self.reply_calls += 1
                 return {
-                    "answer": "saved \\x1b[31manswer\\x1b[0m", "version": 2, "status": "completed",
+                    "answer": "saved \x1b[31manswer\x1b[0m", "version": 2, "status": "completed",
                     "verification": {
                         "citation_integrity": "passed",
                         "independent_verifier": "unavailable",
