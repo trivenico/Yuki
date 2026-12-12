@@ -444,7 +444,7 @@ class TaskStore:
                 status = "failed" if (
                     (lease_invalid and not row["cancel_requested"])
                     or unresolved_action
-                    or (claimed_action and not row["cancel_requested"])
+                    or claimed_action
                     or requires_plan_recovery
                 ) else (
                     "cancelled" if row["cancel_requested"] else (
