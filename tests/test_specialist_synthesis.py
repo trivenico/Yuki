@@ -63,6 +63,8 @@ class SpecialistSynthesisTests(unittest.TestCase):
         self.assertEqual(finding.task_id, completed.task_id)
         self.assertEqual(finding.specialist, "researcher")
         self.assertFalse(finding.verified_externally)
+        self.assertIn("Generated output has not been independently verified.", finding.limitations)
+        self.assertIn("No external sources or tools were consulted by this worker.", finding.limitations)
         self.assertTrue(report.requires_human_review)
         self.assertEqual(report.conflict_review, "not_performed")
 
