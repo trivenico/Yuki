@@ -395,19 +395,37 @@ No model-directed tool execution or autonomous project editing is enabled. AI an
 
 
 _CLOSED_RUNTIME_OBJECTS = []
+_RUNTIME_WORKER_GUARDS = {}
+
+
+def _register_runtime_worker_guard(runtime, controller):
+    """Associate a runtime with workers that may still be using its resources."""
+    if runtime is not None and controller is not None:
+        _RUNTIME_WORKER_GUARDS.setdefault(id(runtime), []).append(controller)
+
+
+def _worker_shutdown_confirmed(runtime):
+    for controller in _RUNTIME_WORKER_GUARDS.get(id(runtime), ()):
+        try:
+            if controller.status().get("thread_alive"):
+                return False
+        except Exception:
+            return False
+    return True
 
 
 def _close_runtime_resources(task_runtime=None, conversation_runtime=None):
-    """Close each host-owned durable runtime at most once, in dependency order."""
+    """Close durable runtimes only after every registered dependent worker stops."""
     for label, runtime in (("durable task runtime", task_runtime), ("durable conversation storage", conversation_runtime)):
         if runtime is None or any(closed is runtime for closed in _CLOSED_RUNTIME_OBJECTS):
+            continue
+        if not _worker_shutdown_confirmed(runtime):
+            print(f"Yuki > {label} cleanup deferred while a dependent worker is active or unconfirmed.")
             continue
         close = getattr(runtime, "close", None)
         if not callable(close):
             continue
-        # Record only successful closes. Some runtimes (notably the task
-        # runtime) intentionally reject shutdown while a worker is still alive;
-        # a later atexit pass must be allowed to retry after worker stop.
+        # Record only successful closes so a later atexit pass can retry.
         try:
             close()
         except Exception:
@@ -566,6 +584,8 @@ def main():
     task_agent = getattr(task_runtime, "agent_handler", None)
     if local_workers is not None:
         _register_provider_worker_guard(ai.provider, local_workers.controller)
+        _register_runtime_worker_guard(task_runtime, local_workers.controller)
+        _register_runtime_worker_guard(conversation_runtime, local_workers.controller)
         atexit.register(local_workers.controller.stop, timeout_seconds=30.0)
     memory_path = workspace / "yuki_memory.json"
     memory = MemoryStore(memory_path)
