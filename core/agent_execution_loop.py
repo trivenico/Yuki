@@ -31,6 +31,7 @@ class AgentExecutionResult:
     tool_calls: int
     elapsed_seconds: float
     pending_approval_ids: tuple[str, ...] = ()
+    tool_evidence: tuple[Mapping[str, Any], ...] = ()
 
 
 def validate_model_request_budget(
@@ -288,6 +289,7 @@ class AgentExecutionLoop:
         ]
         turns = 0
         calls_total = 0
+        tool_evidence: list[dict[str, Any]] = []
         self._event("agent.started", user_chars=len(user_text), tool_count=len(tools))
 
         while turns < self.max_model_turns:
@@ -466,8 +468,10 @@ class AgentExecutionLoop:
                 if not text.strip():
                     raise AgentExecutionError("model returned neither a final answer nor tool calls.")
                 self._event("agent.completed", model_turns=turns, tool_calls=calls_total)
-                return AgentExecutionResult("completed", text.strip(), turns, calls_total,
-                                            max(0.0, self.clock() - started))
+                return AgentExecutionResult(
+                    "completed", text.strip(), turns, calls_total,
+                    max(0.0, self.clock() - started), tool_evidence=tuple(tool_evidence),
+                )
 
             if not allow_tool_calls:
                 # Cancellation can arrive after the model response but before
@@ -573,6 +577,14 @@ class AgentExecutionLoop:
                 formatted = self.tool_protocol.format_results(
                     results, expected_calls=parsed, execution_id=batch_execution_id,
                 )
+                # Preserve the exact bounded records that were appended to the
+                # next model turn. ConversationService may bind them to the
+                # durable execution identity before independent verification.
+                decoded_results = json.loads(formatted)
+                batch_evidence = decoded_results.get("tool_results") if isinstance(decoded_results, Mapping) else None
+                if not isinstance(batch_evidence, list) or len(batch_evidence) != len(results):
+                    raise AgentExecutionError("formatted tool evidence is invalid.")
+                tool_evidence.extend(dict(item) for item in batch_evidence)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc
