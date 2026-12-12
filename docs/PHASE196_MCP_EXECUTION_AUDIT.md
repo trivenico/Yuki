@@ -48,3 +48,8 @@ The local `MCPPluginSkill` now receives a private SQLite execution ledger and ap
 ### Recovery scanner composition
 
 Both MCP entrypoints now expose a recovery scanner bound to the exact audit and execution-ledger instances used for dispatch. The local skill registry composes its scanner alongside the private workspace stores. The policy-bound API runtime composes the scanner from its own audit log when a ledger is injected or bound. MCP audit skill identifiers contain a SHA-256 digest of the exact tool name and a separate non-reversible provider/account scope digest; recovery verifies the tool digest against the ledger record and checks the audited execution ID, call ID, and payload digest. Generic approval/workflow recovery still requires its explicit trusted binding resolver. This avoids guessing generic multi-call execution mappings from MCP-specific metadata.
+
+
+### Mandatory API policy-bound execution ledger
+
+The OAuth/policy-bound MCP runtime now refuses to create a dispatch-capable client unless a durable SQLite execution ledger has been injected or bound by the application. Discovery and policy inspection remain available without a ledger, but tool invocation cannot proceed through the compatibility-only path. API deployments must configure `tool_execution_ledger_path` or inject the application's shared ledger before creating MCP clients. This is a fail-closed runtime guard; it does not automatically coordinate separate processes unless they are configured to use the same protected database files.
