@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import shlex
+import uuid
 
 from companion import DEFAULT_PERSONA
 from companion.memory import MemoryStore
@@ -32,6 +33,7 @@ from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
 from automation.local_worker_runtime import build_local_worker_runtime
+from automation.agent_coordinator import SubtaskSpec
 
 
 def _ask_approval(request):
@@ -273,6 +275,59 @@ def main():
             print(f"Yuki > {response.message}")
             if response.ok and response.data is not None:
                 print(response.data)
+        elif command.startswith("/brain plan "):
+            goal = command[len("/brain plan "):].strip()
+            try:
+                # The deterministic planner creates a bounded DAG. The durable
+                # specialist coordinator routes each capability to a registered
+                # handler and persists tasks; workers still require their own
+                # approval and explicit dashboard dispatch.
+                tasks = planner.decompose(goal)
+                plan = local_workers.coordinator.submit(
+                    actor_id=local_workers.operator_actor_id,
+                    idempotency_key="main-brain:" + uuid.uuid4().hex,
+                    subtasks=[
+                        SubtaskSpec(
+                            subtask_id=task.task_id,
+                            description=task.description,
+                            required_capabilities=task.required_capabilities,
+                            depends_on=task.depends_on,
+                            requires_approval=task.requires_approval,
+                        )
+                        for task in tasks
+                    ],
+                )
+                plan = local_workers.coordinator.advance(
+                    actor_id=local_workers.operator_actor_id,
+                    plan_id=plan.plan_id,
+                )
+                print(f"Yuki Brain plan: {plan.plan_id}")
+                for item in plan.subtasks:
+                    print(
+                        f"- {item.subtask_id} -> {item.agent_id}: {item.status}"
+                        + (f" (task {item.task_id})" if item.task_id else "")
+                    )
+                print(
+                    "Yuki > Specialist tasks are persisted. Any required approvals "
+                    "and execution remain in the supervised dashboard."
+                )
+            except (ValueError, PermissionError, KeyError, RuntimeError) as exc:
+                print(f"Yuki > Brain planning/dispatch failed safely: {type(exc).__name__}.")
+        elif command.startswith("/brain status "):
+            plan_id = command[len("/brain status "):].strip()
+            try:
+                plan = local_workers.coordinator.get_plan(
+                    actor_id=local_workers.operator_actor_id,
+                    plan_id=plan_id,
+                )
+                print(f"Yuki Brain plan: {plan.plan_id}")
+                for item in plan.subtasks:
+                    print(
+                        f"- {item.subtask_id} -> {item.agent_id}: {item.status}"
+                        + (f" (task {item.task_id})" if item.task_id else "")
+                    )
+            except (PermissionError, KeyError, ValueError) as exc:
+                print(f"Yuki > Brain plan unavailable: {type(exc).__name__}.")
         elif command.startswith("/plan "):
             goal = command[len("/plan "):].strip()
             try:
