@@ -78,6 +78,30 @@ class ConversationToolRecoveryAuditTests(unittest.TestCase):
         with self.assertRaises(ConversationToolRecoveryAuditError):
             self.audit.list_events(owner_id="owner-a", conversation_id="conversation-123456")
 
+    def test_latest_event_returns_verified_complete_call_binding(self):
+        self._append(decision="not_executed")
+        event = self.audit.latest_event(
+            owner_id="owner-a", conversation_id="conversation-123456",
+            execution_id="a" * 64, call_id="call_1",
+        )
+        self.assertEqual(event["request_id"], "request-1")
+        self.assertEqual(event["action_digest"], "b" * 64)
+        self.assertEqual(event["tool_name"], "mail.send")
+        self.assertEqual(event["decision"], "not_executed")
+
+    def test_latest_event_fails_closed_when_global_chain_is_tampered(self):
+        self._append(decision="not_executed")
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "UPDATE conversation_tool_recovery_events SET request_id='other-request' "
+                "WHERE event_id=1"
+            )
+        with self.assertRaises(ConversationToolRecoveryAuditError):
+            self.audit.latest_event(
+                owner_id="owner-a", conversation_id="conversation-123456",
+                execution_id="a" * 64, call_id="call_1",
+            )
+
     def test_invalid_decision_and_short_reason_are_rejected(self):
         with self.assertRaises(ValueError):
             self._append(decision="replay")
