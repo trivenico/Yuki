@@ -227,8 +227,9 @@ class MCPRuntimeService:
         current_scanner = self._recovery_scanner
         original_scanner = state["recovery_scanner"]
         if current_scanner is not None and current_scanner is not original_scanner:
-            current_scanner._execution_ledger = None
-            current_scanner._provider_receipt_verifier = None
+            with current_scanner._binding_lock:
+                current_scanner._execution_ledger = None
+                current_scanner._provider_receipt_verifier = None
         self._execution_ledger = state["execution_ledger"]
         self._recovery_scanner = original_scanner
         self._provider_receipt_verifier = state["provider_receipt_verifier"]
@@ -238,8 +239,9 @@ class MCPRuntimeService:
         else:
             self._provider_receipt_store = state["provider_receipt_store"]
         if original_scanner is not None:
-            original_scanner._execution_ledger = state["scanner_execution_ledger"]
-            original_scanner._provider_receipt_verifier = state["scanner_verifier"]
+            with original_scanner._binding_lock:
+                original_scanner._execution_ledger = state["scanner_execution_ledger"]
+                original_scanner._provider_receipt_verifier = state["scanner_verifier"]
         verifier = state["provider_receipt_verifier"]
         if verifier is not None:
             verifier._replay_guard = state["verifier_replay_guard"]
@@ -280,8 +282,9 @@ class MCPRuntimeService:
         )
         # Commit the binding only after every fallible validation step passed.
         verifier._replay_guard = receipt_store.claim_replay
+        with self._recovery_scanner._binding_lock:
+            self._recovery_scanner._provider_receipt_verifier = verifier
         self._provider_receipt_verifier = verifier
-        self._recovery_scanner._provider_receipt_verifier = verifier
         self._provider_receipt_sink = sink
         self._provider_receipt_store = receipt_store
     def has_provider(self, provider_id: str) -> bool:
