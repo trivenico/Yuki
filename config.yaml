@@ -1,4 +1,10 @@
 # Safe defaults; all privileged/integration features remain disabled.
+
+# Signed task-event archive stays disabled until trusted host adapters are provisioned.
+task_event_archive_enabled: false
+task_event_archive_retention_days: 365
+task_event_archive_batch_size: 50
+task_event_archive_poll_interval_seconds: 2.0
 name: Yuki
 workspace: ./yuki_workspace
 provider: openai
