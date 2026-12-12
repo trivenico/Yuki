@@ -693,17 +693,21 @@ def build_conversation_runtime(
             raise ValueError("MCP runtime must expose its shared durable recovery scanner.")
         if mcp_recovery_scanner.execution_ledger is not tool_execution_ledger:
             raise ValueError("MCP recovery scanner must share the API execution ledger.")
-    application = build_conversation_application_runtime(
-        config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
-        memory_for_owner=memory_for_owner,
-        task_result_context_for_owner=task_result_context_for_owner,
-        owner_loop_lifecycle=owner_loop_lifecycle,
-        approval_recovery_scanner=approval_recovery_scanner,
-        mcp_recovery_scanner=mcp_recovery_scanner,
-        tool_execution_ledger=tool_execution_ledger,
-        semantic_verifier=semantic_verifier,
-    )
+    application = None
     try:
+        # Include shared application construction in the API composition
+        # rollback boundary. The application builder performs its own
+        # dependency cleanup, while this layer owns the returned handle.
+        application = build_conversation_application_runtime(
+            config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
+            memory_for_owner=memory_for_owner,
+            task_result_context_for_owner=task_result_context_for_owner,
+            owner_loop_lifecycle=owner_loop_lifecycle,
+            approval_recovery_scanner=approval_recovery_scanner,
+            mcp_recovery_scanner=mcp_recovery_scanner,
+            tool_execution_ledger=tool_execution_ledger,
+            semantic_verifier=semantic_verifier,
+        )
         if conversation_tool_recovery_service is None and config.get("conversation_tool_recovery_audit_path"):
             if tool_execution_ledger is None:
                 raise ValueError(
@@ -824,9 +828,10 @@ def build_conversation_runtime(
     except Exception as composition_error:
         # Preserve the original wiring failure and retain the application handle
         # if cleanup fails, allowing the outer host to retry during shutdown.
-        try:
-            application.close()
-        except Exception:
-            existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
-            composition_error.yuki_cleanup_failures = existing + (application,)
+        if application is not None:
+            try:
+                application.close()
+            except Exception:
+                existing = tuple(getattr(composition_error, "yuki_cleanup_failures", ()))
+                composition_error.yuki_cleanup_failures = existing + (application,)
         raise
