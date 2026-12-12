@@ -220,66 +220,74 @@ def run_cli(
         output_fn(f"Yuki could not initialize the configured provider ({type(exc).__name__}).")
         return 2
 
-    if args.command == "provider-test":
-        try:
-            if not provider.is_available():
+    try:
+        if args.command == "provider-test":
+            try:
+                if not provider.is_available():
+                    _write_json({
+                        "provider": type(provider).__name__,
+                        "status": "unavailable",
+                        "verified": False,
+                    }, output_fn)
+                    return 3
+                # This fixed, non-sensitive probe is sent only after the user
+                # explicitly invokes provider-test. The model response is not
+                # printed or persisted.
+                answer = provider.generate("Reply with exactly: YUKI_CONNECTION_OK")
+                if not isinstance(answer, str) or not answer.strip():
+                    raise RuntimeError("empty response")
+            except Exception as exc:
                 _write_json({
                     "provider": type(provider).__name__,
-                    "status": "unavailable",
+                    "status": "request_failed",
+                    "error_type": type(exc).__name__,
                     "verified": False,
                 }, output_fn)
-                return 3
-            # This fixed, non-sensitive probe is sent only after the user
-            # explicitly invokes provider-test. The model response is not
-            # printed or persisted.
-            answer = provider.generate("Reply with exactly: YUKI_CONNECTION_OK")
-            if not isinstance(answer, str) or not answer.strip():
-                raise RuntimeError("empty response")
-        except Exception as exc:
+                return 4
             _write_json({
                 "provider": type(provider).__name__,
-                "status": "request_failed",
-                "error_type": type(exc).__name__,
-                "verified": False,
+                "status": "connection_verified",
+                "verified": True,
             }, output_fn)
-            return 4
-        _write_json({
-            "provider": type(provider).__name__,
-            "status": "connection_verified",
-            "verified": True,
-        }, output_fn)
-        return 0
-
-    if args.command == "provider-status":
-        available = False
-        try:
-            available = bool(provider.is_available())
-        except Exception:
-            pass
-        availability_scope = getattr(provider, "availability_scope", "provider_defined")
-        if not available:
-            status = "unavailable"
-        elif availability_scope == "executable_installed_only":
-            status = "installed_authentication_unverified"
-        elif availability_scope == "api_key_present_only":
-            status = "configured_connection_unverified"
-        else:
-            status = "ready"
-        _write_json({
-            "provider": type(provider).__name__,
-            "available": available,
-            "availability_scope": availability_scope,
-            "status": status,
-        }, output_fn)
-        # Exit zero only when the provider's own check establishes readiness.
-        return 0 if status == "ready" else 3
-
-    if args.command == "ask":
-        answer, status = _safe_ask(provider, args.prompt)
-        output_fn(answer)
-        return status
-
-    return 2
+            return 0
+    
+        if args.command == "provider-status":
+            available = False
+            try:
+                available = bool(provider.is_available())
+            except Exception:
+                pass
+            availability_scope = getattr(provider, "availability_scope", "provider_defined")
+            if not available:
+                status = "unavailable"
+            elif availability_scope == "executable_installed_only":
+                status = "installed_authentication_unverified"
+            elif availability_scope == "api_key_present_only":
+                status = "configured_connection_unverified"
+            else:
+                status = "ready"
+            _write_json({
+                "provider": type(provider).__name__,
+                "available": available,
+                "availability_scope": availability_scope,
+                "status": status,
+            }, output_fn)
+            # Exit zero only when the provider's own check establishes readiness.
+            return 0 if status == "ready" else 3
+    
+        if args.command == "ask":
+            answer, status = _safe_ask(provider, args.prompt)
+            output_fn(answer)
+            return status
+    
+        return 2
+        finally:
+        close = getattr(provider, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                output_fn("Yuki: Provider cleanup failed.")
 
 
 def main() -> int:
