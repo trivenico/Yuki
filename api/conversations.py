@@ -22,6 +22,7 @@ from core.task_result_context_provider import TaskResultContextError
 from core.conversation_store import (
     ConversationConflict,
     ConversationNotFound,
+    ConversationIntegrityError,
     ConversationError,
 )
 
@@ -381,6 +382,10 @@ class YukiConversationAPI:
                 return await self._respond(send, 200, result)
 
             return await self._respond(send, 404, {"error": "not_found"})
+        except ConversationIntegrityError:
+            # Persisted answer/provenance mismatch is server-side corruption,
+            # never a malformed client request. Keep the response generic.
+            return await self._respond(send, 500, {"error": "conversation_integrity_failure"})
         except TaskResultContextError:
             return await self._respond(send, 404, {"error": "task_result_unavailable"})
         except ConversationNotFound:
