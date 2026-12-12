@@ -221,12 +221,24 @@ def build_handlers_from_provider_manager(
                 def adapter_factory():
                     return selected_factory()
 
-        def invoke(request: str, *, _factory=adapter_factory, _role=role):
-            adapter = _factory()
-            if adapter is None:
-                raise RuntimeError("no provider is available for a specialist agent.")
-            role_handler = build_provider_specialist_handlers(adapter)[_role]
-            return role_handler(request)
+        def invoke(request: str, *, _factory=adapter_factory, _role=role,
+                   _preferences=preferences):
+            routed_lease = getattr(provider_manager, "lease_routed_adapter", None)
+            selected_lease = getattr(provider_manager, "lease_selected_adapter", None)
+            if _preferences and callable(routed_lease):
+                context = routed_lease(
+                    required=("text",), preference=_preferences,
+                    allow_cloud=allow_cloud,
+                )
+            elif not _preferences and callable(selected_lease):
+                context = selected_lease()
+            else:
+                context = nullcontext(_factory())
+            with context as adapter:
+                if adapter is None:
+                    raise RuntimeError("no provider is available for a specialist agent.")
+                role_handler = build_provider_specialist_handlers(adapter)[_role]
+                return role_handler(request)
 
         handler = invoke
         if provider_health_store is not None:
