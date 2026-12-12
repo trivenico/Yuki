@@ -152,15 +152,23 @@ class TaskExecutionRuntime:
         """Verify the task audit chain and cache a bounded operator-review count."""
         if self._closed:
             raise RuntimeError("task_execution_runtime_closed")
+        # Invalidate the previous snapshot before reading either authority.
+        # If either read fails, health must not combine a fresh result with
+        # stale data from the preceding successful refresh.
+        self._recovery_candidate_count = None
+        self._task_plan_recovery_candidates = None
+        self._task_plan_integrity_review_count = None
         candidates = self.recovery.scan(limit=1000)
         plan_candidates = self.task_store.list_task_plan_recovery_candidates(limit=1000)
-        self._recovery_candidate_count = len(candidates)
-        # Keep only a bounded, sanitized inventory for operator-facing health.
-        self._task_plan_recovery_candidates = tuple(dict(item) for item in plan_candidates)
-        self._task_plan_integrity_review_count = sum(
-            item.get("integrity_status") == "invalid" for item in plan_candidates
+        sanitized_plan_candidates = tuple(dict(item) for item in plan_candidates)
+        integrity_review_count = sum(
+            item.get("integrity_status") == "invalid" for item in sanitized_plan_candidates
         )
-        return self._recovery_candidate_count + len(plan_candidates)
+        # Publish the new inventory only after both scans and sanitization pass.
+        self._recovery_candidate_count = len(candidates)
+        self._task_plan_recovery_candidates = sanitized_plan_candidates
+        self._task_plan_integrity_review_count = integrity_review_count
+        return len(candidates) + len(sanitized_plan_candidates)
 
     def claim_task_plan_recovery(
         self, task_id: str, worker_id: str, *, expected_version: int,
