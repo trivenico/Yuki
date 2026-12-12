@@ -32,6 +32,21 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(first.version, 0)
         self.assertEqual(first.definition, self.definition)
 
+    def test_creation_event_and_run_roll_back_atomically(self):
+        with self.store._connect() as db:
+            db.execute("""
+                CREATE TRIGGER reject_creation_audit BEFORE INSERT ON task_events
+                WHEN NEW.kind='task.created'
+                BEGIN SELECT RAISE(ABORT, 'injected creation audit failure'); END
+            """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.create(
+                idempotency_key="atomic-create", workflow_name="atomic-task",
+                definition=self.definition, owner_hash=self.store.owner_digest("alice"),
+                event_actor_id="alice", event_payload={"name": "atomic-task", "step_count": 1},
+            )
+        self.assertEqual(self.store.list_runs(), [])
+
     def test_concurrent_idempotent_creates_return_same_run(self):
         results = []
         errors = []
