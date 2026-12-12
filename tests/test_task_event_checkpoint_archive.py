@@ -98,6 +98,45 @@ class TaskEventCheckpointArchiverTests(unittest.TestCase):
         self.assertTrue(verified["signature_verified"])
         self.assertEqual(verified["task_id"], task["id"])
 
+    def test_claims_exclude_concurrent_workers_and_expire_for_recovery(self):
+        task = self.store.submit("checkpoint-claim", {}, approval_required=False)
+        now = datetime.now(timezone.utc)
+        first = self.store.claim_task_event_anchors(
+            claim_token="worker_one_claim_token_1234567890",
+            limit=10, lease_seconds=30, now=now,
+        )
+        self.assertEqual(len(first), 1)
+        second = self.store.claim_task_event_anchors(
+            claim_token="worker_two_claim_token_1234567890",
+            limit=10, lease_seconds=30, now=now,
+        )
+        self.assertEqual(second, [])
+        recovered = self.store.claim_task_event_anchors(
+            claim_token="worker_two_claim_token_1234567890",
+            limit=10, lease_seconds=30, now=now + timedelta(seconds=31),
+        )
+        self.assertEqual([item["task_id"] for item in recovered], [task["id"]])
+
+    def test_archive_write_is_reconciled_after_receipt_persistence_failure(self):
+        self.store.submit("checkpoint-reconcile", {}, approval_required=False)
+        original = self.store.mark_task_event_anchor_archived
+        calls = {"count": 0}
+
+        def fail_once(**kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("simulated_receipt_write_failure")
+            return original(**kwargs)
+
+        self.store.mark_task_event_anchor_archived = fail_once
+        first = self.archiver.archive_pending()
+        self.assertEqual(first["failed"], 1)
+        self.assertEqual(len(self.archive.objects), 1)
+        self.store.mark_task_event_anchor_archived = original
+        second = self.archiver.archive_pending()
+        self.assertEqual(second["archived"], 1)
+        self.assertEqual(len(self.archive.objects), 1)
+
     def test_signature_tampering_fails_independent_verification(self):
         self.store.submit("checkpoint-tamper", {}, approval_required=False)
         result = self.archiver.archive_pending()
