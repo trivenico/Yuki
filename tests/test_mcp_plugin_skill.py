@@ -1,6 +1,11 @@
 import json
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+from core.approval_audit import SQLiteApprovalAuditLog
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 from skills.mcp_plugin import MCPPluginSkill
 
@@ -52,14 +57,20 @@ class MCPPluginSkillTests(unittest.TestCase):
     def test_call_requires_exact_confirmation_and_allowlisted_tool(self, factory):
         client = factory.return_value
         client.call_tool.return_value = {"result": {"ok": True}, "untrusted": True}
-        skill = MCPPluginSkill([SERVER])
-        bad = skill.run(json.dumps({"action": "call", "server": "docs", "tool": "search_docs", "arguments": {}}))
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = SQLiteToolExecutionLedger(str(Path(tmp) / "ledger.sqlite3"))
+            audit = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
+            skill = MCPPluginSkill([SERVER], execution_ledger=ledger, execution_audit_log=audit)
+            bad = skill.run(json.dumps({"action": "call", "server": "docs", "tool": "search_docs", "arguments": {}}))
         self.assertFalse(bad.ok)
         client.call_tool.assert_not_called()
-        good = skill.run(json.dumps({"action": "call", "server": "docs", "tool": "search_docs",
-                                     "arguments": {"q": "hello"}, "confirm": "CALL docs/search_docs"}))
-        self.assertTrue(good.ok)
-        client.call_tool.assert_called_once_with("search_docs", {"q": "hello"})
+            good = skill.run(json.dumps({"action": "call", "server": "docs", "tool": "search_docs",
+                                         "arguments": {"q": "hello"}, "confirm": "CALL docs/search_docs"}))
+            self.assertTrue(good.ok)
+            kwargs = client.call_tool.call_args.kwargs
+            self.assertEqual(set(kwargs), {"execution_id", "call_id"})
+            self.assertRegex(kwargs["execution_id"], r"^[a-f0-9]{64}$")
+            self.assertRegex(kwargs["call_id"], r"^mcp_[a-f0-9]{32}$")
 
     @patch("skills.mcp_plugin.MCPHTTPClient")
     def test_trusted_token_provider_is_injected_without_entering_skill_arguments(self, factory):
@@ -69,6 +80,16 @@ class MCPPluginSkillTests(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assertEqual(factory.call_args.kwargs["access_token_provider"], provider)
         provider.assert_not_called()
+
+    def test_call_fails_closed_without_host_durable_execution_dependencies(self):
+        with patch("skills.mcp_plugin.MCPHTTPClient") as factory:
+            skill = MCPPluginSkill([SERVER])
+            result = skill.run(json.dumps({"action": "call", "server": "docs",
+                "tool": "search_docs", "arguments": {"q": "x"},
+                "confirm": "CALL docs/search_docs"}))
+            self.assertFalse(result.ok)
+            self.assertIn("durable audit and execution ledger", result.message)
+            factory.assert_not_called()
 
     def test_unknown_action_fails_closed(self):
         result = MCPPluginSkill([SERVER]).run(json.dumps({"action": "exec", "server": "docs"}))
