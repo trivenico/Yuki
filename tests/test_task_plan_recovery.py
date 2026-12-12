@@ -542,6 +542,31 @@ class TaskPlanRecoveryServiceTests(unittest.TestCase):
             "task_plan_step_results": outcome["step_result_records"],
             "task_plan_step_result_records_omitted": outcome["step_result_records_omitted"],
         }
+        with self.store._session() as db:
+            audit_row = db.execute(
+                "SELECT details_json FROM agent_task_events WHERE task_id=? "
+                "AND event='task_plan_step_recovery_completed'",
+                (self.task["id"],),
+            ).fetchone()
+            original_audit = audit_row["details_json"]
+            tampered_audit = json.loads(original_audit)
+            tampered_audit["result_sha256"] = "0" * 64
+            db.execute(
+                "UPDATE agent_task_events SET details_json=? WHERE task_id=? "
+                "AND event='task_plan_step_recovery_completed'",
+                (json.dumps(tampered_audit, sort_keys=True, separators=(",", ":")),
+                 self.task["id"]),
+            )
+        with self.assertRaisesRegex(ValueError, "does not match its durable recovery audit event"):
+            self.store.complete(self.task["id"], "resume-worker", terminal_result)
+        self.assertEqual(self.store.get(self.task["id"])["status"], "running")
+        with self.store._session() as db:
+            db.execute(
+                "UPDATE agent_task_events SET details_json=? WHERE task_id=? "
+                "AND event='task_plan_step_recovery_completed'",
+                (original_audit, self.task["id"]),
+            )
+
         self.store.complete(self.task["id"], "resume-worker", terminal_result)
         retrieved = self.store.get(self.task["id"])
         self.assertEqual(retrieved["status"], "succeeded")
