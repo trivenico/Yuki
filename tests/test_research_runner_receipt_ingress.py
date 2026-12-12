@@ -209,3 +209,34 @@ def test_runner_registry_rejects_revocation_before_registration_time(tmp_path):
     with pytest.raises(PermissionError, match="not_active"):
         registry.authorize(certificate_sha256=fingerprint, spiffe_id=spiffe)
 
+
+def test_runner_registry_records_immutable_lifecycle_events_atomically(tmp_path):
+    fingerprint = _sha("runner-cert-audit")
+    spiffe = "spiffe://yuki.internal/yuki/research-runner/runner-audit"
+    path = tmp_path / "runner-identities-audit.sqlite3"
+    registry = SQLiteResearchRunnerIdentityRegistry(path)
+    registry.register(
+        certificate_sha256=fingerprint, spiffe_id=spiffe,
+        owner_id="owner-a", runner_id="runner-audit", key_id="key-a",
+        now_unix=300,
+    )
+    registry.revoke(certificate_sha256=fingerprint, now_unix=301)
+
+    import sqlite3
+    with sqlite3.connect(path) as db:
+        events = db.execute(
+            """SELECT action,occurred_at_unix,owner_id,runner_id,key_id
+            FROM research_runner_identity_events
+            WHERE certificate_sha256=? ORDER BY event_id""",
+            (fingerprint,),
+        ).fetchall()
+        assert events == [
+            ("registered", 300, "owner-a", "runner-audit", "key-a"),
+            ("revoked", 301, "owner-a", "runner-audit", "key-a"),
+        ]
+        with pytest.raises(sqlite3.IntegrityError, match="event_immutable"):
+            db.execute(
+                "UPDATE research_runner_identity_events SET action='revoked' WHERE certificate_sha256=?",
+                (fingerprint,),
+            )
+        db.rollback()
