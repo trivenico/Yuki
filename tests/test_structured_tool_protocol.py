@@ -437,6 +437,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
                 complete = ledger.complete
                 mark_unknown = ledger.mark_unknown
                 get = ledger.get
+                verify_call_history = ledger.verify_call_history
                 def get_result(self, *_args):
                     raise OSError("ledger storage temporarily unavailable")
 
