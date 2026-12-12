@@ -240,7 +240,7 @@ def _run_executive_plan(task_runtime, conversation_runtime, executive_planner, g
         proposal = executive_planner.propose(goal)
         print(f"Yuki > Proposed plan: {proposal.proposal_digest}")
         for item in proposal.tasks:
-            print(f"- {item.task.task_id}: {item.task.description}")
+            print(sanitize_terminal_text(f"- {item.task.task_id}: {item.task.description}"))
         task = executive_planner.submit_proposal_for_approval(
             proposal,
             task_execution_runtime=task_runtime,
@@ -1195,7 +1195,7 @@ def main():
             print(f"Yuki integration inventory: {report['status']}")
             print(report["semantics"])
             for item in report["integrations"]:
-                print(f"- {item['name']}: {item['status']} — {item['detail']}")
+                print(sanitize_terminal_text(f"- {item['name']}: {item['status']} — {item['detail']}"))
         elif command == "/readiness":
             try:
                 report = build_readiness_report(knowledge_status=indexer.health_status(workspace=workspace)).to_dict()
@@ -1263,7 +1263,7 @@ def main():
             print(f"Skills: {', '.join(agent.registry.names())}")
         elif command == "/skills":
             for skill in agent.available_skills():
-                print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
+                print(sanitize_terminal_text(f"- {skill['name']} [{skill['risk']}]: {skill['description']}"))
         elif command.startswith("/plan-run "):
             _run_executive_plan(task_runtime, conversation_runtime, executive_planner, command[len("/plan-run "):].strip(), searchable_memory, indexer, workspace)
         elif command.startswith("/plan "):
@@ -1279,7 +1279,7 @@ def main():
                     task = item.task
                     dependencies = ", ".join(task.depends_on) or "none"
                     required = ", ".join(task.required_capabilities)
-                    print(f"- {task.task_id}: {task.description}")
+                    print(sanitize_terminal_text(f"- {task.task_id}: {task.description}"))
                     print(f"  requires: {required}; depends on: {dependencies}; approval: {task.requires_approval}")
                     if item.candidate_capabilities:
                         for candidate in item.candidate_capabilities:
@@ -1387,11 +1387,11 @@ def main():
                 plan = planner.propose(goal, memory_context=[m["text"] for m in matches])
                 print(f"Plan for: {plan.goal}")
                 for number, step in enumerate(plan.steps, 1):
-                    print(f"{number}. {step.action}: {step.description} (approval required: {step.requires_approval})")
+                    print(sanitize_terminal_text(f"{number}. {step.action}: {step.description} (approval required: {step.requires_approval})"))
                 if plan.memory_context:
                     print("Relevant local memory:")
                     for item in plan.memory_context:
-                        print(f"- {item[:300]}")
+                        print(sanitize_terminal_text(f"- {item[:300]}"))
                 print("Yuki > Proposal only; no actions were executed.")
             except ValueError as exc:
                 print("Yuki > Cannot plan: " + sanitize_terminal_text(str(exc)))
