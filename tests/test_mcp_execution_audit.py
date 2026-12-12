@@ -82,7 +82,8 @@ class MCPExecutionAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log = SQLiteApprovalAuditLog(str(Path(tmp) / "audit.sqlite3"))
             transport = ToolErrorTransport()
-            self._client(log, transport).call_tool("publish", {})
+            with self.assertRaisesRegex(MCPError, "operator reconciliation"):
+                self._client(log, transport).call_tool("publish", {})
             self.assertEqual([e["event_type"] for e in reversed(log.list_events())],
                              ["execution_started", "outcome_unknown"])
             self.assertTrue(log.verify_chain())
