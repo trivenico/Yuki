@@ -151,6 +151,25 @@ class RotatingSQLiteResearchRunnerIdentityRegistry(SQLiteResearchRunnerIdentityR
                     raise PermissionError("research_runner_rotation_principal_mismatch")
                 if now_unix < old["created_at_unix"]:
                     raise ValueError("research_runner_rotation_precedes_registration")
+                latest_principal_event = db.execute(
+                    """SELECT action,occurred_at_unix,spiffe_id,owner_id,runner_id,key_id
+                    FROM research_runner_identity_events WHERE spiffe_id=?
+                    ORDER BY event_id DESC LIMIT 1""",
+                    (spiffe_id,),
+                ).fetchone()
+                if (latest_principal_event is None
+                        or latest_principal_event["action"] != "registered"
+                        or (latest_principal_event["spiffe_id"], latest_principal_event["owner_id"],
+                            latest_principal_event["runner_id"], latest_principal_event["key_id"])
+                        != (spiffe_id, owner_id, runner_id, key_id)):
+                    raise RuntimeError("research_runner_rotation_audit_state_mismatch")
+                if now_unix < latest_principal_event["occurred_at_unix"]:
+                    raise ValueError("research_runner_rotation_precedes_latest_principal_event")
+                if db.execute(
+                    "SELECT 1 FROM research_runner_identity_events WHERE certificate_sha256=?",
+                    (new_peer.certificate_sha256,),
+                ).fetchone():
+                    raise ValueError("research_runner_replacement_certificate_already_seen")
                 if db.execute(
                     "SELECT 1 FROM research_runner_identities WHERE certificate_sha256=?",
                     (new_peer.certificate_sha256,),
