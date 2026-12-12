@@ -75,6 +75,13 @@ class CodingTaskAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(result["task"]["state"], "ready_for_review")
+        self.assertEqual(result["task"]["artifact_assurance"], {
+            "artifact": "patch_proposed",
+            "execution": "not_performed",
+            "review": "pending_or_recorded_separately",
+            "semantic_verification": "not_performed",
+            "claim": "A proposed patch is not proof that code was applied, executed, or correct.",
+        })
         self.assertEqual(self.request(
             "POST", f"/v1/my/coding-tasks/{task.task_id}/approve",
             body={"expected_version": 3},
