@@ -43,3 +43,8 @@ The policy-bound MCP runtime can now receive the application's shared SQLite too
 ### Local MCP skill dispatch boundary
 
 The local `MCPPluginSkill` now receives a private SQLite execution ledger and approval-audit log from `SkillRegistry.defaults` whenever MCP servers are configured. The stores live under the workspace's `.yuki_state` directory. The skill generates a fresh execution_id/call_id pair in trusted host code only after exact tool confirmation; these fields are never accepted from skill/model arguments. The resulting client requires the typed audit adapter and the durable ledger. If the host has not configured both stores, discovery remains available but tool invocation fails closed. This closes the previous direct-client bypass for the local skill path; the API policy-bound runtime remains a separate owner-scoped integration.
+
+
+### Recovery scanner composition
+
+Both MCP entrypoints now expose a recovery scanner bound to the exact audit and execution-ledger instances used for dispatch. The local skill registry composes its scanner alongside the private workspace stores. The policy-bound API runtime composes the scanner from its own audit log when a ledger is injected or bound. MCP audit skill identifiers contain a SHA-256 digest of the exact tool name and a separate non-reversible provider/account scope digest; recovery verifies the tool digest against the ledger record and checks the audited execution ID, call ID, and payload digest. Generic approval/workflow recovery still requires its explicit trusted binding resolver. This avoids guessing generic multi-call execution mappings from MCP-specific metadata.
