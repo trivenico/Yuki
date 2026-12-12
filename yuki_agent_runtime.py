@@ -317,9 +317,13 @@ class TaskStore:
         if not rows:
             if state is None:
                 return {"valid": True, "integrity_status": "verified", "event_count": 0}
-            if state["chain_version"] != 1 or state["event_count"] != 0:
+            if (state["chain_version"] != 1
+                    or type(state["event_count"]) is not int
+                    or state["event_count"] != 0):
                 raise ValueError("task event chain count or version mismatch")
-            if not hmac.compare_digest(state["head_hash"], "0" * 64):
+            if (not isinstance(state["head_hash"], str)
+                    or re.fullmatch(r"[0-9a-f]{64}", state["head_hash"]) is None
+                    or not hmac.compare_digest(state["head_hash"], "0" * 64)):
                 raise ValueError("task event chain head mismatch")
             if state["integrity_status"] not in {"verified", "legacy_unverified"}:
                 raise ValueError("task event chain integrity status is invalid")
@@ -331,12 +335,18 @@ class TaskStore:
             }
         if state is None or state["chain_version"] != 1:
             raise ValueError("task event chain state is missing or unsupported")
+        if (type(state["event_count"]) is not int or state["event_count"] < 0
+                or not isinstance(state["head_hash"], str)
+                or re.fullmatch(r"[0-9a-f]{64}", state["head_hash"]) is None):
+            raise ValueError("task event chain state metadata is malformed")
         if state["integrity_status"] not in {"verified", "legacy_unverified"}:
             raise ValueError("task event chain integrity status is invalid")
         previous_hash = "0" * 64
         for row in rows:
             if (row["chain_version"] != 1
-                    or row["previous_hash"] != previous_hash):
+                    or row["previous_hash"] != previous_hash
+                    or type(row["sequence"]) is not int
+                    or row["sequence"] <= 0):
                 raise ValueError("task event chain link is invalid")
             expected_hash = cls._calculate_event_hash(
                 row["sequence"], row["task_id"], row["at"],
