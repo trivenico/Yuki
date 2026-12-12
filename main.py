@@ -820,15 +820,15 @@ def main():
     # specialist/voice/memory integrations may remain disabled, but every
     # dependency required for persistent Brain chat and durable task planning
     # must be connected to the exact composed instances.
-    brain_dependency_audit = build_brain_dependency_audit(
-        ai.provider, conversation_runtime, task_runtime,
-        executive_planner=executive_planner, planner=planner,
-        knowledge_indexer=indexer, searchable_memory=searchable_memory,
-        recovery_engine=recovery, recovery_audit=recovery_audit,
-        specialist_runtime=local_workers,
-        require_semantic_verifier=require_semantic_verifier,
-    )
     try:
+        brain_dependency_audit = build_brain_dependency_audit(
+            ai.provider, conversation_runtime, task_runtime,
+            executive_planner=executive_planner, planner=planner,
+            knowledge_indexer=indexer, searchable_memory=searchable_memory,
+            recovery_engine=recovery, recovery_audit=recovery_audit,
+            specialist_runtime=local_workers,
+            require_semantic_verifier=require_semantic_verifier,
+        )
         _assert_brain_core_dependencies_connected(
             brain_dependency_audit,
             require_semantic_verifier=require_semantic_verifier,
