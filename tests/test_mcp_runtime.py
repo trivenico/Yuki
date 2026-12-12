@@ -8,6 +8,7 @@ from core.mcp_runtime import MCPProviderConnectionConfig, MCPRuntimeService
 from core.mcp_tool_policy import MCPToolPolicy, MCPToolRisk
 from core.mcp_tool_policy_store import SQLiteMCPToolPolicyStore
 from core.oauth_mcp_connection import OAuthMCPConnectionManager
+from core.tool_execution_ledger import SQLiteToolExecutionLedger
 
 
 class Vault:
@@ -70,6 +71,27 @@ class MCPRuntimeServiceTests(unittest.TestCase):
         self.assertTrue(client.kwargs["approver"]("read_profile", {"id": "1"}))
         self.assertFalse(client.kwargs["approver"]("unlisted", {}))
         self.assertTrue(self.audit_log.verify_chain())
+
+    def test_durable_execution_ledger_is_forwarded_to_policy_client(self):
+        ledger = SQLiteToolExecutionLedger(str(Path(self.tmp.name) / "ledger.sqlite3"))
+        service = MCPRuntimeService(
+            connection_managers={"provider": self.manager},
+            provider_configs={"provider": MCPProviderConnectionConfig(
+                endpoint="https://mcp.example/mcp", allowed_hosts=("mcp.example",),
+                required_scopes=("profile:read",),
+            )},
+            policy_store=self.policy_store, audit_log=self.audit_log,
+            execution_ledger=ledger,
+        )
+        self.policy_store.set_policy(
+            owner_id="owner", provider_id="provider", account_id="account",
+            policy=self._policy(), expected_revision=1,
+        )
+        client = service.create_client(
+            owner_id="owner", provider_id="provider", account_id="account",
+            granted_scopes=("profile:read",), owner_approval=lambda _request: True,
+        )
+        self.assertIs(client.kwargs["execution_ledger"], ledger)
 
     def test_policy_change_fences_existing_client(self):
         self.policy_store.set_policy(
