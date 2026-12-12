@@ -60,7 +60,7 @@ class PostgresSQLTranslationTests(unittest.TestCase):
         context.__exit__.return_value = False
         instance._connect = MagicMock(return_value=context)
         instance._initialize_schema()
-        statements = [call.args[0] for call in connection.execute.call_args_list]
+        statements = [entry.args[0] for entry in connection.execute.call_args_list]
         create_messages = next(
             sql for sql in statements
             if "CREATE TABLE IF NOT EXISTS conversation_messages" in sql
