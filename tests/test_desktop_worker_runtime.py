@@ -35,12 +35,14 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             ) as build_handlers:
                 workers = build_desktop_worker_runtime(
                     runtime, FakeProviderManager(), temporary,
+                    owner_id_provider=lambda: "desktop-user",
                 )
 
             self.assertIs(workers.supervisor.runtime, runtime)
             self.assertIs(workers.supervisor.worker.runtime, runtime)
             self.assertEqual(workers.supervisor.max_tasks_per_cycle, 3)
             self.assertEqual(workers.supervisor.max_workers, 1)
+            self.assertEqual(workers.supervisor.worker.owner_id_provider(), "desktop-user")
             self.assertEqual(
                 workers.supervisor.worker.handlers.keys(),
                 set(family_handlers) | {
