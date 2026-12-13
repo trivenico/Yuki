@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 from threading import RLock
-from typing import Callable
 
 from automation.agent_activation import AgentActivationRegistry
 from automation.worker_supervisor import WorkerSupervisor
@@ -92,7 +91,16 @@ class WorkerProcessManager:
             # A real process adapter must return only after the OS has created
             # the process. If it is already dead, fail startup rather than
             # reporting a healthy deployment that never began running.
-            if not handle.is_alive():
+            try:
+                process_started = bool(handle.is_alive())
+            except Exception:
+                stop_event.set()
+                try:
+                    handle.join(self.join_timeout_seconds)
+                except Exception:
+                    pass
+                raise RuntimeError("worker_process_start_check_failed") from None
+            if not process_started:
                 handle.join(0)
                 raise RuntimeError("worker_process_failed_to_start")
             self._handles[worker_id] = (handle, stop_event)
