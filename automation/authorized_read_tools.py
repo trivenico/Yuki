@@ -22,6 +22,10 @@ _MAX_ARGUMENT_BYTES = 16 * 1024
 _MAX_FILE_BYTES = 256 * 1024
 _MAX_LIST_RESULTS = 200
 _MAX_LIST_ENTRIES = 1_000
+SECURE_DESCRIPTOR_ACCESS = (
+    hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
+    and os.scandir in os.supports_fd
+)
 _MAX_SEARCH_FILES = 500
 _MAX_SEARCH_RESULTS = 50
 _MAX_SEARCH_BYTES = 2 * 1024 * 1024
@@ -79,8 +83,7 @@ class AuthorizedReadOnlyTools:
             raise TypeError("audit and principal_is_trusted callbacks are required.")
         self._root = root
         self._root_fd = None
-        if (hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
-                and os.scandir in os.supports_fd):
+        if SECURE_DESCRIPTOR_ACCESS:
             try:
                 self._root_fd = os.open(
                     root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
@@ -126,7 +129,7 @@ class AuthorizedReadOnlyTools:
         if not trusted:
             self._record_audit(principal, str(tool_name), "denied", "untrusted_principal")
             raise ToolAuthorizationError("trusted authenticated principal required.")
-        if not isinstance(principal.actor_id, str) or not principal.actor_id.strip() or len(principal.actor_id) > 200:
+        if not isinstance(principal.actor_id, str) or not principal.actor_id.strip() or len(principal.actor_id) > 200 or "\x00" in principal.actor_id:
             raise ToolAuthorizationError("authenticated principal is invalid.")
         if not isinstance(principal.permissions, frozenset):
             raise ToolAuthorizationError("principal permissions are invalid.")
