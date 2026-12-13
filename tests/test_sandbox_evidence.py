@@ -118,6 +118,22 @@ class SandboxEvidenceTests(unittest.TestCase):
                 self.challenge, report, self.manifest, now_unix_ns=NOW + 1
             )
 
+    def test_rejects_malformed_schema_controls_and_signature_types(self):
+        from dataclasses import replace
+        report = self.report()
+        malformed = (
+            replace(report, schema_version=True),
+            replace(report, controls=(([], True),)),
+            replace(report, controls=(("rootless", 1),)),
+            replace(report, signature=b"not-a-signature"),
+        )
+        for candidate in malformed:
+            with self.subTest(candidate=candidate):
+                with self.assertRaises(SandboxEvidenceError):
+                    self.verifier().verify(
+                        self.challenge, candidate, self.manifest, now_unix_ns=NOW + 1,
+                    )
+
     def test_rejects_missing_false_or_unknown_controls(self):
         for changes in (
             {"controls": {"rootless": True}},
