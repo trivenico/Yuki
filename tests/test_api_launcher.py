@@ -44,7 +44,7 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
-            launcher, "build_hosted_specialist_runtime", return_value=specialists
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
         ), patch.object(
             launcher, "build_conversation_runtime", side_effect=RuntimeError("API failed")
         ):
@@ -79,7 +79,7 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
-            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+            launcher, "build_hosted_specialist_runtime", return_value=specialists
         ), patch.object(
             launcher, "build_conversation_runtime", side_effect=build_runtime
         ):
