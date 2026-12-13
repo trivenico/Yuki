@@ -17,6 +17,27 @@ class DurableTaskEngineTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_singleton_worker_lock_is_exclusive_renewable_and_releasable(self):
+        now = [1000.0]
+        engine = DurableTaskEngine(":memory:", clock=lambda: now[0])
+        self.addCleanup(engine.close)
+        self.assertTrue(engine.acquire_worker_lock(
+            "sandbox-execution", "worker-one", lease_seconds=60,
+        ))
+        self.assertFalse(engine.acquire_worker_lock(
+            "sandbox-execution", "worker-two", lease_seconds=60,
+        ))
+        now[0] += 30
+        self.assertTrue(engine.renew_worker_lock(
+            "sandbox-execution", "worker-one", lease_seconds=60,
+        ))
+        self.assertTrue(engine.release_worker_lock(
+            "sandbox-execution", "worker-one",
+        ))
+        self.assertTrue(engine.acquire_worker_lock(
+            "sandbox-execution", "worker-two", lease_seconds=60,
+        ))
+
     def test_engine_close_is_idempotent_and_blocks_future_operations(self):
         engine = DurableTaskEngine(":memory:")
         goal = engine.create_goal()
