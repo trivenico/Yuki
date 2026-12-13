@@ -8,7 +8,6 @@ import unittest
 
 from core.approved_skill_runtime import ApprovedSkillRuntime
 from core.approved_skill_wiring import SkillApprovalStore
-from skills.metadata_discovery import discover_skill_manifests
 
 
 class DemoSkill:
@@ -68,11 +67,11 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
             "name": "weather", "description": "Weather lookup",
             "risk": "low", "permissions": ["network"], "entrypoint": "weather.py",
         }), encoding="utf-8")
-        self.candidate = discover_skill_manifests(self.root)[0]
         self.registry = Registry()
         self.store = SkillApprovalStore(self.root / "approvals.db")
         self.events = []
         self.runtime = ApprovedSkillRuntime(self.registry, self.store, audit=lambda a, s: self.events.append((a, s)))
+        self.candidate = self.runtime.discover(self.root)[0]
 
     def test_only_approved_matching_risk_instance_is_wired(self):
         self.assertEqual(self.runtime.wire_approved((self.candidate,), {"weather": DemoSkill()}), ())
@@ -97,7 +96,8 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertTrue(self.runtime.invoke("weather", "sunny").ok)
 
         self.assertTrue(self.store.revoke(self.candidate.name, self.candidate.content_sha256))
-        self.runtime.approve_invocation("weather", "sunny")
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation("weather", "sunny")
         result = self.runtime.invoke("weather", "sunny")
         self.assertFalse(result.ok)
         self.assertEqual(result.status, "approval_revoked")
@@ -110,7 +110,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.status, "not_found")
 
-    def test_unknown_risk_fails_closed_and_requires_one_shot_approval(self):
+    def test_unknown_risk_fails_closed_and_requires_persistent_review(self):
         class UnknownRisk:
             name = "weather"
             risk = "custom-unreviewed-risk"
@@ -119,22 +119,27 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
                 return type("Result", (), {"ok": True, "message": "executed"})()
         self.registry.register(UnknownRisk())
         first = self.runtime.invoke("weather")
-        self.assertEqual(first.status, "approval_required")
-        self.runtime.approve_invocation("weather")
-        second = self.runtime.invoke("weather")
-        self.assertTrue(second.ok)
-        third = self.runtime.invoke("weather")
-        self.assertEqual(third.status, "approval_required")
+        self.assertEqual(first.status, "persistent_approval_required")
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation("weather")
 
     def test_high_risk_skill_requires_one_shot_invocation_approval(self):
+
         class HighRisk:
             name = "weather"
             risk = "high"
             requires_approval = True
             def execute(self, argument=""):
                 return type("Result", (), {"ok": True, "message": "executed"})()
-        # Register through the test registry to isolate invocation policy.
-        self.registry.register(HighRisk())
+
+        (self.root / "weather.skill.json").write_text(json.dumps({
+            "name": "weather", "description": "Reviewed high-risk test skill",
+            "risk": "high", "permissions": [], "entrypoint": "weather.py",
+        }), encoding="utf-8")
+        candidate = self.runtime.discover(self.root)[0]
+        skill = HighRisk()
+        self.store.approve(candidate, approved_by="operator")
+        self.assertEqual(self.runtime.wire_approved((candidate,), {"weather": skill}), ("weather",))
         first = self.runtime.invoke("weather")
         self.assertEqual(first.status, "approval_required")
         self.runtime.approve_invocation("weather")
@@ -191,7 +196,15 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
             requires_approval = True
             def execute(self, argument=""):
                 return type("Result", (), {"ok": True, "message": "executed:" + argument})()
-        self.registry.register(HighRisk())
+
+        (self.root / "weather.skill.json").write_text(json.dumps({
+            "name": "weather", "description": "Reviewed high-risk test skill",
+            "risk": "high", "permissions": [], "entrypoint": "weather.py",
+        }), encoding="utf-8")
+        candidate = self.runtime.discover(self.root)[0]
+        skill = HighRisk()
+        self.store.approve(candidate, approved_by="operator")
+        self.runtime.wire_approved((candidate,), {"weather": skill})
         self.runtime.approve_invocation("weather", "approved-input")
         changed = self.runtime.invoke("weather", "changed-input")
         self.assertEqual(changed.status, "approval_required")

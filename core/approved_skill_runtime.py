@@ -2,10 +2,12 @@
 
 Discovery/registration approval and invocation approval are separate controls.
 This facade never imports entrypoints and routes every invocation through the
-shared guarded skill runtime.
+shared guarded skill runtime. A one-shot approval cannot replace persistent
+review approval for a skill registered outside this facade.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable
 
 from core.approved_skill_wiring import ApprovedSkillWiringService, SkillApprovalStore
@@ -27,14 +29,35 @@ class ApprovedSkillRuntime:
         self.audit = audit
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         self._approved_candidates: dict[str, SkillCandidate] = {}
+        self._approved_instances: dict[str, Any] = {}
+        # A candidate is eligible for wiring only if this runtime discovered it.
+        # Keep the root so its bytes can be re-read immediately before registration.
+        self._discovery_roots: dict[SkillCandidate, Path] = {}
 
     def discover(self, root):
-        return self.wiring.discover(root)
+        root_path = Path(root).expanduser().resolve()
+        candidates = self.wiring.discover(root_path)
+        for candidate in candidates:
+            self._discovery_roots[candidate] = root_path
+        return candidates
 
     def wire_approved(self, candidates: tuple[SkillCandidate, ...], trusted_instances: dict[str, Any]) -> tuple[str, ...]:
-        # Refuse an instance whose declared risk differs from reviewed metadata.
+        # Re-discover from disk: a caller-supplied/stale dataclass is not proof
+        # that the currently present manifest still matches the reviewed digest.
         eligible = []
         for candidate in candidates:
+            root = self._discovery_roots.get(candidate)
+            if root is None:
+                continue
+            try:
+                current = {
+                    item.name: item
+                    for item in self.wiring.discover(root)
+                }.get(candidate.name)
+            except (OSError, ValueError):
+                continue
+            if current != candidate:
+                continue
             instance = trusted_instances.get(candidate.name)
             if instance is None:
                 continue
@@ -46,22 +69,53 @@ class ApprovedSkillRuntime:
         for candidate in eligible:
             if candidate.name in wired:
                 self._approved_candidates[candidate.name] = candidate
+                self._approved_instances[candidate.name] = trusted_instances[candidate.name]
         return wired
 
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
+        candidate = self._approved_candidates.get(skill_name)
+        if candidate is None or not self.approval_store.is_approved(candidate):
+            raise ValueError("Cannot approve invocation without current persistent skill approval.")
         skill = self.registry.get(skill_name)
-        if skill is None:
-            raise ValueError("Cannot approve an invocation for an unregistered skill.")
+        if skill is None or skill is not self._approved_instances.get(skill_name):
+            raise ValueError("Registered skill identity changed after persistent review.")
         self.invocation_approvals.approve(skill_name, argument)
 
     def invoke(self, skill_name: str, argument: str = "") -> SkillInvocationResult:
         candidate = self._approved_candidates.get(skill_name)
-        if candidate is not None and not self.approval_store.is_approved(candidate):
-            # Burn any pending one-shot consent as part of revocation; a later
-            # re-approval must not resurrect an authorization from before revoke.
+        if candidate is None:
+            try:
+                registered = self.registry.get(skill_name)
+            except Exception:
+                if self.audit is not None:
+                    try:
+                        self.audit("skill:invoke", "registry_failed")
+                    except Exception:
+                        pass
+                return SkillInvocationResult(False, "Skill registry is unavailable.", skill_name, "registry_failed")
+            if registered is None:
+                return invoke_registered_skill(
+                    self.registry, skill_name, argument,
+                    approvals=self.invocation_approvals, audit=self.audit,
+                )
             self.invocation_approvals.consume(skill_name, argument)
-            # Persistent revocation takes effect immediately, even when the
-            # skill object remains registered in this process.
+            if self.audit is not None:
+                try:
+                    self.audit("skill:invoke", "persistent_approval_required")
+                except Exception:
+                    pass
+            return SkillInvocationResult(
+                False,
+                "Skill has not been approved through the persistent review workflow.",
+                skill_name,
+                "persistent_approval_required",
+            )
+        try:
+            persistently_approved = self.approval_store.is_approved(candidate)
+        except Exception:
+            persistently_approved = False
+        if not persistently_approved:
+            self.invocation_approvals.consume(skill_name, argument)
             if self.audit is not None:
                 try:
                     self.audit("skill:invoke", "approval_revoked")
@@ -77,4 +131,5 @@ class ApprovedSkillRuntime:
             argument,
             approvals=self.invocation_approvals,
             audit=self.audit,
+            expected_skill=self._approved_instances.get(skill_name),
         )
