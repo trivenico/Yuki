@@ -227,6 +227,40 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "workspace does not match"):
             worker.submit(goal, changed, approval, idempotency_key="wrong-workspace")
 
+    def test_expired_sandbox_execution_lease_requires_manual_reconciliation(self):
+        now = [1000.0]
+        engine = DurableTaskEngine(":memory:", clock=lambda: now[0])
+        self.addCleanup(engine.close)
+        goal = engine.create_goal()
+        worker = DurableSandboxExecutionWorker(
+            engine, worker_id="sandbox-worker", sandbox=self.sandbox,
+            verify_approval=lambda _approval, _task: True,
+            audit=lambda _event: True,
+            consume_approval=lambda _approval, _task: True,
+        )
+        queued = worker.submit(
+            goal, self.task, self.approval, idempotency_key="crashed-worker",
+        )
+        claimed = engine.claim(
+            "crashed-process", lease_seconds=1,
+            task_types=(EXECUTION_TASK_TYPE,),
+        )
+        self.assertEqual(claimed["id"], queued["id"])
+        now[0] += 2
+        self.assertEqual(
+            engine.recover_expired_leases(
+                unknown_outcome_task_types=(EXECUTION_TASK_TYPE,),
+            ),
+            1,
+        )
+        recovered = engine.get_task(queued["id"])
+        self.assertEqual(recovered["state"], "failed")
+        self.assertIn("manual reconciliation", recovered["last_error"])
+        self.assertTrue(any(
+            event["event_type"] == "task.outcome_unknown"
+            for event in engine.list_events(goal)
+        ))
+
     def test_execution_worker_cannot_cancel_other_task_types(self):
         engine = DurableTaskEngine(":memory:")
         self.addCleanup(engine.close)
