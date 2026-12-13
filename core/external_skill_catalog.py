@@ -124,11 +124,27 @@ class ExternalSkillCatalog:
     ) -> dict[str, Any]:
         """Parse metadata/content and place it in quarantine; never run scripts."""
         path = Path(source_file).expanduser()
-        if path.is_symlink() or not path.is_file():
-            raise ValueError("skill_source_must_be_regular_non_symlink_file")
-        raw = path.read_bytes()
-        if len(raw) > 64 * 1024:
-            raise ValueError("skill_source_exceeds_64KiB")
+        descriptor = None
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+            if os.name == "posix":
+                flags |= getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(path, flags)
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("skill_source_must_be_private_regular_file")
+            if info.st_size > 64 * 1024:
+                raise ValueError("skill_source_exceeds_64KiB")
+            with os.fdopen(descriptor, "rb") as handle:
+                descriptor = None
+                raw = handle.read(64 * 1024 + 1)
+            if len(raw) > 64 * 1024:
+                raise ValueError("skill_source_exceeds_64KiB")
+        except OSError as exc:
+            raise ValueError("skill_source_must_be_regular_non_symlink_file") from exc
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
         if not isinstance(repository, str) or not re.fullmatch(
             r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", repository
         ):
