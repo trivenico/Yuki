@@ -125,7 +125,7 @@ class AuthenticatedSandboxExecutionAPI:
             return await self._respond(send, 413, {"error": "request_too_large"})
         except PermissionError:
             return await self._respond(send, 403, {"error": "forbidden"})
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, UnicodeError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except TaskNotFound:
             return await self._respond(send, 404, {"error": "not_found"})
