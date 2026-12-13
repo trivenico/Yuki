@@ -92,6 +92,27 @@ def test_rejects_missing_or_mismatched_context_before_repository_access():
     assert repository.calls == []
 
 
+def test_supports_builtin_auth_principals_without_authorization_version():
+    @dataclass
+    class BuiltInPrincipal:
+        user_id: str = "user-1"
+
+    class BuiltInAuth:
+        def __init__(self):
+            self.calls = 0
+        def resolve_session(self, token):
+            assert token == "session-secret"
+            self.calls += 1
+            return BuiltInPrincipal()
+
+    auth = BuiltInAuth()
+    tool, _, repository = build(auth=auth)
+    result = tool.invoke_with_context('{"query":"roadmap"}', context())
+    assert json.loads(result) == [{"text": "approved"}]
+    assert auth.calls == 2
+    assert len(repository.calls) == 1
+
+
 def test_rejects_revoked_session_before_search():
     auth = Auth()
     auth.principal = None
