@@ -20,6 +20,7 @@ from core.approval_audit import SQLiteApprovalAuditLog
 from core.auth import BuiltInAuthService
 from core.durable_task_engine import DurableTaskEngine
 from core.sqlite_file_security import prepare_private_sqlite_path
+from core.sandbox_runtime import require_rootless_docker_daemon
 from hackback.sandbox import DockerSandbox
 
 
@@ -102,6 +103,9 @@ def build_sandbox_execution_runtime(
         raise ValueError("configured Docker executable cannot be resolved") from exc
     if not docker_path.is_file() or not os.access(docker_path, os.X_OK):
         raise ValueError("configured Docker executable must be an executable file")
+    # Refuse rootful daemons. Docker info is diagnostic self-report, not
+    # attestation; the deployment still requires host-side isolation review.
+    require_rootless_docker_daemon(str(docker_path))
 
     images = config.get("sandbox_execution_allowed_images")
     if not isinstance(images, list) or not images:
