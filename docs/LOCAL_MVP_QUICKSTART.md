@@ -1,86 +1,79 @@
-# Yuki Local MVP Quickstart
+# Local Yuki MVP quick start
 
-This guide describes the intended first-run path for the current local MVP. The repository is still under active development; use a clean virtual environment and keep a backup of your workspace.
+This guide covers the current Python-based local MVP. It does not describe Yuki as production-ready or claim that optional integrations are already configured.
 
-## 1. Install
+## Requirements
 
-Python 3.10 or newer is required.
+- Python 3.10 or newer.
+- A trusted local machine.
+- One supported provider: OpenAI API, local Ollama, or Gemini CLI.
+- For the core CLI, install the repository's declared dependencies. Voice, desktop UI, and other optional integrations have separate extras and system requirements.
 
-```bash
+From the repository root:
+
+```sh
 python -m venv .venv
-# macOS / Linux
+# Linux/macOS
 source .venv/bin/activate
 # Windows PowerShell
-# .venv\Scripts\Activate.ps1
-
+# .venv\\Scripts\\Activate.ps1
 python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-For the optional browser interface:
+Use the same virtual-environment Python interpreter for all subsequent commands.
 
-```bash
-python -m pip install -r requirements-web.txt
-```
+## First run
 
-## 2. First-run diagnostics and provider setup
+1. Inspect local runtime readiness:
 
-Run all commands through the canonical `main.py` entrypoint:
+   ```sh
+   python main.py doctor
+   ```
 
-```bash
-python main.py doctor
-python main.py setup
-python main.py provider-status
-python main.py provider-test
-```
+2. Select a provider and model. This saves non-secret preferences only:
 
-The setup flow stores provider selection/preferences, not API secrets. Configure provider credentials using the environment variable documented for that provider. Do not put secrets in `core/default_config.yaml`, commit them, or paste them into issue reports.
+   ```sh
+   python main.py setup
+   ```
 
-A configured API key or installed local model runtime is not proof that generation works. Treat `provider-test` as the connection check.
+3. Configure credentials outside source control:
+   - OpenAI: set `OPENAI_API_KEY` in the current user's environment or secret manager.
+   - Ollama: start Ollama and install the model selected during setup.
+   - Gemini: install and authenticate the supported Gemini CLI.
 
-## 3. Use Yuki chat
+4. Check provider availability, then explicitly verify a live request:
 
-```bash
-python main.py chat
-```
+   ```sh
+   python main.py provider-status
+   python main.py provider-test
+   ```
 
-Persistent chat stores conversations in the configured workspace. Chat does not execute local tools. Type `/help` to see chat commands and `/quit` to exit.
+   `provider-test` sends a fixed minimal probe to the configured provider. Run it only when you intend to make that request.
 
-## 4. Use Yuki Brain
+## Start Yuki
 
-The Brain CLI commands are being added behind the same canonical entrypoint:
+- `python main.py` starts the guarded integrated terminal.
+- `python main.py chat` starts persistent local conversation chat.
+- `python main.py brain plan "Review the architecture and propose the next safe implementation steps"` creates a durable, supervised Brain plan.
+- `python main.py brain status PLAN_ID` retrieves a saved plan.
+- `python main.py web` starts the authenticated local web/API surface.
+- `python main.py desktop` starts the optional desktop surface when its dependencies are installed.
 
-```bash
-python main.py brain plan "Research the market for my product"
-python main.py brain status PLAN_ID
-```
+The canonical `main.py` launcher lazily dispatches to the selected surface. Application services stay in modular runtime/composition modules rather than being imported eagerly into the launcher.
 
-A plan is persisted and routed to specialist task definitions. Planning does not mean the work has been executed. Specialist work remains supervised; approval-required tasks must be approved through the local terminal workflow before a worker can execute them. Supply `--request-id YOUR_STABLE_ID` when retrying the same plan request after a timeout.
+## Memory and safety
 
-## 5. Optional browser interface
+- Conversation tool execution is disabled by default in the local chat runtime.
+- Saved memory retrieval is off until explicitly enabled. In persistent chat, use `/memory context status`, then `/memory context enable` and confirm the prompt. Use `/memory context disable` to turn retrieval off again. Existing notes are not deleted by disabling retrieval.
+- Specialist plans are persisted and supervised. Creating a plan does not mean its work has been approved or executed.
+- Optional voice, email, security-lab, firewall, sandbox, and plugin features remain separately configured and permission-gated. Do not enable them just to complete initial setup.
 
-Create the first administrator account using the documented local auth setup before exposing the web interface. Set both `YUKI_BOOTSTRAP_ADMIN_USERNAME` and `YUKI_BOOTSTRAP_ADMIN_PASSWORD` for initial bootstrap, then launch:
+## Local data
 
-```bash
-python main.py web
-```
+Yuki stores its workspace and local runtime data outside the source files according to the configured portable data/config paths. Keep that data directory private, back it up, and never commit credentials, memory databases, tokens, or generated personal data.
 
-The server binds to loopback by default. Do not enable public binding unless it is behind a trusted TLS reverse proxy with appropriate network controls.
+## Current limitations
 
-## 6. Workspace and data
-
-Yuki's workspace defaults to `./yuki_workspace` and can be changed with `YUKI_WORKSPACE`. It contains runtime state such as provider selection, SQLite task/conversation data, and memory-consent state. Back it up securely and do not commit it.
-
-Memory context retrieval is consent-gated. Keep it disabled unless you explicitly want Yuki to retrieve saved personal context. Disabling retrieval does not necessarily erase manually saved notes; use the memory management controls to inspect or delete stored content.
-
-## Current MVP boundaries
-
-- The canonical launcher is `main.py`; it dispatches to modular CLI, terminal, API, and desktop runtimes.
-- The Brain planner and durable coordinator are not a general-purpose autonomous software engineer.
-- Specialist profiles are bounded task-routing definitions, not 100 always-running model processes.
-- Model output is untrusted. Generated code is not automatically executed.
-- Tool permissions, approvals, and worker supervision remain explicit.
-- Voice, desktop, integrations, cloud routing, and production deployment have optional dependencies and additional setup.
-- This project is not production-ready until automated tests, security review, backup/restore, deployment hardening, and operational monitoring gates pass.
-
-See [RELEASE_READINESS.md](RELEASE_READINESS.md) for the current readiness checklist.
+This is a practical development MVP, not a production release. Provider credentials and model availability are machine-specific. Optional desktop/voice/security capabilities require additional installation and validation. Review the repository's release-readiness documentation and CI results before relying on Yuki for sensitive or unattended work.
