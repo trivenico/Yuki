@@ -85,6 +85,39 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(report["provider"]["status"], "needs_setup")
         self.assertFalse(report["provider"]["verified"])
 
+    def test_doctor_strict_fails_when_provider_needs_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor", "--strict"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        report = json.loads(output[0])
+        self.assertEqual(report["readiness_gate"]["mode"], "strict")
+        self.assertFalse(report["readiness_gate"]["passed"])
+        self.assertEqual(report["readiness_gate"]["blocking_reasons"], ["provider_setup_required"])
+
+    def test_doctor_informational_mode_does_not_fail_for_missing_provider_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(output[0])["readiness_gate"]["passed"])
+
     def test_doctor_returns_nonzero_for_invalid_provider_configuration(self):
         output = []
         code = run_cli(
@@ -948,6 +981,89 @@ class YukiCliTests(unittest.TestCase):
         report = json.loads(output[0])
         self.assertEqual(report["status"], "installed_authentication_unverified")
         self.assertEqual(report["availability_scope"], "executable_installed_only")
+
+    def test_knowledge_status_reports_uninitialized_without_creating_database(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                code = run_cli(["knowledge", "status"], output_fn=output.append)
+                self.assertEqual(code, 0)
+                report = json.loads(output[0])
+                self.assertEqual(report["status"], "not_initialized")
+                self.assertFalse(report["search_enabled"])
+                self.assertFalse((Path(directory) / "knowledge" / "knowledge.sqlite3").exists())
+
+    def test_knowledge_init_creates_private_schema_and_status_verifies_it(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                code = run_cli(["knowledge", "init"], output_fn=output.append)
+                self.assertEqual(code, 0)
+                initialized = json.loads(output[-1])
+                self.assertEqual(initialized["status"], "schema_ready")
+                self.assertFalse(initialized["search_enabled"])
+                database = Path(initialized["database"])
+                self.assertTrue(database.is_file())
+                output.clear()
+                code = run_cli(["knowledge", "status"], output_fn=output.append)
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(output[0])["status"], "schema_ready")
+
+    def test_knowledge_verify_runs_read_only_integrity_and_foreign_key_checks(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                self.assertEqual(run_cli(["knowledge", "init"], output_fn=output.append), 0)
+                output.clear()
+                code = run_cli(["knowledge", "verify"], output_fn=output.append)
+                self.assertEqual(code, 0)
+                report = json.loads(output[0])
+                self.assertEqual(report["status"], "verified")
+                self.assertEqual(report["integrity_check"], "ok")
+                self.assertEqual(report["foreign_key_violations"], 0)
+                self.assertFalse(report["search_enabled"])
+
+    def test_knowledge_verify_rejects_unsupported_schema_without_mutating_it(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import sqlite3
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                self.assertEqual(run_cli(["knowledge", "init"], output_fn=output.append), 0)
+                database = Path(json.loads(output[0])["database"])
+                with sqlite3.connect(database) as connection:
+                    connection.execute("PRAGMA user_version=999")
+                output.clear()
+                code = run_cli(["knowledge", "verify"], output_fn=output.append)
+                self.assertEqual(code, 3)
+                report = json.loads(output[0])
+                self.assertEqual(report["status"], "needs_attention")
+                self.assertEqual(report["schema_version"], 999)
+                with sqlite3.connect(database) as connection:
+                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
+
+    def test_knowledge_verify_reports_missing_database_without_creating_it(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                code = run_cli(["knowledge", "verify"], output_fn=output.append)
+                self.assertEqual(code, 3)
+                self.assertEqual(json.loads(output[0])["status"], "not_initialized")
+                self.assertFalse((Path(directory) / "knowledge" / "knowledge.sqlite3").exists())
 
     def test_doctor_is_json_and_does_not_initialize_provider(self):
         output = []

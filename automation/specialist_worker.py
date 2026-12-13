@@ -6,6 +6,7 @@ run shell commands, perform implicit network access, or modify the workspace.
 from __future__ import annotations
 
 import re
+from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore, Lock
 from typing import Callable, Mapping
@@ -74,12 +75,89 @@ def build_provider_specialist_handlers(provider) -> dict[str, Callable[[str], st
     return handlers
 
 
+
+def observe_provider_handler(
+    handler: Callable[[str], str],
+    *,
+    health_store,
+    provider_id: str,
+    agent_id: str,
+    probe: Callable[[], bool] | None = None,
+) -> Callable[[str], str]:
+    """Gate specialist calls on fresh provider health and record bounded outcomes.
+
+    This wrapper never retries or replays a task. A telemetry persistence failure
+    invalidates an otherwise successful result so the runtime cannot silently
+    continue with stale health evidence.
+    """
+    if not callable(handler):
+        raise TypeError("handler_must_be_callable")
+    if not callable(getattr(health_store, "provider_available", None)) or not callable(
+        getattr(health_store, "record_outcome", None)
+    ):
+        raise TypeError("health_store_invalid")
+    validate_provider = getattr(health_store, "_validate_provider", None)
+    validate_agent = getattr(health_store, "_validate_agent", None)
+    if not callable(validate_provider) or not callable(validate_agent):
+        raise TypeError("health_store_invalid")
+    validate_provider(provider_id)
+    validate_agent(agent_id)
+    if probe is not None and not callable(probe):
+        raise TypeError("provider_probe_invalid")
+
+    def observed(request: str) -> str:
+        if (not isinstance(request, str) or not request.strip()
+                or len(request) > _MAX_INPUT_CHARS or "\x00" in request):
+            raise ValueError("specialist input must be bounded non-empty text.")
+        if probe is not None:
+            try:
+                probe_available = probe() is True
+            except Exception:
+                probe_available = False
+            health_store.record_probe(
+                provider_id=provider_id, available=probe_available,
+            )
+            if not probe_available:
+                raise RuntimeError("specialist provider live probe failed.")
+        if health_store.provider_available(provider_id) is not True:
+            raise RuntimeError("specialist provider health gate is closed.")
+        started = monotonic()
+        succeeded = False
+        error_code = None
+        try:
+            result = handler(request)
+            succeeded = True
+            return result
+        except Exception as exc:
+            error_code = (
+                "provider_unavailable"
+                if str(exc) == "specialist provider unavailable."
+                else "provider_call_failed"
+            )
+            raise
+        finally:
+            elapsed_ms = min(3_600_000.0, max(0.0, (monotonic() - started) * 1000))
+            try:
+                health_store.record_outcome(
+                    provider_id=provider_id, agent_id=agent_id,
+                    succeeded=succeeded, latency_ms=elapsed_ms,
+                    error_code=error_code,
+                )
+            except Exception as telemetry_error:
+                if succeeded:
+                    raise RuntimeError("provider health telemetry could not be persisted.") from telemetry_error
+    return observed
+
+
+
 def build_handlers_from_provider_manager(
     provider_manager,
     agent_roles: Mapping[str, str],
     *,
     provider_preferences: Mapping[str, tuple[str, ...]] | None = None,
     allow_cloud: bool = False,
+    provider_health_store=None,
+    provider_ids: Mapping[str, str] | None = None,
 ) -> dict[str, Callable[[str], str]]:
     """Build specialist handlers with optional per-agent provider preferences.
 
@@ -92,6 +170,17 @@ def build_handlers_from_provider_manager(
         raise ValueError("agent_roles must be a non-empty bounded mapping.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
+    if (provider_health_store is None) != (provider_ids is None):
+        raise ValueError("provider health store and provider IDs must be configured together.")
+    if provider_ids is not None:
+        if not callable(getattr(provider_health_store, "provider_available", None)) or not callable(
+            getattr(provider_health_store, "record_outcome", None)
+        ) or not callable(getattr(provider_health_store, "_validate_provider", None)):
+            raise TypeError("provider_health_store_invalid")
+        if not isinstance(provider_ids, Mapping) or set(provider_ids) != set(agent_roles):
+            raise ValueError("provider IDs must map every configured agent exactly once.")
+        for configured_provider in provider_ids.values():
+            provider_health_store._validate_provider(configured_provider)
     for agent_id, role in agent_roles.items():
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent IDs must be bounded identifiers.")
@@ -128,20 +217,21 @@ def build_handlers_from_provider_manager(
                     required=("text",), preference=preferences, allow_cloud=allow_cloud,
                 )
             else:
-                current_factory = getattr(provider_manager, "current", None)
-                current_info = current_factory() if callable(current_factory) else None
-                selected_name = getattr(current_info, "name", None)
-                if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
-                    cache[cache_key] = routed_factory(
-                        required=("text",), preference=(selected_name,),
-                        allow_cloud=allow_cloud,
-                    )
-                else:
-                    cache[cache_key] = selected_factory()
+                # No explicit per-agent preference means follow the manager's
+                # live selection. Pinning the provider name observed at startup
+                # would silently defeat administrator-driven provider switches.
+                cache[cache_key] = selected_factory()
             if cache[cache_key] is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
         role_handlers = build_provider_specialist_handlers(cache[cache_key])
-        handlers[agent_id] = role_handlers[role]
+        handler = role_handlers[role]
+        if provider_health_store is not None:
+            handler = observe_provider_handler(
+                handler, health_store=provider_health_store,
+                provider_id=provider_ids[agent_id], agent_id=agent_id,
+                probe=getattr(cache[cache_key], "probe", None),
+            )
+        handlers[agent_id] = handler
     return handlers
 
 

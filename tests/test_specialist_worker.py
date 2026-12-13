@@ -8,7 +8,9 @@ from automation.agent_coordinator import (
 )
 from automation.specialist_worker import (
     SpecialistTaskWorker, build_provider_specialist_handlers, build_handlers_from_provider_manager,
+    observe_provider_handler,
 )
+from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -20,6 +22,9 @@ class FakeProvider:
         self.prompts = []
 
     def is_available(self):
+        return self.available
+
+    def probe(self):
         return self.available
 
     def generate(self, prompt):
@@ -166,6 +171,33 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(set(handlers), {"code-review", "qa-check"})
         self.assertEqual(handlers["code-review"]("Review this patch"), "provider result")
 
+    def test_default_specialist_handler_follows_live_selection_not_startup_name(self):
+        first = FakeProvider(output="initial")
+        selected = FakeProvider(output="after-switch")
+        class SwitchingManager:
+            def __init__(self):
+                self.current_name = "openai"
+                self.adapter = selected
+                self.selected_calls = 0
+                self.routed_calls = 0
+            def current(self):
+                return type("Selection", (), {"name": self.current_name})()
+            def create_selected_adapter(self):
+                self.selected_calls += 1
+                return self.adapter
+            def create_routed_adapter(self, **_kwargs):
+                self.routed_calls += 1
+                raise AssertionError("default route must not pin startup provider")
+        manager = SwitchingManager()
+        handlers = build_handlers_from_provider_manager(
+            manager, {"research-agent": "research"},
+        )
+        manager.current_name = "ollama"
+        manager.adapter = selected
+        self.assertEqual(handlers["research-agent"]("new selection"), "after-switch")
+        self.assertEqual(manager.selected_calls, 1)
+        self.assertEqual(manager.routed_calls, 0)
+
     def test_provider_preferences_route_each_specialist_independently(self):
         class RoutedManager:
             def __init__(self):
@@ -283,6 +315,149 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.worker({})
         with self.assertRaises(ValueError):
             self.worker({"not valid": lambda _: "no"})
+
+
+    def test_observed_provider_handler_rejects_actual_nul_byte_before_call(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "nul-health.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=True)
+        calls = []
+        observed = observe_provider_handler(
+            lambda request: calls.append(request) or "ok",
+            health_store=health, provider_id="provider-a", agent_id="research-agent",
+        )
+        with self.assertRaises(ValueError):
+            observed("valid-prefix\x00invalid-suffix")
+        self.assertEqual(calls, [])
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+
+    def test_observed_provider_handler_accepts_ordinary_text(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "ordinary-health.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=True)
+        observed = observe_provider_handler(
+            lambda request: "handled:" + request,
+            health_store=health, provider_id="provider-a", agent_id="research-agent",
+        )
+        self.assertEqual(observed("ordinary request"), "handled:ordinary request")
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 1)
+
+    def test_provider_health_gate_records_success_and_latency(self):
+        health = ProviderHealthStore(
+            str(Path(self.tmp.name) / "provider-health.sqlite3"),
+            failure_threshold=2,
+        )
+        health.record_probe(provider_id="provider-a", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider(output="healthy result")
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "provider-a"},
+        )
+        self.assertEqual(handlers["research-agent"]("Research this"), "healthy result")
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 1.0)
+        self.assertGreaterEqual(metrics["median_latency_ms"], 0)
+
+    def test_provider_health_gate_blocks_stale_or_unavailable_provider(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-down.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=False)
+        called = []
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider(output="must not run")
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "provider-a"},
+        )
+        with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
+            handlers["research-agent"]("Research this")
+        self.assertEqual(called, [])
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+
+    def test_provider_health_gate_records_failure_and_opens_circuit(self):
+        health = ProviderHealthStore(
+            str(Path(self.tmp.name) / "provider-failure.sqlite3"),
+            failure_threshold=1,
+        )
+        health.record_probe(provider_id="provider-a", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider(available=False)
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "provider-a"},
+        )
+        with self.assertRaises(RuntimeError):
+            handlers["research-agent"]("Research this")
+        self.assertFalse(health.provider_available("provider-a"))
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
+
+    def test_manager_handlers_refresh_health_before_each_provider_call(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "fresh-probe.sqlite3"))
+        provider = FakeProvider(output="fresh result", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "selected-provider"},
+        )
+        self.assertEqual(handlers["research-agent"]("fresh request"), "fresh result")
+        self.assertTrue(health.provider_available("selected-provider"))
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 1)
+
+    def test_manager_handlers_refresh_and_reject_provider_that_went_down(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "probe-down.sqlite3"))
+        health.record_probe(provider_id="selected-provider", available=True)
+        provider = FakeProvider(output="must not execute", available=False)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "selected-provider"},
+        )
+        with self.assertRaisesRegex(RuntimeError, "live probe failed"):
+            handlers["research-agent"]("request")
+        self.assertFalse(health.provider_available("selected-provider"))
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+
+    def test_provider_health_configuration_must_be_complete(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-config.sqlite3"))
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider()
+
+        with self.assertRaises(ValueError):
+            build_handlers_from_provider_manager(
+                Manager(), {"research-agent": "research"},
+                provider_health_store=health,
+            )
+        with self.assertRaises(ValueError):
+            build_handlers_from_provider_manager(
+                Manager(), {"research-agent": "research"},
+                provider_health_store=health,
+                provider_ids={"other-agent": "provider-a"},
+            )
 
 
 if __name__ == "__main__":

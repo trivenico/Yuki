@@ -48,6 +48,62 @@ class ProviderRuntimeManager:
         self._closed_provider_ids: set[int] = set()
         self._load_persisted_selection()
 
+    def create_selected_adapter(self):
+        """Return a non-owning text adapter that follows provider switches.
+
+        Specialist handlers retain this adapter, not a snapshot of the currently
+        selected provider, so subsequent administrator selections take effect
+        without rebuilding the worker runtime.
+        """
+        manager = self
+
+        class SelectedProviderTextAdapter:
+            def _provider(self):
+                with manager._lock:
+                    if manager._closed:
+                        raise RuntimeError("provider_runtime_closed")
+                    provider = getattr(manager.adapter, "provider", None)
+                    if provider is None:
+                        raise RuntimeError("selected_provider_unavailable")
+                    return provider
+
+            def probe(self) -> bool:
+                """Probe the currently selected provider; never trust config-only readiness."""
+                try:
+                    provider = self._provider()
+                    probe = getattr(provider, "probe", None)
+                    return callable(probe) and probe() is True
+                except Exception:
+                    return False
+
+            def is_available(self) -> bool:
+                # Specialist handlers call this immediately before generation.
+                # Requiring an explicit live probe keeps unsupported providers
+                # closed instead of mistaking credentials or executable presence
+                # for a reachable, authenticated inference service.
+                return self.probe()
+
+            def generate(self, prompt: str) -> str:
+                # Hold the manager lock across probe and generation. Otherwise
+                # select() could replace/close the provider after a successful
+                # probe but before the request, invalidating the health evidence
+                # and potentially racing provider shutdown.
+                with manager._lock:
+                    if manager._closed:
+                        raise RuntimeError("provider_runtime_closed")
+                    provider = getattr(manager.adapter, "provider", None)
+                    if provider is None:
+                        raise RuntimeError("selected_provider_unavailable")
+                    probe = getattr(provider, "probe", None)
+                    if not callable(probe) or probe() is not True:
+                        raise RuntimeError("selected_provider_live_probe_failed")
+                    generate = getattr(provider, "generate", None)
+                    if not callable(generate):
+                        raise RuntimeError("selected_provider_text_generation_unsupported")
+                    return generate(prompt)
+
+        return SelectedProviderTextAdapter()
+
     def catalog(self) -> list[dict[str, Any]]:
         with self._lock:
             if self._closed:

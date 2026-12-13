@@ -79,7 +79,7 @@ def build_local_brain_application_runtime(
         state_path=root / "provider-selection.json",
     )
     try:
-        workers = build_local_worker_runtime(root, provider=provider_runtime.adapter.provider)
+        workers = build_local_worker_runtime(root, provider_manager=provider_runtime.manager)
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
         brain = BrainRuntime(planner, workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)

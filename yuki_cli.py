@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 from dataclasses import asdict
 import uuid
 from getpass import getpass
@@ -11,7 +12,7 @@ from collections.abc import Callable, Sequence
 
 from core.config import load_config
 from core.local_cli_runtime import build_local_conversation_runtime
-from core.portable_paths import desktop_data_root
+from core.portable_paths import desktop_data_root, ensure_private_directory
 from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
 from core.readiness import build_readiness_report
@@ -21,13 +22,15 @@ from core.provider_setup import run_provider_setup
 from core.provider_readiness import build_provider_readiness
 from core.local_brain_application_runtime import build_local_brain_application_runtime
 from core.yuki_application_runtime import build_yuki_application_runtime
+from knowledge.sqlite_repository import initialize_knowledge_schema, KNOWLEDGE_SCHEMA_VERSION
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="yuki", description="Yuki AI assistant")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("doctor", help="Report local runtime and selected-provider setup readiness")
+    doctor = sub.add_parser("doctor", help="Report local runtime and selected-provider setup readiness")
+    doctor.add_argument("--strict", action="store_true", help="Return non-zero when the selected provider is not configured")
     sub.add_parser("setup", help="Choose OpenAI, Ollama, Gemini CLI, or explicit Hybrid routing")
     sub.add_parser("provider-status", help="Check the configured provider")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
@@ -56,6 +59,12 @@ def build_parser() -> argparse.ArgumentParser:
     task_approve.add_argument("task_id")
     task_approve.add_argument("--version", type=int, required=True)
     task_commands.add_parser("run-cycle", help="Run one explicitly confirmed bounded worker cycle")
+
+    knowledge = sub.add_parser("knowledge", help="Manage the local Knowledge Core database")
+    knowledge_commands = knowledge.add_subparsers(dest="knowledge_command", required=True)
+    knowledge_commands.add_parser("status", help="Inspect local Knowledge Core schema readiness")
+    knowledge_commands.add_parser("init", help="Initialize or safely migrate the local Knowledge Core schema")
+    knowledge_commands.add_parser("verify", help="Run read-only SQLite integrity and foreign-key checks")
 
     capabilities = sub.add_parser("capabilities", help="Inspect registered capability contracts")
     capability_commands = capabilities.add_subparsers(dest="capability_command", required=True)
@@ -428,6 +437,108 @@ def run_cli(
             output_fn(f"Yuki skill scan failed ({type(exc).__name__}).")
             return 4
 
+    if args.command == "knowledge":
+        database_path = desktop_data_root() / "knowledge" / "knowledge.sqlite3"
+        if args.knowledge_command == "status":
+            if not database_path.is_file():
+                _write_json({
+                    "status": "not_initialized",
+                    "schema_version": None,
+                    "required_schema_version": KNOWLEDGE_SCHEMA_VERSION,
+                    "database": str(database_path),
+                    "search_enabled": False,
+                }, output_fn)
+                return 0
+            connection = None
+            try:
+                connection = sqlite3.connect(
+                    f"file:{database_path.as_posix()}?mode=ro", uri=True,
+                    timeout=5.0,
+                )
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                compatible = version == KNOWLEDGE_SCHEMA_VERSION
+                _write_json({
+                    "status": "schema_ready" if compatible else "migration_required",
+                    "schema_version": version,
+                    "required_schema_version": KNOWLEDGE_SCHEMA_VERSION,
+                    "database": str(database_path),
+                    "search_enabled": False,
+                    "note": "Search remains disabled until host authentication, workspace grants, source verification and parser trust are composed.",
+                }, output_fn)
+                return 0 if compatible else 3
+            except (sqlite3.Error, OSError) as exc:
+                output_fn(f"Yuki Knowledge Core status failed ({type(exc).__name__}).")
+                return 4
+            finally:
+                if connection is not None:
+                    connection.close()
+        if args.knowledge_command == "verify":
+            if not database_path.is_file():
+                _write_json({
+                    "status": "not_initialized",
+                    "schema_version": None,
+                    "required_schema_version": KNOWLEDGE_SCHEMA_VERSION,
+                    "integrity_check": "not_run",
+                    "foreign_key_violations": None,
+                    "database": str(database_path),
+                }, output_fn)
+                return 3
+            connection = None
+            try:
+                connection = sqlite3.connect(
+                    database_path.resolve().as_uri() + "?mode=ro",
+                    uri=True,
+                    timeout=5.0,
+                )
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                integrity_rows = connection.execute("PRAGMA integrity_check").fetchall()
+                integrity_messages = [str(row[0]) for row in integrity_rows[:20]]
+                integrity_ok = integrity_messages == ["ok"]
+                foreign_key_rows = connection.execute("PRAGMA foreign_key_check").fetchall()
+                foreign_key_count = len(foreign_key_rows)
+                schema_ok = version == KNOWLEDGE_SCHEMA_VERSION
+                passed = schema_ok and integrity_ok and foreign_key_count == 0
+                _write_json({
+                    "status": "verified" if passed else "needs_attention",
+                    "schema_version": version,
+                    "required_schema_version": KNOWLEDGE_SCHEMA_VERSION,
+                    "integrity_check": "ok" if integrity_ok else integrity_messages,
+                    "foreign_key_violations": foreign_key_count,
+                    "database": str(database_path),
+                    "search_enabled": False,
+                }, output_fn)
+                return 0 if passed else 3
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                output_fn(f"Yuki Knowledge Core verification failed ({type(exc).__name__}).")
+                return 4
+            finally:
+                if connection is not None:
+                    connection.close()
+        connection = None
+        try:
+            private_root = prepare_private_desktop_root(desktop_data_root())
+            ensure_private_directory(private_root / "knowledge")
+            connection = sqlite3.connect(database_path, timeout=5.0)
+            version = initialize_knowledge_schema(connection)
+            connection.close()
+            connection = None
+            if database_path.exists():
+                database_path.chmod(0o600)
+            _write_json({
+                "status": "schema_ready",
+                "schema_version": version,
+                "required_schema_version": KNOWLEDGE_SCHEMA_VERSION,
+                "database": str(database_path),
+                "search_enabled": False,
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki Knowledge Core initialization failed ({type(exc).__name__}).")
+            return 4
+        finally:
+            if connection is not None:
+                connection.close()
+
     if args.command == "capabilities":
         try:
             from core.capabilities import capability_readiness
@@ -477,8 +588,20 @@ def run_cli(
                 "verified": False,
                 "detail": f"Configuration could not be loaded ({type(exc).__name__}).",
             }
+        blocking_reasons = []
+        provider_status = report["provider"].get("status")
+        if provider_status in {"configuration_error", "invalid_configuration"}:
+            blocking_reasons.append("provider_configuration_invalid")
+        elif args.strict and provider_status != "configured":
+            blocking_reasons.append("provider_setup_required")
+        report["readiness_gate"] = {
+            "mode": "strict" if args.strict else "informational",
+            "passed": not blocking_reasons,
+            "blocking_reasons": blocking_reasons,
+            "provider_inference_verified": report["provider"].get("verified") is True,
+        }
         _write_json(report, output_fn)
-        return 2 if report["provider"]["status"] in {"configuration_error", "invalid_configuration"} else 0
+        return 2 if blocking_reasons else 0
 
     if args.command == "brain":
         runtime = None
