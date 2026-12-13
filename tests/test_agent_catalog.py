@@ -97,6 +97,16 @@ class AgentManifestStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.submit(owner_id="owner-a", manifest=invalid)
 
+    def test_rejects_unhashable_capabilities_permissions_and_actions(self):
+        for field, value in (
+            ("capabilities", [{"unexpected": "object"}]),
+            ("permissions", [{"unexpected": "object"}]),
+            ("action", ["emit"]),
+        ):
+            invalid = dict(self.manifest, **{field: value})
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.store.submit(owner_id="owner-a", manifest=invalid)
+
     def test_manifest_versions_are_separate_and_immutable(self):
         first = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
         second_manifest = dict(self.manifest, version="1.3.0", name="Research specialist v2")
