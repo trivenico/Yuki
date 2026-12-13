@@ -34,6 +34,18 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
 
+    def test_factory_passes_configured_lease_policy_to_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(
+                Path(directory), FakeProvider(), lease_seconds=90,
+                lease_renewal_interval_seconds=15,
+            )
+            self.assertEqual(built.supervisor.worker.lease_seconds, 90)
+            self.assertEqual(built.supervisor.worker.lease_renewal_interval_seconds, 15.0)
+            with self.assertRaises(ValueError):
+                build_local_worker_runtime(
+                    Path(directory) / "invalid", FakeProvider(), lease_seconds=0,
+                )
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
             def __init__(self):
