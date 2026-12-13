@@ -26,6 +26,8 @@ class FakeHandle:
         self.join_calls = []
 
     def is_alive(self):
+        if getattr(self, "fail_alive_check", False):
+            raise RuntimeError("adapter liveness failure")
         return self.alive
 
     def join(self, timeout):
@@ -38,6 +40,7 @@ class FakeProcessAdapter:
     def __init__(self):
         self.handles = []
         self.exit_immediately = False
+        self.fail_alive_check = False
 
     def create_stop_event(self):
         return FakeStopEvent()
@@ -49,6 +52,7 @@ class FakeProcessAdapter:
         handle.worker_id = worker_id
         if self.exit_immediately:
             handle.alive = False
+        handle.fail_alive_check = self.fail_alive_check
         self.handles.append(handle)
         return handle
 
@@ -107,6 +111,15 @@ class WorkerProcessManagerTests(unittest.TestCase):
             self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.assertEqual(self.manager.snapshot(), ())
         self.assertEqual(self.adapter.handles[0].join_calls, [0])
+
+    def test_start_cleans_up_when_liveness_check_raises(self):
+        self.adapter.fail_alive_check = True
+        with self.assertRaisesRegex(RuntimeError, "worker_process_start_check_failed"):
+            self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        handle = self.adapter.handles[0]
+        self.assertTrue(handle.stop_event.stopped)
+        self.assertEqual(handle.join_calls, [10.0])
+        self.assertEqual(self.manager.snapshot(), ())
 
     def test_start_rejects_worker_without_activation_registry(self):
         legacy = SpecialistTaskWorker(
