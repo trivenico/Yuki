@@ -1,0 +1,61 @@
+import os
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from api import launcher
+
+
+class ApiLauncherTests(unittest.TestCase):
+    def test_default_bind_is_loopback_and_uses_configured_port(self):
+        app = object()
+        run = Mock()
+        with patch.dict(os.environ, {}, clear=True), patch.object(
+            launcher, "create_app", return_value=app
+        ), patch.dict(sys.modules, {"uvicorn": SimpleNamespace(run=run)}):
+            self.assertEqual(launcher.main(), 0)
+        run.assert_called_once_with(app, host="127.0.0.1", port=8000, lifespan="on")
+
+    def test_public_bind_requires_explicit_reverse_proxy_opt_in(self):
+        run = Mock()
+        environment = {
+            "YUKI_WEB_HOST": "0.0.0.0",
+            "YUKI_WEB_PORT": "8000",
+        }
+        with patch.dict(os.environ, environment, clear=True), patch.object(
+            launcher, "create_app"
+        ) as create_app, patch.dict(sys.modules, {"uvicorn": SimpleNamespace(run=run)}):
+            with self.assertRaisesRegex(SystemExit, "Public binding is disabled"):
+                launcher.main()
+        create_app.assert_not_called()
+        run.assert_not_called()
+
+    def test_invalid_port_is_rejected_before_application_startup(self):
+        run = Mock()
+        environment = {"YUKI_WEB_PORT": "not-a-port"}
+        with patch.dict(os.environ, environment, clear=True), patch.object(
+            launcher, "create_app"
+        ) as create_app, patch.dict(sys.modules, {"uvicorn": SimpleNamespace(run=run)}):
+            with self.assertRaisesRegex(SystemExit, "YUKI_WEB_PORT must be an integer"):
+                launcher.main()
+        create_app.assert_not_called()
+        run.assert_not_called()
+
+    def test_public_bind_can_only_be_enabled_explicitly(self):
+        app = object()
+        run = Mock()
+        environment = {
+            "YUKI_WEB_HOST": "0.0.0.0",
+            "YUKI_WEB_PORT": "8443",
+            "YUKI_WEB_ALLOW_PUBLIC_BIND": "true",
+        }
+        with patch.dict(os.environ, environment, clear=True), patch.object(
+            launcher, "create_app", return_value=app
+        ), patch.dict(sys.modules, {"uvicorn": SimpleNamespace(run=run)}):
+            self.assertEqual(launcher.main(), 0)
+        run.assert_called_once_with(app, host="0.0.0.0", port=8443, lifespan="on")
+
+
+if __name__ == "__main__":
+    unittest.main()
