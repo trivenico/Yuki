@@ -6,6 +6,7 @@ from typing import Any, Callable
 from api.conversations import YukiConversationAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from api.events import AuthenticatedEventInboxAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -21,6 +22,7 @@ from automation.agent_activation import AgentActivationRegistry
 from automation.agent_health import AgentHealthStore
 from automation.agent_deployment import AgentDeploymentSupervisor
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.event_inbox import EventInboxStore
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -107,6 +109,7 @@ def build_conversation_runtime(
     agent_activation_registry: AgentActivationRegistry | None = None,
     agent_deployment_supervisor: AgentDeploymentSupervisor | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
+    event_inbox_store: EventInboxStore | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -171,6 +174,8 @@ def build_conversation_runtime(
         specialist_tool_audit_store, SpecialistToolAuditStore
     ):
         raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
+    if event_inbox_store is not None and not isinstance(event_inbox_store, EventInboxStore):
+        raise TypeError("event_inbox_store must be an EventInboxStore")
     if agent_manifest_store is not None and agent_coordinator is None:
         raise ValueError("agent manifest API requires the specialist agent coordinator")
     if agent_activation_registry is not None and agent_coordinator is None:
@@ -239,6 +244,8 @@ def build_conversation_runtime(
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store,
             )
+        if event_inbox_store is not None:
+            app = AuthenticatedEventInboxAPI(app, auth_service, event_inbox_store)
         return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
     except Exception:
         try:
