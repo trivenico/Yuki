@@ -230,6 +230,41 @@ class YukiCliTests(unittest.TestCase):
         self.assertIn("approve", skill_choices)
         self.assertIn("revoke", skill_choices)
 
+    def test_skill_approval_audit_classifies_current_stale_missing_and_revoked(self):
+        current = SimpleNamespace(name="weather", content_sha256="a" * 64)
+        records = (
+            {"name": "weather", "manifest_sha256": "a" * 64, "revoked": False},
+            {"name": "weather", "manifest_sha256": "b" * 64, "revoked": False},
+            {"name": "removed", "manifest_sha256": "c" * 64, "revoked": False},
+            {"name": "weather", "manifest_sha256": "d" * 64, "revoked": True},
+        )
+        store = Mock()
+        store.list_approvals.return_value = records
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store), \
+             patch("skills.metadata_discovery.discover_skill_manifests", return_value=(current,)):
+            code = run_cli(
+                ["skills", "approvals", "audit"],
+                config_loader=lambda: {"workspace": workspace},
+                provider_factory=lambda _config: (_ for _ in ()).throw(
+                    AssertionError("approval audit must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertFalse(report["execution_enabled"])
+        self.assertEqual(
+            [item["status"] for item in report["approvals"]],
+            [
+                "approved_current_manifest",
+                "stale_manifest_digest",
+                "manifest_not_found",
+                "revoked",
+            ],
+        )
+
     def test_skill_approval_requires_confirmation_and_records_exact_manifest_digest(self):
         candidate = SimpleNamespace(
             name="weather",
