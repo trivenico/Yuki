@@ -32,7 +32,7 @@ class AgentManifestStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with self._transaction() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS agent_manifest_versions (
                     agent_id TEXT NOT NULL,
