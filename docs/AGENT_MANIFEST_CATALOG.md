@@ -212,3 +212,20 @@ thread or process. `health()` reports only process-manager liveness and must
 not be interpreted as provider readiness, task success or security
 attestation. The supplied process adapter remains a host trust boundary and
 must provide actual process isolation and secret/configuration policy.
+
+
+## Manifest-scoped effective authority
+
+Trusted host handler bindings define the maximum capabilities and permissions
+available to a specialist identity. Activation validates that the immutable
+approved manifest's requested grants are subsets of that host ceiling.
+Resolution then returns a new handler binding narrowed to exactly the
+manifest's declared capabilities and permissions; it does not expose the
+host's unused authority ceiling to the specialist. The approved manifest digest
+remains pinned and is revalidated at resolution time, so a changed or revoked
+version cannot retain effective authority. Host policy reductions therefore
+fail closed.
+
+This is an in-process authority boundary. Handlers and downstream tool adapters
+must still enforce the supplied effective grants at each privileged operation.
+It is not an OS sandbox or a substitute for per-tool authorization.
