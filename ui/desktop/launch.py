@@ -181,7 +181,6 @@ def _build_services():
     from automation.task_runtime import TaskRuntime
     from automation.workflow_store import WorkflowRunStore
     from automation.desktop_worker_runtime import (
-        DESKTOP_WORKER_ACTOR,
         authorize_desktop_task_action,
         build_desktop_worker_runtime,
     )
