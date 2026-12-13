@@ -17,6 +17,23 @@ class FakeStopEvent:
     def set(self):
         self.stopped = True
 
+    def is_set(self):
+        return self.stopped
+
+    def wait(self, timeout):
+        return self.stopped
+
+
+class FakeReadyEvent:
+    def __init__(self):
+        self.ready = False
+
+    def set(self):
+        self.ready = True
+
+    def wait(self, timeout):
+        return self.ready
+
 
 class FakeHandle:
     def __init__(self, event):
@@ -36,8 +53,12 @@ class FakeProcessAdapter:
     def create_stop_event(self):
         return FakeStopEvent()
 
-    def start(self, target, *, stop_event, worker_id):
+    def create_ready_event(self):
+        return FakeReadyEvent()
+
+    def start(self, target, *, stop_event, ready_event, worker_id):
         self.started.append((target, worker_id))
+        ready_event.set()
         return FakeHandle(stop_event)
 
 
