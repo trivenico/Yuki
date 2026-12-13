@@ -9,6 +9,7 @@ from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.config import load_config
 from core.permissions import ApprovalRequest
+from core.planner import Planner
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
 from defense.ids import PortScanDetector, PacketSniffer, IDSError
@@ -117,8 +118,14 @@ def _planning_memory_context(searchable_memory, consent_store, owner_id: str, go
     return [item["text"] for item in searchable_memory.search(goal, limit=5)]
 
 
+def _build_planner(config):
+    """Create the terminal's bounded proposal-only planner from validated config."""
+    return Planner(max_steps=config["max_agent_steps"])
+
+
 def main():
     config = load_config()
+    planner = _build_planner(config)
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
     brain_application = build_yuki_application_runtime(
