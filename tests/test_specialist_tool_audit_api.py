@@ -75,6 +75,15 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="user")[0], 403)
         self.assertEqual(self.request("POST", "/v1/specialist-tool-audit")[0], 405)
 
+    def test_rejects_duplicate_query_parameters(self):
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit", query=b"limit=10&limit=200",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "GET", f"/v1/specialist-tool-audit/correlations/{self.correlation}",
+            query=b"limit=10&limit=200",
+        )[0], 400)
+
     def test_invalid_filters_and_unknown_routes(self):
         self.assertEqual(self.request(
             "GET", "/v1/specialist-tool-audit", query=b"agent_id=bad%2Fid",
