@@ -103,9 +103,10 @@ def build_local_worker_runtime(
     )
     provider_health_store = None
     if provider_manager is not None:
-        # One health identity represents the currently selected provider. The
-        # selected adapter performs a fresh provider-specific probe before every
-        # specialist call, so a provider switch cannot reuse an old positive probe.
+        # The selected adapter resolves its live catalog ID for each call, so
+        # health probes and outcomes are partitioned by provider rather than
+        # aggregated into a synthetic "selected-provider" bucket. The inference
+        # adapter independently re-probes under its manager lock before generation.
         provider_health_store = ProviderHealthStore(
             str(root / "provider-health.sqlite3"),
         )
