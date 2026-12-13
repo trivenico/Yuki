@@ -8,7 +8,6 @@ import unittest
 
 from core.approved_skill_runtime import ApprovedSkillRuntime
 from core.approved_skill_wiring import SkillApprovalStore
-from skills.metadata_discovery import discover_skill_manifests
 
 
 class DemoSkill:
@@ -68,11 +67,11 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
             "name": "weather", "description": "Weather lookup",
             "risk": "low", "permissions": ["network"], "entrypoint": "weather.py",
         }), encoding="utf-8")
-        self.candidate = discover_skill_manifests(self.root)[0]
         self.registry = Registry()
         self.store = SkillApprovalStore(self.root / "approvals.db")
         self.events = []
         self.runtime = ApprovedSkillRuntime(self.registry, self.store, audit=lambda a, s: self.events.append((a, s)))
+        self.candidate = self.runtime.discover(self.root)[0]
 
     def test_only_approved_matching_risk_instance_is_wired(self):
         self.assertEqual(self.runtime.wire_approved((self.candidate,), {"weather": DemoSkill()}), ())
@@ -125,7 +124,6 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
             self.runtime.approve_invocation("weather")
 
     def test_high_risk_skill_requires_one_shot_invocation_approval(self):
-        from skills.metadata_discovery import SkillCandidate
 
         class HighRisk:
             name = "weather"
@@ -134,11 +132,11 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
             def execute(self, argument=""):
                 return type("Result", (), {"ok": True, "message": "executed"})()
 
-        candidate = SkillCandidate(
-            name="weather", description="Reviewed high-risk test skill",
-            risk="high", permissions=(), manifest_path="weather.skill.json",
-            entrypoint="weather.py", content_sha256="a" * 64,
-        )
+        (self.root / "weather.skill.json").write_text(json.dumps({
+            "name": "weather", "description": "Reviewed high-risk test skill",
+            "risk": "high", "permissions": [], "entrypoint": "weather.py",
+        }), encoding="utf-8")
+        candidate = self.runtime.discover(self.root)[0]
         skill = HighRisk()
         self.store.approve(candidate, approved_by="operator")
         self.assertEqual(self.runtime.wire_approved((candidate,), {"weather": skill}), ("weather",))
@@ -201,11 +199,11 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
             def execute(self, argument=""):
                 return type("Result", (), {"ok": True, "message": "executed:" + argument})()
 
-        candidate = SkillCandidate(
-            name="weather", description="Reviewed high-risk test skill",
-            risk="high", permissions=(), manifest_path="weather.skill.json",
-            entrypoint="weather.py", content_sha256="b" * 64,
-        )
+        (self.root / "weather.skill.json").write_text(json.dumps({
+            "name": "weather", "description": "Reviewed high-risk test skill",
+            "risk": "high", "permissions": [], "entrypoint": "weather.py",
+        }), encoding="utf-8")
+        candidate = self.runtime.discover(self.root)[0]
         skill = HighRisk()
         self.store.approve(candidate, approved_by="operator")
         self.runtime.wire_approved((candidate,), {"weather": skill})
