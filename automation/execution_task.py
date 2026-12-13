@@ -93,7 +93,7 @@ def execute_approved_task(
     sandbox: DockerSandbox,
     verify_approval: ApprovalVerifier,
     audit: AuditWriter,
-    consume_approval: Callable[[ExecutionApproval, SandboxExecutionTask], bool] | None = None,
+    consume_approval: Callable[[ExecutionApproval, SandboxExecutionTask], bool],
 ) -> Mapping[str, object]:
     """Verify exact-task approval, audit, then invoke the guarded sandbox once.
 
