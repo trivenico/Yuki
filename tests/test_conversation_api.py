@@ -235,6 +235,61 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(observed[0][0]["function"]["name"], "snapshot.tool")
         self.assertEqual(shared[0]["function"]["name"], "mutated.after.snapshot")
 
+    def test_authenticated_capability_binds_advertised_schema_to_request_protocol(self):
+        invoked = []
+        class Allow:
+            def authorize_tool(self, name):
+                return name == "request.echo"
+
+        capability_protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {"request.echo": lambda raw: invoked.append(raw) or "request-handler"},
+            Allow(),
+        ))
+        class Capability:
+            protocol = capability_protocol
+            def tools_for_user(self, user):
+                return [{
+                    "type": "function",
+                    "function": {"name": "request.echo", "description": "request-bound",
+                                 "parameters": {"type": "object", "properties": {
+                                     "value": {"type": "string"}}, "required": ["value"]}},
+                }]
+
+        turns = []
+        def model(**kwargs):
+            turns.append(True)
+            if len(turns) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "request-call", "name": "request.echo",
+                     "arguments": {"value": "bound-to-user"}},
+                ]}}
+            self.assertIn("request-handler", kwargs["messages"][-1]["content"])
+            return {"text": "capability completed", "tool_calls": {"tool_calls": []}}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
+        )
+        self.app.tool_capability_for_user = lambda user: Capability()
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        status, result, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "Use my request capability", "request_id": "capability-request-1",
+             "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answer"], "capability completed")
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(json.loads(invoked[0]), {"value": "bound-to-user"})
+
+    def test_tool_capability_and_legacy_schema_callback_are_mutually_exclusive(self):
+        with self.assertRaises(ValueError):
+            YukiConversationAPI(
+                self.auth, self.app.conversations,
+                tools_for_user=lambda user: [],
+                tool_capability_for_user=lambda user: object(),
+            )
+
     def test_authenticated_request_context_reaches_context_aware_tool(self):
         observed = []
 
