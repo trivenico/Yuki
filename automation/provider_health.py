@@ -189,8 +189,18 @@ class ProviderHealthStore:
             providers = db.execute("SELECT * FROM provider_health ORDER BY provider_id").fetchall()
             result = []
             for row in providers:
-                age = now - datetime.fromisoformat(row["probed_at"])
-                fresh = row["probe_available"] == 1 and timedelta(0) <= age <= timedelta(seconds=self.probe_ttl_seconds)
+                # Corrupt or timezone-naive timestamps must never make a
+                # provider appear healthy. Treat them as stale and fail closed.
+                try:
+                    probed_at = datetime.fromisoformat(row["probed_at"])
+                    age = now - probed_at
+                    fresh = (
+                        probed_at.tzinfo is not None
+                        and row["probe_available"] == 1
+                        and timedelta(0) <= age <= timedelta(seconds=self.probe_ttl_seconds)
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    fresh = False
                 circuit = self._circuit_state(row, now)
                 outcomes = db.execute("""
                     SELECT succeeded, latency_ms FROM provider_task_outcomes
