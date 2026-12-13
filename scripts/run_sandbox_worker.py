@@ -50,7 +50,9 @@ def run_worker(
     if not 0.1 <= poll_interval <= 30:
         raise ValueError("poll_interval must be between 0.1 and 30 seconds")
 
-    recovered = runtime.engine.recover_expired_leases(\n        unknown_outcome_task_types=(EXECUTION_TASK_TYPE,),\n    )
+    recovered = runtime.engine.recover_expired_leases(
+        unknown_outcome_task_types=(EXECUTION_TASK_TYPE,),
+    )
     if recovered:
         _LOG.warning("Marked %d expired sandbox task lease(s) for reconciliation", recovered)
     _LOG.info("Sandbox worker started")
