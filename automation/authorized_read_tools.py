@@ -25,6 +25,8 @@ _MAX_LIST_ENTRIES = 1_000
 SECURE_DESCRIPTOR_ACCESS = (
     hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd
     and os.scandir in os.supports_fd
+    and os.stat in os.supports_dir_fd
+    and os.stat in os.supports_follow_symlinks
 )
 _MAX_SEARCH_FILES = 500
 _MAX_SEARCH_RESULTS = 50
