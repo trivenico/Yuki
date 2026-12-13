@@ -87,6 +87,22 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertEqual(result.message, "done:sunny")
         self.assertEqual(self.events[-1], ("skill:invoke", "completed"))
 
+    def test_persistent_revocation_blocks_already_registered_skill(self):
+        self.store.approve(self.candidate, approved_by="operator")
+        self.assertEqual(
+            self.runtime.wire_approved((self.candidate,), {"weather": DemoSkill()}),
+            ("weather",),
+        )
+        self.runtime.approve_invocation("weather", "sunny")
+        self.assertTrue(self.runtime.invoke("weather", "sunny").ok)
+
+        self.assertTrue(self.store.revoke(self.candidate.name, self.candidate.content_sha256))
+        self.runtime.approve_invocation("weather", "sunny")
+        result = self.runtime.invoke("weather", "sunny")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "approval_revoked")
+        self.assertEqual(self.events[-1], ("skill:invoke", "approval_revoked"))
+
     def test_unknown_skill_cannot_be_approved_or_invoked(self):
         with self.assertRaises(ValueError):
             self.runtime.approve_invocation("not-registered")
