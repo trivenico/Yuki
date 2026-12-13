@@ -32,7 +32,7 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         self.store = EventInboxStore(str(Path(self.tmp.name) / "events.sqlite"))
         self.api = AuthenticatedEventInboxAPI(_App(), _Auth(), self.store)
 
-    def request(self, method, path, token, body=None, raw=None, query=b""):
+    def request(self, method, path, token, body=None, raw=None, query=b"", duplicate_auth=False):
         payload = raw if raw is not None else (b"" if body is None else json.dumps(body).encode())
         messages = [{"type": "http.request", "body": payload, "more_body": False}]
         sent = []
@@ -43,7 +43,7 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         scope = {
             "type": "http", "method": method, "path": path,
             "query_string": query,
-            "headers": [(b"authorization", ("Bearer " + token).encode("ascii"))],
+            "headers": ([(b"authorization", ("Bearer " + token).encode("ascii"))] * (2 if duplicate_auth else 1)),
         }
         asyncio.run(self.api(scope, receive, send))
         start = next(item for item in sent if item["type"] == "http.response.start")
@@ -115,6 +115,15 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         self.assertEqual(self.request(
             "GET", "/v1/events", "owner-one", query=b"limit=101",
         )[0], 400)
+        self.assertEqual(self.request(
+            "GET", "/v1/events", "owner-one", query=b"limit",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "GET", "/v1/events", "owner-one", duplicate_auth=True,
+        )[0], 401)
+        self.assertEqual(self.request(
+            "GET", "/v1/events", "x" * 257,
+        )[0], 401)
 
     def test_owner_scoped_dispatch_does_not_claim_other_owners_events(self):
         first = self.store.accept(
