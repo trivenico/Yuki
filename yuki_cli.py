@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from core.config import load_config
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.portable_paths import desktop_data_root, ensure_private_directory
+from core.sqlite_file_security import prepare_private_sqlite_path
 from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
 from core.readiness import build_readiness_report
@@ -629,12 +630,11 @@ def run_cli(
         try:
             private_root = prepare_private_desktop_root(desktop_data_root())
             ensure_private_directory(private_root / "knowledge")
-            connection = sqlite3.connect(database_path, timeout=5.0)
+            secured_database_path = prepare_private_sqlite_path(database_path)
+            connection = sqlite3.connect(secured_database_path, timeout=5.0)
             version = initialize_knowledge_schema(connection)
             connection.close()
             connection = None
-            if database_path.exists():
-                database_path.chmod(0o600)
             _write_json({
                 "status": "schema_ready",
                 "schema_version": version,
