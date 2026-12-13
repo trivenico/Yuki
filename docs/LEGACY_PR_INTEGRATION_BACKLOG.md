@@ -1,5 +1,17 @@
 # Legacy PR integration backlog
 
+## Legacy PR reconciliation — workspace and durable-result security (2026-12-13)
+
+- Selectively recovered descriptor-relative no-follow workspace reads from PR #1574 into `automation/authorized_read_tools.py`: pinned root descriptors, component-relative opens, symlink/hardlink rejection, descriptor metadata checks, strict argument JSON, and bounded listing/search traversal.
+- Recovered PR #1557's strict bounded JSON validator as `core/agent_results.py` and integrated it into `WorkflowRunStore` serialization and persisted definition/result/event parsing. Duplicate keys, NaN/Infinity, overflow, excessive nesting/collections, custom values and malformed stored JSON fail closed.
+- Added filesystem race/hardlink and persisted workflow tampering regression coverage, plus `docs/WORKSPACE_READ_TOOL_SECURITY.md`.
+- Did not port PR #1574's manifest-authorized adapter test because its adapter and activation/audit dependencies are absent from this branch. The raw read-tool primitive remains unregistered until manifest gateway, live principal verification, durable audit and deterministic close are composed.
+- PR #1577 was reviewed but not ported wholesale: its patch removes substantial existing CLI parser/command and test coverage from `yuki_cli.py` while simplifying doctor/provider setup. Reconcile those changes with the current canonical CLI; do not replace it wholesale.
+- PR #1585 sandbox execution remains disabled: digest-bound approvals/evidence do not replace host-side isolation attestation, resource quotas, runtime isolation acceptance tests and multi-host coordination.
+- PRs #1583/#1581/#1580/#1578 form a stacked desktop/activation/provider/worker chain. They require base and ownership reconciliation before integration.
+- Tests are committed but not executed in this environment. Code presence is not production enablement.
+
+
 ### Follow-up — specialist lease renewal and result fencing
 
 - Specialist workers now renew their SQLite task lease while a handler is executing. Renewal uses compare-and-swap against the latest task version; completion uses the latest renewed version.
