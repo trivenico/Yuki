@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Callable, Mapping
 
 from core.permissions import PermissionGate
+from core.agent_results import validate_agent_result
 from core.planner import PlanTask, Planner
 
 
@@ -189,6 +190,14 @@ class AgentOrchestrator:
                     executions.append(TaskExecution(
                         task.task_id, agent.name, "failed",
                         reason=f"Agent handler failed ({type(exc).__name__}).",
+                    ))
+                    return OrchestrationResult(tuple(executions))
+                try:
+                    result = validate_agent_result(result)
+                except ValueError:
+                    executions.append(TaskExecution(
+                        task.task_id, agent.name, "failed",
+                        reason="Agent handler returned an invalid or oversized result.",
                     ))
                     return OrchestrationResult(tuple(executions))
                 completed[task.task_id] = result
