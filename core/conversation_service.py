@@ -130,7 +130,7 @@ class ConversationService:
             limit=limit, after_sequence=after_sequence,
         )
 
-    def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None, execution_context: ToolExecutionContext | None = None, tool_protocol=None) -> dict[str, Any>:
+    def reply(self, *, owner_id: str, conversation_id: str, user_text: str, request_id: str, expected_version: int, tools: Sequence[dict[str, Any]], system_text: str | None = None, on_text_delta=None, cancellation_requested=None, execution_context: ToolExecutionContext | None = None, tool_protocol=None) -> dict[str, Any]:
         if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
             raise TypeError("execution_context must be a trusted ToolExecutionContext.")
         system_text = self._system_guidance(system_text)
