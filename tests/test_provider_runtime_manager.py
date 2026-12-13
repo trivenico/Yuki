@@ -158,5 +158,34 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                 manager.catalog()
 
 
+    def test_selected_text_adapter_tracks_provider_switches_and_closes(self):
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+            def is_available(self):
+                return True
+            def generate(self, prompt):
+                return f"{self.name}:{prompt}"
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = {"provider": "openai"}
+            adapter = SimpleNamespace(provider=Provider("initial"))
+            manager = ProviderRuntimeManager(
+                config, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: Provider(cfg["provider"]),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            self.assertTrue(selected.is_available())
+            self.assertEqual(selected.generate("hello"), "initial:hello")
+            manager.select("ollama")
+            self.assertEqual(selected.generate("hello"), "ollama:hello")
+            manager.close()
+            self.assertFalse(selected.is_available())
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                selected.generate("hello")
+
+
 if __name__ == "__main__":
     unittest.main()
