@@ -63,6 +63,8 @@ def build_sandbox_execution_runtime(
         raise ValueError("sandbox_execution_enabled must be a boolean")
     if not enabled:
         return None
+    if os.name != "posix" or not hasattr(os, "getuid") or not hasattr(os, "getgid"):
+        raise RuntimeError("sandbox execution currently requires a POSIX host with UID/GID support")
     if not isinstance(auth_service, BuiltInAuthService):
         raise TypeError("auth_service must be a BuiltInAuthService when sandbox execution is enabled")
     if os.name == "posix" and hasattr(os, "getuid") and os.getuid() == 0:
