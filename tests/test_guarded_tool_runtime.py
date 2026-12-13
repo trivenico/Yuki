@@ -29,6 +29,40 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         self.assertEqual(self.calls, ["hello"])
         self.assertEqual(self.events[-1], ("tool:echo", "completed"))
 
+    def test_context_is_passed_only_to_context_aware_handlers(self):
+        from core.tool_execution_context import ToolExecutionContext
+
+        class ContextHandler:
+            def __init__(self):
+                self.contexts = []
+            def __call__(self, argument):
+                return "context required"
+            def invoke_with_context(self, argument, context):
+                self.contexts.append((argument, context))
+                return "authorized-context"
+
+        handler = ContextHandler()
+        runtime = GuardedToolRuntime({"protected": handler}, Policy())
+        context = ToolExecutionContext("actor", "session-secret", "request")
+        self.assertEqual(runtime.invoke("protected", "{}"), "context required")
+        self.assertEqual(runtime.invoke("protected", "{}", execution_context=context),
+                         "authorized-context")
+        self.assertEqual(handler.contexts, [("{}", context)])
+
+    def test_context_is_not_silently_dropped_for_plain_handlers(self):
+        from core.tool_execution_context import ToolExecutionContext
+
+        calls = []
+        runtime = GuardedToolRuntime(
+            {"plain": lambda value: calls.append(value) or "ran"}, Policy()
+        )
+        context = ToolExecutionContext("actor", "session-secret", "request")
+        self.assertEqual(
+            runtime.invoke("plain", "{}", execution_context=context),
+            "Tool requires a context-aware handler.",
+        )
+        self.assertEqual(calls, [])
+
     def test_denied_tool_does_not_execute(self):
         runtime = GuardedToolRuntime(
             {"echo": lambda argument: self.calls.append(argument) or argument},
