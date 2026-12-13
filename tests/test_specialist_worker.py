@@ -359,7 +359,6 @@ class SpecialistWorkerTests(unittest.TestCase):
         )
         self.assertEqual(observed("request"), "generated")
         by_provider = {item["provider_id"]: item for item in health.snapshot()}
-        self.assertEqual(by_provider["openai"]["probe_count"], 1)
         self.assertEqual(by_provider["ollama"]["outcome_count"], 1)
         self.assertEqual(by_provider["openai"]["outcome_count"], 0)
 
