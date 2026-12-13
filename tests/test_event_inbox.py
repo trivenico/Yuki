@@ -99,6 +99,8 @@ class EventInboxStoreTests(unittest.TestCase):
             deeply_nested = {"nested": deeply_nested}
         with self.assertRaisesRegex(ValueError, "structural limits"):
             self.accept(key="deep-payload", payload=deeply_nested)
+        with self.assertRaisesRegex(ValueError, "structural limits"):
+            self.accept(key="wide-payload", payload={"items": [None] * 2_000})
 
     def test_dispatched_event_is_not_enqueued_twice(self):
         self.accept()
