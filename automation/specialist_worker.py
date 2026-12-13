@@ -14,7 +14,6 @@ from uuid import uuid4
 
 from automation.task_runtime import TaskRuntime, TaskRecord
 from automation.specialist_result import SpecialistResult
-from automation.agent_activation import AgentActivationRegistry
 
 _MAX_INPUT_CHARS = 2_000
 _MAX_OUTPUT_CHARS = 12_000
@@ -83,6 +82,11 @@ def observe_provider_handler(
     health_store,
     provider_id: str,
     agent_id: str,
+    probe: Callable[[], bool] | None = None,
+    provider_id_resolver: Callable[[], str] | None = None,
+    outcome_provider_id_resolver: Callable[[], str | None] | None = None,
+    probe_provider_id_resolver: Callable[[], str | None] | None = None,
+    reset_provider_context: Callable[[], None] | None = None,
 ) -> Callable[[str], str]:
     """Gate specialist calls on fresh provider health and record bounded outcomes.
 
@@ -102,16 +106,55 @@ def observe_provider_handler(
         raise TypeError("health_store_invalid")
     validate_provider(provider_id)
     validate_agent(agent_id)
+    if probe is not None and not callable(probe):
+        raise TypeError("provider_probe_invalid")
+    if provider_id_resolver is not None and not callable(provider_id_resolver):
+        raise TypeError("provider_id_resolver_invalid")
+    if outcome_provider_id_resolver is not None and not callable(outcome_provider_id_resolver):
+        raise TypeError("outcome_provider_id_resolver_invalid")
+    if probe_provider_id_resolver is not None and not callable(probe_provider_id_resolver):
+        raise TypeError("probe_provider_id_resolver_invalid")
+    if reset_provider_context is not None and not callable(reset_provider_context):
+        raise TypeError("provider_context_reset_invalid")
 
     def observed(request: str) -> str:
         if (not isinstance(request, str) or not request.strip()
                 or len(request) > _MAX_INPUT_CHARS or "\x00" in request):
             raise ValueError("specialist input must be bounded non-empty text.")
-        if health_store.provider_available(provider_id) is not True:
+        if reset_provider_context is not None:
+            reset_provider_context()
+        active_provider_id = provider_id
+        if provider_id_resolver is not None:
+            try:
+                active_provider_id = provider_id_resolver()
+                validate_provider(active_provider_id)
+            except Exception as exc:
+                raise RuntimeError("specialist provider identity unavailable.") from exc
+        if probe is not None:
+            try:
+                probe_available = probe() is True
+            except Exception:
+                probe_available = False
+            if probe_provider_id_resolver is not None:
+                try:
+                    probed_provider_id = probe_provider_id_resolver()
+                    if probed_provider_id is not None:
+                        validate_provider(probed_provider_id)
+                        active_provider_id = probed_provider_id
+                except Exception as exc:
+                    raise RuntimeError("specialist probe provider identity unavailable.") from exc
+            health_store.record_probe(
+                provider_id=active_provider_id, available=probe_available,
+            )
+            if not probe_available:
+                raise RuntimeError("specialist provider live probe failed.")
+        if health_store.provider_available(active_provider_id) is not True:
             raise RuntimeError("specialist provider health gate is closed.")
         started = monotonic()
         succeeded = False
         error_code = None
+        if reset_provider_context is not None:
+            reset_provider_context()
         try:
             result = handler(request)
             succeeded = True
@@ -126,8 +169,17 @@ def observe_provider_handler(
         finally:
             elapsed_ms = min(3_600_000.0, max(0.0, (monotonic() - started) * 1000))
             try:
+                outcome_provider_id = active_provider_id
+                if outcome_provider_id_resolver is not None:
+                    try:
+                        captured_id = outcome_provider_id_resolver()
+                        if captured_id is not None:
+                            validate_provider(captured_id)
+                            outcome_provider_id = captured_id
+                    except Exception as identity_error:
+                        raise RuntimeError("provider generation identity unavailable.") from identity_error
                 health_store.record_outcome(
-                    provider_id=provider_id, agent_id=agent_id,
+                    provider_id=outcome_provider_id, agent_id=agent_id,
                     succeeded=succeeded, latency_ms=elapsed_ms,
                     error_code=error_code,
                 )
@@ -205,16 +257,10 @@ def build_handlers_from_provider_manager(
                     required=("text",), preference=preferences, allow_cloud=allow_cloud,
                 )
             else:
-                current_factory = getattr(provider_manager, "current", None)
-                current_info = current_factory() if callable(current_factory) else None
-                selected_name = getattr(current_info, "name", None)
-                if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
-                    cache[cache_key] = routed_factory(
-                        required=("text",), preference=(selected_name,),
-                        allow_cloud=allow_cloud,
-                    )
-                else:
-                    cache[cache_key] = selected_factory()
+                # No explicit per-agent preference means follow the manager's
+                # live selection. Pinning the provider name observed at startup
+                # would silently defeat administrator-driven provider switches.
+                cache[cache_key] = selected_factory()
             if cache[cache_key] is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
         role_handlers = build_provider_specialist_handlers(cache[cache_key])
@@ -223,6 +269,11 @@ def build_handlers_from_provider_manager(
             handler = observe_provider_handler(
                 handler, health_store=provider_health_store,
                 provider_id=provider_ids[agent_id], agent_id=agent_id,
+                probe=getattr(cache[cache_key], "probe", None),
+                provider_id_resolver=getattr(cache[cache_key], "provider_id", None),
+                outcome_provider_id_resolver=getattr(cache[cache_key], "generation_provider_id", None),
+                probe_provider_id_resolver=getattr(cache[cache_key], "probed_provider_id", None),
+                reset_provider_context=getattr(cache[cache_key], "begin_generation_observation", None),
             )
         handlers[agent_id] = handler
     return handlers
@@ -238,7 +289,6 @@ class SpecialistTaskWorker:
         worker_id: str,
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
-        activation_registry: AgentActivationRegistry | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -248,8 +298,6 @@ class SpecialistTaskWorker:
             raise ValueError("service_actor_id must be bounded non-empty text.")
         if not isinstance(handlers, Mapping) or not handlers:
             raise ValueError("at least one explicit specialist handler is required.")
-        if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
-            raise TypeError("activation_registry must be an AgentActivationRegistry")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -261,7 +309,6 @@ class SpecialistTaskWorker:
         self.worker_id = worker_id.strip()
         self.service_actor_id = service_actor_id.strip()
         self.handlers = validated
-        self.activation_registry = activation_registry
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -290,7 +337,6 @@ class SpecialistTaskWorker:
             worker = SpecialistTaskWorker(
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
-                activation_registry=self.activation_registry,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -314,14 +360,11 @@ class SpecialistTaskWorker:
 
         agent_id = self._agent_id(claimed.workflow_name, self.handlers.keys())
         handler = self.handlers.get(agent_id)
-        if self.activation_registry is not None:
-            active_binding = self.activation_registry.resolve(agent_id=agent_id)
-            handler = active_binding.handler if active_binding is not None else None
         if handler is None:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
-                error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
+                error_code="unknown_specialist",
             )
 
         try:
