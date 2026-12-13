@@ -1,0 +1,46 @@
+name: Host worker process manager
+on:
+  pull_request:
+    paths:
+      - 'automation/worker_process_manager.py'
+      - 'automation/worker_supervisor.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/agent_activation.py'
+      - 'automation/agent_catalog.py'
+      - 'automation/agent_health.py'
+      - 'tests/test_worker_process_manager.py'
+      - 'tests/test_worker_supervisor_service.py'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - '.github/workflows/host-worker-process-manager.yml'
+  push:
+    branches: [main, integration/host-worker-process-manager]
+    paths:
+      - 'automation/worker_process_manager.py'
+      - 'automation/worker_supervisor.py'
+      - 'automation/specialist_worker.py'
+      - 'automation/agent_activation.py'
+      - 'automation/agent_catalog.py'
+      - 'automation/agent_health.py'
+      - 'tests/test_worker_process_manager.py'
+      - 'tests/test_worker_supervisor_service.py'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - '.github/workflows/host-worker-process-manager.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: host-worker-process-manager-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  process-manager:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run process manager and supervisor lifecycle tests
+        run: |
+          python -m unittest discover -s tests -p 'test_worker_process_manager.py' -v
+          python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
