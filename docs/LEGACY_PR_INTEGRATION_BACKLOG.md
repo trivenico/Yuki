@@ -7,16 +7,44 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 
 ## Latest integration progress — 2026-12-13
 
-- Current integration head: `a044bdd3b647be5cf95d82a8c47b3911de46a6c1`.
-- The shared application runtime now enforces the same 1–10 Brain step bound as the local Brain planner; its regression test was updated with it.
-- `main.py` remains a stdlib-only lazy launcher. Explicit commands dispatch through `yuki_cli.py`; no-argument startup enters `integrated_terminal.py`, which composes the shared Brain runtime and existing guarded skill registry.
-- The durable local worker runtime already registers the 100 specialist catalog profiles and binds them to four bounded handler families (research, coding proposals, testing plans, and reporting). Profiles are routing definitions, not 100 independent always-on processes.
-- The current local CLI skill workflow exposes static AST discovery and registry audit. Dynamic skill approval/invocation is still not connected to the CLI runtime; arbitrary external Python remains disabled by default.
-- The Knowledge Core PR chain is not yet integrated into the local application runtime. The documented #1355 dependency-base divergence remains a blocker to a safe wholesale merge.
-- On the latest head, dependency validation and Python compilation completed successfully. Two broad Python 3.11 Ubuntu unit-test jobs were cancelled by runner shutdown, not by a reported assertion failure; rerun/complete the quality gate before treating the head as verified. At the time of this snapshot, the quality-gate workflow was queued.
-- The integration branch compares as 166 commits ahead and 5 behind `main`. PR #1498 remains a draft and is not ready to merge.
+- Current integration head: 9fa1f2ad3912d97efff379a6885890672c8ae26a (PR #1498, 74 commits, 26 changed files; base cli/brain-command-surface).
+- main.py remains the stdlib-only canonical lazy launcher. Explicit commands dispatch through yuki_cli.py; no-argument startup enters integrated_terminal.py. Keep application composition and business logic outside the launcher.
+- The shared application runtime enforces the same 1–10 Brain step bound as the local Brain planner. The local worker runtime registers 100 specialist profiles across four bounded handler families; these are routing profiles, not 100 always-running processes.
+- Skill operations now include static AST scan, metadata-only JSON manifest discovery, exact-manifest-digest approval/revocation, persisted approval listing, and an approval-drift audit. The new skills approvals audit classifies current, stale, missing, and revoked manifests. Manifest approval remains metadata-only: it does not import, trust, register, or execute external Python.
+- The older #286–#298 guarded invocation chain remains a source of capabilities to reconcile. Its historical name-only approval behavior must not be restored; retain the current argument-bound one-shot approval boundary and exact registered-object checks.
+- Knowledge Core #1376 remains stacked on #1355. The #1355 base divergence still blocks a safe wholesale merge; extract and validate the secure retrieval modules against the current workspace and request-identity contracts.
+- At this head, the dependency manifest audit, durable workflow store tests, workflow engine safety tests, execution evidence staging tests, capability contract gate, unified task runtime, specialist handler worker, specialist read-tool integration, and engineering workflow reported success. Built-in authentication tests and the full Yuki quality-gate workflow were still queued/pending at the time of inspection. A successful subset is not a release gate.
+- PR #1498 remains open and draft. No merge or production-readiness claim is authorized by this snapshot.
 
-This progress note supplements the capability-family audit below; it does not claim that every historical PR has been individually code-reviewed or that the MVP release gates have passed.
+This is a selective metadata and patch review of named capability families, not a claim that every historical PR has been exhaustively code-reviewed or that the MVP release gates have passed.
+
+## Production-readiness gate (release blocking)
+
+Yuki must not be called production-ready until each gate below has implementation evidence and a passing automated or operational check. A feature catalog entry is not evidence.
+
+| Gate | Required evidence | Current assessment |
+|---|---|---|
+| Canonical startup | Import-safe main.py; all supported surfaces dispatch through it; startup/shutdown tests | Launcher contract exists; full surface coverage still needs verification |
+| Provider lifecycle | Secret-safe configuration, live health checks, timeouts, retry policy, circuit breaking, deterministic close | Setup/readiness exists; health-aware routing and operational validation remain |
+| Skills and tools | Trusted registration, argument-bound authorization, sandbox/isolation for untrusted code, immutable audit, revocation | Partial; external skill execution must remain disabled until isolation and dispatch are complete |
+| Brain and workers | Durable claims, idempotency, lease fencing, bounded JSON results, crash recovery, explicit approvals | Several foundations exist; end-to-end operational proof remains |
+| Knowledge and memory | Owner/workspace isolation, source verification, consent enforcement, deletion/retention behavior | Consent-aware memory foundation exists; Knowledge Core integration remains |
+| API and identity | Authentication, authorization, CSRF protection, session expiry, rate limits, secure defaults | Historical PRs contain partial work; integrated deployment review required |
+| Data durability | Schema migrations, atomic writes, backup/restore, corruption handling, file permissions | Partial local stores; migration and restore drills required |
+| Observability | Structured redacted logs, metrics, traces, health/readiness endpoints, incident diagnostics | Several telemetry components exist; unified operations remain |
+| Supply chain | Pinned dependencies, vulnerability scanning, SBOM, reproducible build, signed release artifacts | Dependency audit exists; full release pipeline remains |
+| Deployment | Supported OS/runtime matrix, service supervision, secrets injection, rollback, upgrade path | Not yet demonstrated end-to-end |
+| Quality gates | Full unit, integration, security, cross-platform, and smoke suites on exact release commit | Not passed as a complete release gate |
+| Product acceptance | Fresh-install onboarding and real end-to-end workflows using configured providers | Not yet signed off |
+
+## Next dependency-aware recovery batches
+
+1. Skill lifecycle: reconcile #286–#298 with current registry, guarded runtime, and approval wiring. Implement trusted built-in invocation first; keep external Python quarantined until OS-level isolation is available.
+2. Knowledge Core: compare #1355 and #1376 file-by-file; port the minimum secure retrieval/source-verification primitives with request-owner binding and tests. Do not merge the 589-commit divergent base as a unit.
+3. Provider resilience: review #1437 against the current provider factory/runtime. Add bounded health telemetry and fail-closed circuit state without allowing stale health to authorize requests.
+4. Worker governance: recover versioned manifests and bounded result validation from #1440–#1472 only after task identity, claim fencing, and execution evidence contracts are verified.
+5. Consent-aware learning: recover #1380/#1381 only after conversation/task outcome sources are explicit and local-learning consent remains separate from model-training consent.
+6. Release engineering: complete cross-platform install, migration/restore, security, observability, and clean-machine smoke tests before changing PR #1498 from draft.
 
 ## Repository-wide PR metadata sweep
 
