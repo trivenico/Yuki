@@ -1,0 +1,36 @@
+name: Digest-bound sandbox manifest
+on:
+  pull_request:
+    paths:
+      - 'core/sandbox_manifest.py'
+      - 'core/sandbox_policy.py'
+      - 'tests/test_sandbox_manifest.py'
+      - 'docs/ISOLATED_EXECUTION_THREAT_MODEL.md'
+      - '.github/workflows/sandbox-manifest.yml'
+  push:
+    branches: [main, security/digest-bound-sandbox-manifest]
+    paths:
+      - 'core/sandbox_manifest.py'
+      - 'core/sandbox_policy.py'
+      - 'tests/test_sandbox_manifest.py'
+      - 'docs/ISOLATED_EXECUTION_THREAT_MODEL.md'
+      - '.github/workflows/sandbox-manifest.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sandbox-manifest-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile sandbox manifest and policy
+        run: python -m compileall -q core/sandbox_manifest.py core/sandbox_policy.py tests/test_sandbox_manifest.py
+      - name: Run sandbox manifest tests
+        run: python -m unittest discover -s tests -p 'test_sandbox_manifest.py' -v
