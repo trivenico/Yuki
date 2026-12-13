@@ -6,6 +6,7 @@ not start a polling loop or expose an HTTP execution endpoint.
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
 from typing import Any
 
@@ -85,6 +86,19 @@ def build_sandbox_execution_runtime(
     if "," in str(sandbox_workspace):
         raise ValueError("sandbox execution workspace contains unsupported mount syntax")
 
+    docker_binary_value = config.get("sandbox_execution_docker_binary", "")
+    if not isinstance(docker_binary_value, str) or not docker_binary_value.strip():
+        raise ValueError("sandbox execution requires an explicitly configured Docker executable path")
+    docker_path = Path(docker_binary_value).expanduser()
+    if not docker_path.is_absolute() or docker_path.is_symlink():
+        raise ValueError("sandbox execution Docker executable must be an absolute non-symlink path")
+    try:
+        docker_path = docker_path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("configured Docker executable cannot be resolved") from exc
+    if not docker_path.is_file() or not os.access(docker_path, os.X_OK):
+        raise ValueError("configured Docker executable must be an executable file")
+
     images = config.get("sandbox_execution_allowed_images")
     if not isinstance(images, list) or not images:
         raise ValueError("sandbox execution requires digest-pinned allow-listed images")
@@ -120,6 +134,7 @@ def build_sandbox_execution_runtime(
             sandbox_workspace,
             allowed_images=tuple(images),
             enabled=True,
+            docker_binary=str(docker_path),
             # Approval is enforced by the worker's trusted store immediately
             # before dispatch; this callback is intentionally not user-facing.
             approver=lambda _description: True,
