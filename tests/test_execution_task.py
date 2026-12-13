@@ -247,6 +247,8 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
         )
         self.assertEqual(claimed["id"], queued["id"])
         now[0] += 2
+        expired = engine.list_expired_tasks(task_types=(EXECUTION_TASK_TYPE,))
+        self.assertEqual([item["id"] for item in expired], [queued["id"]])
         self.assertEqual(
             engine.recover_expired_leases(
                 unknown_outcome_task_types=(EXECUTION_TASK_TYPE,),
