@@ -104,7 +104,9 @@ class CompanionApplicationService:
                 subtasks.append(SubtaskSpec(
                     subtask_id=item.get("task_id"),
                     description=item.get("description"),
-                    required_capabilities=resolve_specialist_capabilities(tuple(capabilities), item.get("description")),
+                    required_capabilities=resolve_specialist_capabilities(
+                        tuple(capabilities), item.get("description"),
+                    ),
                     depends_on=tuple(dependencies),
                     requires_approval=True,
                 ))
