@@ -96,6 +96,16 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertEqual(len(self.adapter.started), 1)
         self.assertEqual(deployment.stop()["status"], "stopped")
 
+    def test_composition_rejects_non_callable_host_handlers(self):
+        with self.assertRaisesRegex(ValueError, "handlers_invalid"):
+            build_specialist_worker_deployment(
+                runtime=self.runtime, worker_id="research-worker",
+                service_actor_id="worker", handlers={"research": "not-callable"},
+                activation_registry=self.registry, agent_health_store=self.health,
+                process_adapter=self.adapter,
+            )
+        self.assertEqual(self.adapter.started, [])
+
     def test_composition_rejects_inactive_agent_before_adapter_is_called(self):
         self.registry.deactivate(
             actor_id="admin", agent_id="research", expected_version="1.0.0",
