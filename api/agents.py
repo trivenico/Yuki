@@ -286,6 +286,8 @@ class AuthenticatedAgentRegistryAPI:
             if path == _PREFIX + "/health":
                 if method != "GET":
                     return await self._respond(send, 405, {"error": "method_not_allowed"})
+                if not self._has(user, "agents:read"):
+                    return await self._respond(send, 403, {"error": "forbidden"})
                 if self.health_store is None:
                     return await self._respond(send, 503, {"error": "health_unavailable"})
                 agents = await asyncio.to_thread(self.coordinator.list_agents, actor_id=user.user_id)
@@ -353,9 +355,14 @@ class AuthenticatedAgentRegistryAPI:
         return permission in getattr(user, "permissions", frozenset())
 
     async def _user(self, scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        authorization = [
+            value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and key.lower() == b"authorization"
+            and isinstance(value, bytes)
+        ]
+        if len(authorization) != 1:
+            return None
+        raw = authorization[0].decode("latin-1")
         scheme, sep, token = raw.partition(" ")
         if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
