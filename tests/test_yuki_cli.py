@@ -54,6 +54,21 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(report["provider"]["status"], "needs_setup")
         self.assertFalse(report["provider"]["verified"])
 
+    def test_doctor_returns_nonzero_for_invalid_provider_configuration(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "unsupported"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "unsupported", "status": "invalid_configuration",
+                "verified": False, "detail": "The selected provider is not supported.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["provider"]["status"], "invalid_configuration")
+
     def test_doctor_reports_configuration_error_without_exposing_details(self):
         output = []
         code = run_cli(
