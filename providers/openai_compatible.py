@@ -69,7 +69,32 @@ class OpenAICompatibleProvider:
         self._environ = os.environ if environ is None else environ
 
     def is_available(self):
+        """Report local credential configuration only; this is not a live probe."""
         return bool(self._environ.get(self.api_key_env, "").strip())
+
+    def probe(self) -> bool:
+        """Perform a bounded authenticated, read-only API probe without model usage."""
+        api_key = self._environ.get(self.api_key_env, "").strip()
+        if not api_key:
+            return False
+        request = urllib.request.Request(
+            self.base_url + "/models",
+            headers={"Accept": "application/json", "Authorization": "Bearer " + api_key},
+            method="GET",
+        )
+        try:
+            opener = urllib.request.build_opener(_RejectRedirects())
+            with opener.open(request, timeout=min(float(self.timeout), 5.0)) as response:
+                raw = response.read(500_001)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return False
+        if len(raw) > 500_000:
+            return False
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        return isinstance(body, dict) and isinstance(body.get("data"), list)
 
     def generate(self, prompt: str) -> str:
         if not isinstance(prompt, str) or not prompt.strip():
