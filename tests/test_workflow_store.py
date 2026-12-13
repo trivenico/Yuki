@@ -256,7 +256,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 definition=self.definition, owner_hash=self.store.owner_digest("bob"),
             )
 
-    def test_owner_hash_validation_and_legacy_schema_migration(self):
+    def test_owner_hash_validation(self):
         with self.assertRaises(ValueError):
             self.store.create(
                 idempotency_key="bad-owner-hash", workflow_name="private",
