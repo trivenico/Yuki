@@ -55,11 +55,18 @@ class KnowledgeSearchTool:
         def reject_nonstandard_constant(value):
             raise ValueError("non-standard JSON constant")
 
+        def reject_non_finite_float(value):
+            parsed = float(value)
+            if not __import__("math").isfinite(parsed):
+                raise ValueError("non-finite JSON number")
+            return parsed
+
         try:
             payload = json.loads(
                 argument,
                 object_pairs_hook=reject_duplicate_keys,
                 parse_constant=reject_nonstandard_constant,
+                parse_float=reject_non_finite_float,
             )
         except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
             return "Knowledge search denied."
