@@ -197,6 +197,59 @@ class ConversationAPITests(unittest.TestCase):
         status, _, _ = self.request("GET", "/v1/conversations", token=token)
         self.assertEqual(status, 401)
 
+    def test_authenticated_request_context_reaches_context_aware_tool(self):
+        observed = []
+
+        class AllowPolicy:
+            def authorize_tool(self, name):
+                return name == "context.echo"
+
+        class ContextHandler:
+            def __call__(self, argument):
+                return "context-required"
+            def invoke_with_context(self, argument, context):
+                observed.append((argument, context))
+                return "context-ok"
+
+        calls = []
+        def model(**kwargs):
+            calls.append(True)
+            if len(calls) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "ctx1", "name": "context.echo", "arguments": {"value": "safe"}}
+                ]}}
+            return {"text": "finished", "tool_calls": {"tool_calls": []}}
+
+        runtime = GuardedToolRuntime({"context.echo": ContextHandler()}, AllowPolicy())
+        loop = AgentExecutionLoop(model, StructuredToolProtocol(runtime))
+        service = ConversationService(
+            ConversationStore(Path(self.tempdir.name) / "context-conversations.sqlite"), loop
+        )
+        self.app = YukiConversationAPI(
+            self.auth, service,
+            tools_for_user=lambda user: [{
+                "type": "function",
+                "function": {"name": "context.echo", "description": "Context test",
+                             "parameters": {"type": "object", "properties": {
+                                 "value": {"type": "string"}}, "required": ["value"]}},
+            }],
+        )
+        conversation = service.create(owner_id=self.user.user_id)
+        status, result, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "Use protected tool", "request_id": "ctx-request-1", "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["answer"], "finished")
+        self.assertEqual(len(observed), 1)
+        argument, context = observed[0]
+        self.assertEqual(argument, '{"value":"safe"}')
+        self.assertEqual(context.actor_id, self.user.user_id)
+        self.assertEqual(context.session_token, self.issued.token)
+        self.assertEqual(context.request_id, "ctx-request-1")
+        self.assertNotIn(self.issued.token, repr(context))
+
     def test_unauthenticated_and_forged_owner_fields_are_rejected(self):
         status, _, _ = self.request("GET", "/v1/conversations")
         self.assertEqual(status, 401)
