@@ -67,6 +67,17 @@ class ProviderRuntimeManager:
                         raise RuntimeError("selected_provider_unavailable")
                     return provider
 
+            @property
+            def provider_id(self) -> str:
+                """Return the selected provider's stable catalog ID under the manager lock."""
+                with manager._lock:
+                    if manager._closed:
+                        raise RuntimeError("provider_runtime_closed")
+                    name = manager.config.get("provider")
+                    if not isinstance(name, str) or not name.strip():
+                        raise RuntimeError("selected_provider_unavailable")
+                    return name.strip().lower()
+
             def probe(self) -> bool:
                 """Probe the currently selected provider; never trust config-only readiness."""
                 try:
