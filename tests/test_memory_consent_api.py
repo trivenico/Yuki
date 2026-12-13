@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_service import ConversationService
@@ -42,14 +42,11 @@ class MemoryConsentApiTests(unittest.TestCase):
             "other-user", "long-enough-test-password",
         ).token
         self.consent = MemoryConsentStore(self.root / "consent.json")
-        memory_factory = OwnerMemoryContextFactory(
-            self.root / "owner-memory", consent_for_owner=self.consent.is_enabled,
-        )
+        self.memory_service = OwnerMemoryService(self.root / "owner-memory", self.consent)
         self.store = ConversationStore(str(self.root / "conversations.sqlite"))
         self.service = ConversationService(
-            self.store, _loop(), memory_for_owner=memory_factory,
+            self.store, _loop(), memory_for_owner=self.memory_service.context_for_owner,
         )
-        self.memory_service = OwnerMemoryService(self.root / "owner-memory", self.consent)
         self.app = YukiConversationAPI(
             self.auth, self.service, memory_consent_store=self.consent,
             memory_service=self.memory_service,
