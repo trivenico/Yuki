@@ -231,7 +231,8 @@ class EventInboxStore:
         """Create queued runs idempotently, then acknowledge each leased inbox event."""
         if not isinstance(workflow_store, WorkflowRunStore):
             raise TypeError("workflow_store must be a WorkflowRunStore.")
-        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
+        if (not isinstance(worker_id, str) or not worker_id.strip()
+                or len(worker_id) > 200 or "\x00" in worker_id):
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
