@@ -53,6 +53,9 @@ class DurableTaskEngine:
               approval_id TEXT NOT NULL, task_fingerprint TEXT NOT NULL,
               task_id TEXT NOT NULL REFERENCES tasks(id), created_at REAL NOT NULL,
               PRIMARY KEY(goal_id,idempotency_key));
+            CREATE TABLE IF NOT EXISTS worker_locks(
+              lock_name TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+              expires_at REAL NOT NULL, updated_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS tasks(
               id TEXT PRIMARY KEY, goal_id TEXT NOT NULL REFERENCES goals(id),
               task_type TEXT NOT NULL, payload_json TEXT NOT NULL, result_json TEXT,
@@ -372,6 +375,55 @@ class DurableTaskEngine:
             self._complete_goal_if_terminal(c, r["goal_id"], now)
             c.commit()
         return self.get_task(task_id)
+
+    def acquire_worker_lock(self, lock_name, owner_id, *, lease_seconds=180):
+        if not isinstance(lock_name, str) or not 1 <= len(lock_name) <= 128:
+            raise ValueError("lock_name must be bounded non-empty text")
+        if not isinstance(owner_id, str) or not 1 <= len(owner_id) <= 256:
+            raise ValueError("owner_id must be bounded non-empty text")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 600:
+            raise ValueError("lease_seconds must be an integer in 30..600")
+        now = self.clock()
+        with closing(self._connect()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT owner_id,expires_at FROM worker_locks WHERE lock_name=?",
+                            (lock_name,)).fetchone()
+            if row is not None and row["expires_at"] > now and row["owner_id"] != owner_id:
+                c.commit()
+                return False
+            c.execute(
+                """INSERT INTO worker_locks(lock_name,owner_id,expires_at,updated_at)
+                   VALUES(?,?,?,?) ON CONFLICT(lock_name) DO UPDATE SET
+                   owner_id=excluded.owner_id,expires_at=excluded.expires_at,
+                   updated_at=excluded.updated_at""",
+                (lock_name, owner_id, now + lease_seconds, now),
+            )
+            c.commit()
+        return True
+
+    def renew_worker_lock(self, lock_name, owner_id, *, lease_seconds=180):
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 30 <= lease_seconds <= 600:
+            raise ValueError("lease_seconds must be an integer in 30..600")
+        now = self.clock()
+        with closing(self._connect()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            changed = c.execute(
+                """UPDATE worker_locks SET expires_at=?,updated_at=?
+                   WHERE lock_name=? AND owner_id=? AND expires_at>?""",
+                (now + lease_seconds, now, lock_name, owner_id, now),
+            ).rowcount
+            c.commit()
+        return changed == 1
+
+    def release_worker_lock(self, lock_name, owner_id):
+        with closing(self._connect()) as c:
+            c.execute("BEGIN IMMEDIATE")
+            changed = c.execute(
+                "DELETE FROM worker_locks WHERE lock_name=? AND owner_id=?",
+                (lock_name, owner_id),
+            ).rowcount
+            c.commit()
+        return changed == 1
 
     def list_expired_tasks(self, *, task_types):
         """Return bounded task records whose worker leases have expired."""
