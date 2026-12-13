@@ -26,6 +26,8 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertIn("users:manage", admin.permissions)
         self.assertIn("agents:read", admin.permissions)
         self.assertIn("agents:manage", admin.permissions)
+        self.assertIn("workers:read", admin.permissions)
+        self.assertIn("workers:manage", admin.permissions)
         with self.assertRaises(PermissionError):
             self.auth.bootstrap_admin("other.admin", "Correct horse battery staple 9!")
         user = self.auth.create_account("normal.user", "Another secure password 4!")
@@ -33,6 +35,20 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertNotIn("workflow:approve", user.permissions)
         self.assertNotIn("agents:read", user.permissions)
         self.assertNotIn("agents:manage", user.permissions)
+        self.assertNotIn("workers:read", user.permissions)
+        self.assertNotIn("workers:manage", user.permissions)
+
+    def test_operator_receives_worker_read_but_not_worker_manage(self):
+        self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        self.auth.create_account("operator.user", "Another secure password 4!")
+        with self.auth._connect() as db:
+            db.execute(
+                "UPDATE auth_users SET role='operator' WHERE username=?",
+                ("operator.user",),
+            )
+        session = self.auth.authenticate("operator.user", "Another secure password 4!")
+        self.assertIn("workers:read", session.user.permissions)
+        self.assertNotIn("workers:manage", session.user.permissions)
 
     def test_login_stores_only_session_hash_and_logout_revokes(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")

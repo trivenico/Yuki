@@ -25,9 +25,11 @@ _USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@+-]{2,127}$")
 _ROLE_PERMISSIONS = {
     "admin": frozenset({
         "workflow:read", "workflow:approve", "users:manage",
-        "agents:read", "agents:manage",
+        "agents:read", "agents:manage", "workers:read", "workers:manage",
     }),
-    "operator": frozenset({"workflow:read", "workflow:approve", "agents:read"}),
+    "operator": frozenset({
+        "workflow:read", "workflow:approve", "agents:read", "workers:read",
+    }),
     "user": frozenset({"workflow:read"}),
 }
 
