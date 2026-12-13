@@ -59,6 +59,8 @@ def build_local_worker_runtime(
         raise ValueError("A provider or provider_manager is required.")
     if provider_manager is None and (provider_preferences is not None or allow_cloud is not False):
         raise ValueError("provider_preferences and allow_cloud require provider_manager.")
+    if health_store is not None and provider_manager is None:
+        raise ValueError("health-aware specialist execution requires provider_manager.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
     root = Path(workspace).expanduser()
