@@ -1015,6 +1015,27 @@ class YukiCliTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(json.loads(output[0])["status"], "schema_ready")
 
+    def test_knowledge_init_rejects_symlink_database_target(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import os
+
+        if os.name != "posix" or not hasattr(os, "symlink"):
+            self.skipTest("POSIX symlink semantics are required for this test")
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            knowledge_dir = root / "knowledge"
+            knowledge_dir.mkdir()
+            target = root / "unrelated.sqlite3"
+            target.write_text("must remain untouched", encoding="utf-8")
+            (knowledge_dir / "knowledge.sqlite3").symlink_to(target)
+            with patch("yuki_cli.desktop_data_root", return_value=root):
+                output = []
+                code = run_cli(["knowledge", "init"], output_fn=output.append)
+            self.assertEqual(code, 4)
+            self.assertIn("Knowledge Core initialization failed", output[0])
+            self.assertEqual(target.read_text(encoding="utf-8"), "must remain untouched")
+
     def test_knowledge_verify_runs_read_only_integrity_and_foreign_key_checks(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path

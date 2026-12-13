@@ -2,6 +2,7 @@ import os
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from automation.workflow_store import WorkflowRunStore
@@ -33,6 +34,36 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tempdir.cleanup)
         self.root = Path(self.tempdir.name)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_existing_permissive_parent_directory_is_tightened(self):
+        parent = self.root / "shared"
+        parent.mkdir(mode=0o755)
+        parent.chmod(0o755)
+        prepare_private_sqlite_path(parent / "private.sqlite3")
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o700)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_foreign_owned_parent_is_rejected_without_chmod(self):
+        parent = self.root / "foreign"
+        parent.mkdir(mode=0o755)
+        parent.chmod(0o755)
+        original_mode = stat.S_IMODE(parent.stat().st_mode)
+        with patch("core.sqlite_file_security.os.getuid", return_value=parent.stat().st_uid + 1):
+            with self.assertRaisesRegex(
+                SQLitePathSecurityError, "database_parent_must_be_owned_by_user"
+            ):
+                prepare_private_sqlite_path(parent / "private.sqlite3")
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), original_mode)
+        self.assertFalse((parent / "private.sqlite3").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_private_parent_is_required_for_sidecar_containment(self):
+        parent = self.root / "private"
+        parent.mkdir(mode=0o700)
+        path = Path(prepare_private_sqlite_path(parent / "private.sqlite3"))
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
     def test_new_database_is_owner_only(self):
