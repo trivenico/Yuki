@@ -330,6 +330,20 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
 
+    def test_observed_handler_records_resolved_provider_identity(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "dynamic-health.sqlite3"))
+        health.record_probe(provider_id="ollama", available=True)
+        observed = observe_provider_handler(
+            lambda request: "handled:" + request,
+            health_store=health, provider_id="selected-provider",
+            provider_id_resolver=lambda: "ollama", agent_id="research-agent",
+        )
+        self.assertEqual(observed("ordinary request"), "handled:ordinary request")
+        snapshot = health.snapshot()
+        self.assertEqual(len(snapshot), 1)
+        self.assertEqual(snapshot[0]["provider_id"], "ollama")
+        self.assertEqual(snapshot[0]["outcome_count"], 1)
+
     def test_observed_provider_handler_accepts_ordinary_text(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "ordinary-health.sqlite3"))
         health.record_probe(provider_id="provider-a", available=True)
