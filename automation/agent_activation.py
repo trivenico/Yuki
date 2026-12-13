@@ -131,11 +131,20 @@ class AgentActivationRegistry:
         if binding is None:
             raise AgentActivationConflict("trusted_handler_not_configured")
         manifest = record["manifest"]
-        if not set(manifest["capabilities"]).issubset(binding.capabilities):
+        requested_capabilities = frozenset(manifest["capabilities"])
+        requested_permissions = frozenset(manifest["permissions"])
+        if not requested_capabilities.issubset(binding.capabilities):
             raise AgentActivationConflict("manifest_capabilities_exceed_host_binding")
-        if not set(manifest["permissions"]).issubset(binding.permissions):
+        if not requested_permissions.issubset(binding.permissions):
             raise AgentActivationConflict("manifest_permissions_exceed_host_binding")
-        return record, binding
+        # Host binding is a maximum authority ceiling. A resolved agent receives
+        # only the exact grants requested by its immutable approved manifest.
+        effective_binding = TrustedHandlerBinding(
+            handler=binding.handler,
+            capabilities=requested_capabilities,
+            permissions=requested_permissions,
+        )
+        return record, effective_binding
 
     def validate_candidate(self, *, agent_id: str, version: str, digest: str) -> None:
         """Validate a candidate against current catalog state and host authority."""
