@@ -24,9 +24,9 @@ select agents, grant permissions, retry tasks, or replay uncertain side effects.
 The local provider-backed specialist worker now consumes this store as a fail-closed
 execution gate when composed by `LocalBrainApplicationRuntime`: it requires a fresh
 successful explicit probe for the atomically selected provider before each specialist
-call and records bounded success/failure latency outcomes. A provider switch takes
-effect at the next task and the provider ID plus provider instance are resolved under
-the same manager lock. The worker does not automatically retry or replay a task.
+call and records bounded success/failure latency outcomes. A provider switch invalidates
+the previous probe for the newly selected provider, requiring a new explicit provider
+test. The provider ID plus provider instance are resolved under the same manager lock. The worker does not automatically retry or replay a task.
 Probe scheduling, automatic failover, and cloud preference routing remain outside
 this integration. The operator must run `yuki provider-test` after provider setup or
 a provider switch before specialist tasks can execute. SQLite is single-host/local
