@@ -240,3 +240,10 @@ This web composition is intentionally a control plane, not an always-on worker s
 ## Web manifest governance console
 
 The web workspace exposes a Specialist Governance panel backed by the authenticated manifest and activation API. Users with `agents:read` can inspect approved manifests and check activation state; authenticated users may submit a built-in specialist manifest for review. Administrators with `agents:manage` can approve/reject pending manifests, explicitly activate/deactivate a specialist against the exact approved digest, and revoke a manifest. Submission, approval, activation and revocation remain separate explicit steps. The UI never auto-approves or auto-activates, and uses text-only DOM rendering for all manifest fields.
+
+
+## Local Brain execution uses the same activation registry
+
+The local Brain application runtime now opens the same hosted manifest and activation database paths and reconstructs the same trusted provider-backed handler bindings. Local task workers receive that exact activation registry and health store. Consequently, a manifest approved and activated in the authenticated web governance panel is the same digest/activation state checked by the local Brain worker; an inactive or revoked specialist fails closed before its provider handler is called. The local CLI retains its separate single-operator task store and explicit approval session. The hosted API TaskRuntime remains deny-by-default and is not shared with the local worker task store.
+
+For first use, bootstrap the local administrator, start the web interface, submit and approve the built-in specialist manifests, and explicitly activate the specialists required by the plan. Then use the local Brain task approval and bounded run-cycle commands. No activation is seeded automatically. A future owner-scoped hosted task API is still required before web-submitted plans can execute as multi-user jobs.
