@@ -350,7 +350,12 @@ class DurableSandboxExecutionWorker:
             except Exception:
                 current = None
             if current is not None and current.get("state") == "running":
-                self.engine.fail_unknown_outcome(claimed["id"], self.worker_id)
+                try:
+                    self.engine.fail_unknown_outcome(claimed["id"], self.worker_id)
+                except Exception:
+                    # Lease expiry or a concurrent recovery must not mask the
+                    # original uncertain-side-effect signal.
+                    pass
             raise
         except Exception:
             self.engine.fail(
