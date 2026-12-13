@@ -12,7 +12,6 @@ from urllib.parse import parse_qs
 from automation.event_inbox import ALLOWED_EVENT_TYPES, EventConflict, EventInboxStore
 
 _PREFIX = "/v1/events"
-_EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _MAX_BODY_BYTES = 20 * 1024
 _DEFINITIONS = {
     "task.created": (
@@ -141,6 +140,8 @@ class AuthenticatedEventInboxAPI:
         size = 0
         while True:
             message = await receive()
+            if message.get("type") == "http.disconnect":
+                raise ValueError("client_disconnected")
             if message.get("type") != "http.request":
                 continue
             chunk = message.get("body", b"")
