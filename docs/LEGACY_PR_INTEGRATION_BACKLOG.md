@@ -1,5 +1,18 @@
 # Legacy PR integration backlog
 
+### Follow-up — provider availability failure accounting (PR #1570)
+
+- Integrated the focused fix into `automation/specialist_worker.py`: when the selected provider fails its availability check, the invocation is recorded as a failed provider outcome with bounded latency and the stable `provider_unavailable` code. The specialist handler is never called.
+- Added a regression test asserting the failed outcome is visible in provider/agent reliability metrics and no prompt reaches the unavailable provider.
+- This closes a telemetry blind spot: a provider could be unavailable at invocation time without contributing a failed outcome to reliability reporting. The health gate remains fail-closed.
+- Tests are committed but have not been executed here.
+
+### Follow-up — activation-gated specialist integration review
+
+- Reviewed PR #1583 and its stack: it expects the authenticated event-inbox/desktop-runtime lineage, hosted specialist runtime, manifest catalog, activation registry, and agent health store from earlier PRs. Those modules are not present in this shared-runtime branch.
+- Do not copy its five-file patch alone: it would import modules and APIs that do not exist on this branch and would create a partially wired activation gate. Integrate the prerequisite manifest/governance and runtime composition as a coherent dependency chain first.
+- The default worker remains deny-by-default with no manifest activation registry until the host governance dependencies are available.
+
 ## GitHub backlog snapshot — 2026-12-13
 
 A fresh query of the most recent 100 PRs returned 85 open and 15 closed entries, with no merged PRs in that returned window. The capability families include specialist manifests/activation, worker fleets and lifecycle APIs, tool audit and operations consoles, durable owner-scoped event inboxes, desktop integration, skill trust/quarantine, memory ownership, sandbox evidence, and provider health. This is a bounded recent-PR snapshot, not a full history audit.
