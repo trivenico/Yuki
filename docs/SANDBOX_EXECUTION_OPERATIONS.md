@@ -26,7 +26,7 @@ The current container runner is POSIX-only and enforces digest-pinned images, no
 1. Create an owner-scoped goal: `POST /v1/sandbox/goals`.
 2. Request approval for the exact task: `POST /v1/sandbox/approvals`.
 3. Submit with the returned approval ID and a unique `Idempotency-Key`: `POST /v1/sandbox/goals/{goal_id}/tasks`.
-4. Poll owner-scoped task status: `GET /v1/sandbox/tasks/{task_id}` or list a goal's tasks.
+4. Poll owner-scoped task status: `GET /v1/sandbox/tasks/{task_id}` or list a goal's tasks. A successful task response includes the bounded return code, stdout and stderr; only the owning authenticated user can retrieve them.
 5. Cancel a queued task with `DELETE /v1/sandbox/tasks/{task_id}`.
 
 The approval fingerprint binds task ID, immutable image, argv, workspace, timeout, write permission and output limit. Approval is checked against the live session and consumed atomically immediately before dispatch. A duplicate idempotency key returns the same durable task only when actor, approval and fingerprint match.
