@@ -42,6 +42,10 @@ class YukiCliTests(unittest.TestCase):
             ["doctor"],
             config_loader=lambda: {"provider": "openai", "openai_model": "gpt-4.1-mini"},
             readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Set OPENAI_API_KEY and select an OpenAI model.",
+            },
             output_fn=output.append,
         )
         self.assertEqual(code, 0)
