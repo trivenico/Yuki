@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -277,3 +278,30 @@ def build_docker_argv(
         "--mount", f"type=bind,src={str(path.resolve())},dst=/workspace,{workspace_access}",
         "--workdir", "/workspace", *network_args, image, *command,
     ]
+
+
+def require_rootless_docker_daemon(docker_binary: str) -> DockerDaemonDiagnostics:
+    """Require Docker's diagnostic report to identify a rootless daemon.
+
+    Docker info is self-reported diagnostic data, not host attestation. This
+    check prevents accidental use of a rootful daemon; it does not prove that
+    the daemon, host or container isolation is trustworthy.
+    """
+    if type(docker_binary) is not str or not os.path.isabs(docker_binary):
+        raise SandboxUnavailable("Docker executable must be an absolute path")
+    try:
+        result = subprocess.run(
+            [docker_binary, "info", "--format", "{{json .}}"],
+            shell=False, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="strict",
+            timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
+        raise SandboxUnavailable("could not verify rootless Docker daemon diagnostics") from exc
+    if result.returncode != 0 or len(result.stdout.encode("utf-8")) > 262_144:
+        raise SandboxUnavailable("Docker daemon diagnostics failed or exceeded the output limit")
+    diagnostics = parse_docker_info(result.stdout)
+    if not diagnostics.rootless_reported:
+        raise SandboxUnavailable("sandbox execution requires a rootless Docker daemon")
+    return diagnostics
