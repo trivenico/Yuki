@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from core.tool_execution_context import ToolExecutionContext
+
 
 class GuardedToolRuntime:
     def __init__(
@@ -52,6 +54,9 @@ class GuardedToolRuntime:
         if not isinstance(argument, str) or len(argument) > self._max_argument_chars:
             self._record(name, "invalid_argument")
             return "Tool argument is invalid or too long."
+        if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
+            self._record(name, "invalid_execution_context")
+            return "Tool execution context is invalid."
         if name not in self._tools:
             self._record(name, "not_found")
             return "Unknown tool."
