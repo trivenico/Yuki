@@ -605,16 +605,21 @@ def run_cli(
 
     try:
         if args.command == "provider-test":
+            probe_store_error = False
             try:
                 if not provider.is_available():
                     if provider_runtime is not None:
-                        provider_runtime.record_provider_probe(available=False)
+                        try:
+                            provider_runtime.record_provider_probe(available=False)
+                        except Exception:
+                            probe_store_error = True
+                    health, health_error = _provider_health_snapshot(provider_runtime)
                     _write_json({
                         "provider": type(provider).__name__,
                         "status": "unavailable",
                         "verified": False,
-                        "health": _provider_health_snapshot(provider_runtime)[0],
-                        "health_store_error": _provider_health_snapshot(provider_runtime)[1],
+                        "health": health,
+                        "health_store_error": probe_store_error or health_error,
                     }, output_fn)
                     return 3
                 # Explicit, fixed probe; never display or persist model output.
@@ -626,24 +631,29 @@ def run_cli(
                     try:
                         provider_runtime.record_provider_probe(available=False)
                     except Exception:
-                        pass
+                        probe_store_error = True
+                health, health_error = _provider_health_snapshot(provider_runtime)
                 _write_json({
                     "provider": type(provider).__name__,
                     "status": "request_failed",
                     "error_type": type(exc).__name__,
                     "verified": False,
-                    "health": _provider_health_snapshot(provider_runtime)[0],
-                    "health_store_error": _provider_health_snapshot(provider_runtime)[1],
+                    "health": health,
+                    "health_store_error": probe_store_error or health_error,
                 }, output_fn)
                 return 4
             if provider_runtime is not None:
-                provider_runtime.record_provider_probe(available=True)
+                try:
+                    provider_runtime.record_provider_probe(available=True)
+                except Exception:
+                    probe_store_error = True
+            health, health_error = _provider_health_snapshot(provider_runtime)
             _write_json({
                 "provider": type(provider).__name__,
                 "status": "connection_verified",
                 "verified": True,
-                "health": _provider_health_snapshot(provider_runtime)[0],
-                "health_store_error": _provider_health_snapshot(provider_runtime)[1],
+                "health": health,
+                "health_store_error": probe_store_error or health_error,
             }, output_fn)
             return 0
 
