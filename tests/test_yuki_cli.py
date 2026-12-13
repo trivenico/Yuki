@@ -36,6 +36,51 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_doctor_includes_provider_setup_without_live_request(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai", "openai_model": "gpt-4.1-mini"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Set OPENAI_API_KEY and select an OpenAI model.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["provider"]["provider"], "openai")
+        self.assertEqual(report["provider"]["status"], "needs_setup")
+        self.assertFalse(report["provider"]["verified"])
+
+    def test_doctor_returns_nonzero_for_invalid_provider_configuration(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "unsupported"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "unsupported", "status": "invalid_configuration",
+                "verified": False, "detail": "The selected provider is not supported.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["provider"]["status"], "invalid_configuration")
+
+    def test_doctor_reports_configuration_error_without_exposing_details(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: (_ for _ in ()).throw(RuntimeError("private config details")),
+            readiness_builder=lambda: FakeReport(),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["provider"]["status"], "configuration_error")
+        self.assertNotIn("private config details", output[0])
+
 
     def test_specialist_catalog_list_is_read_only_and_does_not_initialize_provider(self):
         profiles = (
