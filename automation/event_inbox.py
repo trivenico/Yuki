@@ -327,8 +327,9 @@ class EventInboxStore:
     def get(self, event_id: str, *, owner_id: str) -> dict[str, Any] | None:
         if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 128:
             raise ValueError("event_id must be non-empty bounded text.")
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
-            raise ValueError("owner_id must be non-empty text.")
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 200 or "\x00" in owner_id):
+            raise ValueError("owner_id must be non-empty bounded text.")
         with self._connection() as db:
             row = db.execute("""
                 SELECT * FROM event_inbox WHERE event_id=? AND owner_hash=?
