@@ -9,9 +9,16 @@ class _Engine:
     def __init__(self, recovered=0):
         self.recovered = recovered
         self.recovery_calls = 0
+        self.expired_tasks = []
+        self.events = []
+
+    def list_expired_tasks(self, *, task_types):
+        self.events.append(("list", task_types))
+        return self.expired_tasks
 
     def recover_expired_leases(self, *, unknown_outcome_task_types=()):
         self.unknown_outcome_task_types = unknown_outcome_task_types
+        self.events.append(("recover", unknown_outcome_task_types))
         self.recovery_calls += 1
         return self.recovered
 
@@ -38,10 +45,22 @@ class _StopAfterWait(threading.Event):
         return True
 
 
+class _Sandbox:
+    def __init__(self, events):
+        self.events = events
+        self.cleaned = []
+
+    def cleanup_task_containers(self, task_id):
+        self.events.append(("cleanup", task_id))
+        self.cleaned.append(task_id)
+        return 1
+
+
 def _runtime(engine, worker):
     runtime = SandboxExecutionRuntime.__new__(SandboxExecutionRuntime)
     runtime.engine = engine
     runtime.worker = worker
+    runtime.sandbox = _Sandbox(engine.events)
     return runtime
 
 
@@ -53,6 +72,21 @@ def test_worker_process_recovers_expired_leases_and_polls_until_stop():
     assert engine.recovery_calls == 1
     assert engine.unknown_outcome_task_types == ("sandbox.execution.v1",)
     assert worker.calls == 1
+
+
+def test_worker_cleans_orphaned_container_before_recovering_expired_lease():
+    event = _StopAfterWait()
+    engine = _Engine(recovered=1)
+    engine.expired_tasks = [{
+        "payload": {"task": {"task_id": "expired-task-1"}},
+    }]
+    worker = _Worker(event, [])
+    runtime = _runtime(engine, worker)
+    run_worker(runtime, stop_event=event, poll_interval=0.1)
+    assert runtime.sandbox.cleaned == ["expired-task-1"]
+    assert engine.events.index(("cleanup", "expired-task-1")) < engine.events.index(
+        ("recover", ("sandbox.execution.v1",))
+    )
 
 
 def test_worker_process_finishes_current_task_before_stopping():
