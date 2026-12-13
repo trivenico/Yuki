@@ -155,6 +155,9 @@ class KnowledgeSearchCapability:
     _enabled_for_user: Callable[[Any], bool]
 
     def __init__(self, protocol, policy, *, enabled_for_user: Callable[[Any], bool]):
+        registered_names = getattr(protocol, "registered_tool_names", None)
+        if not isinstance(registered_names, frozenset) or "knowledge.search" not in registered_names:
+            raise ValueError("protocol must register the Knowledge Search handler")
         if not callable(getattr(protocol, "dispatch", None)):
             raise TypeError("protocol must provide dispatch()")
         if not callable(getattr(policy, "authorize_tool", None)):
