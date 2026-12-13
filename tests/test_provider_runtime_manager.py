@@ -59,7 +59,7 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             first = selected.resolve_provider()
             manager.select("ollama")
             second = selected.resolve_provider()
-            self.assertIs(first, adapter.provider if first is second else first)
+            self.assertEqual(first.name, "initial")
             self.assertIs(second, adapter.provider)
             self.assertEqual(second.name, "ollama")
             manager.close()
