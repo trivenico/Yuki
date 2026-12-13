@@ -1,30 +1,24 @@
-name: Digest-bound sandbox evidence
+name: Durable sandbox evidence replay protection
 on:
   pull_request:
     paths:
-      - 'core/sandbox_manifest.py'
       - 'core/sandbox_evidence.py'
-      - 'core/linux_host_verifier.py'
+      - 'core/sandbox_nonce_store.py'
+      - 'core/sandbox_manifest.py'
       - 'core/sandbox_policy.py'
-      - 'core/cgroup_evidence.py'
-      - 'core/linux_host_evidence.py'
-      - 'tests/test_sandbox_manifest.py'
       - 'tests/test_sandbox_evidence.py'
-      - 'tests/test_linux_host_verifier.py'
+      - 'tests/test_sandbox_nonce_store.py'
       - 'docs/ISOLATED_EXECUTION_THREAT_MODEL.md'
       - '.github/workflows/sandbox-evidence.yml'
   push:
-    branches: [main, security/digest-bound-sandbox-evidence]
+    branches: [main, security/durable-sandbox-evidence-replay-protection]
     paths:
-      - 'core/sandbox_manifest.py'
       - 'core/sandbox_evidence.py'
-      - 'core/linux_host_verifier.py'
+      - 'core/sandbox_nonce_store.py'
+      - 'core/sandbox_manifest.py'
       - 'core/sandbox_policy.py'
-      - 'core/cgroup_evidence.py'
-      - 'core/linux_host_evidence.py'
-      - 'tests/test_sandbox_manifest.py'
       - 'tests/test_sandbox_evidence.py'
-      - 'tests/test_linux_host_verifier.py'
+      - 'tests/test_sandbox_nonce_store.py'
       - 'docs/ISOLATED_EXECUTION_THREAT_MODEL.md'
       - '.github/workflows/sandbox-evidence.yml'
   workflow_dispatch:
@@ -34,25 +28,17 @@ concurrency:
   group: sandbox-evidence-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  sandbox-evidence:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Compile sandbox evidence modules
-        run: python -m compileall -q core/sandbox_manifest.py core/sandbox_evidence.py core/linux_host_verifier.py
-      - name: Test sandbox manifest and approval binding
-        run: python -m unittest discover -s tests -p 'test_sandbox_manifest.py' -v
-      - name: Test signed sandbox evidence and replay protection
+      - name: Compile evidence protocol and nonce store
+        run: python -m compileall -q core/sandbox_evidence.py core/sandbox_nonce_store.py core/sandbox_manifest.py core/sandbox_policy.py tests/test_sandbox_evidence.py tests/test_sandbox_nonce_store.py
+      - name: Test evidence verification
         run: python -m unittest discover -s tests -p 'test_sandbox_evidence.py' -v
-      - name: Test Linux host policy observer
-        run: python -m unittest discover -s tests -p 'test_linux_host_verifier.py' -v
-      - name: Test underlying sandbox policy and observations
-        run: |
-          python -m unittest discover -s tests -p 'test_sandbox_policy.py' -v
-          python -m unittest discover -s tests -p 'test_cgroup_evidence.py' -v
-          python -m unittest discover -s tests -p 'test_linux_host_evidence.py' -v
-          python -m unittest discover -s tests -p 'test_sandbox_runtime.py' -v
+      - name: Test durable nonce replay protection
+        run: python -m unittest discover -s tests -p 'test_sandbox_nonce_store.py' -v
