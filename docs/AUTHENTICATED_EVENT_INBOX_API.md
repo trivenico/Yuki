@@ -16,8 +16,7 @@ definition; clients cannot submit workflow names, actions, steps or executable
 content. Payloads are bounded strict JSON and are never interpolated into a
 workflow definition. Idempotency keys are scoped to owner and event type.
 
-The API is an intake and inspection surface. It does not dispatch events or
-execute tasks on request. New events remain pending until a separately
+The API is an authenticated application intake surface, not an anonymous public webhook. External webhook signature verification and provider-specific source authentication are not implemented. It does not dispatch events or execute tasks on request. New events remain pending until a separately
 authorized dispatcher runs. EventInboxStore.dispatch_pending supports an
 owner_id filter so an owner-triggered dispatch cannot claim or reset another
 owner's leases. An unscoped dispatch is reserved for a trusted service.
