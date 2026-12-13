@@ -113,6 +113,11 @@ class StructuredToolProtocol:
             raise TypeError("runtime must be a GuardedToolRuntime.")
         self._runtime = runtime
 
+    @property
+    def registered_tool_names(self) -> frozenset[str]:
+        """Expose the guarded runtime's immutable registration snapshot."""
+        return self._runtime.registered_tool_names
+
     def dispatch(self, response: str, *, execution_context: Any = None) -> tuple[StructuredToolResult, ...]:
         # Parse the entire envelope before dispatching to avoid partial execution
         # when a later call in the same batch is malformed.
