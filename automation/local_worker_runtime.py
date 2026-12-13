@@ -19,6 +19,7 @@ from automation.specialist_worker import (
 from automation.task_runtime import TaskRuntime
 from automation.worker_supervisor import WorkerSupervisor
 from automation.workflow_store import WorkflowRunStore
+from automation.provider_health import ProviderHealthStore
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
 
 LOCAL_OPERATOR_ACTOR = "local-operator"
@@ -35,6 +36,7 @@ class LocalWorkerRuntime:
     coordinator: SpecialistAgentCoordinator
     operator_actor_id: str
     approval_session_id: str
+    provider_health_store: ProviderHealthStore | None = None
 
 
 def build_local_worker_runtime(
@@ -99,12 +101,18 @@ def build_local_worker_runtime(
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel"}
         ),
     )
+    provider_health_store = None
     if provider_manager is not None:
+        provider_health_store = ProviderHealthStore(
+            str(root / "provider-health.sqlite3"),
+        )
         role_handlers = build_handlers_from_provider_manager(
             provider_manager,
             {role: role for role in role_names},
             provider_preferences=provider_preferences,
             allow_cloud=allow_cloud,
+            provider_health_store=provider_health_store,
+            provider_ids={role: "selected-provider" for role in role_names},
         )
     else:
         role_handlers = build_provider_specialist_handlers(provider)
@@ -131,4 +139,5 @@ def build_local_worker_runtime(
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
         approval_session_id=token_urlsafe(32),
+        provider_health_store=provider_health_store,
     )
