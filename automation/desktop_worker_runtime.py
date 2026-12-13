@@ -10,8 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+from automation.agent_catalog import AgentManifestStore
 from automation.provider_health import ProviderHealthStore
-from automation.specialist_catalog import build_specialist_handlers
+from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
+from automation.agent_coordinator import SpecialistAgent
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
@@ -29,6 +32,8 @@ _WORKER_ACTIONS = frozenset({
 class DesktopWorkerRuntime:
     supervisor: WorkerSupervisor
     provider_health_store: ProviderHealthStore
+    manifest_store: AgentManifestStore
+    activation_registry: AgentActivationRegistry
 
 
 def authorize_desktop_task_action(
@@ -74,17 +79,48 @@ def build_desktop_worker_runtime(
             {role: role for role in roles},
             allow_cloud=False,
             provider_health_store=health_store,
+            manifest_store=manifest_store,
+            activation_registry=activation_registry,
             provider_ids={role: "selected-provider" for role in roles},
         )
         handlers = {
             **family_handlers,
             **build_specialist_handlers(family_handlers),
         }
+        agents = tuple(
+            SpecialistAgent(
+                agent_id=role,
+                name=f"Yuki {role.title()} Generalist",
+                capabilities=frozenset({role}),
+                action="emit",
+            )
+            for role in roles
+        ) + build_specialist_agents()
+        bindings = {
+            agent.agent_id: TrustedHandlerBinding(
+                handler=handlers[agent.agent_id],
+                capabilities=agent.capabilities,
+                permissions=agent.permissions,
+            )
+            for agent in agents
+        }
+        # Reuse the exact manifest and activation databases consumed by the
+        # authenticated hosted governance API. Local execution still uses its
+        # own owner-scoped task store, but cannot bypass web-approved activation.
+        manifest_store = AgentManifestStore(
+            str(root / "hosted-specialist-manifests.sqlite3"),
+        )
+        activation_registry = AgentActivationRegistry(
+            str(root / "hosted-specialist-activations.sqlite3"),
+            manifest_store,
+            bindings,
+        )
         worker = SpecialistTaskWorker(
             runtime,
             worker_id="yuki-desktop-worker",
             service_actor_id=DESKTOP_WORKER_ACTOR,
             handlers=handlers,
+            activation_registry=activation_registry,
             owner_id_provider=owner_id_provider,
         )
         supervisor = WorkerSupervisor(
