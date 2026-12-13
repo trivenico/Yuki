@@ -2,7 +2,7 @@ name: Durable event inbox
 
 on:
   push:
-    branches: [main, integration/durable-owner-event-inbox]
+    branches: [main, integration/durable-owner-event-inbox, integration/authenticated-event-inbox-api]
     paths:
       - 'automation/event_inbox.py'
       - 'api/events.py'
