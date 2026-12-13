@@ -373,19 +373,39 @@ class DurableTaskEngine:
             c.commit()
         return self.get_task(task_id)
 
-    def recover_expired_leases(self):
+    def recover_expired_leases(self, *, unknown_outcome_task_types=()):
+        if (not isinstance(unknown_outcome_task_types, (tuple, list))
+                or len(unknown_outcome_task_types) > 32
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 128
+                       for value in unknown_outcome_task_types)
+                or len(set(unknown_outcome_task_types)) != len(unknown_outcome_task_types)):
+            raise ValueError("unknown_outcome_task_types must contain at most 32 unique task type names")
+        unknown_types = frozenset(unknown_outcome_task_types)
         now,count=self.clock(),0
         with closing(self._connect()) as c:
             c.execute("BEGIN IMMEDIATE")
             rows=c.execute("SELECT * FROM tasks WHERE state='running' AND lease_until<=?",(now,)).fetchall()
             for r in rows:
-                retry=r["attempts"]<r["max_attempts"]; state="queued" if retry else "failed"
-                c.execute("UPDATE tasks SET state=?,lease_owner=NULL,lease_until=NULL,last_error='worker lease expired',updated_at=? WHERE id=?",(state,now,r["id"]))
-                self._event(c,r["goal_id"],r["id"],"task.lease_expired",{"attempt":r["attempts"],"retry":retry})
+                uncertain = r["task_type"] in unknown_types
+                retry = r["attempts"] < r["max_attempts"] and not uncertain
+                state = "queued" if retry else "failed"
+                safe_error = (
+                    "external side-effect outcome is unknown; manual reconciliation required"
+                    if uncertain else "worker lease expired"
+                )
+                event_type = "task.outcome_unknown" if uncertain else "task.lease_expired"
+                c.execute(
+                    "UPDATE tasks SET state=?,lease_owner=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=?",
+                    (state, safe_error, now, r["id"]),
+                )
+                detail = {"attempt": r["attempts"], "retry": retry}
+                if uncertain:
+                    detail["manual_reconciliation_required"] = True
+                self._event(c, r["goal_id"], r["id"], event_type, detail)
                 if not retry:
                     self._fail_blocked_descendants(c, r["goal_id"], now)
-                    self._complete_goal_if_terminal(c,r["goal_id"],now)
-                count+=1
+                    self._complete_goal_if_terminal(c, r["goal_id"], now)
+                count += 1
             c.commit()
         return count
 
