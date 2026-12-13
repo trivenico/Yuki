@@ -63,6 +63,11 @@ def build_specialist_worker_deployment(
     Every configured agent must be active and resolve against the exact
     activation registry before composition succeeds; the worker checks again
     immediately before each task handler invocation.
+
+    The process adapter must create an isolated host process and invoke the
+    supplied target with target(stop_event=stop_event). The stop event must be
+    shareable with that process. No default adapter is provided: production
+    deployments must supply and test their own OS-specific implementation.
     """
     if not isinstance(runtime, TaskRuntime):
         raise TypeError("runtime_invalid")
@@ -72,6 +77,9 @@ def build_specialist_worker_deployment(
         raise TypeError("agent_health_store_invalid")
     if not isinstance(handlers, Mapping) or not handlers:
         raise ValueError("handlers_required")
+    if any(not isinstance(agent_id, str) or not callable(handler)
+           for agent_id, handler in handlers.items()):
+        raise ValueError("handlers_invalid")
     for agent_id in handlers:
         if activation_registry.resolve(agent_id=agent_id) is None:
             raise ValueError("agent_not_activatable:" + str(agent_id))
