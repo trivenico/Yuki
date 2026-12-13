@@ -7,6 +7,7 @@ execution semantics.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import math
 import re
@@ -61,12 +62,24 @@ class ProviderHealthStore:
             db.execute("CREATE INDEX IF NOT EXISTS idx_provider_outcomes_recent ON provider_task_outcomes(provider_id, outcome_id DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_outcomes_recent ON provider_task_outcomes(agent_id, outcome_id DESC)")
 
+    @contextmanager
     def _connect(self):
+        """Yield a transactional SQLite connection and always release its file handle.
+
+        sqlite3.Connection's context manager commits/rolls back but does not
+        close the connection. Explicit closure is essential on Windows, where
+        an open handle prevents temporary-directory cleanup and can block
+        replacement/backup operations.
+        """
         db = sqlite3.connect(self.database_path, timeout=5.0)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=5000")
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            with db:
+                yield db
+        finally:
+            db.close()
 
     @staticmethod
     def _validate_provider(provider_id: str) -> None:
@@ -137,9 +150,6 @@ class ProviderHealthStore:
             opened_at = current["circuit_opened_at"] if current else None
             probe_available = current["probe_available"] if current else 0
             probed_at = current["probed_at"] if current else now
-            # Task success may reset a closed circuit's consecutive-failure
-            # counter, but it must never substitute for an explicit probe to
-            # recover an open circuit.
             if succeeded and opened_at is None:
                 failures = 0
             elif not succeeded:
@@ -189,8 +199,6 @@ class ProviderHealthStore:
             providers = db.execute("SELECT * FROM provider_health ORDER BY provider_id").fetchall()
             result = []
             for row in providers:
-                # Corrupt or timezone-naive timestamps must never make a
-                # provider appear healthy. Treat them as stale and fail closed.
                 try:
                     probed_at = datetime.fromisoformat(row["probed_at"])
                     age = now - probed_at
