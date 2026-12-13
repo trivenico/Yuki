@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from core.plugin_loader import PluginLoader
 from core.role_engine import RoleEngine
@@ -63,6 +64,20 @@ class RoleAndPluginTests(unittest.TestCase):
                     if name == "fixture_skills" or name.startswith("fixture_skills."):
                         del sys.modules[name]
                 importlib.invalidate_caches()
+
+    def test_installed_data_packs_are_not_added_to_trusted_instance_snapshot(self):
+        class InstalledPack:
+            name = "unreviewed_pack"
+            def execute(self, argument=""):
+                return argument
+
+        with tempfile.TemporaryDirectory() as d, patch(
+            "skills.registry.load_installed_skill_packs",
+            return_value=([InstalledPack()], []),
+        ):
+            registry = SkillRegistry.defaults(Path(d))
+        self.assertIsNotNone(registry.get("unreviewed_pack"))
+        self.assertNotIn("unreviewed_pack", registry.trusted_builtin_instances)
 
     def test_registry_refuses_executable_plugin_discovery_without_approval_boundary(self):
         with tempfile.TemporaryDirectory() as d:
