@@ -316,6 +316,7 @@ class SpecialistTaskWorker:
                 error_code="unknown_specialist",
             )
 
+        lease_lost = Event()
         try:
             if len(claimed.definition) != 1 or claimed.definition[0].get("action") != "emit":
                 raise ValueError("unsupported specialist task definition.")
@@ -323,7 +324,6 @@ class SpecialistTaskWorker:
             lease_version = [claimed.version]
             lease_lock = Lock()
             stop_renewal = Event()
-            lease_lost = Event()
 
             def renew_lease() -> None:
                 while not stop_renewal.wait(self.lease_renewal_interval_seconds):
@@ -361,8 +361,6 @@ class SpecialistTaskWorker:
             # A running handler may not be interruptible (for example, an in-flight
             # provider request). If an operator cancels while it runs, do not try to
             # complete the now-terminal task or turn cancellation into a pool error.
-            if current is None:
-                raise RuntimeError("claimed task disappeared.")
             if current.state == "cancelled":
                 return self.runtime._record(current)
             if current.state != "running" or current.lease_owner != self.worker_id:
