@@ -275,6 +275,26 @@ def test_capability_binds_protocol_and_per_user_schema_exposure():
     assert capability.tools_for_user(Principal())[0]["function"]["name"] == "knowledge.search"
 
 
+def test_capability_binding_cannot_be_reassigned_after_composition():
+    from dataclasses import FrozenInstanceError
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_capability
+
+    class Policy:
+        def authorize_tool(self, name):
+            return True
+
+    capability = build_knowledge_search_capability(
+        {}, Policy(), Auth(), Repository(),
+        workspace_resolver=lambda principal: "workspace-trusted",
+        context_required_tools=set(), legacy_tools=set(),
+        enabled_for_user=lambda user: True,
+    )
+    with pytest.raises(FrozenInstanceError):
+        capability.protocol = object()
+    with pytest.raises(FrozenInstanceError):
+        capability._policy = object()
+
+
 def test_capability_fails_closed_when_user_or_tool_policy_raises():
     from automation.knowledge_search_tool_adapter import build_knowledge_search_capability
 
