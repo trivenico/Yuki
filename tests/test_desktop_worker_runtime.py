@@ -52,6 +52,33 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             self.assertIsNone(
                 workers.activation_registry.resolve(agent_id="yuki_competitor_analysis")
             )
+            specialist = next(
+                agent for agent in build_specialist_agents()
+                if agent.agent_id == "yuki_competitor_analysis"
+            )
+            pending = workers.manifest_store.submit(
+                owner_id="admin",
+                manifest={
+                    "agent_id": specialist.agent_id,
+                    "name": specialist.name,
+                    "version": "1.0.0",
+                    "capabilities": sorted(specialist.capabilities),
+                    "action": specialist.action,
+                    "permissions": [],
+                },
+            )
+            reviewed = workers.manifest_store.review(
+                reviewer_id="admin", agent_id=specialist.agent_id,
+                version="1.0.0", expected_digest=pending["digest"],
+                approve=True,
+            )
+            workers.activation_registry.activate(
+                actor_id="admin", agent_id=specialist.agent_id,
+                version="1.0.0", expected_digest=reviewed["digest"],
+            )
+            self.assertIsNotNone(
+                workers.activation_registry.resolve(agent_id=specialist.agent_id)
+            )
             self.assertEqual(
                 workers.manifest_store.database_path,
                 str(Path(temporary) / "hosted-specialist-manifests.sqlite3"),
