@@ -201,3 +201,45 @@ Relevant older PRs:
 ## Explicitly not production claims
 
 An open PR, a branch being mergeable, a 100-entry catalog, a passing focused test suite, or a documented architecture does not mean the capability is integrated or production-ready. The local MVP should ship only after clean install, CLI startup, provider setup, persistent chat, Brain planning, supervised task approval/execution, privacy defaults, lifecycle shutdown, and cross-platform CI are verified on the exact release commit.
+
+
+
+## Specialist governance and worker recovery — continuation (2026-12-13)
+
+The following older PR families have now been inspected at the file/patch level and selectively recovered into the current automation/api runtime. These are still open draft PRs; the stack is not merged and its CI is pending.
+
+| Legacy PR(s) | Recovered capability | Current integration PR(s) |
+|---|---|---|
+| #1430 | Durable owner-scoped event inbox and bounded dispatch | [#1531](https://github.com/trivenico/Yuki/pull/1531) |
+| #1440–#1441 | Versioned manifest catalog, authenticated governance API, audit/revocation | [#1532](https://github.com/trivenico/Yuki/pull/1532), [#1533](https://github.com/trivenico/Yuki/pull/1533) |
+| #1442 | Approved activation control plane and trusted host-handler binding | [#1534](https://github.com/trivenico/Yuki/pull/1534) |
+| #1443 | Worker heartbeat store, explicit supervised lifecycle, desired-state reconciliation | [#1535](https://github.com/trivenico/Yuki/pull/1535) |
+| #1444 and #1446 | Host-injected process manager and startup liveness verification | [#1536](https://github.com/trivenico/Yuki/pull/1536) |
+| #1445 | Single explicit specialist worker deployment composition | [#1537](https://github.com/trivenico/Yuki/pull/1537) |
+| #1459 | Narrow effective authority to exact manifest grants, not the full host ceiling | [#1550](https://github.com/trivenico/Yuki/pull/1550) |
+| #1460 | Manifest-authorized read-only specialist tool gateway | [#1551](https://github.com/trivenico/Yuki/pull/1551) |
+| #1461–#1462 | Correlated hash-chained audit ledger and authenticated read-only audit API | [#1552](https://github.com/trivenico/Yuki/pull/1552), [#1553](https://github.com/trivenico/Yuki/pull/1553) |
+| #1463 | Web specialist audit console | [#1554](https://github.com/trivenico/Yuki/pull/1554) |
+| #1457 | Web manifest review and activation governance console | [#1558](https://github.com/trivenico/Yuki/pull/1558) |
+| #1465 | Strict bounded JSON result validation, applied to the existing workflow store | [#1557](https://github.com/trivenico/Yuki/pull/1557) |
+| #1470–#1472 | Digest-bound sandbox manifest, nonce/HMAC evidence and diagnostic Linux host observer | [#1556](https://github.com/trivenico/Yuki/pull/1556) |
+
+### Legacy PRs reviewed but not merged wholesale
+
+- **#1458 and #1464 — operations overview, incidents and supervised controls:** deferred until the host supplies a real OS process adapter and the worker service has an authenticated readiness contract. A process dashboard without a real worker service would overstate readiness.
+- **#1466 — registration/approval policy:** its explicit allow-list concept is already represented by the host-owned handler binding map and manifest-scoped activation registry. The legacy core.AgentRegistry is not introduced as a second registry.
+- **#1467–#1468 — durable task journal, observability and retry controls:** the legacy core.AgentTaskStore duplicates the newer WorkflowRunStore/TaskRuntime lifecycle, leases, state transitions and explicit retry path. Do not introduce a second task journal. Any unique per-agent quotas or event projections should be extracted into the current runtime with owner-scoped authorization.
+- **#1469 — legacy orchestration runtime security:** do not revive the parallel core.AgentOrchestrator. Cancellation, deadlines, per-agent concurrency limits and fail-closed audit hooks remain candidates for targeted integration into TaskRuntime/WorkerSupervisor, after current worker lifecycle CI is green.
+- **#1471 — trusted evidence:** the HMAC envelope is a protocol primitive only. Its replay cache is process-local and must be replaced by durable shared nonce consumption before production attestation.
+- **#1472 — Linux host observer:** remains diagnostic-only and always returns eligible_for_execution=False; it is not a sandbox attestation or execution gate.
+
+### Current application wiring and remaining blockers
+
+- main.py remains the lazy canonical dispatcher. The real web path is main.py -> yuki_cli.py -> api.launcher -> api.runtime; business logic stays out of main.py.
+- The hosted web launcher now composes 100 curated specialist profiles plus four shared family roles, the manifest catalog, host-trusted activation bindings, health store, desired-state supervisor and audit store. Provider-backed handlers resolve the shared provider adapter's current selection on each invocation.
+- The specialist worker constructor and concurrent-worker clone path now both accept and preserve the exact activation registry. Every task handler resolution revalidates the approved manifest and trusted host binding.
+- Hosted TaskRuntime deliberately denies task execution until owner-scoped task authorization and an isolated worker service are implemented. No process starts at web startup.
+- The process manager requires a host-provided isolated process adapter. No production adapter is shipped.
+- The manifest-authorized read gateway and audit API exist, but the gateway is not yet wired into the built-in provider handlers. The audit ledger can therefore be empty in the current hosted app.
+- Sandbox manifests/evidence do not execute code; nonce replay protection is currently process-local; Linux host observations are diagnostic only.
+- All new PRs remain drafts. Exact-head GitHub Actions were queued/pending at the latest check; no successful full quality gate or production-readiness sign-off has been observed.
