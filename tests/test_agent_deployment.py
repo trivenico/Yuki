@@ -73,7 +73,7 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
             worker_id="worker-1", agent_ids=["research"], status="degraded",
             last_error_code="worker_cycle_failed",
         )
-        self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "degraded")
+        self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "active_with_degraded_heartbeat")
         self.catalog.revoke(
             reviewer_id="admin", agent_id="research", version="1.0.0",
             expected_digest=self.approved["digest"],
@@ -105,6 +105,27 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
             expected_digest=self.approved["digest"],
         )
         self.assertEqual(self.supervisor.reconcile(agent_id="research")["status"], "stopped")
+
+    def test_desired_active_rejects_pending_or_revoked_manifest(self):
+        pending = self.catalog.submit(owner_id="owner", manifest={
+            "agent_id": "pending-agent", "name": "Pending", "version": "1.0.0",
+            "capabilities": ["research"], "action": "emit", "permissions": [],
+        })
+        with self.assertRaisesRegex(ValueError, "manifest_not_approved"):
+            self.supervisor.set_desired(
+                actor_id="operator", agent_id="pending-agent", desired_state="active",
+                expected_generation=0, version="1.0.0", digest=pending["digest"],
+            )
+        with self.assertRaises(ValueError):
+            self.supervisor.set_desired(
+                actor_id="operator", agent_id="research", desired_state=["active"],
+                expected_generation=0, version="1.0.0", digest=self.approved["digest"],
+            )
+        with self.assertRaises(ValueError):
+            self.supervisor.set_desired(
+                actor_id="operator", agent_id="research", desired_state="active",
+                expected_generation=None, version="1.0.0", digest=self.approved["digest"],
+            )
 
     def test_unmanaged_agent_and_bounded_audit(self):
         self.assertEqual(
