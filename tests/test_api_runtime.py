@@ -3,11 +3,13 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_deployment import AgentDeploymentSupervisor
 from automation.agent_health import AgentHealthStore
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
