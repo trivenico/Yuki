@@ -1,3 +1,5 @@
+import multiprocessing
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +12,7 @@ from automation.task_runtime import TaskRuntime
 from automation.worker_supervisor import WorkerSupervisor
 from automation.workflow_store import WorkflowRunStore
 from automation.worker_process_manager import WorkerProcessManager
+from automation.posix_multiprocessing_worker_adapter import PosixMultiprocessingWorkerAdapter
 
 
 class FakeStopEvent:
@@ -178,6 +181,23 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertEqual(
             self.manager.request_stop(worker_id="research-worker")["status"], "stopped",
         )
+
+    @unittest.skipUnless(
+        os.name == "posix" and "fork" in multiprocessing.get_all_start_methods(),
+        "POSIX fork integration only",
+    )
+    def test_real_posix_child_reports_supervisor_readiness_and_stops(self):
+        manager = WorkerProcessManager(
+            self.registry, PosixMultiprocessingWorkerAdapter(),
+            readiness_timeout_seconds=5.0,
+        )
+        state = manager.start(
+            worker_id="research-worker", supervisor=self.supervisor,
+        )
+        self.assertEqual(state["status"], "running")
+        stopped = manager.request_stop(worker_id="research-worker")
+        self.assertEqual(stopped["status"], "stopped")
+        self.assertTrue(stopped["graceful"])
 
     def test_start_rejects_worker_without_activation_registry(self):
         legacy = SpecialistTaskWorker(
