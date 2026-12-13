@@ -1015,6 +1015,56 @@ class YukiCliTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(json.loads(output[0])["status"], "schema_ready")
 
+    def test_knowledge_verify_runs_read_only_integrity_and_foreign_key_checks(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                self.assertEqual(run_cli(["knowledge", "init"], output_fn=output.append), 0)
+                output.clear()
+                code = run_cli(["knowledge", "verify"], output_fn=output.append)
+                self.assertEqual(code, 0)
+                report = json.loads(output[0])
+                self.assertEqual(report["status"], "verified")
+                self.assertEqual(report["integrity_check"], "ok")
+                self.assertEqual(report["foreign_key_violations"], 0)
+                self.assertFalse(report["search_enabled"])
+
+    def test_knowledge_verify_rejects_unsupported_schema_without_mutating_it(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import sqlite3
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                self.assertEqual(run_cli(["knowledge", "init"], output_fn=output.append), 0)
+                database = Path(json.loads(output[0])["database"])
+                with sqlite3.connect(database) as connection:
+                    connection.execute("PRAGMA user_version=999")
+                output.clear()
+                code = run_cli(["knowledge", "verify"], output_fn=output.append)
+                self.assertEqual(code, 3)
+                report = json.loads(output[0])
+                self.assertEqual(report["status"], "needs_attention")
+                self.assertEqual(report["schema_version"], 999)
+                with sqlite3.connect(database) as connection:
+                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
+
+    def test_knowledge_verify_reports_missing_database_without_creating_it(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                code = run_cli(["knowledge", "verify"], output_fn=output.append)
+                self.assertEqual(code, 3)
+                self.assertEqual(json.loads(output[0])["status"], "not_initialized")
+                self.assertFalse((Path(directory) / "knowledge" / "knowledge.sqlite3").exists())
+
     def test_doctor_is_json_and_does_not_initialize_provider(self):
         output = []
         def forbidden_provider_factory(config):
