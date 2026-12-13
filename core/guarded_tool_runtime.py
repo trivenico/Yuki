@@ -64,6 +64,11 @@ class GuardedToolRuntime:
         self._max_argument_chars = max_argument_chars
         self._max_result_chars = max_result_chars
 
+    @property
+    def registered_tool_names(self) -> frozenset[str]:
+        """Immutable names of handlers registered in this guarded runtime."""
+        return frozenset(self._tools)
+
     def _record(self, name: str, outcome: str) -> None:
         if self._audit is not None:
             try:
