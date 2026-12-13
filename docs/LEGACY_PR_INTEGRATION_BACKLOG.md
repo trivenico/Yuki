@@ -1,5 +1,18 @@
 # Legacy PR integration backlog
 
+## GitHub backlog snapshot — 2026-12-13
+
+A fresh query of the most recent 100 PRs returned 85 open and 15 closed entries, with no merged PRs in that returned window. The capability families include specialist manifests/activation, worker fleets and lifecycle APIs, tool audit and operations consoles, durable owner-scoped event inboxes, desktop integration, skill trust/quarantine, memory ownership, sandbox evidence, and provider health. This is a bounded recent-PR snapshot, not a full history audit.
+
+The most important dependency chains to preserve:
+- Specialist control plane: manifest catalog (#1532) → authenticated governance (#1533) → activation/worker enforcement (#1534) → hosted startup (#1555), with audit and manifest-grant layers (#1539–#1554).
+- Worker fleet: lifecycle (#1545) → durable reports/audit (#1546) → authenticated operations API (#1547) → operator controls/overview (#1548–#1549) → explicit process-manager/deployment composition (#1536–#1537).
+- Desktop path: canonical launcher (#1577) → provider/desktop specialists (#1578) → desktop task runtime (#1580) → bounded result/allowlist layer (#1581) → activation gate (#1583) and event inbox lineage (#1582).
+- Sandbox path: digest-bound manifests/evidence (#1556) → bounded strict JSON (#1557) → approval-bound sandbox foundation (#1585). This path remains disabled pending host attestation and isolation validation.
+- Skill trust: exact built-in identity (#1520) → review/approval enforcement (#1519) → owner-managed quarantine (#1521) → persistent composed authorization (#1523). External skill execution remains disabled.
+- Knowledge Core (#1376) remains a separate host-dependency composition task; schema/retrieval code does not by itself authorize access to user/workspace data.
+
+
 ## Legacy PR reconciliation — workspace and durable-result security (2026-12-13)
 
 - Selectively recovered descriptor-relative no-follow workspace reads from PR #1574 into `automation/authorized_read_tools.py`: pinned root descriptors, component-relative opens, symlink/hardlink rejection, descriptor metadata checks, strict argument JSON, and bounded listing/search traversal.
