@@ -235,3 +235,7 @@ A security review found that the agent loop parsed model-proposed calls and dele
 The agent loop now derives a unique allowlist from the current request's function-tool schemas and rejects the entire proposed batch before dispatch if any call name is not in that allowlist. Malformed or duplicate advertised schemas fail before the model is invoked. This is enforced in the common post-response path, covering both streaming and non-streaming model adapters.
 
 Regression coverage includes an unadvertised registered tool and a mixed batch containing one advertised and one unadvertised tool; neither may execute. This complements—not replaces—the guarded runtime's name policy and the Knowledge Search handler's live session/workspace/resource checks.
+
+
+### Provider switch consistency
+The local worker runtime previously received the initial provider object, which could become stale after an administrator selected another provider. The integration now passes the shared provider manager into worker composition. A lazy selected-provider adapter resolves the active provider once at the start of each specialist task and holds that object for the full request. This preserves one-provider-per-task semantics across provider switches; automatic health-aware routing is still not implemented.
