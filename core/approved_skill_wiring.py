@@ -11,6 +11,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Iterator
 
+from core.sqlite_file_security import prepare_private_sqlite_path
 from skills.metadata_discovery import (
     SkillCandidate, discover_skill_manifests, register_approved_skill,
 )
@@ -21,10 +22,12 @@ class SkillWiringError(ValueError):
 
 
 class SkillApprovalStore:
-    """Small SQLite store for explicit manifest-digest approvals."""
+    """Private SQLite store for explicit manifest-digest approvals."""
 
     def __init__(self, database: str | Path):
-        self.database = str(database)
+        # Approval records influence whether code can be registered. Treat this
+        # file as security-sensitive state and reject symlink/hard-link targets.
+        self.database = prepare_private_sqlite_path(database)
         with self._connect() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS skill_approvals (
@@ -91,12 +94,11 @@ class SkillApprovalStore:
             "SELECT name, manifest_sha256, approved_by, approved_at, revoked "
             "FROM skill_approvals"
         )
-        parameters: tuple[Any, ...] = ()
         if not include_revoked:
             query += " WHERE revoked=0"
         query += " ORDER BY name, manifest_sha256"
         with self._connect() as connection:
-            rows = connection.execute(query, parameters).fetchall()
+            rows = connection.execute(query).fetchall()
         return tuple({
             "name": row[0],
             "manifest_sha256": row[1],

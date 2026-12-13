@@ -1,10 +1,12 @@
 """Tests for persistent approvals and approved skill wiring."""
 from __future__ import annotations
 
+import json
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
-import json
 
 from core.approved_skill_wiring import ApprovedSkillWiringService, SkillApprovalStore, SkillWiringError
 from skills.metadata_discovery import discover_skill_manifests
@@ -40,6 +42,23 @@ class ApprovedSkillWiringTests(unittest.TestCase):
         self.store = SkillApprovalStore(self.db)
         self.registry = Registry()
         self.service = ApprovedSkillWiringService(self.registry, self.store)
+
+    def test_approval_database_is_private_on_posix(self):
+        if os.name != "posix":
+            self.skipTest("POSIX mode bits are not portable to Windows")
+        self.assertEqual(stat.S_IMODE(Path(self.store.database).stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(Path(self.store.database).parent.stat().st_mode), 0o700)
+
+    def test_approval_database_rejects_symlink_target(self):
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks are unavailable")
+        target = self.root / "unrelated.sqlite3"
+        target.write_text("do not replace", encoding="utf-8")
+        link = self.root / "approval-link.sqlite3"
+        link.symlink_to(target)
+        with self.assertRaises(ValueError):
+            SkillApprovalStore(link)
+        self.assertEqual(target.read_text(encoding="utf-8"), "do not replace")
 
     def test_not_approved_candidate_is_not_wired(self):
         result = self.service.wire_approved((self.candidate,), {"weather": Skill()})
