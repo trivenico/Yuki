@@ -246,6 +246,18 @@ def _run_persistent_chat(runtime, *, input_fn, output_fn) -> int:
             return 4
 
 
+def _provider_health_snapshot(runtime):
+    """Return health telemetry without masking the primary provider-test result."""
+    if runtime is None:
+        return None, False
+    try:
+        return runtime.provider_health(), False
+    except Exception:
+        # Health storage is diagnostic. Its failure must not crash the CLI or
+        # convert a successful live inference probe into an unhandled exception.
+        return None, True
+
+
 def run_cli(
     argv: Sequence[str] | None = None,
     *,
@@ -601,7 +613,8 @@ def run_cli(
                         "provider": type(provider).__name__,
                         "status": "unavailable",
                         "verified": False,
-                        "health": provider_runtime.provider_health() if provider_runtime is not None else None,
+                        "health": _provider_health_snapshot(provider_runtime)[0],
+                        "health_store_error": _provider_health_snapshot(provider_runtime)[1],
                     }, output_fn)
                     return 3
                 # Explicit, fixed probe; never display or persist model output.
@@ -619,7 +632,8 @@ def run_cli(
                     "status": "request_failed",
                     "error_type": type(exc).__name__,
                     "verified": False,
-                    "health": provider_runtime.provider_health() if provider_runtime is not None else None,
+                    "health": _provider_health_snapshot(provider_runtime)[0],
+                    "health_store_error": _provider_health_snapshot(provider_runtime)[1],
                 }, output_fn)
                 return 4
             if provider_runtime is not None:
@@ -628,7 +642,8 @@ def run_cli(
                 "provider": type(provider).__name__,
                 "status": "connection_verified",
                 "verified": True,
-                "health": provider_runtime.provider_health() if provider_runtime is not None else None,
+                "health": _provider_health_snapshot(provider_runtime)[0],
+                "health_store_error": _provider_health_snapshot(provider_runtime)[1],
             }, output_fn)
             return 0
 
@@ -647,15 +662,14 @@ def run_cli(
                 status = "configured_connection_unverified"
             else:
                 status = "ready"
-            health = None
-            if provider_runtime is not None:
-                health = provider_runtime.provider_health()
+            health, health_store_error = _provider_health_snapshot(provider_runtime)
             _write_json({
                 "provider": type(provider).__name__,
                 "available": available,
                 "availability_scope": availability_scope,
                 "status": status,
                 "live_probe": health,
+                "health_store_error": health_store_error,
             }, output_fn)
             return 0 if status == "ready" else 3
 
