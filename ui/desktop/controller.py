@@ -21,7 +21,7 @@ class DesktopCompanionController:
         application: CompanionApplicationService,
         identity: AuthenticatedDesktopIdentity,
         sessions: DesktopSessionManager,
-        *, workspace_path: Path | None = None,
+        *, workspace_path: Path | None = None, worker_supervisor=None,
     ) -> None:
         if not isinstance(application, CompanionApplicationService):
             raise TypeError("application must be a CompanionApplicationService.")
@@ -35,6 +35,11 @@ class DesktopCompanionController:
         self.application = application
         self.identity = identity
         self.sessions = sessions
+        if worker_supervisor is not None and not callable(
+            getattr(worker_supervisor, "run_cycle", None)
+        ):
+            raise TypeError("worker_supervisor must expose run_cycle().")
+        self.worker_supervisor = worker_supervisor
         self.workspace_path = Path(workspace_path).expanduser().resolve() if workspace_path is not None else None
 
     def respond(self, message: str) -> str:
@@ -88,6 +93,13 @@ class DesktopCompanionController:
         return self.application.cancel_agent_plan(
             actor_id=self._require_live_session(), plan_id=plan_id
         )
+
+    def run_worker_cycle(self):
+        """Run one bounded worker cycle after an explicit authenticated action."""
+        self._require_live_session()
+        if self.worker_supervisor is None:
+            raise RuntimeError("The supervised desktop worker is not configured.")
+        return self.worker_supervisor.run_cycle()
 
     def list_tasks(self, *, state: str | None = None, limit: int = 50):
         return self.application.list_tasks(
