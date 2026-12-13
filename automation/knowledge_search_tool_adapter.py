@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from core.tool_execution_context import ToolExecutionContext
@@ -145,17 +146,24 @@ KNOWLEDGE_SEARCH_TOOL = {
 
 
 
+@dataclass(frozen=True, init=False)
 class KnowledgeSearchCapability:
-    """Bind protocol registration and per-user schema exposure in one object."""
+    """Immutable binding of protocol registration and schema exposure."""
+
+    protocol: Any
+    _policy: Any
+    _enabled_for_user: Callable[[Any], bool]
 
     def __init__(self, protocol, policy, *, enabled_for_user: Callable[[Any], bool]):
+        if not callable(getattr(protocol, "dispatch", None)):
+            raise TypeError("protocol must provide dispatch()")
         if not callable(getattr(policy, "authorize_tool", None)):
             raise TypeError("policy must provide authorize_tool(name)")
         if not callable(enabled_for_user):
             raise TypeError("enabled_for_user must be callable")
-        self.protocol = protocol
-        self._policy = policy
-        self._enabled_for_user = enabled_for_user
+        object.__setattr__(self, "protocol", protocol)
+        object.__setattr__(self, "_policy", policy)
+        object.__setattr__(self, "_enabled_for_user", enabled_for_user)
 
     def tools_for_user(self, user: Any) -> list[dict[str, Any]]:
         """Return an isolated schema copy only when both host gates allow it."""
