@@ -115,6 +115,15 @@ class ProviderHealthStoreTests(unittest.TestCase):
         database.rename(renamed)
         self.assertTrue(renamed.is_file())
 
+    def test_store_closes_connection_when_database_operation_fails(self):
+        with self.assertRaises(sqlite3.OperationalError):
+            with self.store._connect() as db:
+                db.execute("SELECT * FROM table_that_does_not_exist")
+        database = Path(self.store.database_path)
+        renamed = database.with_name("provider-after-error.sqlite3")
+        database.rename(renamed)
+        self.assertTrue(renamed.is_file())
+
     def test_private_database_permissions_on_posix(self):
         import os
         if os.name == "posix":
