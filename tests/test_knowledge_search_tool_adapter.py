@@ -94,6 +94,13 @@ def test_rejects_ambiguous_or_nonstandard_json_before_authentication(argument):
     assert repository.calls == []
 
 
+def test_rejects_overflowing_json_float_before_authentication():
+    tool, auth, repository = build()
+    assert tool.invoke_with_context('{"query":"safe","limit":1e999}', context()) == "Knowledge search denied."
+    assert auth.calls == 0
+    assert repository.calls == []
+
+
 def test_rejects_missing_or_mismatched_context_before_repository_access():
     tool, auth, repository = build()
     assert tool.invoke_with_context('{"query":"x"}', None) == "Knowledge search denied."
