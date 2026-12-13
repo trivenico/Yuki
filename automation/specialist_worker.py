@@ -83,6 +83,7 @@ def observe_provider_handler(
     provider_id: str,
     agent_id: str,
     probe: Callable[[], bool] | None = None,
+    provider_id_resolver: Callable[[], str] | None = None,
 ) -> Callable[[str], str]:
     """Gate specialist calls on fresh provider health and record bounded outcomes.
 
@@ -104,22 +105,31 @@ def observe_provider_handler(
     validate_agent(agent_id)
     if probe is not None and not callable(probe):
         raise TypeError("provider_probe_invalid")
+    if provider_id_resolver is not None and not callable(provider_id_resolver):
+        raise TypeError("provider_id_resolver_invalid")
 
     def observed(request: str) -> str:
         if (not isinstance(request, str) or not request.strip()
                 or len(request) > _MAX_INPUT_CHARS or "\x00" in request):
             raise ValueError("specialist input must be bounded non-empty text.")
+        active_provider_id = provider_id
+        if provider_id_resolver is not None:
+            try:
+                active_provider_id = provider_id_resolver()
+                validate_provider(active_provider_id)
+            except Exception as exc:
+                raise RuntimeError("specialist provider identity unavailable.") from exc
         if probe is not None:
             try:
                 probe_available = probe() is True
             except Exception:
                 probe_available = False
             health_store.record_probe(
-                provider_id=provider_id, available=probe_available,
+                provider_id=active_provider_id, available=probe_available,
             )
             if not probe_available:
                 raise RuntimeError("specialist provider live probe failed.")
-        if health_store.provider_available(provider_id) is not True:
+        if health_store.provider_available(active_provider_id) is not True:
             raise RuntimeError("specialist provider health gate is closed.")
         started = monotonic()
         succeeded = False
@@ -139,7 +149,7 @@ def observe_provider_handler(
             elapsed_ms = min(3_600_000.0, max(0.0, (monotonic() - started) * 1000))
             try:
                 health_store.record_outcome(
-                    provider_id=provider_id, agent_id=agent_id,
+                    provider_id=active_provider_id, agent_id=agent_id,
                     succeeded=succeeded, latency_ms=elapsed_ms,
                     error_code=error_code,
                 )
@@ -230,6 +240,7 @@ def build_handlers_from_provider_manager(
                 handler, health_store=provider_health_store,
                 provider_id=provider_ids[agent_id], agent_id=agent_id,
                 probe=getattr(cache[cache_key], "probe", None),
+                provider_id_resolver=getattr(cache[cache_key], "provider_id", None),
             )
         handlers[agent_id] = handler
     return handlers
