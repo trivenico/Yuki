@@ -595,10 +595,13 @@ def run_cli(
         if args.command == "provider-test":
             try:
                 if not provider.is_available():
+                    if provider_runtime is not None:
+                        provider_runtime.record_provider_probe(available=False)
                     _write_json({
                         "provider": type(provider).__name__,
                         "status": "unavailable",
                         "verified": False,
+                        "health": provider_runtime.provider_health() if provider_runtime is not None else None,
                     }, output_fn)
                     return 3
                 # Explicit, fixed probe; never display or persist model output.
@@ -606,17 +609,26 @@ def run_cli(
                 if not isinstance(answer, str) or not answer.strip():
                     raise RuntimeError("empty response")
             except Exception as exc:
+                if provider_runtime is not None:
+                    try:
+                        provider_runtime.record_provider_probe(available=False)
+                    except Exception:
+                        pass
                 _write_json({
                     "provider": type(provider).__name__,
                     "status": "request_failed",
                     "error_type": type(exc).__name__,
                     "verified": False,
+                    "health": provider_runtime.provider_health() if provider_runtime is not None else None,
                 }, output_fn)
                 return 4
+            if provider_runtime is not None:
+                provider_runtime.record_provider_probe(available=True)
             _write_json({
                 "provider": type(provider).__name__,
                 "status": "connection_verified",
                 "verified": True,
+                "health": provider_runtime.provider_health() if provider_runtime is not None else None,
             }, output_fn)
             return 0
 
@@ -635,11 +647,15 @@ def run_cli(
                 status = "configured_connection_unverified"
             else:
                 status = "ready"
+            health = None
+            if provider_runtime is not None:
+                health = provider_runtime.provider_health()
             _write_json({
                 "provider": type(provider).__name__,
                 "available": available,
                 "availability_scope": availability_scope,
                 "status": status,
+                "live_probe": health,
             }, output_fn)
             return 0 if status == "ready" else 3
 
