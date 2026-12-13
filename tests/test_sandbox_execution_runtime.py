@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -35,6 +36,7 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
             auth_service=None,
         ))
 
+    @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
     def test_enabled_runtime_builds_owner_bound_services_without_starting_worker(self):
         runtime = build_sandbox_execution_runtime(
             self._config(), auth_service=self.auth,
@@ -47,6 +49,7 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
         self.assertIs(runtime.submission_service.worker, runtime.worker)
         self.assertFalse(runtime._closed)
 
+    @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
     def test_workspace_must_remain_inside_yuki_workspace(self):
         outside = self.root.parent / (self.root.name + "-outside")
         outside.mkdir()
@@ -57,6 +60,7 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
                 auth_service=self.auth,
             )
 
+    @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
     def test_mutable_image_and_missing_docker_executable_fail_closed(self):
         with self.assertRaisesRegex(ValueError, "image allow-list"):
             build_sandbox_execution_runtime(
