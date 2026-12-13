@@ -199,7 +199,7 @@ class SandboxExecutionApprovalStoreTests(unittest.TestCase):
             execute_approved_task(
                 self.task, approval, sandbox=sandbox,
                 verify_approval=self.store.verify, consume_approval=self.store.consume,
-                audit=audit,
+                audit=audit, consume_approval=self.store.consume,
             )
         self.assertEqual(events, [
             "execution.started", "execution.completed", "execution.unknown",
@@ -220,6 +220,7 @@ class SandboxExecutionApprovalStoreTests(unittest.TestCase):
                 self.task, approval, sandbox=sandbox,
                 verify_approval=self.store.verify, consume_approval=self.store.consume,
                 audit=lambda event: events.append(event["event"]) or True,
+                consume_approval=self.store.consume,
             )
         self.assertEqual(events, ["execution.started", "execution.unknown"])
         self.assertFalse(self.store.verify(approval, self.task))
