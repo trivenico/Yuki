@@ -9,6 +9,7 @@ from automation.agent_coordinator import (
 from automation.specialist_worker import (
     SpecialistTaskWorker, build_provider_specialist_handlers, build_handlers_from_provider_manager,
 )
+from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -283,6 +284,90 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.worker({})
         with self.assertRaises(ValueError):
             self.worker({"not valid": lambda _: "no"})
+
+
+    def test_provider_health_gate_records_success_and_latency(self):
+        health = ProviderHealthStore(
+            str(Path(self.tmp.name) / "provider-health.sqlite3"),
+            failure_threshold=2,
+        )
+        health.record_probe(provider_id="provider-a", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider(output="healthy result")
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "provider-a"},
+        )
+        self.assertEqual(handlers["research-agent"]("Research this"), "healthy result")
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 1.0)
+        self.assertGreaterEqual(metrics["median_latency_ms"], 0)
+
+    def test_provider_health_gate_blocks_stale_or_unavailable_provider(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-down.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=False)
+        called = []
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider(output="must not run")
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "provider-a"},
+        )
+        with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
+            handlers["research-agent"]("Research this")
+        self.assertEqual(called, [])
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+
+    def test_provider_health_gate_records_failure_and_opens_circuit(self):
+        health = ProviderHealthStore(
+            str(Path(self.tmp.name) / "provider-failure.sqlite3"),
+            failure_threshold=1,
+        )
+        health.record_probe(provider_id="provider-a", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider(available=False)
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "provider-a"},
+        )
+        with self.assertRaises(RuntimeError):
+            handlers["research-agent"]("Research this")
+        self.assertFalse(health.provider_available("provider-a"))
+        metrics = health.agent_metrics("research-agent")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
+
+    def test_provider_health_configuration_must_be_complete(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-config.sqlite3"))
+
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider()
+
+        with self.assertRaises(ValueError):
+            build_handlers_from_provider_manager(
+                Manager(), {"research-agent": "research"},
+                provider_health_store=health,
+            )
+        with self.assertRaises(ValueError):
+            build_handlers_from_provider_manager(
+                Manager(), {"research-agent": "research"},
+                provider_health_store=health,
+                provider_ids={"other-agent": "provider-a"},
+            )
 
 
 if __name__ == "__main__":
