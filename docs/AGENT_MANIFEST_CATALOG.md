@@ -148,3 +148,23 @@ version (`activation_drift`). A desired stop remains
 SQLite stores are single-host/local-filesystem components; multi-host
 deployment requires shared transactional persistence and distributed
 coordination.
+
+
+When an `AgentDeploymentSupervisor` is explicitly injected alongside the
+same activation registry and specialist coordinator, the authenticated API
+also exposes:
+
+- `PUT /v1/agent-deployments/{agent_id}`: administrator/operator with
+  `agents:manage` sets desired `active` state using an expected generation,
+  exact approved version and digest, or desired `stopped` state using the
+  expected generation.
+- `GET /v1/agent-deployments/{agent_id}`: `agents:read` observes current
+  reconciliation state without triggering deployment side effects.
+- `GET /v1/agent-deployments`: `agents:read` lists a bounded set of managed
+  deployment states.
+- `GET /v1/agent-deployments/{agent_id}/audit`: `agents:read` reads bounded
+  desired-state audit history.
+
+The API records desired state only. It never performs activation, process
+launch, shutdown or restart; those remain explicit operations of the trusted
+deployment host and activation API.
