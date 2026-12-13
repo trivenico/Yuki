@@ -62,8 +62,11 @@ class KnowledgeSearchTool:
             principal = self._auth.resolve_session(context.session_token)
             if principal is None or getattr(principal, "user_id", None) != context.actor_id:
                 return "Knowledge search denied."
+            # Some auth backends expose a monotonic authorization version.
+            # Others (including the built-in SQLite auth service) enforce
+            # revocation by re-resolving the live session and current grants.
             auth_version = getattr(principal, "authorization_version", None)
-            if type(auth_version) is not int or auth_version < 1:
+            if auth_version is not None and (type(auth_version) is not int or auth_version < 1):
                 return "Knowledge search denied."
             workspace_id = self._workspace_resolver(principal)
             if (not isinstance(workspace_id, str) or not workspace_id.strip()
@@ -86,8 +89,10 @@ class KnowledgeSearchTool:
             if (
                 current is None
                 or getattr(current, "user_id", None) != context.actor_id
-                or type(getattr(current, "authorization_version", None)) is not int
-                or getattr(current, "authorization_version", None) != auth_version
+                or (
+                    auth_version is not None
+                    and getattr(current, "authorization_version", None) != auth_version
+                )
             ):
                 return "Knowledge search denied."
         except Exception:
