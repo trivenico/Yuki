@@ -1,11 +1,15 @@
 import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.specialist_worker_deployment import SpecialistWorkerDeployment, SpecialistWorkerFleet
+from automation.worker_fleet_audit import WorkerFleetAuditStore
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_deployment import AgentDeploymentSupervisor
@@ -411,6 +415,33 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedSpecialistToolAuditAPI)
             self.assertIs(runtime.app.audit_store, audit_store)
+            runtime.close()
+
+    def test_runtime_composes_authenticated_worker_fleet_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+
+            class Manager:
+                def snapshot(self, *, worker_id):
+                    return {"worker_id": worker_id, "status": "not_managed"}
+
+                def request_stop(self, *, worker_id):
+                    return {"worker_id": worker_id, "status": "stopped", "graceful": True}
+
+            fleet = SpecialistWorkerFleet((SpecialistWorkerDeployment(
+                worker=SimpleNamespace(worker_id="worker-a"),
+                supervisor=SimpleNamespace(), process_manager=Manager(),
+            ),))
+            audit = WorkerFleetAuditStore(str(root / "fleet-audit.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                worker_fleet=fleet, worker_fleet_audit_store=audit,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedWorkerFleetAPI)
+            self.assertIs(runtime.app.fleet, fleet)
+            self.assertIs(runtime.app.audit_store, audit)
             runtime.close()
 
 if __name__ == "__main__":
