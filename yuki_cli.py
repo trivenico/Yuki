@@ -64,6 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     knowledge_commands = knowledge.add_subparsers(dest="knowledge_command", required=True)
     knowledge_commands.add_parser("status", help="Inspect local Knowledge Core schema readiness")
     knowledge_commands.add_parser("init", help="Initialize or safely migrate the local Knowledge Core schema")
+    knowledge_commands.add_parser("verify", help="Run read-only SQLite integrity and foreign-key checks")
 
     capabilities = sub.add_parser("capabilities", help="Inspect registered capability contracts")
     capability_commands = capabilities.add_subparsers(dest="capability_command", required=True)
@@ -467,6 +468,48 @@ def run_cli(
                 return 0 if compatible else 3
             except (sqlite3.Error, OSError) as exc:
                 output_fn(f"Yuki Knowledge Core status failed ({type(exc).__name__}).")
+                return 4
+            finally:
+                if connection is not None:
+                    connection.close()
+        if args.knowledge_command == "verify":
+            if not database_path.is_file():
+                _write_json({
+                    "status": "not_initialized",
+                    "schema_version": None,
+                    "required_schema_version": KNOWLEDGE_SCHEMA_VERSION,
+                    "integrity_check": "not_run",
+                    "foreign_key_violations": None,
+                    "database": str(database_path),
+                }, output_fn)
+                return 3
+            connection = None
+            try:
+                connection = sqlite3.connect(
+                    database_path.resolve().as_uri() + "?mode=ro",
+                    uri=True,
+                    timeout=5.0,
+                )
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                integrity_rows = connection.execute("PRAGMA integrity_check").fetchall()
+                integrity_messages = [str(row[0]) for row in integrity_rows[:20]]
+                integrity_ok = integrity_messages == ["ok"]
+                foreign_key_rows = connection.execute("PRAGMA foreign_key_check").fetchall()
+                foreign_key_count = len(foreign_key_rows)
+                schema_ok = version == KNOWLEDGE_SCHEMA_VERSION
+                passed = schema_ok and integrity_ok and foreign_key_count == 0
+                _write_json({
+                    "status": "verified" if passed else "needs_attention",
+                    "schema_version": version,
+                    "required_schema_version": KNOWLEDGE_SCHEMA_VERSION,
+                    "integrity_check": "ok" if integrity_ok else integrity_messages,
+                    "foreign_key_violations": foreign_key_count,
+                    "database": str(database_path),
+                    "search_enabled": False,
+                }, output_fn)
+                return 0 if passed else 3
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                output_fn(f"Yuki Knowledge Core verification failed ({type(exc).__name__}).")
                 return 4
             finally:
                 if connection is not None:
