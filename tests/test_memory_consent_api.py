@@ -5,12 +5,14 @@ import unittest
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
+from core.owner_memory_service import OwnerMemoryService
+from core.memory_context import build_memory_context_system_text
 from core.structured_tool_protocol import StructuredToolProtocol
 
 
@@ -41,15 +43,14 @@ class MemoryConsentApiTests(unittest.TestCase):
             "other-user", "long-enough-test-password",
         ).token
         self.consent = MemoryConsentStore(self.root / "consent.json")
-        memory_factory = OwnerMemoryContextFactory(
-            self.root / "owner-memory", consent_for_owner=self.consent.is_enabled,
-        )
+        self.memory_service = OwnerMemoryService(self.root / "owner-memory", self.consent)
         self.store = ConversationStore(str(self.root / "conversations.sqlite"))
         self.service = ConversationService(
-            self.store, _loop(), memory_for_owner=memory_factory,
+            self.store, _loop(), memory_for_owner=self.memory_service.context_for_owner,
         )
         self.app = YukiConversationAPI(
             self.auth, self.service, memory_consent_store=self.consent,
+            memory_service=self.memory_service,
         )
 
     def tearDown(self):
@@ -105,6 +106,38 @@ class MemoryConsentApiTests(unittest.TestCase):
                 self.assertEqual(status, 400)
                 self.assertEqual(response["error"], "explicit_confirmation_required")
         self.assertFalse(self.consent.is_enabled(self.user.user_id))
+
+    def test_memory_crud_requires_consent_and_is_owner_scoped(self):
+        status, payload = self.request("GET", "/v1/memory", self.token)
+        self.assertEqual((status, payload), (200, {"memories": []}))
+        status, payload = self.request("POST", "/v1/memory", self.token, {"text": "private preference"})
+        self.assertEqual((status, payload), (403, {"error": "memory_consent_required"}))
+        status, payload = self.request("POST", "/v1/memory", self.token, {"text": "x", "owner_id": "other-user"})
+        self.assertEqual((status, payload), (400, {"error": "invalid_request"}))
+
+        self.request("PUT", "/v1/memory/consent", self.token, {"enabled": True, "confirm": True})
+        status, created = self.request("POST", "/v1/memory", self.token,
+                                       {"text": "Prefer local inference", "category": "preference"})
+        self.assertEqual(status, 201)
+        memory_id = created["memory"]["id"]
+        context = build_memory_context_system_text(
+            self.memory_service.context_for_owner(self.user.user_id), "local inference"
+        )
+        self.assertIn("Prefer local inference", context)
+        status, owner_list = self.request("GET", "/v1/memory", self.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(owner_list["memories"]), 1)
+
+        status, other_list = self.request("GET", "/v1/memory", self.other_token)
+        self.assertEqual((status, other_list), (200, {"memories": []}))
+        status, other_delete = self.request("DELETE", "/v1/memory/" + memory_id, self.other_token)
+        self.assertEqual((status, other_delete), (200, {"deleted": False}))
+
+        self.request("PUT", "/v1/memory/consent", self.token, {"enabled": False, "confirm": True})
+        status, disabled_list = self.request("GET", "/v1/memory", self.token)
+        self.assertEqual((status, disabled_list), (200, {"memories": []}))
+        status, deleted = self.request("DELETE", "/v1/memory/" + memory_id, self.token)
+        self.assertEqual((status, deleted), (200, {"deleted": True}))
 
     def test_missing_consent_store_fails_closed(self):
         app = YukiConversationAPI(self.auth, self.service)
