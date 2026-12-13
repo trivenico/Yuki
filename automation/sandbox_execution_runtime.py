@@ -130,6 +130,11 @@ def build_sandbox_execution_runtime(
         audit_log = SQLiteApprovalAuditLog(audit_db)
         audit_writer = SandboxExecutionAuditWriter(audit_log)
         sandbox_workspace.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name == "posix":
+            workspace_stat = sandbox_workspace.stat()
+            if workspace_stat.st_uid != os.getuid():
+                raise PermissionError("sandbox workspace must be owned by the worker account")
+            sandbox_workspace.chmod(0o700)
         sandbox = DockerSandbox(
             sandbox_workspace,
             allowed_images=tuple(images),
