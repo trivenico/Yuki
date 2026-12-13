@@ -1,4 +1,5 @@
 import sqlite3
+import math
 import tempfile
 import unittest
 import uuid
@@ -45,12 +46,24 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
 
     def test_tampered_payload_is_detected(self):
         self.append()
-        with sqlite3.connect(self.path) as db:
+        from contextlib import closing
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE specialist_tool_audit SET payload_json=? WHERE sequence=1",
                        ('{"agent_id":"changed","tool":"workspace.read"}',))
         result = self.store.verify_integrity()
         self.assertFalse(result["valid"])
         self.assertEqual(result["reason"],"entry_hash_invalid")
+
+    def test_rejects_non_json_payloads_and_naive_timestamps(self):
+        with self.assertRaises(ValueError):
+            self.store.append(correlation_id=str(uuid.uuid4()), event_type="tool_execution",
+                              outcome="started", payload={"not_finite": math.nan})
+        with self.assertRaises(ValueError):
+            self.store.append(correlation_id=str(uuid.uuid4()), event_type="tool_execution",
+                              outcome="started", payload={1: "non-string-key"})
+        with self.assertRaises(ValueError):
+            self.store.append(correlation_id=str(uuid.uuid4()), event_type="tool_execution",
+                              outcome="started", payload={}, occurred_at="2026-12-13T10:00:00")
 
     def test_rejects_invalid_correlation_id_and_unbounded_page(self):
         with self.assertRaises(ValueError):
