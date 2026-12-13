@@ -21,5 +21,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Compile strict result validator
+        run: python -m compileall -q core/agent_results.py automation/workflow_store.py
+      - name: Test strict agent result validation
+        run: python -m unittest discover -s tests -p "test_agent_results.py" -v
       - name: Test durable workflow store
         run: python -m unittest discover -s tests -p "test_workflow_store.py" -v

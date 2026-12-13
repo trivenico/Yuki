@@ -17,3 +17,8 @@ This is a persistence primitive, not a scheduler, queue consumer, webhook server
 ## Security notes
 
 Workflow definitions are bounded but may contain user-provided text; protect the database path and backups as application data. Error codes are restricted to identifiers, not free-form exception messages. An expired running job is marked interrupted rather than requeued because external side effects may already have occurred.
+
+
+## Strict JSON boundary
+
+Workflow definitions, results and task-event payloads are now validated as detached JSON values before serialization. Only exact built-in `dict`, `list`, string, boolean, null, finite float and signed 64-bit integer values are accepted. Tuples, custom objects, sets, bytes, non-string keys, cycles, non-finite numbers, excessive nesting, more than 1,000 nodes and oversized UTF-8 payloads fail closed. This prevents Python's permissive JSON encoder behavior (including NaN/Infinity and tuple coercion) from becoming part of the durable storage contract.
