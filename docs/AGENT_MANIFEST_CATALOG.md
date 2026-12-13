@@ -346,3 +346,20 @@ that scans the complete ledger. It is refreshed on demand and is not a live
 health guarantee. Detailed review, revocation, activation and worker lifecycle
 controls remain in their separate panels and continue to be enforced by
 server-side permissions.
+
+
+## Specialist activation operator panel
+
+The web workspace lists approved manifest versions and resolves each
+specialist's current activation pin. Administrators can explicitly activate
+or deactivate an exact approved version using its catalog digest; each change
+requires browser confirmation and the server independently enforces
+`agents:manage`. Users with `agents:read` receive a read-only view.
+
+Activation pins trusted host handler bindings. It does not install code, load
+manifest-supplied executable paths, launch workers or guarantee that a worker
+is running. Deactivation makes subsequent worker resolution fail closed but
+does not forcibly terminate an in-flight handler. The panel refreshes after a
+change and on explicit refresh; it does not poll or automatically activate.
+Activation state remains separate from manifest review and worker process
+lifecycle.
