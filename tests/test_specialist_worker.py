@@ -74,6 +74,37 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
                          "task.completed")
 
+    def test_long_handler_renews_lease_and_completes_with_latest_version(self):
+        task_id = self.create_task()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+            handlers={"code-review": lambda _: (Event().wait(1.35) or "renewed result")},
+            lease_seconds=1, lease_renewal_interval_seconds=0.1,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.result["output"], "renewed result")
+        self.assertEqual(self.store.get(task_id).state, "succeeded")
+
+    def test_lost_lease_fences_handler_result_from_completion(self):
+        from unittest.mock import patch
+        from automation.workflow_store import WorkflowConflict
+        task_id = self.create_task()
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+            handlers={"code-review": lambda _: (Event().wait(1.2) or "must not commit")},
+            lease_seconds=1, lease_renewal_interval_seconds=0.1,
+        )
+        with patch.object(self.store, "renew_lease", side_effect=WorkflowConflict("lease lost")):
+            result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "running")
+        self.assertIsNone(result.result)
+        self.assertNotIn(
+            "task.completed",
+            [event.kind for event in self.store.list_task_events(task_id)],
+        )
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
