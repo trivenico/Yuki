@@ -49,6 +49,12 @@ class SandboxManifestTests(unittest.TestCase):
         with self.assertRaises(SandboxManifestError):
             self.make_manifest(target="")
 
+    def test_rejects_absolute_and_traversal_targets(self):
+        for target in ("/etc/passwd", "../outside", "tests/../../etc", "tests\\\\secret"):
+            with self.subTest(target=target):
+                with self.assertRaises(SandboxManifestError):
+                    self.make_manifest(target=target)
+
     def test_approval_binding_requires_sha256(self):
         with self.assertRaises(SandboxManifestError):
             SandboxApprovalBinding("approval-2", "not-a-digest")
