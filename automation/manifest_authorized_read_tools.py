@@ -54,9 +54,9 @@ def build_manifest_authorized_read_handler(
     if not callable(principal_resolver):
         raise TypeError("principal_resolver_invalid")
     if (not isinstance(allowed_tool_names, tuple) or not allowed_tool_names
-            or len(set(allowed_tool_names)) != len(allowed_tool_names)
             or any(not isinstance(name, str) or name not in tools.tool_names
-                   for name in allowed_tool_names)):
+                   for name in allowed_tool_names)
+            or len(set(allowed_tool_names)) != len(allowed_tool_names)):
         raise ValueError("allowed_tool_names_invalid")
     allow = frozenset(allowed_tool_names)
 
