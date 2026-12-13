@@ -14,6 +14,7 @@ from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAut
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
 from core.structured_tool_protocol import StructuredToolProtocol
+from core.owner_memory_service import OwnerMemoryService
 
 
 class _NoApprovals:
@@ -82,6 +83,8 @@ class ConversationRuntimeTests(unittest.TestCase):
                 memory_consent_store=consent,
             )
             self.assertIs(runtime.app.memory_consent_store, consent)
+            self.assertIsInstance(runtime.app.memory_service, OwnerMemoryService)
+            self.assertIs(runtime.app.conversations.memory_for_owner.__self__, runtime.app.memory_service)
             runtime.close()
 
     def test_runtime_rejects_invalid_memory_factory(self):
