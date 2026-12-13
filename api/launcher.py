@@ -60,7 +60,7 @@ def create_app():
             str(workspace / "income-opportunities.sqlite3")
         )
         specialists = build_hosted_specialist_runtime(
-            workspace, provider_runtime.adapter.provider,
+            workspace, provider_runtime.adapter,
         )
         return build_conversation_runtime(
             config,

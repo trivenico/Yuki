@@ -21,6 +21,33 @@ from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
 
+class _SelectedProviderProxy:
+    """Resolve the provider adapter's current selection for every handler call."""
+
+    def __init__(self, adapter) -> None:
+        if adapter is None or not hasattr(adapter, "provider"):
+            raise TypeError("provider_adapter must expose a provider attribute")
+        self._adapter = adapter
+
+    def _current(self):
+        provider = self._adapter.provider
+        if not callable(getattr(provider, "generate", None)) or not callable(
+            getattr(provider, "is_available", None)
+        ):
+            raise RuntimeError("selected_provider_contract_invalid")
+        return provider
+
+    def is_available(self) -> bool:
+        return self._current().is_available()
+
+    def generate(self, prompt: str) -> str:
+        # Capture one provider object for the full request. ProviderRuntimeManager
+        # retains retired clients until shutdown, so a concurrent selection swap
+        # cannot close the client while this call is in flight.
+        provider = self._current()
+        return provider.generate(prompt)
+
+
 @dataclass(frozen=True)
 class HostedSpecialistRuntime:
     """Shared hosted specialist stores and registries; no worker is running."""
@@ -36,7 +63,7 @@ class HostedSpecialistRuntime:
 
 def build_hosted_specialist_runtime(
     workspace: str | Path,
-    provider,
+    provider_adapter,
 ) -> HostedSpecialistRuntime:
     """Build a fail-closed hosted specialist control plane for API composition.
 
@@ -46,10 +73,8 @@ def build_hosted_specialist_runtime(
     denies every task operation until a separate owner-scoped execution service
     and an isolated host worker deployment are configured.
     """
-    if not callable(getattr(provider, "generate", None)) or not callable(
-        getattr(provider, "is_available", None)
-    ):
-        raise TypeError("provider must implement generate() and is_available()")
+    provider = _SelectedProviderProxy(provider_adapter)
+    provider._current()
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
 
