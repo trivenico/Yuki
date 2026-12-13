@@ -1,8 +1,11 @@
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
+from automation.sandbox_execution_runtime import build_sandbox_execution_runtime
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
@@ -56,6 +59,27 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime.close()
             runtime.close()
             self.assertTrue(runtime._closed)
+
+    def test_runtime_mounts_and_owns_opt_in_sandbox_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            image = "registry.example/yuki@sha256:" + "a" * 64
+            sandbox_runtime = build_sandbox_execution_runtime({
+                "workspace": directory,
+                "sandbox_execution_enabled": True,
+                "sandbox_execution_allowed_images": [image],
+                "sandbox_execution_docker_binary": sys.executable,
+                "sandbox_execution_workspace": "sandbox-workspace",
+            }, auth_service=auth)
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                sandbox_execution_runtime=sandbox_runtime,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSandboxExecutionAPI)
+            runtime.close()
+            self.assertTrue(sandbox_runtime._closed)
 
     def test_runtime_wires_authenticated_owner_execution_factory(self):
         with tempfile.TemporaryDirectory() as directory:
