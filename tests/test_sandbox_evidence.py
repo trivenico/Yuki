@@ -116,6 +116,38 @@ class SandboxEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(SandboxEvidenceError, "older than 30"):
             self.verifier().verify(self.challenge, stale, self.manifest, now_unix_ns=NOW + 1)
 
+    def test_replay_cache_is_bounded_and_expired_nonces_are_pruned(self):
+        verifier = SandboxEvidenceVerifier(
+            issuer_keys={ISSUER: KEY}, max_nonce_entries=1,
+        )
+        first = self.report()
+        verifier.verify(self.challenge, first, self.manifest, now_unix_ns=NOW + 1)
+        second_challenge = SandboxEvidenceChallenge(
+            nonce="e" * 64, execution_id="exec-456",
+            manifest_digest=self.manifest.digest,
+            expires_at_unix_ns=NOW + 120_000_000_000,
+        )
+        second = sign_host_evidence(
+            second_challenge, issuer_id=ISSUER, runtime_id="container:def456",
+            host_boot_id="f" * 64, process_id=4322,
+            process_start_time_ticks=987655, controls=self.controls,
+            unknown_controls=(), signing_key=KEY,
+            observed_at_unix_ns=NOW + 1,
+        )
+        with self.assertRaisesRegex(SandboxEvidenceError, "cache is full"):
+            verifier.verify(second_challenge, second, self.manifest, now_unix_ns=NOW + 2)
+        later = sign_host_evidence(
+            second_challenge, issuer_id=ISSUER, runtime_id="container:def456",
+            host_boot_id="f" * 64, process_id=4322,
+            process_start_time_ticks=987655, controls=self.controls,
+            unknown_controls=(), signing_key=KEY,
+            observed_at_unix_ns=NOW + 61_000_000_000,
+        )
+        verifier.verify(
+            second_challenge, later, self.manifest,
+            now_unix_ns=NOW + 61_000_000_001,
+        )
+
     def test_rejects_weak_signing_key_and_malformed_observations(self):
         with self.assertRaises(SandboxEvidenceError):
             self.report(signing_key=b"short")
