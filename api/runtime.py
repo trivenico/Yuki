@@ -202,6 +202,10 @@ def build_conversation_runtime(
 
     if not isinstance(owned_resources, (tuple, list)):
         raise TypeError("owned_resources must be a tuple or list of closeable resources")
+    if sandbox_execution_runtime is not None and all(
+        resource is not sandbox_execution_runtime for resource in owned_resources
+    ):
+        owned_resources = (*owned_resources, sandbox_execution_runtime)
     for resource in owned_resources:
         if resource is None or not callable(getattr(resource, "close", None)):
             raise TypeError("each owned resource must expose close()")
