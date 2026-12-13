@@ -36,6 +36,37 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+    def test_skills_audit_is_static_and_does_not_initialize_provider(self):
+        report = {
+            "skill_module_count": 2,
+            "registry_import_count": 1,
+            "directly_wired": ["time_skill"],
+            "not_directly_wired": ["sample_skill"],
+            "issues": [],
+            "interpretation": "Static imports are only a wiring signal.",
+        }
+        output = []
+        with patch("core.skill_registry_audit.audit_skill_registry", return_value=report) as audit:
+            code = run_cli(
+                ["skills", "audit"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("skill audit must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("skill audit must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        audit.assert_called_once()
+        self.assertEqual(json.loads(output[0]), report)
+
+    def test_skills_audit_command_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        skill_choices = choices["skills"]._subparsers._group_actions[0].choices
+        self.assertIn("audit", skill_choices)
+
     def test_doctor_includes_provider_setup_without_live_request(self):
         output = []
         code = run_cli(
