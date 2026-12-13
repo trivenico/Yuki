@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
+from automation.event_inbox import EventInboxStore
 
 
 class StubProvider:
@@ -31,6 +32,8 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.health_store.snapshot(), ())
             self.assertEqual(runtime.deployment_supervisor.reconcile_all(limit=100), ())
             self.assertEqual(runtime.tool_audit_store.get_status()["entries"], 0)
+            self.assertIsInstance(runtime.event_inbox_store, EventInboxStore)
+            self.assertEqual(runtime.event_inbox_store.list(owner_id="admin"), ())
 
     def test_provider_switches_are_used_by_existing_specialist_handlers(self):
         with tempfile.TemporaryDirectory() as directory:
