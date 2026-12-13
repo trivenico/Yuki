@@ -57,7 +57,7 @@ class StructuredToolProtocolTests(unittest.TestCase):
                 observed.append((argument, context))
                 return "ok"
 
-        runtime = GuardedToolRuntime({"protected": Handler()}, self.policy)
+        runtime = GuardedToolRuntime({"protected": Handler()}, self.policy, context_required_tools={"protected"})
         protocol = StructuredToolProtocol(runtime)
         context = ToolExecutionContext("actor", "private-token", "request")
         results = protocol.dispatch(
