@@ -377,6 +377,42 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(metrics["outcome_count"], 1)
         self.assertEqual(metrics["success_rate"], 0.0)
 
+    def test_manager_handlers_refresh_health_before_each_provider_call(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "fresh-probe.sqlite3"))
+        provider = FakeProvider(output="fresh result", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "selected-provider"},
+        )
+        self.assertEqual(handlers["research-agent"]("fresh request"), "fresh result")
+        self.assertTrue(health.provider_available("selected-provider"))
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 1)
+
+    def test_manager_handlers_refresh_and_reject_provider_that_went_down(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "probe-down.sqlite3"))
+        health.record_probe(provider_id="selected-provider", available=True)
+        provider = FakeProvider(output="must not execute", available=False)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "selected-provider"},
+        )
+        with self.assertRaisesRegex(RuntimeError, "live probe failed"):
+            handlers["research-agent"]("request")
+        self.assertFalse(health.provider_available("selected-provider"))
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+
     def test_provider_health_configuration_must_be_complete(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-config.sqlite3"))
 
