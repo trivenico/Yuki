@@ -9,6 +9,8 @@ from automation.agent_activation import AgentActivationRegistry, TrustedHandlerB
 from automation.agent_deployment import AgentDeploymentSupervisor
 from automation.agent_health import AgentHealthStore
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.event_inbox import EventInboxStore
+from api.events import AuthenticatedEventInboxAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
@@ -361,6 +363,31 @@ class ConversationRuntimeTests(unittest.TestCase):
                     ),
                     agent_manifest_store=second,
                     agent_activation_registry=activations,
+                )
+
+    def test_runtime_composes_authenticated_event_inbox_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            event_store = EventInboxStore(str(root / "events.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                event_inbox_store=event_store,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedEventInboxAPI)
+            self.assertIs(runtime.app.store, event_store)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_event_inbox_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "event_inbox_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    event_inbox_store=object(),
                 )
 
     def test_runtime_composes_authenticated_specialist_tool_audit_api(self):
