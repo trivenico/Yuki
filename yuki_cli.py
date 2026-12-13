@@ -46,6 +46,12 @@ def build_parser() -> argparse.ArgumentParser:
     brain_status = brain_commands.add_parser("status", help="Inspect a durable Brain plan")
     brain_status.add_argument("plan_id", help="Persisted plan identifier")
 
+    brain_tasks = brain_commands.add_parser("tasks", help="Inspect durable specialist tasks")
+    task_commands = brain_tasks.add_subparsers(dest="task_command", required=True)
+    task_list = task_commands.add_parser("list", help="List redacted task summaries")
+    task_list.add_argument("--state", help="Filter by durable task state")
+    task_list.add_argument("--limit", type=int, choices=range(1, 101), default=20)
+
     capabilities = sub.add_parser("capabilities", help="Inspect registered capability contracts")
     capability_commands = capabilities.add_subparsers(dest="capability_command", required=True)
     capability_commands.add_parser("list", help="List capability manifest entries and evidence status")
@@ -285,9 +291,18 @@ def run_cli(
                 result = runtime.brain.create_plan(
                     args.goal, idempotency_key=args.request_id,
                 )
-            else:
+                payload = asdict(result)
+            elif args.brain_command == "status":
                 result = runtime.brain.get_plan(args.plan_id)
-            _write_json(asdict(result), output_fn)
+                payload = asdict(result)
+            else:
+                summaries = runtime.workers.runtime.list_task_summaries(
+                    actor_id=runtime.workers.operator_actor_id,
+                    state=args.state,
+                    limit=args.limit,
+                )
+                payload = [asdict(item) for item in summaries]
+            _write_json(payload, output_fn)
             return 0
         except Exception as exc:
             output_fn(f"Yuki Brain request failed ({type(exc).__name__}).")
