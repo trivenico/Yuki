@@ -7,7 +7,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import os
-from pathlib import PurePosixPath
 import stat
 from typing import Callable
 
@@ -101,10 +100,14 @@ class PosixSecureSourceReader:
             raise SecureSourceReadError("source path must be bounded relative text")
         if "\x00" in relative_path or "\\" in relative_path:
             raise SecureSourceReadError("source path contains an invalid character")
-        path = PurePosixPath(relative_path)
-        parts = path.parts
-        if path.is_absolute() or not parts or any(part in ("", ".", "..") for part in parts):
+        # Validate the raw components before pathlib normalization. PurePosixPath
+        # silently collapses repeated separators and "." components, which would
+        # otherwise make malformed input appear canonical.
+        if relative_path.startswith("/"):
             raise SecureSourceReadError("absolute paths and traversal are not allowed")
+        parts = tuple(relative_path.split("/"))
+        if not parts or any(part in ("", ".", "..") for part in parts):
+            raise SecureSourceReadError("empty, dot, and traversal components are not allowed")
         if any(part in (".git", ".ssh", ".aws", ".config") for part in parts):
             raise SecureSourceReadError("source path is excluded")
         return "/".join(parts), parts
