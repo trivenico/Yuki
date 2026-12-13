@@ -10,7 +10,6 @@ from automation.authorized_read_tools import (
     AuthorizedReadOnlyTools, ToolAuthorizationError, ToolInputError, ToolPrincipal,
 )
 from automation.specialist_tool_audit import SpecialistToolAuditStore
-)
 
 _MAX_REQUEST_CHARS = 8_000
 _MAX_TASK_CHARS = 2_000
