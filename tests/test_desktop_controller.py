@@ -52,7 +52,10 @@ class ControllerTests(unittest.TestCase):
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, str(Path(self.temp.name) / "tasks.sqlite3"),
-            [SpecialistAgent("research", "Research specialist", frozenset({"research"}), "emit"), *build_specialist_agents()],
+            [
+                SpecialistAgent("research", "Research specialist", frozenset({"research"}), "emit"),
+                *build_specialist_agents(),
+            ],
             authorize=lambda actor, action, resource: actor == self.identity.actor_id,
         )
         self.app = CompanionApplicationService(
