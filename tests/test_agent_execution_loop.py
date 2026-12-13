@@ -216,6 +216,31 @@ class AgentExecutionLoopTests(unittest.TestCase):
             loop.run("Do not expose hidden", tools=self.tools)
         self.assertEqual(executed, [])
 
+    def test_streamed_unadvertised_tool_is_rejected_before_dispatch(self):
+        from core.guarded_tool_runtime import GuardedToolRuntime
+        from core.structured_tool_protocol import StructuredToolProtocol
+
+        executed = []
+        class AllowAll:
+            def authorize_tool(self, name):
+                return True
+
+        protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {"hidden": lambda raw: executed.append("hidden") or raw},
+            AllowAll(),
+        ))
+        response = {"text": "", "tool_calls": {"tool_calls": [
+            {"id": "call_hidden", "name": "hidden", "arguments": {}},
+        ]}}
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            protocol,
+            stream_model=lambda **kwargs: iter([{"type": "response", "response": response}]),
+        )
+        with self.assertRaisesRegex(AgentExecutionError, "not advertised"):
+            loop.run("Do not expose hidden", tools=[], on_text_delta=lambda _: None)
+        self.assertEqual(executed, [])
+
     def test_mixed_batch_with_unadvertised_tool_executes_nothing(self):
         from core.guarded_tool_runtime import GuardedToolRuntime
         from core.structured_tool_protocol import StructuredToolProtocol
