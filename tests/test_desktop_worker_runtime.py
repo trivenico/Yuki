@@ -44,6 +44,18 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(workers.supervisor.max_tasks_per_cycle, 3)
             self.assertEqual(workers.supervisor.max_workers, 1)
             self.assertEqual(workers.supervisor.worker.owner_id_provider(), "desktop-user")
+            self.assertIs(
+                workers.supervisor.worker.activation_registry,
+                workers.activation_registry,
+            )
+            self.assertIs(workers.activation_registry.catalog, workers.manifest_store)
+            self.assertIsNone(
+                workers.activation_registry.resolve(agent_id="research-analyst")
+            )
+            self.assertEqual(
+                workers.manifest_store.database_path,
+                str(Path(temporary) / "hosted-specialist-manifests.sqlite3"),
+            )
             self.assertEqual(
                 workers.supervisor.worker.handlers.keys(),
                 set(family_handlers) | {
