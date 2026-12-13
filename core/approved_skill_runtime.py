@@ -72,6 +72,10 @@ class ApprovedSkillRuntime:
                 self._approved_instances[candidate.name] = trusted_instances[candidate.name]
         return wired
 
+    def manages(self, skill_name: str) -> bool:
+        """Return whether this exact skill is governed by persistent review."""
+        return isinstance(skill_name, str) and skill_name in self._approved_candidates
+
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
         candidate = self._approved_candidates.get(skill_name)
         if candidate is None or not self.approval_store.is_approved(candidate):
