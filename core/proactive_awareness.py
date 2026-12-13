@@ -98,7 +98,7 @@ def build_operational_awareness(
             raise ValueError("worker summary contains an invalid status.")
         if status in {"stale", "stopped"}:
             stale_workers += 1
-            attention.append(f"Worker {worker_id} is {status}.")
+            attention.append(f"worker {worker_id} is {status}.")
 
     known.extend((
         f"Authorized task snapshot: {len(task_rows)} tasks; {active} running; {queued} queued; {failed} failed, interrupted, or blocked.",
