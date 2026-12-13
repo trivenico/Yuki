@@ -36,3 +36,17 @@ the API does not repeat the stop operation.
 All responses are no-store JSON with bounded query/body sizes and pagination.
 The underlying SQLite fleet audit remains single-host and tamper-evident,
 not immutable.
+
+
+## Worker fleet sidebar controls
+
+The web workspace provides a read-only process summary, per-worker status rows,
+recent lifecycle audit events, and an explicit full-chain verification button.
+Administrators also see a cooperative `Stop all workers` action. It requires a
+browser confirmation and calls the same server-side `workers:manage`-gated
+stop endpoint. Operators can inspect but cannot stop; ordinary users receive
+no worker permissions.
+
+The panel does not expose a start button. Worker startup remains the explicit
+single-threaded host bootstrap operation. Audit verification is not run
+automatically on login because it scans the complete local ledger.
