@@ -5,6 +5,19 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+## Latest integration progress — 2026-12-13
+
+- Current integration head: `a044bdd3b647be5cf95d82a8c47b3911de46a6c1`.
+- The shared application runtime now enforces the same 1–10 Brain step bound as the local Brain planner; its regression test was updated with it.
+- `main.py` remains a stdlib-only lazy launcher. Explicit commands dispatch through `yuki_cli.py`; no-argument startup enters `integrated_terminal.py`, which composes the shared Brain runtime and existing guarded skill registry.
+- The durable local worker runtime already registers the 100 specialist catalog profiles and binds them to four bounded handler families (research, coding proposals, testing plans, and reporting). Profiles are routing definitions, not 100 independent always-on processes.
+- The current local CLI skill workflow exposes static AST discovery and registry audit. Dynamic skill approval/invocation is still not connected to the CLI runtime; arbitrary external Python remains disabled by default.
+- The Knowledge Core PR chain is not yet integrated into the local application runtime. The documented #1355 dependency-base divergence remains a blocker to a safe wholesale merge.
+- On the latest head, dependency validation and Python compilation completed successfully. Two broad Python 3.11 Ubuntu unit-test jobs were cancelled by runner shutdown, not by a reported assertion failure; rerun/complete the quality gate before treating the head as verified. At the time of this snapshot, the quality-gate workflow was queued.
+- The integration branch compares as 166 commits ahead and 5 behind `main`. PR #1498 remains a draft and is not ready to merge.
+
+This progress note supplements the capability-family audit below; it does not claim that every historical PR has been individually code-reviewed or that the MVP release gates have passed.
+
 ## Integration rules
 
 1. Keep `main.py` as the only canonical launcher. It remains a stdlib-only lazy dispatcher into `yuki_cli.py` and the integrated terminal.
