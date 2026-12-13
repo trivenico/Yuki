@@ -68,8 +68,18 @@ class WorkerSupervisor:
         self.max_tasks_per_cycle = max_tasks_per_cycle
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
+        self._cycle_lock = threading.Lock()
 
     def run_cycle(self) -> WorkerCycleReport:
+        """Reject overlapping cycles so one desktop action has one bounded batch."""
+        if not self._cycle_lock.acquire(blocking=False):
+            raise RuntimeError("a worker cycle is already running.")
+        try:
+            return self._run_cycle()
+        finally:
+            self._cycle_lock.release()
+
+    def _run_cycle(self) -> WorkerCycleReport:
         """Recover and process a bounded batch for the current authenticated owner."""
         owner_id = None
         if self.worker.owner_id_provider is not None:
