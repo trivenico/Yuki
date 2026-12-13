@@ -110,6 +110,7 @@ def observe_provider_handler(
                 or len(request) > _MAX_INPUT_CHARS or "\x00" in request):
             raise ValueError("specialist input must be bounded non-empty text.")
         if probe is not None:
+            probe_started = monotonic()
             try:
                 probe_available = probe() is True
             except Exception:
@@ -118,7 +119,20 @@ def observe_provider_handler(
                 provider_id=provider_id, available=probe_available,
             )
             if not probe_available:
-                raise RuntimeError("specialist provider live probe failed.")
+                # A failed live probe is a failed provider attempt for reliability
+                # accounting, even though the model handler is correctly never run.
+                probe_latency_ms = min(
+                    3_600_000.0,
+                    max(0.0, (monotonic() - probe_started) * 1000),
+                )
+                health_store.record_outcome(
+                    provider_id=provider_id, agent_id=agent_id,
+                    succeeded=False, latency_ms=probe_latency_ms,
+                    error_code="provider_unavailable",
+                )
+                raise RuntimeError(
+                    "specialist provider live probe failed; health gate is closed."
+                )
         if health_store.provider_available(provider_id) is not True:
             raise RuntimeError("specialist provider health gate is closed.")
         started = monotonic()
