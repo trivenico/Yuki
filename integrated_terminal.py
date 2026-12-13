@@ -34,6 +34,7 @@ from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
 from automation.local_worker_runtime import build_local_worker_runtime
 from automation.agent_coordinator import SubtaskSpec
+from automation.specialist_catalog import SpecialistIntentPlanner
 
 
 def _ask_approval(request):
@@ -124,6 +125,7 @@ def main():
     searchable_memory = VectorMemory(memory_path)
     indexer = KnowledgeIndexer(searchable_memory)
     planner = Planner(max_steps=config["max_agent_steps"])
+    brain_planner = SpecialistIntentPlanner(planner)
     recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
     recovery = SelfHealingEngine(
         approve=lambda proposal: _confirm(
@@ -284,7 +286,7 @@ def main():
                 # specialist coordinator routes each capability to a registered
                 # handler and persists tasks; workers still require their own
                 # approval and explicit dashboard dispatch.
-                tasks = planner.decompose(goal)
+                tasks = brain_planner.decompose(goal)
                 plan = local_workers.coordinator.submit(
                     actor_id=local_workers.operator_actor_id,
                     idempotency_key="main-brain:" + uuid.uuid4().hex,
