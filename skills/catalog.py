@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import re
 from typing import Any
 
-from core.guarded_skill_runtime import OneShotSkillApprovals, SkillInvocationResult, invoke_registered_skill
+from core.guarded_skill_runtime import OneShotSkillApprovals, SkillInvocationResult
 
 _TOKEN = re.compile(r"[a-zA-Z0-9_+-]{2,}")
 _RISKS = {"low", "medium", "high", "critical"}
