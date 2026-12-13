@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import re
 from typing import Any, Callable
 
@@ -95,12 +96,21 @@ class TaskRuntime:
             return False
         return self._allowed(actor, action, resource_id)
 
+    @staticmethod
+    def _owner_scoped_key(owner_hash: str, idempotency_key: str) -> str:
+        """Namespace caller idempotency keys without storing raw keys across owners."""
+        digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+        return f"{owner_hash}:{digest}"
+
     def enqueue(self, *, actor_id: str, idempotency_key: str, name: str, steps: list[dict[str, Any]]) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
         run = self.store.create(
-            idempotency_key=idempotency_key, workflow_name=name,
+            idempotency_key=self._owner_scoped_key(
+                self.store.owner_digest(actor), idempotency_key,
+            ),
+            workflow_name=name,
             definition=steps, owner_hash=self.store.owner_digest(actor),
         )
         existing = self.store.list_task_events(run.run_id, limit=1)
@@ -348,7 +358,10 @@ class TaskRuntime:
         if original.state not in {"failed", "interrupted"}:
             raise WorkflowTransitionError("only failed or interrupted tasks can be retried.")
         # A stable key makes duplicate submissions for the same observed version idempotent.
-        retry_key = f"retry:{original.run_id}:{expected_version}"
+        retry_key = self._owner_scoped_key(
+            original.owner_hash or self.store.owner_digest(actor),
+            f"retry:{original.run_id}:{expected_version}",
+        )
         retried = self.store.create(
             idempotency_key=retry_key,
             workflow_name=original.workflow_name,
