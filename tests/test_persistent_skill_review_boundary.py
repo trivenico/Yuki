@@ -68,6 +68,25 @@ class PersistentReviewBoundaryTests(unittest.TestCase):
         self.assertEqual(self.skill.calls, 0)
         self.assertFalse(self.approvals.consume("weather", "run"))
 
+    def test_registry_replacement_after_review_is_blocked(self):
+        self.store.approve(self.candidate, approved_by="operator")
+        self.runtime.wire_approved((self.candidate,), {"weather": self.skill})
+        self.runtime.approve_invocation("weather", "run")
+        replacement = UnreviewedSkill()
+        self.registry.items["weather"] = replacement
+        result = self.runtime.invoke("weather", "run")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "skill_identity_changed")
+        self.assertEqual(self.skill.calls, 0)
+        self.assertEqual(replacement.calls, 0)
+
+    def test_approval_cannot_be_granted_to_replaced_registry_object(self):
+        self.store.approve(self.candidate, approved_by="operator")
+        self.runtime.wire_approved((self.candidate,), {"weather": self.skill})
+        self.registry.items["weather"] = UnreviewedSkill()
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation("weather", "run")
+
     def test_only_persistently_reviewed_candidate_can_be_wired(self):
         self.store.approve(self.candidate, approved_by="operator")
         self.assertEqual(
