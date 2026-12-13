@@ -5,7 +5,6 @@ from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
 
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
 from automation.execution_task import DurableSandboxExecutionWorker
