@@ -10,7 +10,6 @@ import hmac
 import json
 import re
 import secrets
-import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -171,13 +170,16 @@ def sign_host_evidence(
 
 
 class SandboxEvidenceVerifier:
-    """Control-plane verifier with in-memory nonce replay protection.
+    """Verify host evidence using an injected atomic one-time nonce store.
 
-    Production use requires a host-owned key registry and durable, shared nonce
-    consumption. This in-memory implementation is process-local by design.
+    Production requires a host-owned issuer-key registry and a durable nonce
+    store shared by every verifier process for the deployment.
     """
 
-    def __init__(self, *, issuer_keys: Mapping[str, bytes], required_controls: frozenset[str] = _ALLOWED_CONTROLS):
+    def __init__(
+        self, *, issuer_keys: Mapping[str, bytes], nonce_store,
+        required_controls: frozenset[str] = _ALLOWED_CONTROLS,
+    ):
         if not isinstance(issuer_keys, Mapping) or not issuer_keys:
             raise SandboxEvidenceError("at least one trusted issuer key is required")
         checked = {}
@@ -189,10 +191,11 @@ class SandboxEvidenceVerifier:
             checked[issuer] = key
         if type(required_controls) is not frozenset or not required_controls <= _ALLOWED_CONTROLS:
             raise SandboxEvidenceError("required controls contain unsupported fields")
+        if not callable(getattr(nonce_store, "consume", None)):
+            raise SandboxEvidenceError("a durable atomic nonce store is required")
         self._keys = checked
         self._required = required_controls
-        self._used_nonces: set[str] = set()
-        self._lock = threading.Lock()
+        self._nonce_store = nonce_store
 
     def verify(
         self,
@@ -251,7 +254,11 @@ class SandboxEvidenceVerifier:
         ), hashlib.sha256).hexdigest()
         if type(report.signature) is not str or not hmac.compare_digest(expected, report.signature):
             raise SandboxEvidenceError("evidence signature is invalid")
-        with self._lock:
-            if challenge.nonce in self._used_nonces:
-                raise SandboxEvidenceError("challenge nonce has already been consumed")
-            self._used_nonces.add(challenge.nonce)
+        # Consume only after every signature, freshness and manifest check has
+        # passed. The store must provide atomic compare-and-insert semantics.
+        if self._nonce_store.consume(
+            nonce=challenge.nonce,
+            expires_at_unix_ns=challenge.expires_at_unix_ns,
+            now_unix_ns=now,
+        ) is not True:
+            raise SandboxEvidenceError("challenge nonce has already been consumed or could not be consumed")
