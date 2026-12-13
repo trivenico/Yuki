@@ -201,3 +201,17 @@ Relevant older PRs:
 ## Explicitly not production claims
 
 An open PR, a branch being mergeable, a 100-entry catalog, a passing focused test suite, or a documented architecture does not mean the capability is integrated or production-ready. The local MVP should ship only after clean install, CLI startup, provider setup, persistent chat, Brain planning, supervised task approval/execution, privacy defaults, lifecycle shutdown, and cross-platform CI are verified on the exact release commit.
+
+
+## December 13 runtime wiring audit
+
+A source-level pass over the #1498 shared-runtime branch confirmed the following integration boundary:
+
+- `build_yuki_application_runtime()` constructs `GuardedToolRuntime({}, _DenyAllApplicationTools())`. The local CLI/integrated-terminal chat loop therefore has no executable tool handlers by design; this is a safe deny-by-default state, not a functioning general-purpose tool catalog.
+- `YukiConversationAPI` creates a trusted `ToolExecutionContext` from the authenticated user, session token, and request ID, and passes user-specific tool schemas into the conversation service. Those schemas are proposals only: they do not register corresponding handlers in the shared local runtime.
+- `GuardedToolRuntime` correctly requires `invoke_with_context` for tools explicitly classified as context-required. Any protected integration must use that path and must not silently fall back to a legacy one-argument handler.
+- The current context carries actor/session/request identity, but the inspected API construction alone does not establish a Knowledge Core workspace grant, resource identity, conversation-to-workspace binding, or a live session revalidation contract at the handler boundary.
+
+**Next implementation gate:** do not wire Knowledge Search or other read tools into the shared local chat loop yet. First define a host-owned capability factory that revalidates the authenticated session, actor/owner, conversation ownership, workspace grant, and requested resource on every invocation; then bind the resulting handler to the exact trusted context and add negative tests for missing, expired, mismatched, and revoked grants. Keep the empty registry in place until that complete contract exists. API tool schemas must be derived from the same registered capability set so the model cannot be shown tools that the runtime cannot safely execute.
+
+This is a source inspection finding, not a claim that API tools are broken in every embedding: an embedding may provide a separate correctly composed `ConversationService`. The shared local application builder inspected here does not currently provide that wiring.
