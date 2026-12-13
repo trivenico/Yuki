@@ -40,11 +40,9 @@ class AuthenticatedSpecialistToolAuditAPI:
             if scope.get("method", "GET").upper() != "GET":
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PREFIX:
-                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"), max_num_fields=8, keep_blank_values=True)
-                if set(query) - {"after_sequence", "limit", "agent_id", "correlation_id"}:
+                query = self._query(scope, {"after_sequence", "limit", "agent_id", "correlation_id"})
+                if query is None:
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                if any(len(values) != 1 for values in query.values()):
-                    return await self._respond(send, 400, {"error": "duplicate_query_parameter"})
                 after = int(query.get("after_sequence", ["0"])[0])
                 limit = int(query.get("limit", ["100"])[0])
                 agent_id = query.get("agent_id", [None])[0]
@@ -57,6 +55,26 @@ class AuthenticatedSpecialistToolAuditAPI:
                 return await self._respond(send, 200, {
                     "events": list(events), "capacity": status,
                 })
+            if path == _PREFIX + "/metrics":
+                query = self._query(scope, {"window_seconds", "sample_limit"})
+                if query is None:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                metrics = await asyncio.to_thread(
+                    self.audit_store.get_reliability_metrics,
+                    window_seconds=int(query.get("window_seconds", ["86400"])[0]),
+                    sample_limit=int(query.get("sample_limit", ["5000"])[0]),
+                )
+                return await self._respond(send, 200, {"metrics": metrics})
+            if path == _PREFIX + "/trends":
+                query = self._query(scope, {"days", "minimum_terminal_events"})
+                if query is None:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                trends = await asyncio.to_thread(
+                    self.audit_store.get_reliability_trends,
+                    days=int(query.get("days", ["7"])[0]),
+                    minimum_terminal_events=int(query.get("minimum_terminal_events", ["5"])[0]),
+                )
+                return await self._respond(send, 200, {"trends": trends})
             if path == _PREFIX + "/status":
                 status = await asyncio.to_thread(self.audit_store.get_status)
                 return await self._respond(send, 200, {"capacity": status})
@@ -73,11 +91,9 @@ class AuthenticatedSpecialistToolAuditAPI:
                         raise ValueError("invalid")
                 except ValueError:
                     return await self._respond(send, 400, {"error": "invalid_correlation_id"})
-                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
-                if set(query) - {"after_sequence", "limit"}:
+                query = self._query(scope, {"after_sequence", "limit"})
+                if query is None:
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                if any(len(values) != 1 for values in query.values()):
-                    return await self._respond(send, 400, {"error": "duplicate_query_parameter"})
                 after = int(query.get("after_sequence", ["0"])[0])
                 limit = int(query.get("limit", ["200"])[0])
                 events = await asyncio.to_thread(
@@ -94,6 +110,22 @@ class AuthenticatedSpecialistToolAuditAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     @staticmethod
+    def _query(scope, allowed):
+        raw = scope.get("query_string", b"")
+        if not isinstance(raw, bytes) or len(raw) > 2048:
+            return None
+        try:
+            values = parse_qs(
+                raw.decode("ascii", "strict"), keep_blank_values=True,
+                strict_parsing=True, max_num_fields=8,
+            )
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if set(values) - allowed or any(len(items) != 1 for items in values.values()):
+            return None
+        return values
+
+    @staticmethod
     def _has(user, permission):
         return permission in getattr(user, "permissions", frozenset())
 
@@ -103,9 +135,9 @@ class AuthenticatedSpecialistToolAuditAPI:
             if isinstance(key, bytes) and key.lower() == b"authorization"
             and isinstance(value, bytes)
         ]
-        if len(authorization) != 1:
+        if len(authorization) > 1:
             return None
-        raw = authorization[0].decode("latin-1")
+        raw = authorization[0].decode("latin-1") if authorization else ""
         scheme, separator, token = raw.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
