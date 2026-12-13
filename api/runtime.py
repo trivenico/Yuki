@@ -1,6 +1,7 @@
 """Composable ASGI runtime for authenticated Yuki conversations."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
@@ -11,6 +12,7 @@ from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
+from companion.memory import OwnerMemoryContextFactory
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_application_runtime import (
@@ -18,6 +20,7 @@ from core.conversation_application_runtime import (
     build_conversation_application_runtime,
 )
 from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
+from core.owner_memory_service import OwnerMemoryService
 from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
@@ -150,6 +153,19 @@ def build_conversation_runtime(
         if resource is None or not callable(getattr(resource, "close", None)):
             raise TypeError("each owned resource must expose close()")
 
+    memory_service = None
+    if memory_consent_store is not None:
+        workspace_value = config.get("workspace")
+        if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+            raise ValueError("workspace is required when authenticated memory is enabled.")
+        memory_root = Path(workspace_value).expanduser() / "owner-memory"
+        memory_service = OwnerMemoryService(memory_root, memory_consent_store)
+        if memory_for_owner is None:
+            memory_for_owner = OwnerMemoryContextFactory(
+                memory_root,
+                consent_for_owner=memory_consent_store.is_enabled,
+            )
+
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
         memory_for_owner=memory_for_owner,
@@ -159,6 +175,7 @@ def build_conversation_runtime(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
             memory_consent_store=memory_consent_store,
+            memory_service=memory_service,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
