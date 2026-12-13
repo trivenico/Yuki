@@ -268,7 +268,7 @@ def run_cli(
                 "detail": f"Configuration could not be loaded ({type(exc).__name__}).",
             }
         _write_json(report, output_fn)
-        return 0 if report["provider"]["status"] != "configuration_error" else 2
+        return 2 if report["provider"]["status"] in {"configuration_error", "invalid_configuration"} else 0
 
     if args.command == "brain":
         runtime = None
