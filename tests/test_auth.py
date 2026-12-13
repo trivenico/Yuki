@@ -6,7 +6,12 @@ from pathlib import Path
 
 from automation.workflow_approval import WorkflowApprovalService
 from automation.workflow_store import WorkflowRunStore
-from core.auth import AuthenticationError, BuiltInAuthService, workflow_principal_resolver, task_permission_authorizer
+from core.auth import (
+    AuthenticationError,
+    BuiltInAuthService,
+    task_permission_authorizer,
+    workflow_principal_resolver,
+)
 
 
 class BuiltInAuthServiceTests(unittest.TestCase):
