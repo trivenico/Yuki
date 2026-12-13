@@ -187,7 +187,7 @@ class ExternalSkillCatalog:
         target = self._path(skill_id)
         with _LOCK:
             if target.exists():
-                existing = _read_json(target)
+                existing = self.get(skill_id)
                 if existing.get("source", {}).get("content_sha256") == digest:
                     return existing
                 raise FileExistsError("external_skill_id_already_exists")
@@ -203,7 +203,13 @@ class ExternalSkillCatalog:
         for path in sorted(self.directory.glob("*.json")):
             try:
                 record = _read_json(path)
-                if record.get("schema_version") != 1 or record.get("trust_state") not in _ALLOWED_STATES:
+                skill_id = record.get("skill_id")
+                if (
+                    record.get("schema_version") != 1
+                    or not isinstance(skill_id, str)
+                    or self._path(skill_id) != path
+                    or record.get("trust_state") not in _ALLOWED_STATES
+                ):
                     continue
                 if trust_state is None or record["trust_state"] == trust_state:
                     # Listing is metadata-only; instructions are not needed by callers.
@@ -213,7 +219,10 @@ class ExternalSkillCatalog:
         return records
 
     def get(self, skill_id: str) -> dict[str, Any]:
-        return _read_json(self._path(skill_id))
+        record = _read_json(self._path(skill_id))
+        if record.get("schema_version") != 1 or record.get("skill_id") != skill_id:
+            raise ValueError("catalog_record_identity_mismatch")
+        return record
 
     def review(
         self,
