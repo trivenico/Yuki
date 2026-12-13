@@ -26,6 +26,8 @@ from core.local_brain_application_runtime import (
     build_local_brain_application_runtime,
 )
 from core.local_owner_identity import load_or_create_local_owner_id
+from core.approved_skill_runtime import ApprovedSkillRuntime
+from core.approved_skill_wiring import SkillApprovalStore
 from core.resource_lifecycle import ResourceLifecycle
 from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
@@ -163,9 +165,18 @@ def build_yuki_application_runtime(
                 mcp_servers=resolved.get("mcp_servers", ()),
             )
             external_skill_catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
+            approval_store = SkillApprovalStore(
+                workspace / "skill-approvals.sqlite3"
+            )
+            approved_skill_runtime = ApprovedSkillRuntime(
+                registry,
+                approval_store,
+                trusted_builtin_instances=registry.trusted_builtin_instances,
+            )
             agent = YukiCoreAgent(
                 registry=registry,
                 permission_gate=PermissionGate(skill_approver),
+                approved_skill_runtime=approved_skill_runtime,
             )
             # Persistent manifest approval and invocation audit are composed only
             # for the explicitly enabled interactive skill surface. Discovery
