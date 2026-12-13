@@ -133,6 +133,7 @@ class AgentActivationRegistryTests(unittest.TestCase):
             expected_digest=approved["digest"], now=self.now,
         )
         self.assertIsNone(self.registry.resolve(agent_id="research"))
+        self.assertIsNone(self.registry.get_active(agent_id="research"))
         with self.assertRaises(AgentActivationConflict):
             self.registry.deactivate(
                 actor_id="admin", agent_id="research", expected_version="1.0.0",
