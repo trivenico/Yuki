@@ -6,6 +6,7 @@ from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 
 from automation.specialist_catalog import specialist_catalog
+from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from automation.local_worker_runtime import (
     LOCAL_OPERATOR_ACTOR,
     WORKER_SERVICE_ACTOR,
@@ -35,6 +36,32 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
             self.assertIsNone(built.provider_health_store)
+
+
+    def test_worker_uses_shared_approved_activation_and_health_stores(self):
+        class Manager:
+            def create_selected_adapter(self):
+                return FakeProvider()
+
+        manager = Manager()
+        with tempfile.TemporaryDirectory() as directory:
+            hosted = build_hosted_specialist_runtime(
+                directory, type("Adapter", (), {"provider": FakeProvider()})(),
+                provider_manager=manager,
+            )
+            built = build_local_worker_runtime(
+                directory,
+                provider_manager=manager,
+                activation_registry=hosted.activation_registry,
+                agent_health_store=hosted.health_store,
+                provider_health_store=hosted.provider_health_store,
+            )
+            self.assertIs(built.activation_registry, hosted.activation_registry)
+            self.assertIs(built.agent_health_store, hosted.health_store)
+            self.assertIs(built.provider_health_store, hosted.provider_health_store)
+            self.assertIs(built.supervisor.agent_health_store, hosted.health_store)
+            self.assertIs(built.supervisor.worker.activation_registry, hosted.activation_registry)
+            self.assertIsNone(hosted.activation_registry.resolve(agent_id="research"))
 
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
