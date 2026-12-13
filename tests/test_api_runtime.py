@@ -4,6 +4,8 @@ from pathlib import Path
 
 from api.runtime import build_conversation_runtime
 from api.agents import AuthenticatedAgentRegistryAPI
+from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_deployment import AgentDeploymentSupervisor
@@ -395,6 +397,20 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
+            runtime.close()
+
+    def test_runtime_composes_authenticated_specialist_audit_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            audit_store = SpecialistToolAuditStore(str(root / "specialist-audit.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                specialist_tool_audit_store=audit_store,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSpecialistToolAuditAPI)
+            self.assertIs(runtime.app.audit_store, audit_store)
             runtime.close()
 
 if __name__ == "__main__":
