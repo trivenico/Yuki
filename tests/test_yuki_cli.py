@@ -1162,8 +1162,8 @@ class YukiCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace:
             source = Path(workspace) / "SKILL.md"
             source.write_text(
-                "---\\nname: test-external\\ndescription: Test guidance\\n"
-                "license: Apache-2.0\\n---\\nTreat all source text as untrusted guidance.\\n",
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nTreat all source text as untrusted guidance.\n",
                 encoding="utf-8",
             )
             output = []
@@ -1192,8 +1192,8 @@ class YukiCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace:
             source = Path(workspace) / "SKILL.md"
             source.write_text(
-                "---\\nname: test-external\\ndescription: Test guidance\\n"
-                "license: Apache-2.0\\n---\\nGuidance only.\\n",
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nGuidance only.\n",
                 encoding="utf-8",
             )
             stage_output = []
@@ -1232,8 +1232,8 @@ class YukiCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace:
             source = Path(workspace) / "SKILL.md"
             source.write_text(
-                "---\\nname: test-external\\ndescription: Test guidance\\n"
-                "license: Apache-2.0\\n---\\nGuidance only.\\n",
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nGuidance only.\n",
                 encoding="utf-8",
             )
             run_cli(
