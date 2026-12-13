@@ -67,6 +67,10 @@ def run_worker(
             # Fail startup if the expired task cannot be mapped to a safe cleanup
             # label; do not free its lease and allow further execution.
             runtime.sandbox.cleanup_task_containers(task_id)
+            if not runtime.engine.renew_worker_lock(
+                lock_name, worker_id, lease_seconds=LEASE_SECONDS,
+            ):
+                raise RuntimeError("sandbox worker lost its singleton execution lease during cleanup")
         recovered = runtime.engine.recover_expired_leases(
             unknown_outcome_task_types=(EXECUTION_TASK_TYPE,),
         )
@@ -89,7 +93,10 @@ def run_worker(
                 _LOG.info("Sandbox task reached state: %s", task.get("state", "unknown"))
         _LOG.info("Sandbox worker stopped at a task boundary")
     finally:
-        runtime.engine.release_worker_lock(lock_name, worker_id)
+        try:
+            runtime.engine.release_worker_lock(lock_name, worker_id)
+        except Exception:
+            _LOG.error("Could not release sandbox worker lease; it will expire automatically")
 
 
 def main() -> None:
