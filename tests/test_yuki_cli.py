@@ -9,6 +9,7 @@ from companion.memory import MemoryConsentStore
 import tempfile
 from pathlib import Path
 from automation.agent_coordinator import AgentPlan, PlannedSubtask
+from automation.task_runtime import TaskSummary
 
 
 class FakeProvider:
@@ -35,6 +36,58 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+
+    def test_brain_tasks_list_returns_only_authorized_redacted_summaries(self):
+        summary = TaskSummary(
+            task_id="task-123",
+            name="Market research",
+            state="pending_approval",
+            version=1,
+            attempts=0,
+            created_at="2026-12-13T00:00:00+00:00",
+            updated_at="2026-12-13T00:00:00+00:00",
+            lease_owner=None,
+            lease_expires_at=None,
+        )
+        task_runtime = SimpleNamespace(
+            list_task_summaries=Mock(return_value=[summary]),
+        )
+        workers = SimpleNamespace(
+            runtime=task_runtime,
+            operator_actor_id="local-operator",
+        )
+        runtime = SimpleNamespace(
+            brain=Mock(),
+            workers=workers,
+            close=Mock(),
+        )
+        output = []
+        code = run_cli(
+            ["brain", "tasks", "list", "--state", "pending_approval", "--limit", "5"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-task-list"},
+            application_runtime_factory=lambda config: runtime,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        task_runtime.list_task_summaries.assert_called_once_with(
+            actor_id="local-operator",
+            state="pending_approval",
+            limit=5,
+        )
+        payload = json.loads(output[0])
+        self.assertEqual(payload[0]["task_id"], "task-123")
+        self.assertNotIn("result", payload[0])
+        self.assertNotIn("steps", payload[0])
+        runtime.close.assert_called_once_with()
+
+    def test_brain_tasks_list_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        brain_choices = choices["brain"]._subparsers._group_actions[0].choices
+        self.assertIn("tasks", brain_choices)
+        task_choices = brain_choices["tasks"]._subparsers._group_actions[0].choices
+        self.assertIn("list", task_choices)
+
 
     def test_chat_memory_context_requires_explicit_consent_and_can_be_disabled(self):
         class Conversations:
