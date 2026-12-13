@@ -44,9 +44,24 @@ class KnowledgeSearchTool:
         if (not isinstance(argument, str) or not argument.strip()
                 or len(argument) > _MAX_ARGUMENT_CHARS or "\x00" in argument):
             return "Knowledge search denied."
+        def reject_duplicate_keys(pairs):
+            parsed = {}
+            for key, value in pairs:
+                if key in parsed:
+                    raise ValueError("duplicate JSON object key")
+                parsed[key] = value
+            return parsed
+
+        def reject_nonstandard_constant(value):
+            raise ValueError("non-standard JSON constant")
+
         try:
-            payload = json.loads(argument)
-        except (json.JSONDecodeError, TypeError):
+            payload = json.loads(
+                argument,
+                object_pairs_hook=reject_duplicate_keys,
+                parse_constant=reject_nonstandard_constant,
+            )
+        except (json.JSONDecodeError, TypeError, ValueError):
             return "Knowledge search denied."
         if not isinstance(payload, dict) or set(payload) - {"query", "limit"}:
             return "Knowledge search denied."
