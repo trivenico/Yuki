@@ -80,7 +80,7 @@ class WorkerSupervisor:
                     succeeded_count=0, failed_count=0, idle=True,
                 )
             if (not isinstance(owner_id, str) or not owner_id.strip()
-                    or len(owner_id) > 200 or "\\x00" in owner_id):
+                    or len(owner_id) > 200 or "\x00" in owner_id):
                 raise ValueError("worker owner identity is invalid.")
         recovered = self.runtime.recover_expired(
             actor_id=self.worker.service_actor_id,
