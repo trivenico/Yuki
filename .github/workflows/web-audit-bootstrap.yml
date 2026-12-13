@@ -1,0 +1,42 @@
+name: Canonical web audit bootstrap
+on:
+  pull_request:
+    paths:
+      - 'api/launcher.py'
+      - 'api/runtime.py'
+      - 'automation/specialist_tool_audit.py'
+      - 'tests/test_api_launcher.py'
+      - 'tests/test_api_runtime.py'
+      - 'docs/SPECIALIST_TOOL_INVOCATION_AUDIT.md'
+      - '.github/workflows/web-audit-bootstrap.yml'
+  push:
+    branches: [main, integration/web-audit-runtime-bootstrap]
+    paths:
+      - 'api/launcher.py'
+      - 'api/runtime.py'
+      - 'automation/specialist_tool_audit.py'
+      - 'tests/test_api_launcher.py'
+      - 'tests/test_api_runtime.py'
+      - 'docs/SPECIALIST_TOOL_INVOCATION_AUDIT.md'
+      - '.github/workflows/web-audit-bootstrap.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: web-audit-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile web audit composition
+        run: python -m compileall -q api/launcher.py api/runtime.py automation/specialist_tool_audit.py
+      - name: Test canonical web launcher
+        run: python -m unittest discover -s tests -p 'test_api_launcher.py' -v
+      - name: Test API runtime audit composition
+        run: python -m unittest discover -s tests -p 'test_api_runtime.py' -v
