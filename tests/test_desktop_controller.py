@@ -127,6 +127,33 @@ class ControllerTests(unittest.TestCase):
             controller.run_worker_cycle()
         self.assertEqual(supervisor.calls, 1)
 
+    def test_worker_cycle_requires_workflow_approval_permission(self):
+        class FakeSupervisor:
+            def __init__(self):
+                self.calls = 0
+
+            def run_cycle(self):
+                self.calls += 1
+                return "should-not-run"
+
+        restricted_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, resource: (
+                actor == self.identity.actor_id and action == "task:list"
+            ),
+        )
+        restricted_app = CompanionApplicationService(
+            self.provider, memory=self.memory, task_runtime=restricted_runtime,
+        )
+        supervisor = FakeSupervisor()
+        controller = DesktopCompanionController(
+            restricted_app, self.identity, self.sessions,
+            worker_supervisor=supervisor,
+        )
+        with self.assertRaises(PermissionError):
+            controller.run_worker_cycle()
+        self.assertEqual(supervisor.calls, 0)
+
     def test_worker_cycle_fails_closed_when_not_composed(self):
         with self.assertRaisesRegex(RuntimeError, "not configured"):
             self.controller.run_worker_cycle()
