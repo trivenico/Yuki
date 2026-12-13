@@ -18,6 +18,8 @@ See [Local MVP quick start](docs/LOCAL_MVP_QUICKSTART.md) for installation, prov
 
 See [release readiness and progress](docs/RELEASE_READINESS.md) for the current estimated completion, what is usable today, and the explicit gates for a practical personal MVP. The percentage is an engineering estimate, not a test-derived score.
 
+See [legacy PR integration backlog](docs/LEGACY_PR_INTEGRATION_BACKLOG.md) for the capability stacks being reconciled into the canonical runtime, their dependencies, and the safe delivery order.
+
 ## Minimal project structure and navigation
 
 Keep the repository easy to navigate by giving each responsibility one clear home. The current codebase still has legacy root-level Python modules; they are kept in place during the first cleanup pass to avoid breaking imports, scripts, and Windows launchers. **Do not bulk-move files until the import graph and packaging tests are in place.**
