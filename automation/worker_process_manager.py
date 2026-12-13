@@ -118,16 +118,17 @@ class WorkerProcessManager:
                         pass
                 raise TypeError("process_handle_invalid")
             try:
-                if not self._alive(handle):
-                    handle.join(0)
-                    raise RuntimeError("worker_process_failed_to_start")
+                process_started = self._alive(handle)
             except RuntimeError:
                 stop_event.set()
                 try:
                     handle.join(self.join_timeout_seconds)
                 except Exception:
                     pass
-                raise
+                raise RuntimeError("worker_process_start_check_failed") from None
+            if not process_started:
+                handle.join(0)
+                raise RuntimeError("worker_process_failed_to_start")
 
             deadline = monotonic() + self.readiness_timeout_seconds
             while True:
