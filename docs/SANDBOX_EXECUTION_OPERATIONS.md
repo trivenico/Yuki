@@ -35,7 +35,7 @@ The approval fingerprint binds task ID, immutable image, argv, workspace, timeou
 
 - Each execution task has exactly one attempt. Expired execution leases are recorded as `task.outcome_unknown` and terminally failed rather than automatically replayed; inspect the task and audit trail before any new approval or submission.
 - An uncertain external side effect is marked `task.outcome_unknown` and requires manual reconciliation. Never blindly retry it.
-- The worker is serial. Do not scale replicas until concurrency, quotas, leases and host isolation are reviewed.
+- The worker is serial and uses a durable singleton lease to prevent concurrent supervisors. A crashed process may hold the lease for up to 180 seconds; the next worker then cleans task-labeled orphan containers before marking expired tasks unknown. Do not scale replicas until concurrency, quotas, leases and host isolation are reviewed.
 - Graceful SIGINT/SIGTERM stops polling between task boundaries; configure the process supervisor with a shutdown allowance longer than the maximum command timeout plus cleanup.
 
 ## Known gaps
