@@ -26,6 +26,7 @@ class ApprovedSkillRuntime:
         self.invocation_approvals = invocation_approvals or OneShotSkillApprovals()
         self.audit = audit
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
+        self._approved_candidates: dict[str, SkillCandidate] = {}
 
     def discover(self, root):
         return self.wiring.discover(root)
@@ -41,7 +42,11 @@ class ApprovedSkillRuntime:
             if not isinstance(instance_risk, str) or instance_risk.lower() != candidate.risk:
                 continue
             eligible.append(candidate)
-        return self.wiring.wire_approved(tuple(eligible), trusted_instances)
+        wired = self.wiring.wire_approved(tuple(eligible), trusted_instances)
+        for candidate in eligible:
+            if candidate.name in wired:
+                self._approved_candidates[candidate.name] = candidate
+        return wired
 
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
         skill = self.registry.get(skill_name)
@@ -50,6 +55,22 @@ class ApprovedSkillRuntime:
         self.invocation_approvals.approve(skill_name, argument)
 
     def invoke(self, skill_name: str, argument: str = "") -> SkillInvocationResult:
+        candidate = self._approved_candidates.get(skill_name)
+        if candidate is not None and not self.approval_store.is_approved(candidate):
+            # Burn any pending one-shot consent as part of revocation; a later
+            # re-approval must not resurrect an authorization from before revoke.
+            self.invocation_approvals.consume(skill_name, argument)
+            # Persistent revocation takes effect immediately, even when the
+            # skill object remains registered in this process.
+            if self.audit is not None:
+                try:
+                    self.audit("skill:invoke", "approval_revoked")
+                except Exception:
+                    pass
+            return SkillInvocationResult(
+                False, "Skill approval has been revoked; invocation was blocked.",
+                skill_name, "approval_revoked",
+            )
         return invoke_registered_skill(
             self.registry,
             skill_name,

@@ -89,6 +89,11 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 )
 
             self.assertIs(runtime.agent, agent)
+            self.assertIsNotNone(runtime.approved_skill_runtime)
+            self.assertIsNotNone(runtime.skill_approval_audit)
+            self.assertIsNotNone(runtime.external_skill_catalog)
+            self.assertEqual(runtime.external_skill_catalog.list(), [])
+            self.assertTrue(runtime.skill_approval_audit.verify_chain())
             defaults.assert_called_once()
             agent_type.assert_called_once()
             kwargs = agent_type.call_args.kwargs
