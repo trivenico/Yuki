@@ -8,6 +8,7 @@ from automation.desktop_worker_runtime import (
     authorize_desktop_task_action,
     build_desktop_worker_runtime,
 )
+from automation.specialist_catalog import build_specialist_agents
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -47,13 +48,15 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
                 workers.supervisor.worker.handlers.keys(),
                 set(family_handlers) | {
                     agent.agent_id
-                    for agent in __import__(
-                        "automation.specialist_catalog",
-                        fromlist=["build_specialist_agents"],
-                    ).build_specialist_agents()
+                    for agent in build_specialist_agents()
                 },
             )
             build_handlers.assert_called_once()
+            self.assertFalse(build_handlers.call_args.kwargs["allow_cloud"])
+            self.assertIs(
+                build_handlers.call_args.kwargs["provider_health_store"],
+                workers.provider_health_store,
+            )
             self.assertTrue(Path(workers.provider_health_store.database_path).exists())
 
     def test_worker_service_identity_is_limited_to_internal_lifecycle_actions(self):
