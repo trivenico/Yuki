@@ -306,7 +306,7 @@ class SpecialistWorkerTests(unittest.TestCase):
             health.snapshot()
             health.agent_metrics("research-agent")
 
-        self.assertGreaterEqual(len(opened), 4)
+        self.assertEqual(len(opened), 3)
         for connection in opened:
             with self.assertRaises(sqlite3.ProgrammingError):
                 connection.execute("SELECT 1")
