@@ -325,3 +325,24 @@ fails, the returned report contains `audit_recorded=false` and the sanitized
 write failed; operators must treat that gap as an operational incident. Do not
 place secrets, task payloads, provider responses or credentials in lifecycle
 reports.
+
+
+## Unified specialist operations overview
+
+The web workspace provides an on-demand point-in-time overview of approved
+manifest versions, distinct specialist identities, active activation pins,
+pending reviews and revoked versions (administrator only), worker process
+counts, and fleet audit entry/capacity metadata. It composes existing
+authenticated read endpoints; it does not add a privileged aggregate API or
+broaden role permissions.
+
+Activation reads are issued in bounded batches of eight. Non-administrators do
+not request pending-review or full governance catalog data. The overview
+degrades per subsystem: unavailable catalog, activation, fleet or audit reads
+are shown as unavailable rather than represented as healthy or zero.
+
+The overview does not automatically run full audit-chain verification because
+that scans the complete ledger. It is refreshed on demand and is not a live
+health guarantee. Detailed review, revocation, activation and worker lifecycle
+controls remain in their separate panels and continue to be enforced by
+server-side permissions.
