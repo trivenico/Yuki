@@ -210,11 +210,12 @@ def build_conversation_runtime(
         if resource is None or not callable(getattr(resource, "close", None)):
             raise TypeError("each owned resource must expose close()")
 
-    application = build_conversation_application_runtime(
-        config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
-        memory_for_owner=memory_for_owner,
-    )
+    application = None
     try:
+        application = build_conversation_application_runtime(
+            config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
+            memory_for_owner=memory_for_owner,
+        )
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
@@ -263,10 +264,11 @@ def build_conversation_runtime(
             app = AuthenticatedEventInboxAPI(app, auth_service, event_inbox_store)
         return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
     except Exception:
-        try:
-            application.close()
-        except Exception:
-            pass
+        if application is not None:
+            try:
+                application.close()
+            except Exception:
+                pass
         for resource in reversed(tuple(owned_resources)):
             close = getattr(resource, "close", None)
             if callable(close):
