@@ -84,11 +84,23 @@ class ProviderRuntimeManager:
                 return self.probe()
 
             def generate(self, prompt: str) -> str:
-                provider = self._provider()
-                generate = getattr(provider, "generate", None)
-                if not callable(generate):
-                    raise RuntimeError("selected_provider_text_generation_unsupported")
-                return generate(prompt)
+                # Hold the manager lock across probe and generation. Otherwise
+                # select() could replace/close the provider after a successful
+                # probe but before the request, invalidating the health evidence
+                # and potentially racing provider shutdown.
+                with manager._lock:
+                    if manager._closed:
+                        raise RuntimeError("provider_runtime_closed")
+                    provider = getattr(manager.adapter, "provider", None)
+                    if provider is None:
+                        raise RuntimeError("selected_provider_unavailable")
+                    probe = getattr(provider, "probe", None)
+                    if not callable(probe) or probe() is not True:
+                        raise RuntimeError("selected_provider_live_probe_failed")
+                    generate = getattr(provider, "generate", None)
+                    if not callable(generate):
+                        raise RuntimeError("selected_provider_text_generation_unsupported")
+                    return generate(prompt)
 
         return SelectedProviderTextAdapter()
 
