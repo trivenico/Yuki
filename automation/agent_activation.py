@@ -252,7 +252,13 @@ class AgentActivationRegistry:
                 "SELECT agent_id, version, digest, activated_by, activated_at "
                 "FROM agent_active_versions WHERE agent_id=?", (agent_id,)
             ).fetchone()
-        return None if row is None else dict(row)
+        if row is None:
+            return None
+        try:
+            self._approved_binding(agent_id, row["version"], row["digest"])
+        except AgentActivationConflict:
+            return None
+        return dict(row)
 
     def audit(self, *, agent_id: str, limit: int = 100) -> tuple[dict, ...]:
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
