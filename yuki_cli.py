@@ -46,6 +46,10 @@ def build_parser() -> argparse.ArgumentParser:
     brain_status = brain_commands.add_parser("status", help="Inspect a durable Brain plan")
     brain_status.add_argument("plan_id", help="Persisted plan identifier")
 
+    capabilities = sub.add_parser("capabilities", help="Inspect registered capability contracts")
+    capability_commands = capabilities.add_subparsers(dest="capability_command", required=True)
+    capability_commands.add_parser("list", help="List capability manifest entries and evidence status")
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -224,6 +228,15 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "capabilities":
+        try:
+            from core.capabilities import capability_readiness
+            _write_json(capability_readiness(repository_root=Path(__file__).resolve().parent), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki capability inventory failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "auth" and args.auth_command == "bootstrap-admin":
         try:
