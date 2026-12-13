@@ -361,7 +361,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         by_provider = {item["provider_id"]: item for item in health.snapshot()}
         self.assertEqual(by_provider["openai"]["probe_count"], 1)
         self.assertEqual(by_provider["ollama"]["outcome_count"], 1)
-        self.assertNotIn("outcome_count", by_provider["openai"])
+        self.assertEqual(by_provider["openai"]["outcome_count"], 0)
 
     def test_observed_handler_fails_closed_when_provider_identity_is_invalid(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "invalid-provider-id.sqlite3"))
