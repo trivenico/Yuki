@@ -74,7 +74,10 @@ def build_sandbox_execution_runtime(
     )
     if not isinstance(workspace_setting, str) or not workspace_setting.strip():
         raise ValueError("sandbox execution workspace must be a non-empty path")
-    sandbox_workspace = Path(workspace_setting).expanduser().resolve()
+    configured_workspace = Path(workspace_setting).expanduser()
+    if not configured_workspace.is_absolute():
+        configured_workspace = root / configured_workspace
+    sandbox_workspace = configured_workspace.resolve()
     if sandbox_workspace == Path(sandbox_workspace.anchor) or sandbox_workspace == root:
         raise ValueError("sandbox execution requires a dedicated non-root workspace")
     if "," in str(sandbox_workspace):
