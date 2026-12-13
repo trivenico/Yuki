@@ -10,7 +10,8 @@ class _Engine:
         self.recovered = recovered
         self.recovery_calls = 0
 
-    def recover_expired_leases(self):
+    def recover_expired_leases(self, *, unknown_outcome_task_types=()):
+        self.unknown_outcome_task_types = unknown_outcome_task_types
         self.recovery_calls += 1
         return self.recovered
 
