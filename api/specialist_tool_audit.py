@@ -40,7 +40,7 @@ class AuthenticatedSpecialistToolAuditAPI:
             if scope.get("method", "GET").upper() != "GET":
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PREFIX:
-                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"), max_num_fields=8)
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"), max_num_fields=8, keep_blank_values=True)
                 if set(query) - {"after_sequence", "limit", "agent_id", "correlation_id"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
                 if any(len(values) != 1 for values in query.values()):
