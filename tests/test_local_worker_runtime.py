@@ -97,6 +97,12 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertTrue(all(call[2] is True for call in manager.calls[-4:]))
 
+    def test_health_aware_execution_requires_provider_manager(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "requires provider_manager"):
+                build_local_worker_runtime(
+                    directory, FakeProvider(), health_store=object(),
+                )
     def test_local_runtime_rejects_ambiguous_provider_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
