@@ -76,6 +76,37 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 
 The canonical `main.py` launcher lazily dispatches to the selected surface. Application services stay in modular runtime/composition modules rather than being imported eagerly into the launcher.
 
+## Enable approved specialists for local Brain execution
+
+The local Brain worker and authenticated web governance panel share the same manifest catalog and activation database. A specialist must be explicitly approved and activated before the local worker will invoke its provider-backed handler.
+
+1. Create the first local administrator account:
+
+   ```sh
+   python main.py auth bootstrap-admin
+   ```
+
+2. Start the authenticated web interface and sign in as that administrator:
+
+   ```sh
+   python main.py web
+   ```
+
+3. Open the Specialist Governance panel. Select each built-in specialist needed by your plan, submit version `1.0.0`, approve its pending manifest, check its activation state, then explicitly activate it. Submission alone does not approve or activate a specialist.
+
+4. Return to the local CLI, create a Brain plan, approve the exact queued task version, and run one bounded cycle:
+
+   ```sh
+   python main.py brain plan "Research the topic and prepare a concise report"
+   python main.py brain tasks list
+   python main.py brain tasks approve TASK_ID --version VERSION
+   python main.py brain tasks run-cycle
+   ```
+
+   Replace TASK_ID and VERSION with the values shown by the task list. If a required specialist is inactive or revoked, the worker fails closed with `agent_activation_required`; activate that exact profile in the governance panel before retrying. Task approval and specialist activation are separate controls.
+
+The web application currently provides the governance/control plane; it does not start background workers or execute hosted multi-user tasks. The local Brain CLI is the explicit single-operator execution path.
+
 ## Memory and safety
 
 - Conversation tool execution is disabled by default in the local chat runtime.
