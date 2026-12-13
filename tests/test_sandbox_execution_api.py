@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 import tempfile
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
@@ -49,6 +50,9 @@ class AuthenticatedSandboxExecutionAPITests(unittest.TestCase):
             self.workspace, allowed_images=(self.image,), enabled=True,
             approver=lambda _reason: True,
         )
+        self.sandbox.run = Mock(return_value={
+            "returncode": 0, "stdout": "sandbox output", "stderr": "",
+        })
         self.worker = DurableSandboxExecutionWorker.from_trusted_stores(
             self.engine, worker_id="api-test-worker", sandbox=self.sandbox,
             approval_store=self.store, audit_writer=SandboxExecutionAuditWriter(self.audit),
@@ -119,11 +123,14 @@ class AuthenticatedSandboxExecutionAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 202)
         self.assertEqual(first["task"]["task_id"], second["task"]["task_id"])
+        completed = self.worker.run_once()
+        self.assertEqual(completed["state"], "succeeded")
         status, own = self.request(
             "GET", f"/v1/sandbox/tasks/{first['task']['task_id']}",
             token=self.owner_one.token,
         )
-        self.assertEqual((status, own["task"]["state"]), (200, "queued"))
+        self.assertEqual((status, own["task"]["state"]), (200, "succeeded"))
+        self.assertEqual(own["task"]["result"]["stdout"], "sandbox output")
         status, denied = self.request(
             "GET", f"/v1/sandbox/tasks/{first['task']['task_id']}",
             token=self.owner_two.token,
