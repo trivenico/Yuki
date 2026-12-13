@@ -154,6 +154,8 @@ def build_handlers_from_provider_manager(
             raise ValueError("each agent must map to a supported specialist role.")
     if provider_preferences is None:
         provider_preferences = {}
+    if health_store is not None and provider_preferences:
+        raise ValueError("health-aware specialist routing currently requires the selected provider route.")
     if not isinstance(provider_preferences, Mapping) or len(provider_preferences) > 32:
         raise ValueError("provider_preferences must be a bounded mapping.")
     normalized_preferences = {}
@@ -197,8 +199,6 @@ def build_handlers_from_provider_manager(
                     cache[cache_key] = selected_factory()
             if cache[cache_key] is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
-        if health_store is not None and preferences:
-            raise ValueError("health-aware specialist routing currently requires the selected provider route.")
         role_handlers = build_provider_specialist_handlers(
             cache[cache_key],
             health_store=health_store,
