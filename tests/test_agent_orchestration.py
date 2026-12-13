@@ -189,6 +189,29 @@ class AgentOrchestrationTests(unittest.TestCase):
         self.assertIsNot(result.executions[0].result, original)
         self.assertIsNot(result.executions[0].result["items"], original["items"])
 
+    def test_dependent_handler_cannot_mutate_stored_upstream_result(self):
+        observed = []
+        def mutate(task, deps):
+            deps["research"]["items"].append("tampered")
+            return {"ok": True}
+        def inspect(task, deps):
+            observed.append(list(deps["research"]["items"]))
+            return {"items": deps["research"]["items"]}
+        registry = AgentRegistry((
+            Agent("researcher", ("research",), lambda task, deps: {"items": ["trusted"]}),
+            Agent("mutator", ("mutate",), mutate),
+            Agent("reviewer", ("review",), inspect),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: True),
+        ).execute((
+            PlanTask("research", "Research", ("research",)),
+            PlanTask("mutate", "Mutate copy", ("mutate",), ("research",)),
+            PlanTask("review", "Review original", ("review",), ("research",)),
+        ))
+        self.assertTrue(result.completed)
+        self.assertEqual(observed, [["trusted"]])
+
     def test_rejects_excessive_depth_and_node_count(self):
         too_deep = {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"i": 1}}}}}}}}}
         too_many = list(range(1001))
