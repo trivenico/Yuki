@@ -16,7 +16,7 @@ Keep `sandbox_execution_enabled: false` unless an operator has reviewed the host
 1. A reviewed allow-list of immutable image references in `sandbox_execution_allowed_images` (each must be `name@sha256:<64 lowercase hex>`).
 2. A dedicated sandbox workspace below the configured Yuki workspace; it must not overlap private task or audit state.
 3. A non-root worker account and a dedicated, preferably rootless Docker daemon. Access to a rootful Docker socket is effectively host-administrator access.
-4. A pinned, trusted Docker executable and a controlled process environment. Do not expose host credentials or secrets in the sandbox workspace.
+4. An absolute, operator-selected Docker executable path in `sandbox_execution_docker_binary` and a controlled process environment. The runtime resolves the path and checks that it is executable. Do not expose host credentials or secrets in the sandbox workspace.
 5. TLS, authenticated API access, backups for auth/task/audit databases, monitoring, and an operator process for manual reconciliation of unknown outcomes.
 
 The container runner enforces digest-pinned images, no network, read-only root, non-root container identity, dropped capabilities, no-new-privileges, resource bounds, workspace read-only by default, bounded output, timeouts and container cleanup. These are defense-in-depth controls, not proof that the host or Docker daemon is isolated. A trusted host-side runtime attestation/collector and independent security review are not implemented.
