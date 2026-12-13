@@ -852,6 +852,35 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(provider.prompts, ["hello"])
         self.assertTrue(provider.closed)
 
+    def test_default_provider_test_persists_live_probe_in_shared_runtime(self):
+        provider = FakeProvider(answer="YUKI_CONNECTION_OK")
+
+        class Runtime:
+            def __init__(self):
+                self.adapter = SimpleNamespace(provider=provider)
+                self.probes = []
+                self.closed = False
+            def record_provider_probe(self, *, available):
+                self.probes.append(available)
+            def provider_health(self):
+                return {"provider_id": "openai", "probe_fresh": True, "available": True}
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime):
+            code = run_cli(
+                ["provider-test"],
+                config_loader=lambda: {"workspace": "/tmp/yuki-provider-health-test"},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(runtime.probes, [True])
+        report = json.loads(output[0])
+        self.assertTrue(report["health"]["available"])
+        self.assertTrue(runtime.closed)
+
     def test_provider_test_sends_explicit_fixed_probe_and_hides_response(self):
         provider = FakeProvider(answer="YUKI_CONNECTION_OK")
         output = []
