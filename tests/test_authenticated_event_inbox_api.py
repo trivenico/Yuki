@@ -95,6 +95,14 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
             raw=b'{"event_type":"task.created","idempotency_key":"x","payload":{"x":NaN}}',
         )[0], 400)
 
+    def test_rejects_duplicate_and_out_of_range_query_parameters(self):
+        self.assertEqual(self.request(
+            "GET", "/v1/events", "owner-one", query=b"limit=10&limit=20",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "GET", "/v1/events", "owner-one", query=b"limit=101",
+        )[0], 400)
+
     def test_owner_scoped_dispatch_does_not_claim_other_owners_events(self):
         first = self.store.accept(
             owner_id="owner-one", event_type="task.created", idempotency_key="one",
