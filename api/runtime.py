@@ -154,6 +154,8 @@ def build_conversation_runtime(
         raise ValueError("agent activation registry must use the configured manifest catalog")
     if agent_manifest_store is not None and agent_coordinator is None:
         raise ValueError("agent manifest API requires the specialist agent coordinator")
+    if agent_activation_registry is not None and agent_coordinator is None:
+        raise ValueError("agent activation API requires the specialist agent coordinator")
     if agent_health_store is not None and agent_coordinator is None:
         raise ValueError("agent health API requires the specialist agent coordinator")
     if mcp_runtime is not None and oauth_connections is None:
