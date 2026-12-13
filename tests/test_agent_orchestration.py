@@ -134,6 +134,26 @@ class AgentOrchestrationTests(unittest.TestCase):
             approvals[1].reason.rsplit(" ", 1)[-1],
         )
 
+    def test_registry_from_config_enforces_explicit_agent_allowlist(self):
+        handler = lambda task, deps: {"ok": True}
+        registry = AgentRegistry.from_config(
+            (Agent("researcher", ("research",), handler),),
+            {"agent_allowlist": ["researcher"]},
+        )
+        self.assertEqual(registry.resolve("research").name, "researcher")
+        with self.assertRaisesRegex(ValueError, "allow-list"):
+            AgentRegistry.from_config(
+                (Agent("unlisted", ("research",), handler),),
+                {"agent_allowlist": ["researcher"]},
+            )
+        with self.assertRaisesRegex(ValueError, "agent_allowlist"):
+            AgentRegistry.from_config(
+                (Agent("researcher", ("research",), handler),),
+                {"agent_allowlist": "researcher"},
+            )
+        with self.assertRaises(ValueError):
+            AgentRegistry(allowed_agents=["duplicate", "duplicate"])
+
     def test_rejects_non_json_agent_result_and_stops_dependencies(self):
         calls = []
         registry = AgentRegistry((
