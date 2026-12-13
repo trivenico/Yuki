@@ -5,7 +5,6 @@ at the edge and call these methods; the raw worker is never a public API.
 """
 from __future__ import annotations
 
-from contextlib import closing
 from typing import Mapping
 
 from automation.execution_task import (
