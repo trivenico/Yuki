@@ -107,8 +107,9 @@ class SpecialistToolAuditStore:
             parsed_id = uuid.UUID(correlation_id)
         except (TypeError, ValueError, AttributeError) as exc:
             raise ValueError("specialist_tool_audit_correlation_id_invalid") from exc
-        if (str(parsed_id) != correlation_id or event_type not in _EVENTS
-                or outcome not in _OUTCOMES):
+        if (str(parsed_id) != correlation_id
+                or not isinstance(event_type, str) or event_type not in _EVENTS
+                or not isinstance(outcome, str) or outcome not in _OUTCOMES):
             raise ValueError("specialist_tool_audit_event_invalid")
         if type(payload) is not dict:
             raise ValueError("specialist_tool_audit_payload_invalid")
@@ -121,6 +122,12 @@ class SpecialistToolAuditStore:
         timestamp = occurred_at or datetime.now(timezone.utc).isoformat()
         if not isinstance(timestamp, str) or not timestamp or len(timestamp) > 64 or "\x00" in timestamp:
             raise ValueError("specialist_tool_audit_timestamp_invalid")
+        try:
+            parsed_timestamp = datetime.fromisoformat(timestamp)
+        except ValueError as exc:
+            raise ValueError("specialist_tool_audit_timestamp_invalid") from exc
+        if parsed_timestamp.tzinfo is None:
+            raise ValueError("specialist_tool_audit_timestamp_must_be_aware")
         event_id = str(uuid.uuid4())
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
