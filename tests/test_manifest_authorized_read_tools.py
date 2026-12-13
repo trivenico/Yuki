@@ -8,6 +8,7 @@ from automation.agent_activation import AgentActivationRegistry, TrustedHandlerB
 from automation.agent_catalog import AgentManifestStore
 from automation.authorized_read_tools import AuthorizedReadOnlyTools, ToolPrincipal
 from automation.manifest_authorized_read_tools import build_manifest_authorized_read_handler
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 
 
 class Provider:
@@ -45,12 +46,13 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
             principal_is_trusted=lambda principal: principal.actor_id == "worker-service",
         )
         self.provider = Provider()
+        self.audit_store = SpecialistToolAuditStore(str(root / "specialist-tool-audit.sqlite3"))
         self.service = ToolPrincipal(
             "worker-service", frozenset({"workspace:read", "workspace:write"}),
         )
         self.handler = build_manifest_authorized_read_handler(
             self.provider, self.tools, self.activation, agent_id="research",
-            principal_resolver=lambda: self.service,
+            principal_resolver=lambda: self.service, audit_store=self.audit_store,
         )
 
     def approve(self, permissions=("workspace:read",)):
@@ -125,6 +127,17 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
                 "name": "shell.exec", "arguments": {"command": "id"},
             }]))
         self.assertEqual(self.provider.prompts, [])
+
+    def test_successful_call_has_durable_correlated_audit(self):
+        self.approve()
+        self.handler(self.request([{
+            "name": "workspace.read", "arguments": {"path": "README.md"},
+        }]))
+        events = self.audit_store.list_events(limit=20)
+        self.assertEqual(events[0]["event_type"], "invocation_started")
+        self.assertEqual(events[-1]["event_type"], "invocation_completed")
+        self.assertEqual(len({event["correlation_id"] for event in events}), 1)
+        self.assertTrue(self.audit_store.verify_integrity()["valid"])
 
     def test_tool_calls_and_request_size_are_bounded(self):
         self.approve()
