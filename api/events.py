@@ -5,6 +5,7 @@ approval-gated workflow definition. Clients cannot submit workflow actions.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from urllib.parse import parse_qs
@@ -71,7 +72,7 @@ class AuthenticatedEventInboxAPI:
         if not callable(self.app):
             return await self._respond(send, 503, {"error": "event_api_unavailable"})
 
-        user = self._user(scope)
+        user = await self._user(scope)
         if user is None:
             return await self._respond(send, 401, {"error": "authentication_required"})
         method = scope.get("method", "GET").upper()
@@ -98,8 +99,12 @@ class AuthenticatedEventInboxAPI:
                     return await self._respond(send, 202, {"event": event})
                 if method == "GET":
                     raw = scope.get("query_string", b"")
-                    query = parse_qs(raw.decode("ascii", "strict"),
-                                     max_num_fields=2, keep_blank_values=True)
+                    if not isinstance(raw, bytes) or len(raw) > 2048:
+                        return await self._respond(send, 400, {"error": "invalid_query"})
+                    query = parse_qs(
+                        raw.decode("ascii", "strict"), max_num_fields=2,
+                        keep_blank_values=True, strict_parsing=True,
+                    )
                     if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
                         return await self._respond(send, 400, {"error": "invalid_query"})
                     limit = int(query.get("limit", ["50"])[0])
@@ -123,7 +128,7 @@ class AuthenticatedEventInboxAPI:
         except Exception:
             return await self._respond(send, 500, {"error": "event_service_error"})
 
-    def _user(self, scope):
+    async def _user(self, scope):
         authorization = [
             value for key, value in scope.get("headers", [])
             if isinstance(key, bytes) and key.lower() == b"authorization"
@@ -133,9 +138,10 @@ class AuthenticatedEventInboxAPI:
             return None
         raw = authorization[0].decode("latin-1")
         scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token.strip():
+        token = token.strip()
+        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
-        return self.auth.resolve_session(token.strip())
+        return await asyncio.to_thread(self.auth.resolve_session, token)
 
     async def _body(self, receive):
         chunks = []
