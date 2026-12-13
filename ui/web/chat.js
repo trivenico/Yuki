@@ -334,6 +334,7 @@
         try {
           const result = await api("/v1/agent-activations/" + encodeURIComponent(agentId));
           const activation = result.activation;
+          actions.querySelectorAll("[data-activation-action]").forEach((item) => item.remove());
           detail.textContent = (activation ? "Active" : "Not active") +
             " · SHA-256 " + String(digest || "").slice(0, 16) + "…";
           if (activation && canManageSpecialists()) {
@@ -341,6 +342,7 @@
             deactivate.type = "button";
             deactivate.className = "quiet-button";
             deactivate.textContent = "Deactivate";
+            deactivate.dataset.activationAction = "true";
             deactivate.addEventListener("click", () => runAction(
               deactivate,
               () => api("/v1/agent-activations/" + encodeURIComponent(agentId), {
@@ -355,6 +357,7 @@
             activate.type = "button";
             activate.className = "quiet-button";
             activate.textContent = "Activate";
+            activate.dataset.activationAction = "true";
             activate.addEventListener("click", () => runAction(
               activate,
               () => api("/v1/agent-activations/" + encodeURIComponent(agentId), {
