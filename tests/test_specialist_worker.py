@@ -190,6 +190,29 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(metrics["outcome_count"], 1)
         self.assertEqual(metrics["success_rate"], 1.0)
 
+    def test_unavailable_provider_records_failed_health_outcome(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health-unavailable.sqlite3"))
+        class UnavailableProvider(FakeProvider):
+            def __init__(self):
+                super().__init__(available=False)
+        provider = UnavailableProvider()
+        class Resolver:
+            def resolve_provider_selection(self):
+                return "test-provider", provider
+        resolver = Resolver()
+        health.record_probe(provider_id="test-provider", available=True)
+        handlers = build_provider_specialist_handlers(
+            resolver, health_store=health,
+            provider_selection_resolver=resolver.resolve_provider_selection,
+        )
+        with self.assertRaisesRegex(RuntimeError, "health gate is closed"):
+            handlers["research"]("Inspect the supplied material")
+        self.assertEqual(provider.prompts, [])
+        metrics = health.agent_metrics("research")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
+        self.assertEqual(metrics["last_error_code"], "provider_unavailable")
+
     def test_provider_handler_records_failed_attempt_without_leaking_error(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health-failure.sqlite3"))
         class FailingProvider(FakeProvider):
