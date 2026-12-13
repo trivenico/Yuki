@@ -373,6 +373,22 @@ class DurableTaskEngine:
             c.commit()
         return self.get_task(task_id)
 
+    def list_expired_tasks(self, *, task_types):
+        """Return bounded task records whose worker leases have expired."""
+        if (not isinstance(task_types, (tuple, list)) or not 1 <= len(task_types) <= 32
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 128 for value in task_types)
+                or len(set(task_types)) != len(task_types)):
+            raise ValueError("task_types must contain 1..32 unique bounded task type names")
+        now = self.clock()
+        placeholders = ",".join("?" for _ in task_types)
+        with closing(self._connect()) as c:
+            rows = c.execute(
+                "SELECT * FROM tasks WHERE state='running' AND lease_until<=? "
+                f"AND task_type IN ({placeholders}) ORDER BY lease_until,created_at,id",
+                (now, *task_types),
+            ).fetchall()
+        return [self._decode(row) for row in rows]
+
     def recover_expired_leases(self, *, unknown_outcome_task_types=()):
         if (not isinstance(unknown_outcome_task_types, (tuple, list))
                 or len(unknown_outcome_task_types) > 32
