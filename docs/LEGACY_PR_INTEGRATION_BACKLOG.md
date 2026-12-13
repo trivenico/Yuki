@@ -10,6 +10,7 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 ## Active integration lineage — 13 December 2026
 
 - Use PR #1555 (`integration/web-specialist-control-plane`) as the active hosted-control-plane base. It is a descendant of PR #1498's shared Yuki application runtime and carries the 100-profile catalog, authenticated web control plane, manifest governance, audit, and supervised worker foundations.
+- Merge dependency order for this lineage is #1495 → #1498 → #1551 → #1552 → #1553 → #1554 → #1555 → #1578. At this audit, #1552 and #1554 report merge conflicts/need branch reconciliation; resolve those parent PRs before attempting to merge the top of the stack.
 - PR #1578 is the provider-health integration branch stacked on #1555. It preserves the host activation registry while adding provider-specific live probes and outcome telemetry; it must not be replaced wholesale with older specialist-worker files that remove activation enforcement.
 - Desktop specialist routing and session-bound task authorization are included in the same recovery branch. Desktop task persistence and worker-cycle parity are still open work.
 - PR #1572 was closed as a duplicate and its branch is not the release integration base. Do not stack new work on that closed lineage.
