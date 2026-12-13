@@ -296,7 +296,11 @@ def task_permission_authorizer(auth_service, *, session_token_provider):
             user = auth_service.resolve_session(token)
         except Exception:
             return False
-        return user is not None and user.user_id == actor_id and permission in user.permissions
+        return (
+            user is not None
+            and user.user_id == actor_id
+            and permission in user.permissions
+        )
 
     return authorize
 
