@@ -21,8 +21,16 @@ on:
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   push:
-    branches: [main, integration/posix-ready-worker-fleet]
+    branches: [main, integration/worker-fleet-operations-audit]
     paths:
+      - 'automation/worker_fleet_audit.py'
+      - 'automation/worker_fleet_observability.py'
+      - 'automation/posix_multiprocessing_worker_adapter.py'
+      - 'automation/worker_host_bootstrap.py'
+      - 'automation/specialist_worker_deployment.py'
+      - 'tests/test_worker_fleet_audit.py'
+      - 'tests/test_posix_multiprocessing_worker_adapter.py'
+      - 'tests/test_specialist_worker_deployment.py'
       - 'automation/worker_process_manager.py'
       - 'automation/worker_supervisor.py'
       - 'automation/specialist_worker.py'
