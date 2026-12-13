@@ -106,6 +106,31 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.controller.list_specialists()
 
+    def test_worker_cycle_requires_live_session_and_explicit_supervisor(self):
+        class FakeSupervisor:
+            def __init__(self):
+                self.calls = 0
+
+            def run_cycle(self):
+                self.calls += 1
+                return "bounded-cycle"
+
+        supervisor = FakeSupervisor()
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            worker_supervisor=supervisor,
+        )
+        self.assertEqual(controller.run_worker_cycle(), "bounded-cycle")
+        self.assertEqual(supervisor.calls, 1)
+        self.auth.revoke_session(self.identity.session_id)
+        with self.assertRaises(PermissionError):
+            controller.run_worker_cycle()
+        self.assertEqual(supervisor.calls, 1)
+
+    def test_worker_cycle_fails_closed_when_not_composed(self):
+        with self.assertRaisesRegex(RuntimeError, "not configured"):
+            self.controller.run_worker_cycle()
+
     def test_plan_proposal_is_separate_from_dispatch(self):
         plan = self.controller.propose_agent_plan("Research this topic")
         self.assertEqual(len(plan.subtasks), 1)
