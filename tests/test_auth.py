@@ -38,6 +38,18 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertNotIn("workers:read", user.permissions)
         self.assertNotIn("workers:manage", user.permissions)
 
+    def test_operator_receives_worker_read_but_not_worker_manage(self):
+        self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
+        self.auth.create_account("operator.user", "Another secure password 4!")
+        with self.auth._connect() as db:
+            db.execute(
+                "UPDATE auth_users SET role='operator' WHERE username=?",
+                ("operator.user",),
+            )
+        session = self.auth.authenticate("operator.user", "Another secure password 4!")
+        self.assertIn("workers:read", session.user.permissions)
+        self.assertNotIn("workers:manage", session.user.permissions)
+
     def test_login_stores_only_session_hash_and_logout_revokes(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")
         session = self.auth.authenticate("ALICE.USER", "A sufficiently long password 3!")
