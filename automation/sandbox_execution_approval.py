@@ -121,6 +121,7 @@ class SQLiteSandboxExecutionApprovalStore:
                 JOIN auth_users u ON u.user_id=s.user_id
                 WHERE a.approval_id=? AND a.actor_id=? AND a.task_id=?
                   AND a.task_fingerprint=? AND a.status='approved'
+                  AND a.actor_id=s.user_id
                   AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled=0
                   AND u.role IN ('admin','operator')""",
                 (approval.approval_id, approval.actor_id, task.task_id,
