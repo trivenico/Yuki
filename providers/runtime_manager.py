@@ -124,19 +124,18 @@ class ProviderRuntimeManager:
                 with manager._lock:
                     if manager._closed:
                         raise RuntimeError("provider_runtime_closed")
+                    name = manager.config.get("provider")
+                    if not isinstance(name, str) or not name.strip():
+                        raise RuntimeError("selected_provider_unavailable")
+                    # Capture the selected identity before probing so failed
+                    # probes are attributed to the provider that actually failed.
+                    generation_context.provider_id = name.strip().lower()
                     provider = getattr(manager.adapter, "provider", None)
                     if provider is None:
                         raise RuntimeError("selected_provider_unavailable")
                     probe = getattr(provider, "probe", None)
                     if not callable(probe) or probe() is not True:
                         raise RuntimeError("selected_provider_live_probe_failed")
-                    # Capture identity only after the selected provider passes its
-                    # live probe, while the same manager lock still protects the
-                    # provider object and selection from replacement.
-                    name = manager.config.get("provider")
-                    if not isinstance(name, str) or not name.strip():
-                        raise RuntimeError("selected_provider_unavailable")
-                    generation_context.provider_id = name.strip().lower()
                     generate = getattr(provider, "generate", None)
                     if not callable(generate):
                         raise RuntimeError("selected_provider_text_generation_unsupported")
