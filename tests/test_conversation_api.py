@@ -449,6 +449,71 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+    def test_authenticated_stream_uses_request_capability_protocol(self):
+        invoked = []
+        class Allow:
+            def authorize_tool(self, name):
+                return name == "stream.echo"
+
+        protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {"stream.echo": lambda raw: invoked.append(raw) or "stream-handler"}, Allow()
+        ))
+        class Capability:
+            def __init__(self):
+                self.protocol = protocol
+            def tools_for_user(self, user):
+                return [{"type": "function", "function": {
+                    "name": "stream.echo", "description": "stream request capability",
+                    "parameters": {"type": "object", "properties": {
+                        "value": {"type": "string"}}, "required": ["value"]},
+                }}]
+
+        turns = []
+        def model(**kwargs):
+            turns.append(True)
+            if len(turns) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "stream-call", "name": "stream.echo",
+                     "arguments": {"value": "stream-bound"}},
+                ]}}
+            self.assertIn("stream-handler", kwargs["messages"][-1]["content"])
+            return {"text": "stream capability completed", "tool_calls": {"tool_calls": []}}
+
+        self.app.conversations.agent_loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, _NoApprovals()))
+        )
+        self.app.tool_capability_for_user = lambda user: Capability()
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        async def run():
+            body = json.dumps({
+                "content": "Use stream capability", "request_id": "stream-capability-1",
+                "expected_version": 0,
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 200)
+        stream = b"".join(item.get("body", b"") for item in sent[1:]).decode()
+        self.assertIn("event: completed", stream)
+        self.assertIn("stream capability completed", stream)
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(json.loads(invoked[0]), {"value": "stream-bound"})
+
     def test_authenticated_stream_rejects_invalid_tool_schemas_before_sse(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
