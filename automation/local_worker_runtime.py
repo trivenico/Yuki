@@ -19,6 +19,7 @@ from automation.specialist_worker import (
 from automation.task_runtime import TaskRuntime
 from automation.worker_supervisor import WorkerSupervisor
 from automation.workflow_store import WorkflowRunStore
+from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
 
 LOCAL_OPERATOR_ACTOR = "local-operator"
 WORKER_SERVICE_ACTOR = "yuki-worker-service"
@@ -78,18 +79,19 @@ def build_local_worker_runtime(
         WorkflowRunStore(database_path),
         authorize=authorize,
     )
+    base_agents = [
+        SpecialistAgent(
+            agent_id=role,
+            name=f"Yuki {role.title()} Specialist",
+            capabilities=frozenset({role}),
+            action="emit",
+        )
+        for role in ("research", "coding", "testing", "reporting")
+    ]
     coordinator = SpecialistAgentCoordinator(
         runtime,
         database_path,
-        [
-            SpecialistAgent(
-                agent_id=role,
-                name=f"Yuki {role.title()} Specialist",
-                capabilities=frozenset({role}),
-                action="emit",
-            )
-            for role in ("research", "coding", "testing", "reporting")
-        ],
+        (*base_agents, *build_specialist_agents()),
         authorize=lambda actor_id, action, _resource: (
             actor_id == LOCAL_OPERATOR_ACTOR
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel"}
@@ -104,6 +106,7 @@ def build_local_worker_runtime(
         )
     else:
         handlers = build_provider_specialist_handlers(provider)
+    handlers = {**handlers, **build_specialist_handlers(handlers)}
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
