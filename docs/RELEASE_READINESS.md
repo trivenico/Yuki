@@ -1,6 +1,8 @@
 # Yuki release readiness and progress
 
 **Snapshot:** 13 December 2026  
+**Latest integration update:** PR #1498 head `849292a27be7422b8c77ba6979899756155c935c` adds request-scoped capability binding from authenticated API schema resolution through the guarded execution protocol. Regression tests were added, but no workflow runs or combined status checks were returned for this exact head at the latest check. PR remains open/draft; GitHub currently reports mergeable=false. This work does not change the NOT READY release decision.
+
 **Overall estimate:** approximately **40% of the intended personal-assistant MVP** (last substantive estimate; not recalculated in this update). This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
 
 ## What the percentage means
