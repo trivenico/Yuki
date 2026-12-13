@@ -178,6 +178,102 @@
       list.append(message);
     }
   };
+  const auditNode = (tag, className, value) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (value !== undefined) node.textContent = String(value);
+    return node;
+  };
+  const renderSpecialistAuditEvents = (container, events) => {
+    container.replaceChildren();
+    if (!events.length) {
+      container.append(auditNode("p", "integration-empty", "No audit events matched this query."));
+      return;
+    }
+    events.forEach((event) => {
+      const card = auditNode("article", "specialist-audit-event");
+      const heading = auditNode("div", "specialist-audit-event-heading");
+      heading.append(
+        auditNode("strong", "", (event.event_type || "Audit event") + " · " + (event.outcome || "unknown")),
+        auditNode("span", "", "#" + event.sequence)
+      );
+      card.append(
+        heading,
+        auditNode("p", "specialist-audit-detail",
+          (event.occurred_at || "Timestamp unavailable") + " · " +
+          (event.payload && event.payload.agent_id || "Agent unknown")),
+        auditNode("p", "specialist-audit-correlation", "Correlation: " + (event.correlation_id || "Unavailable"))
+      );
+      if (typeof event.correlation_id === "string" && event.correlation_id) {
+        const trace = auditNode("button", "quiet-button", "Inspect invocation trace");
+        trace.type = "button";
+        trace.addEventListener("click", async () => {
+          trace.disabled = true;
+          try {
+            const result = await api("/v1/specialist-tool-audit/correlations/" +
+              encodeURIComponent(event.correlation_id));
+            renderSpecialistAuditEvents(container, result.events || []);
+          } catch (error) {
+            toast("Invocation trace unavailable: " + error.message);
+          } finally {
+            trace.disabled = false;
+          }
+        });
+        card.append(trace);
+      }
+      container.append(card);
+    });
+  };
+  const loadSpecialistAuditStatus = async (verifyIntegrity = false) => {
+    const statusNode = $("specialist-audit-status");
+    if (!statusNode || !state.user) return;
+    statusNode.replaceChildren(auditNode("p", "integration-empty", "Loading audit status…"));
+    try {
+      const result = await api("/v1/specialist-tool-audit/status");
+      const capacity = result.capacity || {};
+      statusNode.replaceChildren();
+      statusNode.append(
+        auditNode("p", "specialist-audit-metric",
+          "Entries: " + (capacity.entries ?? "—") + " / " + (capacity.capacity ?? "—")),
+        auditNode("p", "specialist-audit-metric",
+          "Remaining: " + (capacity.remaining ?? "—") +
+          (capacity.capacity_reached ? " · CAPACITY REACHED" : "")),
+      );
+      if (verifyIntegrity) {
+        statusNode.append(auditNode("p", "integration-empty", "Verifying the complete ledger…"));
+        const integrity = await api("/v1/specialist-tool-audit/integrity");
+        const proof = integrity.integrity || {};
+        statusNode.append(auditNode("p", "specialist-audit-metric",
+          "Chain integrity: " + (proof.valid === true ? "VALID" : "INVALID") +
+          " · " + (proof.verified_entries ?? 0) + " entries verified"));
+      } else {
+        statusNode.append(auditNode("p", "integration-empty",
+          "Full chain verification is available on demand."));
+      }
+    } catch (error) {
+      statusNode.replaceChildren(auditNode("p", "integration-empty",
+        error.message === "forbidden" ? "Audit inspection requires agents:read." :
+          "Audit operations unavailable: " + error.message));
+    }
+  };
+  const searchSpecialistAudit = async () => {
+    const results = $("specialist-audit-results");
+    if (!results || !state.user) return;
+    const agentId = $("specialist-audit-agent").value.trim();
+    const correlationId = $("specialist-audit-correlation").value.trim();
+    const query = new URLSearchParams({ limit: "100" });
+    if (agentId) query.set("agent_id", agentId);
+    if (correlationId) query.set("correlation_id", correlationId);
+    results.replaceChildren(auditNode("p", "integration-empty", "Loading audit history…"));
+    try {
+      const result = await api("/v1/specialist-tool-audit?" + query.toString());
+      renderSpecialistAuditEvents(results, result.events || []);
+    } catch (error) {
+      results.replaceChildren(auditNode("p", "integration-empty",
+        error.message === "forbidden" ? "Audit inspection requires agents:read." :
+          "Specialist audit unavailable: " + error.message));
+    }
+  };
   const handleOAuthCallback = async () => {
     const segments = window.location.pathname.split("/");
     const provider = segments.length === 4 && segments[1] === "oauth" &&
@@ -286,7 +382,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadSpecialistAuditStatus(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -313,6 +409,9 @@
   });
   $("new-chat").addEventListener("click", () => newConversation().catch((error) => toast(error.message)));
   $("refresh-integrations").addEventListener("click", () => loadIntegrations());
+  $("refresh-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus());
+  $("verify-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus(true));
+  $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
   $("cancel-button").addEventListener("click", async () => {
@@ -329,7 +428,7 @@
       const identity = await api("/v1/auth/me"); state.user = identity.user;
       const data = await api("/v1/conversations"); state.conversations = data.conversations || [];
       showChat(); $("account-label").textContent = state.user.username;
-      await loadProviderStatus(); await loadIntegrations(); await handleOAuthCallback(); await loadConversations();
+      await loadProviderStatus(); await loadIntegrations(); await loadSpecialistAuditStatus(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (_) { signOut(false); }
   };
