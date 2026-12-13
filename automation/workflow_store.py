@@ -64,6 +64,8 @@ def _strict_json_loads(encoded: str, limit: int, field: str):
     if not isinstance(encoded, str) or len(encoded) > limit:
         raise ValueError(f"Stored {field} exceeds its size limit.")
     try:
+        if len(encoded.encode("utf-8")) > limit:
+            raise ValueError(f"Stored {field} exceeds its size limit.")
         value = json.loads(encoded, parse_constant=_reject_json_constant)
         return validate_agent_result(value, max_bytes=limit)
     except (TypeError, ValueError, RecursionError) as exc:
