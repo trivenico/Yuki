@@ -225,9 +225,11 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                 catalog_factory=_catalog,
             )
             selected = manager.create_selected_adapter()
+            self.assertEqual(selected.provider_id, "openai")
             self.assertTrue(selected.is_available())
             self.assertEqual(selected.generate("hello"), "initial:hello")
             manager.select("ollama")
+            self.assertEqual(selected.provider_id, "ollama")
             self.assertEqual(selected.generate("hello"), "ollama:hello")
             manager.close()
             self.assertFalse(selected.is_available())
