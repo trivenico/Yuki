@@ -1,5 +1,7 @@
 import asyncio
+import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -106,6 +108,44 @@ class MemoryConsentApiTests(unittest.TestCase):
                 self.assertEqual(status, 400)
                 self.assertEqual(response["error"], "explicit_confirmation_required")
         self.assertFalse(self.consent.is_enabled(self.user.user_id))
+
+    def test_owner_memory_store_rejects_symlink_and_hardlink_files(self):
+        self.consent.set_enabled(self.user.user_id, True)
+        namespace = self.root / "owner-memory" / hashlib.sha256(
+            self.user.user_id.encode("utf-8")
+        ).hexdigest()
+        namespace.mkdir(parents=True, exist_ok=True)
+        target = self.root / "outside-memory.json"
+        target.write_text("[]", encoding="utf-8")
+        memory_file = namespace / "memory.json"
+        try:
+            memory_file.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaisesRegex(RuntimeError, "owner_memory_file_unsafe"):
+            self.memory_service.remember(self.user, "must not follow symlink")
+        memory_file.unlink()
+        try:
+            os.link(target, memory_file)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links unavailable")
+        with self.assertRaisesRegex(RuntimeError, "owner_memory_file_unsafe"):
+            self.memory_service.remember(self.user, "must not follow hard link")
+        self.assertEqual(target.read_text(encoding="utf-8"), "[]")
+
+    def test_owner_memory_store_rejects_symlinked_owner_namespace(self):
+        self.consent.set_enabled(self.user.user_id, True)
+        root = self.root / "owner-memory"
+        root.mkdir(parents=True, exist_ok=True)
+        namespace = root / hashlib.sha256(self.user.user_id.encode("utf-8")).hexdigest()
+        outside = self.root / "outside-owner"
+        outside.mkdir()
+        try:
+            namespace.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaisesRegex(RuntimeError, "owner_memory_namespace_unsafe"):
+            self.memory_service.remember(self.user, "must not cross owner namespace")
 
     def test_memory_crud_requires_consent_and_is_owner_scoped(self):
         status, payload = self.request("GET", "/v1/memory", self.token)
