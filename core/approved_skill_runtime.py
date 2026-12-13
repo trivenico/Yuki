@@ -28,6 +28,7 @@ class ApprovedSkillRuntime:
         self.audit = audit
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         self._approved_candidates: dict[str, SkillCandidate] = {}
+        self._approved_instances: dict[str, Any] = {}
 
     def discover(self, root):
         return self.wiring.discover(root)
@@ -47,6 +48,7 @@ class ApprovedSkillRuntime:
         for candidate in eligible:
             if candidate.name in wired:
                 self._approved_candidates[candidate.name] = candidate
+                self._approved_instances[candidate.name] = trusted_instances[candidate.name]
         return wired
 
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
@@ -54,8 +56,8 @@ class ApprovedSkillRuntime:
         if candidate is None or not self.approval_store.is_approved(candidate):
             raise ValueError("Cannot approve invocation without current persistent skill approval.")
         skill = self.registry.get(skill_name)
-        if skill is None:
-            raise ValueError("Cannot approve an invocation for an unregistered skill.")
+        if skill is None or skill is not self._approved_instances.get(skill_name):
+            raise ValueError("Registered skill identity changed after persistent review.")
         self.invocation_approvals.approve(skill_name, argument)
 
     def invoke(self, skill_name: str, argument: str = "") -> SkillInvocationResult:
@@ -114,4 +116,5 @@ class ApprovedSkillRuntime:
             argument,
             approvals=self.invocation_approvals,
             audit=self.audit,
+            expected_skill=self._approved_instances.get(skill_name),
         )
