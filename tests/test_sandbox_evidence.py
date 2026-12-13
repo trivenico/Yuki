@@ -1,4 +1,6 @@
 import unittest
+from dataclasses import replace
+from unittest.mock import patch
 
 from core.sandbox_evidence import (
     SandboxEvidenceChallenge, SandboxEvidenceError, SandboxEvidenceVerifier,
@@ -115,6 +117,36 @@ class SandboxEvidenceTests(unittest.TestCase):
         stale = self.report(observed_at_unix_ns=NOW - 31_000_000_000)
         with self.assertRaisesRegex(SandboxEvidenceError, "older than 30"):
             self.verifier().verify(self.challenge, stale, self.manifest, now_unix_ns=NOW + 1)
+
+    def test_rejects_malformed_control_tuples_and_empty_required_policy(self):
+        verifier = self.verifier()
+        malformed = replace(self.report(), controls=(("rootless", True), ("rootless", True)))
+        with self.assertRaisesRegex(SandboxEvidenceError, "malformed or duplicated"):
+            verifier.verify(self.challenge, malformed, self.manifest, now_unix_ns=NOW + 1)
+        malformed = replace(self.report(), controls=(("rootless", 1),))
+        with self.assertRaisesRegex(SandboxEvidenceError, "malformed or duplicated"):
+            verifier.verify(self.challenge, malformed, self.manifest, now_unix_ns=NOW + 1)
+        with self.assertRaisesRegex(SandboxEvidenceError, "non-empty"):
+            SandboxEvidenceVerifier(issuer_keys={ISSUER: KEY}, required_controls=frozenset())
+
+    def test_nonce_replay_cache_fails_closed_at_bounded_capacity(self):
+        verifier = self.verifier()
+        first_report = self.report()
+        second_challenge = SandboxEvidenceChallenge(
+            nonce="e" * 64, execution_id="exec-456",
+            manifest_digest=self.manifest.digest,
+            expires_at_unix_ns=NOW + 60_000_000_000,
+        )
+        second_report = sign_host_evidence(
+            second_challenge, issuer_id=ISSUER, runtime_id="container:def456",
+            host_boot_id="d" * 64, process_id=4322,
+            process_start_time_ticks=987655, controls=self.controls,
+            unknown_controls=(), signing_key=KEY, observed_at_unix_ns=NOW,
+        )
+        with patch("core.sandbox_evidence._MAX_USED_NONCES", 1):
+            verifier.verify(self.challenge, first_report, self.manifest, now_unix_ns=NOW + 1)
+            with self.assertRaisesRegex(SandboxEvidenceError, "capacity reached"):
+                verifier.verify(second_challenge, second_report, self.manifest, now_unix_ns=NOW + 1)
 
     def test_rejects_weak_signing_key_and_malformed_observations(self):
         with self.assertRaises(SandboxEvidenceError):
