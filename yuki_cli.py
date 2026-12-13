@@ -56,6 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
     capability_commands = capabilities.add_subparsers(dest="capability_command", required=True)
     capability_commands.add_parser("list", help="List capability manifest entries and evidence status")
 
+    skills = sub.add_parser("skills", help="Inspect local skill candidates safely")
+    skill_commands = skills.add_subparsers(dest="skill_command", required=True)
+    skill_commands.add_parser("scan", help="Statically scan skills without importing or executing them")
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -234,6 +238,30 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "skills" and args.skill_command == "scan":
+        try:
+            from skills.skill_catalog import discover_skill_candidates
+            report = discover_skill_candidates(Path(__file__).resolve().parent / "skills")
+            payload = {
+                "discovery_mode": "static_ast_no_import",
+                "candidates": [
+                    {
+                        "module": item.module,
+                        "class_names": list(item.class_names),
+                        "declared_names": list(item.declared_names),
+                        "has_execute_method": item.has_execute_method,
+                    }
+                    for item in report.candidates
+                ],
+                "skipped": list(report.skipped),
+                "failed": list(report.failed),
+            }
+            _write_json(payload, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki skill scan failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "capabilities":
         try:
