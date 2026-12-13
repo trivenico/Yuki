@@ -106,5 +106,30 @@ class ExternalSkillCatalogTests(unittest.TestCase):
             self.catalog.get("google.test-research")
 
 
+
+    def test_catalog_rejects_symlinked_record(self):
+        import os
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks are unavailable")
+        self.stage()
+        record = next((self.root / "catalog").glob("*.json"))
+        target = self.root / "outside.json"
+        target.write_text(record.read_text(encoding="utf-8"), encoding="utf-8")
+        record.unlink()
+        try:
+            record.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation is not permitted")
+        self.assertEqual(self.catalog.list(), [])
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            self.catalog.get("google.test-research")
+
+    def test_catalog_directory_is_private_on_posix(self):
+        import os
+        if os.name != "posix":
+            self.skipTest("POSIX permissions only")
+        self.assertEqual((self.root / "catalog").stat().st_mode & 0o777, 0o700)
+
+
 if __name__ == "__main__":
     unittest.main()
