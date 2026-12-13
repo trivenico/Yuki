@@ -1,9 +1,18 @@
 import unittest
 
-from integrated_terminal import _close_owned_provider
+from integrated_terminal import _build_planner, _close_owned_provider
 
 
 class TerminalProviderLifecycleTests(unittest.TestCase):
+    def test_builds_bounded_planner_from_runtime_configuration(self):
+        planner = _build_planner({"max_agent_steps": 3})
+        self.assertEqual(planner.max_steps, 3)
+
+    def test_rejects_invalid_planner_limit_during_runtime_composition(self):
+        for invalid in (0, 11, True, "3"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                _build_planner({"max_agent_steps": invalid})
+
     def test_closes_owned_provider_once(self):
         class Provider:
             def __init__(self):
