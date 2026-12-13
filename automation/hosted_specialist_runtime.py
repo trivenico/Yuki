@@ -17,7 +17,11 @@ from automation.agent_health import AgentHealthStore
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.event_inbox import EventInboxStore
-from automation.specialist_worker import build_provider_specialist_handlers
+from automation.specialist_worker import (
+    build_handlers_from_provider_manager,
+    build_provider_specialist_handlers,
+)
+from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 
@@ -61,11 +65,15 @@ class HostedSpecialistRuntime:
     deployment_supervisor: AgentDeploymentSupervisor
     tool_audit_store: SpecialistToolAuditStore
     event_inbox_store: EventInboxStore
+    provider_health_store: ProviderHealthStore | None = None
 
 
 def build_hosted_specialist_runtime(
     workspace: str | Path,
     provider_adapter,
+    *,
+    provider_manager=None,
+    provider_health_store: ProviderHealthStore | None = None,
 ) -> HostedSpecialistRuntime:
     """Build a fail-closed hosted specialist control plane for API composition.
 
@@ -79,6 +87,12 @@ def build_hosted_specialist_runtime(
     provider._current()
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
+    if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
+        raise TypeError("provider_health_store must be a ProviderHealthStore")
+    if provider_health_store is not None and provider_manager is None:
+        raise ValueError("provider_health_store requires provider_manager")
+    if provider_manager is not None and provider_health_store is None:
+        provider_health_store = ProviderHealthStore(str(root / "provider-health.sqlite3"))
 
     role_names = ("research", "coding", "testing", "reporting")
     base_agents = tuple(
@@ -93,7 +107,15 @@ def build_hosted_specialist_runtime(
     specialist_agents = build_specialist_agents()
     agents = (*base_agents, *specialist_agents)
 
-    role_handlers = build_provider_specialist_handlers(provider)
+    if provider_manager is not None:
+        role_handlers = build_handlers_from_provider_manager(
+            provider_manager,
+            {role: role for role in role_names},
+            provider_health_store=provider_health_store,
+            provider_ids={role: "selected-provider" for role in role_names},
+        )
+    else:
+        role_handlers = build_provider_specialist_handlers(provider)
     handlers = {**role_handlers, **build_specialist_handlers(role_handlers)}
     if set(handlers) != {agent.agent_id for agent in agents}:
         raise RuntimeError("host_specialist_handler_catalog_mismatch")
@@ -155,4 +177,5 @@ def build_hosted_specialist_runtime(
         deployment_supervisor=deployment_supervisor,
         tool_audit_store=tool_audit_store,
         event_inbox_store=event_inbox_store,
+        provider_health_store=provider_health_store,
     )

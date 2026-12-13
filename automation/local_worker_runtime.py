@@ -11,6 +11,8 @@ from pathlib import Path
 from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_activation import AgentActivationRegistry
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
@@ -36,6 +38,8 @@ class LocalWorkerRuntime:
     coordinator: SpecialistAgentCoordinator
     operator_actor_id: str
     approval_session_id: str
+    activation_registry: AgentActivationRegistry | None = None
+    agent_health_store: AgentHealthStore | None = None
     provider_health_store: ProviderHealthStore | None = None
 
 
@@ -48,6 +52,9 @@ def build_local_worker_runtime(
     allow_cloud: bool = False,
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
+    activation_registry: AgentActivationRegistry | None = None,
+    agent_health_store: AgentHealthStore | None = None,
+    provider_health_store: ProviderHealthStore | None = None,
 ) -> LocalWorkerRuntime:
     """Build shared SQLite task state and provider-backed specialists.
 
@@ -62,6 +69,14 @@ def build_local_worker_runtime(
         raise ValueError("provider_preferences and allow_cloud require provider_manager.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
+    if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
+        raise TypeError("activation_registry must be an AgentActivationRegistry")
+    if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
+        raise TypeError("agent_health_store must be an AgentHealthStore")
+    if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
+        raise TypeError("provider_health_store must be a ProviderHealthStore")
+    if provider_health_store is not None and provider_manager is None:
+        raise ValueError("provider_health_store requires provider_manager.")
     root = Path(workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
@@ -101,11 +116,11 @@ def build_local_worker_runtime(
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel"}
         ),
     )
-    provider_health_store = None
     if provider_manager is not None:
-        provider_health_store = ProviderHealthStore(
-            str(root / "provider-health.sqlite3"),
-        )
+        if provider_health_store is None:
+            provider_health_store = ProviderHealthStore(
+                str(root / "provider-health.sqlite3"),
+            )
         role_handlers = build_handlers_from_provider_manager(
             provider_manager,
             {role: role for role in role_names},
@@ -120,11 +135,14 @@ def build_local_worker_runtime(
         **role_handlers,
         **build_specialist_handlers(role_handlers),
     }
+    if activation_registry is not None and set(handlers) != set(activation_registry.handler_bindings):
+        raise ValueError("activation_registry_handler_catalog_mismatch")
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
+        activation_registry=activation_registry,
         owner_id_provider=lambda: LOCAL_OPERATOR_ACTOR,
     )
     supervisor = WorkerSupervisor(
@@ -133,6 +151,7 @@ def build_local_worker_runtime(
         max_tasks_per_cycle=max_tasks_per_cycle,
         recovery_limit=10,
         max_workers=max_workers,
+        agent_health_store=agent_health_store,
     )
     return LocalWorkerRuntime(
         runtime=runtime,
@@ -140,5 +159,7 @@ def build_local_worker_runtime(
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
         approval_session_id=token_urlsafe(32),
+        activation_registry=activation_registry,
+        agent_health_store=agent_health_store,
         provider_health_store=provider_health_store,
     )
