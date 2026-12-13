@@ -60,6 +60,9 @@ class SkillRegistry:
         self.skill_pack_load_errors = []
         for skill in skills:
             self.register(skill)
+        # The constructor is the trusted bootstrap boundary. Later registrations
+        # are not trusted merely because they reuse a familiar skill name.
+        self.trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):
         name = getattr(skill, "name", None)
