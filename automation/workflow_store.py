@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 from core.sqlite_file_security import prepare_private_sqlite_path
+from core.agent_results import validate_agent_result
 import secrets
 import sqlite3
 from typing import Any
@@ -57,9 +58,13 @@ def _now() -> str:
 
 def _bounded_json(value: Any, limit: int, field: str) -> str:
     try:
-        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field} must be JSON-serializable.") from exc
+        safe_value = validate_agent_result(value, max_bytes=limit)
+        encoded = json.dumps(
+            safe_value, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        )
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError(f"{field} must be bounded strict JSON.") from exc
     if len(encoded.encode("utf-8")) > limit:
         raise ValueError(f"{field} exceeds the {limit}-byte limit.")
     return encoded
