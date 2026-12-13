@@ -58,6 +58,36 @@ class ContextBoundToolHandlerTests(unittest.TestCase):
                 self.assertTrue(handler.invoke_with_context(argument, self.context))
         self.assertEqual(self.calls, [])
 
+    def test_duplicate_json_keys_are_rejected_before_authorization(self):
+        handler = self._handler()
+        result = handler.invoke_with_context('{"resource":"a","resource":"b"}', self.context)
+        self.assertIn("valid bounded JSON", result)
+        self.assertEqual(self.authorization_calls, [])
+        self.assertEqual(self.calls, [])
+
+    def test_nested_arguments_are_immutable_for_both_callbacks(self):
+        observed = []
+
+        def authorize(_context, arguments):
+            with self.assertRaises(TypeError):
+                arguments["nested"]["value"] = "changed"
+            with self.assertRaises((AttributeError, TypeError)):
+                arguments["items"].append("changed")
+            return True
+
+        def execute(_context, arguments):
+            observed.append((arguments["nested"]["value"], arguments["items"]))
+            return "ok"
+
+        handler = ContextBoundToolHandler(authorize, execute)
+        self.assertEqual(
+            handler.invoke_with_context(
+                '{"nested":{"value":"original"},"items":["a"]}', self.context
+            ),
+            "ok",
+        )
+        self.assertEqual(observed, [("original", ("a",))])
+
     def test_oversized_arguments_are_rejected_before_authorization(self):
         handler = self._handler()
         result = handler.invoke_with_context('{"x":"' + ("a" * 9000) + '"}', self.context)
