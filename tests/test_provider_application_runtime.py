@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from automation.provider_health import ProviderHealthStore
 from core.provider_application_runtime import (
     ProviderApplicationRuntime,
     build_provider_application_runtime,
@@ -54,6 +55,20 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "provider_application_runtime_closed"):
             runtime.catalog()
 
+    def test_provider_switch_invalidates_previous_health_probe_until_retested(self):
+        with tempfile.TemporaryDirectory() as directory:
+            health = ProviderHealthStore(str(Path(directory) / "provider-health.sqlite3"))
+            health.record_probe(provider_id="ollama", available=True)
+            manager = Mock()
+            manager.config = {"provider": "ollama"}
+            runtime = ProviderApplicationRuntime(
+                manager, object(), object(), health_store=health,
+            )
+            runtime.select("openai")
+            self.assertFalse(health.provider_available("openai"))
+            runtime.record_provider_probe(available=True)
+            self.assertTrue(health.provider_available("openai"))
+            runtime.close()
     def test_manager_construction_failure_closes_initial_provider(self):
         provider = Mock()
         adapter = SimpleNamespace(provider=provider, stream_model=Mock())
