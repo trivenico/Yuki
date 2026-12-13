@@ -67,6 +67,7 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 - `python main.py skills manifests` discovers bounded JSON skill manifests and reports their digest, requested permissions, and pending-review status; it does not import entrypoints or execute skills.
 - `python main.py skills approve SKILL_NAME` asks for confirmation and records approval for the current manifest digest in the local workspace database. This approves metadata only; it does not trust, import, register, or execute the skill.
 - `python main.py skills approvals list` lists persisted approvals and revocations.
+- `python main.py skills approvals audit` compares persisted approvals with current manifests and labels stale, missing, and revoked records without enabling execution.
 - `python main.py skills revoke SKILL_NAME --sha256 DIGEST` revokes one exact manifest digest. A changed manifest has a different digest and requires a fresh review.
 - `python main.py skills audit` compares skill modules with static imports in the built-in registry; it is a heuristic and does not import or execute skills.
 - `python main.py agents catalog list` lists the 100 bounded specialist profiles without starting workers or initializing a provider.
