@@ -17,13 +17,27 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
             str(self.root / "auth.sqlite3"), password_iterations=100_000,
         )
         self.image = "registry.example/yuki@sha256:" + "a" * 64
+        self.docker = self.root / "docker"
+        self._write_docker_stub(rootless=True)
+
+    def _write_docker_stub(self, *, rootless):
+        security = '["name=rootless","name=seccomp"]' if rootless else '["name=seccomp"]'
+        self.docker.write_text(
+            "#!/bin/sh\\n"
+            "printf '%s\\n' "
+            + "'{\\"ServerVersion\\":\\"27.0\\",\\"SecurityOptions\\":"
+            + security
+            + ",\\"CgroupVersion\\":\\"2\\"}'\\n",
+            encoding="utf-8",
+        )
+        self.docker.chmod(0o700)
 
     def _config(self, **overrides):
         config = {
             "workspace": str(self.root),
             "sandbox_execution_enabled": True,
             "sandbox_execution_allowed_images": [self.image],
-            "sandbox_execution_docker_binary": str(Path(sys.executable).resolve()),
+            "sandbox_execution_docker_binary": str(self.docker),
             "sandbox_execution_workspace": "sandbox-workspace",
             "sandbox_execution_worker_id": "runtime-test-worker",
         }
@@ -48,6 +62,19 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
         self.assertIs(runtime.worker.engine, runtime.engine)
         self.assertIs(runtime.submission_service.worker, runtime.worker)
         self.assertFalse(runtime._closed)
+
+    @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
+    def test_rootful_docker_daemon_is_rejected(self):
+        self._write_docker_stub(rootless=False)
+        with self.assertRaisesRegex(RuntimeError, "rootless Docker"):
+            build_sandbox_execution_runtime(self._config(), auth_service=self.auth)
+
+    @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
+    def test_invalid_docker_daemon_diagnostics_fail_closed(self):
+        self.docker.write_text("#!/bin/sh\\nexit 1\\n", encoding="utf-8")
+        self.docker.chmod(0o700)
+        with self.assertRaisesRegex(RuntimeError, "diagnostics"):
+            build_sandbox_execution_runtime(self._config(), auth_service=self.auth)
 
     @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
     def test_workspace_must_remain_inside_yuki_workspace(self):
