@@ -220,7 +220,7 @@ class ConversationAPITests(unittest.TestCase):
                 ]}}
             return {"text": "finished", "tool_calls": {"tool_calls": []}}
 
-        runtime = GuardedToolRuntime({"context.echo": ContextHandler()}, AllowPolicy())
+        runtime = GuardedToolRuntime({"context.echo": ContextHandler()}, AllowPolicy(), context_required_tools={"context.echo"})
         loop = AgentExecutionLoop(model, StructuredToolProtocol(runtime))
         service = ConversationService(
             ConversationStore(Path(self.tempdir.name) / "context-conversations.sqlite"), loop
