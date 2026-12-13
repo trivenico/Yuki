@@ -40,7 +40,8 @@ class TaskRuntimeTests(unittest.TestCase):
         runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, task: (
-                actor in {"alice", "bob"} and action in self.grants
+                (actor in {"alice", "bob"} and action in self.grants)
+                or (actor == "worker-service" and action == "task:recover")
             ),
         )
         alice_task = runtime.enqueue(
@@ -71,6 +72,18 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(claimed.run_id, bob_task.task_id)
         claimed = self.store.claim_next(worker_id="worker-alice", owner_id="alice")
         self.assertEqual(claimed.run_id, alice_task.task_id)
+
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id IN (?, ?)",
+                ("2000-01-01T00:00:00+00:00", bob_task.task_id, alice_task.task_id),
+            )
+        recovered = runtime.recover_expired(
+            actor_id="worker-service", owner_id="alice",
+        )
+        self.assertEqual([item.task_id for item in recovered], [alice_task.task_id])
+        self.assertEqual(self.store.get(alice_task.task_id).state, "interrupted")
+        self.assertEqual(self.store.get(bob_task.task_id).state, "running")
 
     def test_task_listing_requires_separate_capability_and_is_bounded(self):
         first = self.create("list-first")
