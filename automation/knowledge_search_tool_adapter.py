@@ -6,6 +6,7 @@ code. Model arguments contain only the search query and result limit.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Callable
 
 from core.tool_execution_context import ToolExecutionContext
@@ -57,7 +58,7 @@ class KnowledgeSearchTool:
 
         def reject_non_finite_float(value):
             parsed = float(value)
-            if not __import__("math").isfinite(parsed):
+            if not math.isfinite(parsed):
                 raise ValueError("non-finite JSON number")
             return parsed
 
