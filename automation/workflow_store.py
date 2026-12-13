@@ -60,13 +60,22 @@ def _reject_json_constant(_value: str):
     raise ValueError("non_finite_json_constant")
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
 def _strict_json_loads(encoded: str, limit: int, field: str):
     if not isinstance(encoded, str) or len(encoded) > limit:
         raise ValueError(f"Stored {field} exceeds its size limit.")
     try:
         if len(encoded.encode("utf-8")) > limit:
             raise ValueError(f"Stored {field} exceeds its size limit.")
-        value = json.loads(encoded, parse_constant=_reject_json_constant)
+        value = json.loads(encoded, object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant)
         return validate_agent_result(value, max_bytes=limit)
     except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError(f"Stored {field} is not strict bounded JSON.") from exc
