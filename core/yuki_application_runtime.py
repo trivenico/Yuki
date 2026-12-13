@@ -54,8 +54,6 @@ class YukiApplicationRuntime:
         self.conversation_runtime = conversation_runtime
         self.memory_consent_store = memory_consent_store
         self.agent = agent
-        # Constructed in this order; close conversation storage before releasing
-        # the provider borrowed by its model adapter.
         self._lifecycle = ResourceLifecycle((brain_runtime, conversation_runtime))
 
     @property
@@ -95,6 +93,7 @@ def build_yuki_application_runtime(
     *,
     include_skills: bool = False,
     skill_approver: Callable[[Any], bool] | None = None,
+    skill_audit: Callable[[str, str], None] | None = None,
 ) -> YukiApplicationRuntime:
     """Build the shared runtime; optional skills remain explicitly approval-gated."""
     from core.config import load_config
@@ -131,8 +130,6 @@ def build_yuki_application_runtime(
         )
         agent = None
         if include_skills:
-            # Import the full skill catalog only for surfaces that explicitly need it.
-            # A missing approver intentionally creates a fail-closed PermissionGate.
             from core.agent import YukiCoreAgent
             from core.permissions import PermissionGate
             from skills.registry import SkillRegistry
@@ -151,6 +148,7 @@ def build_yuki_application_runtime(
             agent = YukiCoreAgent(
                 registry=registry,
                 permission_gate=PermissionGate(skill_approver),
+                audit=skill_audit,
             )
         consent_store = MemoryConsentStore(workspace / "memory-consent.json")
         memory_for_owner = OwnerMemoryContextFactory(
