@@ -229,3 +229,28 @@ fail closed.
 This is an in-process authority boundary. Handlers and downstream tool adapters
 must still enforce the supplied effective grants at each privileged operation.
 It is not an OS sandbox or a substitute for per-tool authorization.
+
+
+## Specialist manifest governance console
+
+Administrators can review pending submissions in the web workspace. The panel
+uses `GET /v1/agent-manifests/pending`, displays manifest identity, version,
+declared capabilities, requested permissions, submitter, submission time and
+content digest, and loads per-version audit events only on explicit request.
+Approve and reject actions require browser confirmation and submit the exact
+catalog digest to the review endpoint. The server independently enforces
+`agents:manage` and digest/state compare-and-set semantics.
+
+A review decision changes catalog governance state only. Approval does not
+activate a manifest, grant its requested permissions, install executable code
+or launch a worker. Activation remains a separate administrator operation
+guarded by the host handler authority ceiling and manifest-scoped grants.
+
+The administrator-only `GET /v1/agent-manifests/governance` endpoint returns a
+bounded catalog view including pending, approved and revoked states. The UI
+shows approved/revoked history and allows digest-guarded revocation after
+explicit confirmation. Revocation changes catalog state; it does not delete
+the activation pin or forcibly stop a handler already in flight. The activation
+resolver fails closed on subsequent resolutions after revocation. An
+administrator must separately deactivate or replace the stored pin. SQLite
+catalog and activation state remain single-host stores.
