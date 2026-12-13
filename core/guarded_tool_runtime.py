@@ -45,7 +45,7 @@ class GuardedToolRuntime:
                 # Telemetry failure must not bypass or broaden authorization.
                 pass
 
-    def invoke(self, name: str, argument: str = "") -> str:
+    def invoke(self, name: str, argument: str = "", *, execution_context: Any = None) -> str:
         if not isinstance(name, str) or not name or len(name) > 128:
             self._record("invalid", "invalid_name")
             return "Invalid tool name."
@@ -63,7 +63,15 @@ class GuardedToolRuntime:
             self._record(name, "denied")
             return "Tool blocked by Yuki's local security policy."
         try:
-            result = str(self._tools[name](argument))
+            handler = self._tools[name]
+            contextual = getattr(handler, "invoke_with_context", None)
+            if execution_context is not None:
+                if not callable(contextual):
+                    self._record(name, "context_unsupported")
+                    return "Tool requires a context-aware handler."
+                result = str(contextual(argument, execution_context))
+            else:
+                result = str(handler(argument))
         except Exception:
             self._record(name, "failed")
             return "The tool failed. Check the input and try again."
