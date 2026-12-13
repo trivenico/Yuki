@@ -104,10 +104,10 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.yuki_application_runtime.build_local_brain_application_runtime"
         ) as build_brain:
-            with self.assertRaisesRegex(ValueError, "1 to 100"):
+            with self.assertRaisesRegex(ValueError, "1 to 10"):
                 build_yuki_application_runtime({
                     "workspace": directory,
-                    "max_agent_steps": 101,
+                    "max_agent_steps": 11,
                 })
             build_brain.assert_not_called()
 
