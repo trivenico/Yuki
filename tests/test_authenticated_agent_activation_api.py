@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
+from automation.agent_health import AgentHealthStore
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -24,6 +25,7 @@ class _Auth:
         users = {
             "reader": SimpleNamespace(user_id="reader-1", permissions=frozenset({"agents:read"})),
             "admin": SimpleNamespace(user_id="admin-1", permissions=frozenset({"agents:read", "agents:manage"})),
+            "user": SimpleNamespace(user_id="user-1", permissions=frozenset()),
         }
         return users.get(token)
 
@@ -49,8 +51,10 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
                 frozenset({"research"}), frozenset(),
             )},
         )
+        self.health = AgentHealthStore(str(root / "health.sqlite"))
         self.api = AuthenticatedAgentRegistryAPI(
             _App(), _Auth(), coordinator,
+            health_store=self.health,
             agent_manifest_store=self.catalog,
             agent_activation_registry=self.activation,
         )
@@ -79,6 +83,12 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
         start = next(item for item in sent if item["type"] == "http.response.start")
         response = next(item for item in sent if item["type"] == "http.response.body")
         return start["status"], json.loads(response["body"] or b"{}")
+
+    def test_specialist_health_endpoint_requires_agents_read(self):
+        self.assertEqual(self.request("GET", "/v1/agents/health", "user")[0], 403)
+        status, result = self.request("GET", "/v1/agents/health", "reader")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["agents"], [])
 
     def test_activation_requires_admin_and_exact_approved_digest(self):
         path = "/v1/agent-activations/research"
