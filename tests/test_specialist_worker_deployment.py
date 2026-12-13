@@ -1,3 +1,5 @@
+import multiprocessing
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -182,6 +184,10 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             start_posix_worker_fleet(SpecialistWorkerFleet((deployment,)))
         self.assertEqual(self.adapter.started, [])
 
+    @unittest.skipUnless(
+        os.name == "posix" and "fork" in multiprocessing.get_all_start_methods(),
+        "POSIX fork bootstrap only",
+    )
     def test_posix_bootstrap_rejects_multithreaded_host(self):
         deployment = self._build_deployment(
             "research-posix", adapter=PosixMultiprocessingWorkerAdapter(),
