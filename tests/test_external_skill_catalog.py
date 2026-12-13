@@ -124,6 +124,37 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid"):
             self.catalog.get("google.test-research")
 
+    def test_catalog_rejects_hard_linked_record(self):
+        import os
+        if not hasattr(os, "link"):
+            self.skipTest("hard links are unavailable")
+        self.stage()
+        record = next((self.root / "catalog").glob("*.json"))
+        alias = self.root / "record-alias.json"
+        try:
+            os.link(record, alias)
+        except OSError:
+            self.skipTest("hard-link creation is not permitted")
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            self.catalog.get("google.test-research")
+
+    def test_stage_rejects_hard_linked_source(self):
+        import os
+        if not hasattr(os, "link"):
+            self.skipTest("hard links are unavailable")
+        alias = self.root / "source-alias.md"
+        try:
+            os.link(self.source, alias)
+        except OSError:
+            self.skipTest("hard-link creation is not permitted")
+        with self.assertRaisesRegex(ValueError, "private_regular"):
+            self.catalog.stage(
+                alias, skill_id="google.test-research",
+                repository="google/skills",
+                source_path="skills/research/test-research/SKILL.md",
+                commit="a" * 40, license_id="Apache-2.0",
+            )
+
     def test_catalog_directory_is_private_on_posix(self):
         import os
         if os.name != "posix":
