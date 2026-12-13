@@ -275,7 +275,177 @@ def test_capability_binds_protocol_and_per_user_schema_exposure():
     assert capability.tools_for_user(Principal())[0]["function"]["name"] == "knowledge.search"
 
 
+def test_capability_schema_and_registered_handler_execute_through_agent_loop():
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_capability
+    from core.agent_execution_loop import AgentExecutionLoop
+
+    class Policy:
+        def authorize_tool(self, name):
+            return name == "knowledge.search"
+
+    _, auth, repository = build()
+    capability = build_knowledge_search_capability(
+        {}, Policy(), auth, repository,
+        workspace_resolver=lambda principal: "workspace-trusted",
+        context_required_tools=set(), legacy_tools=set(),
+        enabled_for_user=lambda user: getattr(user, "user_id", None) == "user-1",
+    )
+    schemas = capability.tools_for_user(Principal())
+    assert [item["function"]["name"] for item in schemas] == ["knowledge.search"]
+
+    model_turns = []
+    def model(*, messages, tools, tool_choice):
+        model_turns.append(tools)
+        if len(model_turns) == 1:
+            return {"text": "", "tool_calls": {"tool_calls": [{
+                "id": "knowledge-call-1",
+                "name": "knowledge.search",
+                "arguments": {"query": "roadmap", "limit": 5},
+            }]}}
+        return {"text": "Found approved knowledge.", "tool_calls": {"tool_calls": []}}
+
+    from core.tool_execution_context import ToolExecutionContext
+    result = AgentExecutionLoop(model, capability.protocol).run(
+        "Find roadmap knowledge",
+        tools=schemas,
+        execution_context=ToolExecutionContext(
+            actor_id="user-1", session_token="session-secret", request_id="req-capability"
+        ),
+    )
+    assert result.status == "completed"
+    assert result.text == "Found approved knowledge."
+    assert result.tool_calls == 1
+    assert len(repository.calls) == 1
+    assert auth.calls == 2
+
+
+def test_capability_rejects_protocol_without_registered_knowledge_handler():
+    from automation.knowledge_search_tool_adapter import KnowledgeSearchCapability
+
+    class Protocol:
+        registered_tool_names = frozenset({"other.tool"})
+        def dispatch(self, *args, **kwargs):
+            raise AssertionError("must not dispatch")
+
+    class Policy:
+        def authorize_tool(self, name):
+            return True
+
+    with pytest.raises(ValueError, match="register the Knowledge Search handler"):
+        KnowledgeSearchCapability(
+            Protocol(), Policy(), enabled_for_user=lambda user: True
+        )
+
+
 def test_capability_binding_cannot_be_reassigned_after_composition():
+    from dataclasses import FrozenInstanceError
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_capability
+
+    class Policy:
+        def authorize_tool(self, name):
+            return True
+
+    capability = build_knowledge_search_capability(
+        {}, Policy(), Auth(), Repository(),
+        workspace_resolver=lambda principal: "workspace-trusted",
+        context_required_tools=set(), legacy_tools=set(),
+        enabled_for_user=lambda user: True,
+    )
+    with pytest.raises(FrozenInstanceError):
+        capability.protocol = object()
+    with pytest.raises(FrozenInstanceError):
+        capability._policy = object()
+
+
+def test_capability_fails_closed_when_user_or_tool_policy_raises():
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_capability
+
+    class BrokenPolicy:
+        def authorize_tool(self, name):
+            raise RuntimeError("policy backend unavailable")
+
+    capability = build_knowledge_search_capability(
+        {}, BrokenPolicy(), Auth(), Repository(),
+        workspace_resolver=lambda principal: "workspace-trusted",
+        context_required_tools=set(), legacy_tools=set(),
+        enabled_for_user=lambda user: True,
+    )
+    assert capability.tools_for_user(Principal()) == []
+
+    class Policy:
+        def authorize_tool(self, name):
+            return True
+
+    broken_user_gate = build_knowledge_search_capability(
+        {}, Policy(), Auth(), Repository(),
+        workspace_resolver=lambda principal: "workspace-trusted",
+        context_required_tools=set(), legacy_tools=set(),
+        enabled_for_user=lambda user: (_ for _ in ()).throw(RuntimeError("capability store down")),
+    )
+    assert broken_user_gate.tools_for_user(Principal()) == []
+
+
+def test_application_composition_requires_explicit_classification_of_existing_tools():
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_protocol
+
+    class Policy:
+        def authorize_tool(self, name):
+            return True
+
+    with pytest.raises(ValueError, match="classified"):
+        build_knowledge_search_protocol(
+            {"existing.tool": lambda argument: argument},
+            Policy(),
+            Auth(),
+            Repository(),
+            workspace_resolver=lambda principal: "workspace-trusted",
+            context_required_tools=set(),
+            legacy_tools=set(),
+        )
+
+
+def test_application_composition_does_not_allow_knowledge_search_as_legacy():
+    from automation.knowledge_search_tool_adapter import build_knowledge_search_protocol
+
+    class Policy:
+        def authorize_tool(self, name):
+            return True
+
+    with pytest.raises(ValueError, match="both context-required and legacy"):
+        build_knowledge_search_protocol(
+            {},
+            Policy(),
+            Auth(),
+            Repository(),
+            workspace_resolver=lambda principal: "workspace-trusted",
+            context_required_tools=set(),
+            legacy_tools={"knowledge.search"},
+        )
+
+
+def test_fails_closed_when_initial_live_session_lookup_raises():
+    class UnavailableAuth(Auth):
+        def resolve_session(self, token):
+            raise RuntimeError("auth database unavailable")
+
+    tool, _, repository = build(auth=UnavailableAuth())
+    assert tool.invoke_with_context('{"query":"x"}', context()) == "Knowledge search denied."
+    assert repository.calls == []
+
+
+def test_fails_closed_when_final_live_session_lookup_raises():
+    class FailingSecondLookup(Auth):
+        def resolve_session(self, token):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("auth database unavailable")
+            return self.principal
+
+    auth = FailingSecondLookup()
+    tool, _, repository = build(auth=auth)
+    assert tool.invoke_with_context('{"query":"x"}', context()) == "Knowledge search denied."
+    assert len(repository.calls) == 1
+
     from dataclasses import FrozenInstanceError
     from automation.knowledge_search_tool_adapter import build_knowledge_search_capability
 
