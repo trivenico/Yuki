@@ -7,13 +7,13 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 
 ## Latest integration progress — 2026-12-13
 
-- Current integration head: 9fa1f2ad3912d97efff379a6885890672c8ae26a (PR #1498, 74 commits, 26 changed files; base cli/brain-command-surface).
+- Current integration head at this documentation refresh: 54b4aa6b3c5e1cfd1b1e28f0538264582500fc95 (PR #1498, 75 commits, 26 changed files; base cli/brain-command-surface).
 - main.py remains the stdlib-only canonical lazy launcher. Explicit commands dispatch through yuki_cli.py; no-argument startup enters integrated_terminal.py. Keep application composition and business logic outside the launcher.
 - The shared application runtime enforces the same 1–10 Brain step bound as the local Brain planner. The local worker runtime registers 100 specialist profiles across four bounded handler families; these are routing profiles, not 100 always-running processes.
 - Skill operations now include static AST scan, metadata-only JSON manifest discovery, exact-manifest-digest approval/revocation, persisted approval listing, and an approval-drift audit. The new skills approvals audit classifies current, stale, missing, and revoked manifests. Manifest approval remains metadata-only: it does not import, trust, register, or execute external Python.
 - The older #286–#298 guarded invocation chain remains a source of capabilities to reconcile. Its historical name-only approval behavior must not be restored; retain the current argument-bound one-shot approval boundary and exact registered-object checks.
 - Knowledge Core #1376 remains stacked on #1355. The #1355 base divergence still blocks a safe wholesale merge; extract and validate the secure retrieval modules against the current workspace and request-identity contracts.
-- At this head, the dependency manifest audit, durable workflow store tests, workflow engine safety tests, execution evidence staging tests, capability contract gate, unified task runtime, specialist handler worker, specialist read-tool integration, and engineering workflow reported success. Built-in authentication tests and the full Yuki quality-gate workflow were still queued/pending at the time of inspection. A successful subset is not a release gate.
+- At the 9fa1f2a code head, the dependency manifest audit, durable workflow store tests, workflow engine safety tests, execution evidence staging tests, capability contract gate, unified task runtime, specialist handler worker, specialist read-tool integration, and engineering workflow reported success. At the 54b4aa6 documentation head, dependency manifest audit and workflow engine safety tests reported success; durable workflow store tests were in progress, and the full Yuki quality-gate matrix was queued. A successful subset is not a release gate.
 - PR #1498 remains open and draft. No merge or production-readiness claim is authorized by this snapshot.
 
 This is a selective metadata and patch review of named capability families, not a claim that every historical PR has been exhaustively code-reviewed or that the MVP release gates have passed.
