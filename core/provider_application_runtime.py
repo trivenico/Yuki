@@ -107,7 +107,15 @@ class ProviderApplicationRuntime:
     def select(self, provider_name: str) -> dict[str, Any]:
         if self.closed:
             raise RuntimeError("provider_application_runtime_closed")
-        return self.manager.select(provider_name)
+        selected = self.manager.select(provider_name)
+        # A provider switch invalidates any earlier probe for that dependency.
+        # The operator must explicitly verify the newly selected provider before
+        # health-gated specialist tasks can invoke it.
+        if self.health_store is not None:
+            self.health_store.record_probe(
+                provider_id=self.selected_provider_id, available=False,
+            )
+        return selected
 
     def close(self) -> None:
         try:
