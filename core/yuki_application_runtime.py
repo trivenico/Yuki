@@ -190,7 +190,7 @@ def build_yuki_application_runtime(
                 registry,
                 approval_store,
                 audit=audit_skill_invocation,
-                trusted_builtin_names=registry.trusted_builtin_names,
+                trusted_builtin_instances=registry.trusted_builtin_instances,
             )
             # Route every agent entrypoint, including /skill and bounded task
             # execution, through persistent review for externally managed skills.
