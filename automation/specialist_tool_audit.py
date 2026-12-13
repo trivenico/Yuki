@@ -256,14 +256,6 @@ class SpecialistToolAuditStore:
                 WHERE occurred_at >= ? AND event_type IN
                     ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
             """, (cutoff,)).fetchone()[0]
-            agent_count = db.execute("""
-                SELECT COUNT(DISTINCT json_extract(payload_json, '$.agent_id'))
-                FROM specialist_tool_audit
-                WHERE occurred_at >= ? AND event_type IN
-                    ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
-            """, (cutoff,)).fetchone()[0]
-            if agent_count > _MAX_RELIABILITY_AGENTS:
-                raise ValueError("reliability_agent_count_exceeds_limit")
             terminal_rows = db.execute("""
                 SELECT payload_json FROM specialist_tool_audit
                 WHERE occurred_at >= ? AND event_type IN ('invocation_completed','invocation_failed')
@@ -350,14 +342,6 @@ class SpecialistToolAuditStore:
                 WHERE occurred_at >= ? AND occurred_at <= ? AND event_type IN
                     ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
             """, (start_at, end_at)).fetchone()[0]
-            agent_count = db.execute("""
-                SELECT COUNT(DISTINCT json_extract(payload_json, '$.agent_id'))
-                FROM specialist_tool_audit
-                WHERE occurred_at >= ? AND occurred_at <= ? AND event_type IN
-                    ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
-            """, (start_at, end_at)).fetchone()[0]
-            if agent_count > _MAX_RELIABILITY_AGENTS:
-                raise ValueError("reliability_agent_count_exceeds_limit")
         agents = {}
         for row in rows:
             agent_id = row["agent_id"]
@@ -382,13 +366,12 @@ class SpecialistToolAuditStore:
                 counts = agents[agent_id][day]
                 terminal = counts["completed"] + counts["failed"] + counts["denied"]
                 failures = counts["failed"] + counts["denied"]
-                raw_rate = failures / terminal if terminal else None
-                rate = round(raw_rate, 4) if raw_rate is not None else None
+                rate = round(failures / terminal, 4) if terminal else None
                 if terminal < minimum_terminal_events:
                     signal = "insufficient_data"
-                elif raw_rate >= 0.5:
+                elif rate >= 0.5:
                     signal = "severe_degradation"
-                elif raw_rate >= 0.2:
+                elif rate >= 0.2:
                     signal = "degradation"
                 else:
                     signal = "within_threshold"
