@@ -11,11 +11,13 @@ from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
 from api.mcp_management import AuthenticatedMCPManagementAPI
+from api.sandbox_execution import AuthenticatedSandboxExecutionAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from automation.sandbox_execution_runtime import SandboxExecutionRuntime
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry
@@ -110,6 +112,7 @@ def build_conversation_runtime(
     agent_deployment_supervisor: AgentDeploymentSupervisor | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
     event_inbox_store: EventInboxStore | None = None,
+    sandbox_execution_runtime: SandboxExecutionRuntime | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -176,6 +179,8 @@ def build_conversation_runtime(
         raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
     if event_inbox_store is not None and not isinstance(event_inbox_store, EventInboxStore):
         raise TypeError("event_inbox_store must be an EventInboxStore")
+    if sandbox_execution_runtime is not None and not isinstance(sandbox_execution_runtime, SandboxExecutionRuntime):
+        raise TypeError("sandbox_execution_runtime must be a SandboxExecutionRuntime")
     if agent_manifest_store is not None and agent_coordinator is None:
         raise ValueError("agent manifest API requires the specialist agent coordinator")
     if agent_activation_registry is not None and agent_coordinator is None:
@@ -231,6 +236,12 @@ def build_conversation_runtime(
         if mcp_runtime is not None:
             app = AuthenticatedMCPManagementAPI(
                 app, auth_service, oauth_connections, mcp_runtime,
+            )
+        if sandbox_execution_runtime is not None:
+            app = AuthenticatedSandboxExecutionAPI(
+                app, auth_service, sandbox_execution_runtime.submission_service,
+                workspace=str(sandbox_execution_runtime.sandbox.workspace),
+                allowed_images=tuple(sandbox_execution_runtime.sandbox.allowed_images),
             )
         if agent_coordinator is not None:
             app = AuthenticatedAgentRegistryAPI(
