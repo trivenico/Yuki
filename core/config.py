@@ -183,6 +183,15 @@ def load_config(path=None):
         raise RuntimeError("kokoro_speed must be between 0.5 and 2.0.")
     spoken_reply_policy = str(raw.get("spoken_reply_policy", "every_reply_when_voice_mode_active")).strip().lower()
     if spoken_reply_policy != "every_reply_when_voice_mode_active": raise RuntimeError("spoken_reply_policy is unsupported.")
+    poll_interval = raw.get("sandbox_execution_poll_interval_seconds", 1.0)
+    if isinstance(poll_interval, bool) or not isinstance(poll_interval, (int, float)) or not 0.1 <= poll_interval <= 30:
+        raise RuntimeError("sandbox_execution_poll_interval_seconds must be between 0.1 and 30.")
+    execution_workspace = raw.get("sandbox_execution_workspace", "")
+    if not isinstance(execution_workspace, str) or len(execution_workspace) > 4096:
+        raise RuntimeError("sandbox_execution_workspace must be a path of at most 4096 characters.")
+    execution_worker_id = raw.get("sandbox_execution_worker_id", "yuki-sandbox-worker")
+    if not isinstance(execution_worker_id, str) or not execution_worker_id.strip() or len(execution_worker_id) > 220:
+        raise RuntimeError("sandbox_execution_worker_id must be non-empty and at most 220 characters.")
     provider = os.environ.get("YUKI_PROVIDER", str(raw.get("provider", "openai"))).strip().lower()
     if provider not in {"openai", "ollama", "gemini", "hybrid"}:
         raise RuntimeError("provider must be one of: openai, ollama, gemini, hybrid.")
@@ -216,6 +225,11 @@ def load_config(path=None):
         "mcp_servers": _mcp_servers(raw),
         "recon_allowlisted_targets": _string_list(raw, "recon_allowlisted_targets"),
         "sandbox_allowed_images": _string_list(raw, "sandbox_allowed_images"),
+        "sandbox_execution_enabled": _bool_setting("YUKI_SANDBOX_EXECUTION_ENABLED", raw, "sandbox_execution_enabled", False),
+        "sandbox_execution_allowed_images": _string_list(raw, "sandbox_execution_allowed_images"),
+        "sandbox_execution_workspace": execution_workspace.strip(),
+        "sandbox_execution_worker_id": execution_worker_id.strip(),
+        "sandbox_execution_poll_interval_seconds": float(poll_interval),
         "web_allowed_hosts": _string_list(raw, "web_allowed_hosts"),
         "provider": provider, "openai_model": openai_model,
         "provider_timeout_seconds": provider_timeout,
