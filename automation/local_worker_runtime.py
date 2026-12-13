@@ -44,6 +44,7 @@ def build_local_worker_runtime(
     provider_manager=None,
     provider_preferences=None,
     allow_cloud: bool = False,
+    health_store=None,
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
 ) -> LocalWorkerRuntime:
@@ -105,6 +106,7 @@ def build_local_worker_runtime(
             {role: role for role in role_names},
             provider_preferences=provider_preferences,
             allow_cloud=allow_cloud,
+            health_store=health_store,
         )
     else:
         role_handlers = build_provider_specialist_handlers(provider)
