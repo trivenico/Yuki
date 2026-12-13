@@ -192,6 +192,72 @@ class AgentExecutionLoopTests(unittest.TestCase):
                         "Test", tools=self.tools)
         self.assertEqual(self.invocations, [])
 
+    def test_unadvertised_registered_tool_is_rejected_before_dispatch(self):
+        from core.guarded_tool_runtime import GuardedToolRuntime
+        from core.structured_tool_protocol import StructuredToolProtocol
+
+        executed = []
+        class AllowAll:
+            def authorize_tool(self, name):
+                return True
+
+        protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {
+                "echo": lambda raw: executed.append("echo") or raw,
+                "hidden": lambda raw: executed.append("hidden") or raw,
+            },
+            AllowAll(),
+        ))
+        response = {"text": "", "tool_calls": {"tool_calls": [
+            {"id": "call_hidden", "name": "hidden", "arguments": {}},
+        ]}}
+        loop = AgentExecutionLoop(lambda **kwargs: response, protocol)
+        with self.assertRaisesRegex(AgentExecutionError, "not advertised"):
+            loop.run("Do not expose hidden", tools=self.tools)
+        self.assertEqual(executed, [])
+
+    def test_mixed_batch_with_unadvertised_tool_executes_nothing(self):
+        from core.guarded_tool_runtime import GuardedToolRuntime
+        from core.structured_tool_protocol import StructuredToolProtocol
+
+        executed = []
+        class AllowAll:
+            def authorize_tool(self, name):
+                return True
+
+        protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {
+                "echo": lambda raw: executed.append("echo") or raw,
+                "hidden": lambda raw: executed.append("hidden") or raw,
+            },
+            AllowAll(),
+        ))
+        response = {"text": "", "tool_calls": {"tool_calls": [
+            {"id": "call_echo", "name": "echo", "arguments": {"value": "x"}},
+            {"id": "call_hidden", "name": "hidden", "arguments": {}},
+        ]}}
+        loop = AgentExecutionLoop(lambda **kwargs: response, protocol)
+        with self.assertRaises(AgentExecutionError):
+            loop.run("Use the advertised tool only", tools=self.tools)
+        self.assertEqual(executed, [])
+
+    def test_invalid_or_duplicate_advertised_tool_schemas_fail_before_model_call(self):
+        calls = []
+        loop = AgentExecutionLoop(
+            lambda **kwargs: calls.append(True) or {
+                "text": "unused", "tool_calls": {"tool_calls": []}
+            },
+            self.protocol,
+        )
+        for schemas in (
+            [{"type": "other", "function": {"name": "echo"}}],
+            [{"type": "function", "function": {}}],
+            [self.tools[0], self.tools[0]],
+        ):
+            with self.subTest(schemas=schemas), self.assertRaises(ValueError):
+                loop.run("Validate schema", tools=schemas)
+        self.assertEqual(calls, [])
+
     def test_model_failure_is_wrapped_and_reported(self):
         events = []
         def fail(**kwargs):
