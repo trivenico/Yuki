@@ -110,7 +110,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.status, "not_found")
 
-    def test_unknown_risk_fails_closed_and_requires_one_shot_approval(self):
+    def test_unknown_risk_fails_closed_and_requires_persistent_review(self):
         class UnknownRisk:
             name = "weather"
             risk = "custom-unreviewed-risk"
@@ -119,22 +119,28 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
                 return type("Result", (), {"ok": True, "message": "executed"})()
         self.registry.register(UnknownRisk())
         first = self.runtime.invoke("weather")
-        self.assertEqual(first.status, "approval_required")
-        self.runtime.approve_invocation("weather")
-        second = self.runtime.invoke("weather")
-        self.assertTrue(second.ok)
-        third = self.runtime.invoke("weather")
-        self.assertEqual(third.status, "approval_required")
+        self.assertEqual(first.status, "persistent_approval_required")
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation("weather")
 
     def test_high_risk_skill_requires_one_shot_invocation_approval(self):
+        from skills.metadata_discovery import SkillCandidate
+
         class HighRisk:
             name = "weather"
             risk = "high"
             requires_approval = True
             def execute(self, argument=""):
                 return type("Result", (), {"ok": True, "message": "executed"})()
-        # Register through the test registry to isolate invocation policy.
-        self.registry.register(HighRisk())
+
+        candidate = SkillCandidate(
+            name="weather", description="Reviewed high-risk test skill",
+            risk="high", permissions=(), manifest_path="weather.skill.json",
+            entrypoint="weather.py", content_sha256="a" * 64,
+        )
+        skill = HighRisk()
+        self.store.approve(candidate, approved_by="operator")
+        self.assertEqual(self.runtime.wire_approved((candidate,), {"weather": skill}), ("weather",))
         first = self.runtime.invoke("weather")
         self.assertEqual(first.status, "approval_required")
         self.runtime.approve_invocation("weather")
