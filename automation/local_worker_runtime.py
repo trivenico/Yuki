@@ -45,6 +45,8 @@ def build_local_worker_runtime(
     provider_preferences=None,
     allow_cloud: bool = False,
     health_store=None,
+    lease_seconds: int = 60,
+    lease_renewal_interval_seconds: float | None = None,
     max_tasks_per_cycle: int = 3,
     max_workers: int = 2,
 ) -> LocalWorkerRuntime:
@@ -121,6 +123,8 @@ def build_local_worker_runtime(
         worker_id="yuki-local-worker",
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
+        lease_seconds=lease_seconds,
+        lease_renewal_interval_seconds=lease_renewal_interval_seconds,
     )
     supervisor = WorkerSupervisor(
         runtime,
