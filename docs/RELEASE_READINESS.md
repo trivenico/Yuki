@@ -1,7 +1,7 @@
 # Yuki release readiness and progress
 
-**Snapshot:** 20 November 2026  
-**Overall estimate:** approximately **40% of the intended personal-assistant MVP**. This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
+**Snapshot:** 13 December 2026  
+**Overall estimate:** approximately **40% of the intended personal-assistant MVP** (last substantive estimate; not recalculated in this update). This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
 
 ## What the percentage means
 
@@ -17,6 +17,12 @@
 | Installation, portability and operations | 35% | Starter launchers and data-path handling exist; self-contained packaging, clean-install matrix, backup/restore and upgrade/recovery remain |
 
 These workstream estimates are rounded and overlap in places; they should not be summed or treated as precise measurements. The overall estimate is rounded to the nearest five percentage points.
+
+## Latest integration evidence — 13 December 2026
+
+The shared application integration branch now includes the provider-health store recovered selectively from PR #1437. The shared provider runtime exposes persisted health, and the explicit `provider-test` command records successful or failed live probes. `provider-status` reports the last recorded live-probe state separately from provider-defined availability. This does not yet provide automatic probe scheduling, provider-health-aware routing, or per-attempt telemetry for all chat/Brain generations.
+
+At the latest recorded check for integration commit `a419c8d10523fd286ea7d66bc3bd3de51469484d`, the five main GitHub Actions workflows were queued, not passed. Subsequent provider-health runtime/CLI commits require their own exact-head CI run. No local test execution is claimed. The release gates below remain open.
 
 ## What you can use now
 
