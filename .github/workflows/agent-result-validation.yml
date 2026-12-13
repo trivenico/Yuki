@@ -1,0 +1,39 @@
+name: Bounded agent result validation
+on:
+  pull_request:
+    paths:
+      - 'core/agent_results.py'
+      - 'core/agent_orchestration.py'
+      - 'core/config.py'
+      - 'core/default_config.yaml'
+      - 'config.yaml'
+      - 'tests/test_agent_orchestration.py'
+      - 'docs/AGENT_ORCHESTRATION.md'
+      - '.github/workflows/agent-result-validation.yml'
+  push:
+    branches: [main, security/bounded-agent-result-validation]
+    paths:
+      - 'core/agent_results.py'
+      - 'core/agent_orchestration.py'
+      - 'tests/test_agent_orchestration.py'
+      - 'docs/AGENT_ORCHESTRATION.md'
+      - '.github/workflows/agent-result-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agent-result-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile bounded result validation
+        run: python -m compileall -q core/agent_results.py core/agent_orchestration.py core/config.py core/default_config.yaml config.yaml tests/test_agent_orchestration.py
+      - name: Run orchestration and result validation tests
+        run: python -m unittest discover -s tests -p 'test_agent_orchestration.py' -v
