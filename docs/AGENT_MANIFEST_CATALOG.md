@@ -254,3 +254,43 @@ the activation pin or forcibly stop a handler already in flight. The activation
 resolver fails closed on subsequent resolutions after revocation. An
 administrator must separately deactivate or replace the stored pin. SQLite
 catalog and activation state remain single-host stores.
+
+
+## Process readiness, POSIX adapter and worker fleet
+
+The host process adapter contract now includes process-shareable stop and
+readiness events. `WorkerProcessManager` reports a worker as running only
+after the child process signals that `WorkerSupervisor.run_forever` has
+initialized and published its running health state. It separately detects
+immediate process exit, exit before readiness, readiness timeout and
+liveness-check failure. An unready process that ignores cooperative shutdown
+remains tracked as `starting_failed_stopping` for operator follow-up.
+
+`PosixMultiprocessingWorkerAdapter` provides a real POSIX child process using
+the `fork` context and process-shared events. It refuses to fork unless called
+from the single-threaded main thread. Start the fleet before starting API,
+telemetry or provider threads. This adapter is intentionally POSIX-only; there
+is no thread fallback. A Windows host or a multithreaded host must supply a
+separately designed spawn-based child bootstrap that reconstructs runtime
+dependencies inside the child.
+
+Forking is still a deployment-specific trust boundary: provider SDK clients,
+database libraries and other native resources may not be safe to inherit after
+initialization. Run deployment smoke tests with the exact provider/runtime
+combination and initialize clients only at a safe point. The adapter does not
+provide container isolation, OS sandboxing, CPU/memory limits, filesystem
+confinement or secret isolation.
+
+`SpecialistWorkerFleet` validates every member's activation and manager state
+before starting the first process, starts in declared order, and requests
+cooperative rollback in reverse order if a later start fails. Shutdown is also
+requested in reverse order. Rollback is best-effort, not transactional: an
+in-flight provider call can leave a process in a stopping state. Structured
+errors report started, stopped and unresolved workers; the host must not claim
+clean shutdown while any worker remains unresolved.
+
+Use `start_posix_worker_fleet()` from `automation.worker_host_bootstrap`
+during the single-threaded main bootstrap and register
+`stop_worker_fleet()` with the host's graceful shutdown hook. These functions
+are explicit and are not called automatically by importing modules or by the
+lightweight `main.py` launcher.
