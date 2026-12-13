@@ -61,12 +61,17 @@ class ProviderRuntimeManager:
 
         class SelectedProviderTextAdapter:
             def begin_generation_observation(self) -> None:
-                """Clear per-thread attribution before a specialist invocation."""
+                """Clear per-thread provider attribution before a specialist invocation."""
                 generation_context.provider_id = None
+                generation_context.probed_provider_id = None
 
             def generation_provider_id(self) -> str | None:
                 """Return the provider that passed the locked probe for this thread's generation."""
                 return getattr(generation_context, "provider_id", None)
+
+            def probed_provider_id(self) -> str | None:
+                """Return the provider identity captured atomically with the preflight probe."""
+                return getattr(generation_context, "probed_provider_id", None)
             def _provider(self):
                 with manager._lock:
                     if manager._closed:
@@ -88,11 +93,19 @@ class ProviderRuntimeManager:
                     return name.strip().lower()
 
             def probe(self) -> bool:
-                """Probe the currently selected provider; never trust config-only readiness."""
+                """Probe and capture provider identity under the selection lock."""
                 try:
-                    provider = self._provider()
-                    probe = getattr(provider, "probe", None)
-                    return callable(probe) and probe() is True
+                    with manager._lock:
+                        if manager._closed:
+                            return False
+                        provider = getattr(manager.adapter, "provider", None)
+                        name = manager.config.get("provider")
+                        if provider is None or not isinstance(name, str) or not name.strip():
+                            return False
+                        probe = getattr(provider, "probe", None)
+                        available = callable(probe) and probe() is True
+                        generation_context.probed_provider_id = name.strip().lower()
+                        return available
                 except Exception:
                     return False
 
