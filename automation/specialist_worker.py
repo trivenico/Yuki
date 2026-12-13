@@ -217,16 +217,10 @@ def build_handlers_from_provider_manager(
                     required=("text",), preference=preferences, allow_cloud=allow_cloud,
                 )
             else:
-                current_factory = getattr(provider_manager, "current", None)
-                current_info = current_factory() if callable(current_factory) else None
-                selected_name = getattr(current_info, "name", None)
-                if callable(routed_factory) and isinstance(selected_name, str) and selected_name:
-                    cache[cache_key] = routed_factory(
-                        required=("text",), preference=(selected_name,),
-                        allow_cloud=allow_cloud,
-                    )
-                else:
-                    cache[cache_key] = selected_factory()
+                # No explicit per-agent preference means follow the manager's
+                # live selection. Pinning the provider name observed at startup
+                # would silently defeat administrator-driven provider switches.
+                cache[cache_key] = selected_factory()
             if cache[cache_key] is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
         role_handlers = build_provider_specialist_handlers(cache[cache_key])
