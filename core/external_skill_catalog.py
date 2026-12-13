@@ -40,12 +40,28 @@ def _unique_pairs(pairs):
 
 
 def _read_json(path: Path) -> dict[str, Any]:
+    descriptor = None
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 96 * 1024:
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        if os.name == "posix":
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags)
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("catalog_record_not_private_regular_file")
+        if info.st_size > 96 * 1024:
             raise ValueError("catalog_record_unsafe_or_oversized")
-        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
+        with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+            descriptor = None
+            raw = handle.read(96 * 1024 + 1)
+        if len(raw) > 96 * 1024:
+            raise ValueError("catalog_record_unsafe_or_oversized")
+        value = json.loads(raw, object_pairs_hook=_unique_pairs)
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise ValueError("catalog_record_invalid") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
     if not isinstance(value, dict):
         raise ValueError("catalog_record_must_be_object")
     return value
