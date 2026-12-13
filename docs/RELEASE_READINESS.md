@@ -73,3 +73,7 @@ For commit `161fa8d962f2415cfc0c88337162845bac589fc4`, the full Python 3.11 unit
 ### Desktop specialist activation parity
 
 Desktop worker handlers now use the same hosted manifest and activation databases as the authenticated governance API. A specialist remains unavailable to the desktop worker until its immutable manifest is approved and explicitly activated; the local task queue remains owner-scoped and separately approval-gated. This is proposed in draft PR #1580 and is not release-verified until exact-head CI passes.
+
+### Approval-bound sandbox execution integration
+
+Draft PR #1585 selectively ports the exact-task approval contract, session-bound one-shot approval store, owner-scoped submission API, task-type-specific durable worker, bounded Docker runner and separate worker process. Execution remains disabled by default. The Docker runner's container controls are defense in depth; trusted host-side attestation, independent isolation validation, quotas and multi-host coordination are still missing. This work does not satisfy Gate B and must not be treated as production-ready.
