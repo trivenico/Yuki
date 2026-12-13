@@ -242,12 +242,13 @@ def _build_services():
             ),
         )
         startup_resources.append(runtime)
+        def current_worker_owner():
+            current_identity = sessions.current_identity()
+            return current_identity.actor_id if current_identity is not None else None
+
         desktop_workers = build_desktop_worker_runtime(
             runtime, provider_runtime.manager, root,
-            owner_id_provider=lambda: (
-                sessions.current_identity().actor_id
-                if sessions.current_identity() is not None else None
-            ),
+            owner_id_provider=current_worker_owner,
             max_tasks_per_cycle=3,
         )
         worker_supervisor = desktop_workers.supervisor
