@@ -40,11 +40,9 @@ class AuthenticatedSpecialistToolAuditAPI:
             if scope.get("method", "GET").upper() != "GET":
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PREFIX:
-                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"), max_num_fields=8, keep_blank_values=True)
-                if set(query) - {"after_sequence", "limit", "agent_id", "correlation_id"}:
+                query = self._query(scope, {"after_sequence", "limit", "agent_id", "correlation_id"})
+                if query is None:
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                if any(len(values) != 1 for values in query.values()):
-                    return await self._respond(send, 400, {"error": "duplicate_query_parameter"})
                 after = int(query.get("after_sequence", ["0"])[0])
                 limit = int(query.get("limit", ["100"])[0])
                 agent_id = query.get("agent_id", [None])[0]
@@ -73,11 +71,9 @@ class AuthenticatedSpecialistToolAuditAPI:
                         raise ValueError("invalid")
                 except ValueError:
                     return await self._respond(send, 400, {"error": "invalid_correlation_id"})
-                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
-                if set(query) - {"after_sequence", "limit"}:
+                query = self._query(scope, {"after_sequence", "limit"})
+                if query is None:
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                if any(len(values) != 1 for values in query.values()):
-                    return await self._respond(send, 400, {"error": "duplicate_query_parameter"})
                 after = int(query.get("after_sequence", ["0"])[0])
                 limit = int(query.get("limit", ["200"])[0])
                 events = await asyncio.to_thread(
@@ -94,6 +90,22 @@ class AuthenticatedSpecialistToolAuditAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     @staticmethod
+    def _query(scope, allowed):
+        raw = scope.get("query_string", b"")
+        if not isinstance(raw, bytes) or len(raw) > 2048:
+            return None
+        try:
+            values = parse_qs(
+                raw.decode("ascii", "strict"), keep_blank_values=True,
+                strict_parsing=True, max_num_fields=8,
+            )
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if set(values) - allowed or any(len(items) != 1 for items in values.values()):
+            return None
+        return values
+
+    @staticmethod
     def _has(user, permission):
         return permission in getattr(user, "permissions", frozenset())
 
@@ -103,9 +115,9 @@ class AuthenticatedSpecialistToolAuditAPI:
             if isinstance(key, bytes) and key.lower() == b"authorization"
             and isinstance(value, bytes)
         ]
-        if len(authorization) != 1:
+        if len(authorization) > 1:
             return None
-        raw = authorization[0].decode("latin-1")
+        raw = authorization[0].decode("latin-1") if authorization else ""
         scheme, separator, token = raw.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
