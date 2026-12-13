@@ -82,6 +82,35 @@ class DockerSandboxArgvTests(unittest.TestCase):
                 command=["python", "--version"], network_allowlist="example.com",
             )
 
+    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    def test_worker_launcher_options_are_validated_and_applied(self, _uid, _gid):
+        with tempfile.TemporaryDirectory() as cid_dir:
+            cidfile = str(Path(cid_dir) / "container.id")
+            argv = build_docker_argv(
+                SandboxPolicy(), image=IMAGE, workspace=self.tmp.name,
+                command=["python", "--version"], docker_binary="/usr/bin/docker",
+                runtime_user=(65534, 65534), cidfile=cidfile,
+            )
+            self.assertEqual(argv[0], "/usr/bin/docker")
+            self.assertEqual(argv[argv.index("--user") + 1], "65534:65534")
+            self.assertEqual(argv[argv.index("--cidfile") + 1], cidfile)
+
+    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    def test_worker_launcher_rejects_invalid_identity_and_cidfile(self, _uid, _gid):
+        for runtime_user in ((0, 1000), (1000, 0), (True, 1000), [1000, 1000]):
+            with self.subTest(runtime_user=runtime_user), self.assertRaises(SandboxRuntimeError):
+                build_docker_argv(
+                    SandboxPolicy(), image=IMAGE, workspace=self.tmp.name,
+                    command=["python"], runtime_user=runtime_user,
+                )
+        with self.assertRaises(SandboxRuntimeError):
+            build_docker_argv(
+                SandboxPolicy(), image=IMAGE, workspace=self.tmp.name,
+                command=["python"], cidfile="relative/container.id",
+            )
+
     def test_workspace_must_be_absolute_and_exist(self):
         with self.assertRaises(SandboxRuntimeError):
             build_docker_argv(SandboxPolicy(), image=IMAGE,
