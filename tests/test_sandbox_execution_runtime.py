@@ -23,11 +23,11 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
     def _write_docker_stub(self, *, rootless):
         security = '["name=rootless","name=seccomp"]' if rootless else '["name=seccomp"]'
         self.docker.write_text(
-            "#!/bin/sh\\n"
-            "printf '%s\\n' "
+            "#!/bin/sh\n"
+            "printf '%s\n' "
             + "'{\\"ServerVersion\\":\\"27.0\\",\\"SecurityOptions\\":"
             + security
-            + ",\\"CgroupVersion\\":\\"2\\"}'\\n",
+            + ",\\"CgroupVersion\\":\\"2\\"}'\n",
             encoding="utf-8",
         )
         self.docker.chmod(0o700)
@@ -71,7 +71,7 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
     def test_invalid_docker_daemon_diagnostics_fail_closed(self):
-        self.docker.write_text("#!/bin/sh\\nexit 1\\n", encoding="utf-8")
+        self.docker.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         self.docker.chmod(0o700)
         with self.assertRaisesRegex(RuntimeError, "diagnostics"):
             build_sandbox_execution_runtime(self._config(), auth_service=self.auth)
