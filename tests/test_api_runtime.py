@@ -1,3 +1,4 @@
+import os
 import tempfile
 import sys
 import unittest
@@ -60,6 +61,7 @@ class ConversationRuntimeTests(unittest.TestCase):
             runtime.close()
             self.assertTrue(runtime._closed)
 
+    @unittest.skipUnless(os.name == "posix", "sandbox runtime is POSIX-only")
     def test_runtime_mounts_and_owns_opt_in_sandbox_execution(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
