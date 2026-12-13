@@ -6,6 +6,7 @@ heartbeat; stale records are retained for diagnosis and never imply availability
 """
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import re
 import sqlite3
@@ -23,7 +24,7 @@ class AgentHealthStore:
 
     def __init__(self, database_path: str):
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_agent_heartbeats (
                     agent_id TEXT NOT NULL,
@@ -72,7 +73,7 @@ class AgentHealthStore:
             raise ValueError("agent_ids_invalid")
         ids = tuple(sorted(unique))
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.executemany("""
                 INSERT INTO specialist_agent_heartbeats(
@@ -92,7 +93,7 @@ class AgentHealthStore:
         if not isinstance(current_time, datetime) or current_time.tzinfo is None:
             raise ValueError("snapshot_time_must_be_timezone_aware")
         current_time = current_time.astimezone(timezone.utc)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute("""
                 SELECT agent_id, worker_id, status, last_seen_at, last_error_code
                 FROM specialist_agent_heartbeats
