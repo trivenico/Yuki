@@ -11,9 +11,6 @@ import json
 import os
 import stat
 import weakref
-import os
-import stat
-import weakref
 from pathlib import Path
 import re
 from typing import Any, Callable, Mapping
