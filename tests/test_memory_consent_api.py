@@ -12,6 +12,7 @@ from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.owner_memory_service import OwnerMemoryService
+from core.memory_context import build_memory_context_system_text
 from core.structured_tool_protocol import StructuredToolProtocol
 
 
@@ -119,6 +120,10 @@ class MemoryConsentApiTests(unittest.TestCase):
                                        {"text": "Prefer local inference", "category": "preference"})
         self.assertEqual(status, 201)
         memory_id = created["memory"]["id"]
+        context = build_memory_context_system_text(
+            self.memory_service.context_for_owner(self.user.user_id), "local inference"
+        )
+        self.assertIn("Prefer local inference", context)
         status, owner_list = self.request("GET", "/v1/memory", self.token)
         self.assertEqual(status, 200)
         self.assertEqual(len(owner_list["memories"]), 1)
