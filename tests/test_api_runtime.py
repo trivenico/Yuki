@@ -8,6 +8,8 @@ from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_deployment import AgentDeploymentSupervisor
 from automation.agent_health import AgentHealthStore
+from automation.specialist_tool_audit import SpecialistToolAuditStore
+from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -359,6 +361,31 @@ class ConversationRuntimeTests(unittest.TestCase):
                     ),
                     agent_manifest_store=second,
                     agent_activation_registry=activations,
+                )
+
+    def test_runtime_composes_authenticated_specialist_tool_audit_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            audit = SpecialistToolAuditStore(str(root / "specialist-audit.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                specialist_tool_audit_store=audit,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSpecialistToolAuditAPI)
+            self.assertIs(runtime.app.audit_store, audit)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_specialist_audit_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "specialist_tool_audit_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    specialist_tool_audit_store=object(),
                 )
 
     def test_runtime_composes_authenticated_deployment_supervisor(self):
