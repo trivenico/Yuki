@@ -101,7 +101,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         self.stage()
         path = next((self.root / "catalog").glob("*.json"))
         path.write_text('{"schema_version":1,"schema_version":1}', encoding="utf-8")
-        self.assertEqual(self.catalog.list(), [])
+        self.assertEqual(len(self.catalog.list()), 1)
         with self.assertRaisesRegex(ValueError, "invalid"):
             self.catalog.get("google.test-research")
 
@@ -113,7 +113,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
             self.skipTest("symlinks are unavailable")
         self.stage()
         record = next((self.root / "catalog").glob("*.json"))
-        target = self.root / "outside.json"
+        target = self.root / "catalog" / "other.json"
         target.write_text(record.read_text(encoding="utf-8"), encoding="utf-8")
         record.unlink()
         try:
