@@ -77,7 +77,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.result["specialist"], "code-review")
         self.assertEqual(result.result["output"], "reviewed: Propose a safe patch")
         self.assertEqual(result.result["execution"], "text-only")
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
+        self.assertEqual(self.store.list_task_events(task_id)[-1].kind,
                          "task.completed")
 
     def test_activation_registry_gates_execution_and_selects_trusted_handler(self):
@@ -162,7 +162,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertFalse(thread.is_alive(), "worker did not exit after handler returned")
         self.assertEqual(outcome["result"].state, "cancelled")
         self.assertEqual(self.store.get(task_id).state, "cancelled")
-        events = self.runtime.events(actor_id="worker-service", task_id=task_id)
+        events = self.store.list_task_events(task_id)
         self.assertEqual(events[-1].kind, "task.cancelled")
 
     def test_handler_failure_is_redacted_and_terminal(self):

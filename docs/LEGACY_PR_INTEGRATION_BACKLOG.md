@@ -12,7 +12,7 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 - Use PR #1555 (`integration/web-specialist-control-plane`) as the active hosted-control-plane base. It is a descendant of PR #1498's shared Yuki application runtime and carries the 100-profile catalog, authenticated web control plane, manifest governance, audit, and supervised worker foundations.
 - Merge dependency order for this lineage is #1495 → #1498 → #1551 → #1552 → #1553 → #1554 → #1555 → #1578. At this audit, #1552 and #1554 report merge conflicts/need branch reconciliation; resolve those parent PRs before attempting to merge the top of the stack.
 - PR #1578 is the provider-health integration branch stacked on #1555. It preserves the host activation registry while adding provider-specific live probes and outcome telemetry; it must not be replaced wholesale with older specialist-worker files that remove activation enforcement.
-- Desktop specialist routing and session-bound task authorization are included in the same recovery branch. Desktop task persistence and worker-cycle parity are still open work.
+- Desktop specialist routing and session-bound task authorization are included in the provider-health recovery branch. PR #1580 now composes the desktop worker over the same `TaskRuntime` and `tasks.sqlite3` store as approvals and task lists, adds an explicit bounded UI-triggered cycle, and scopes task reads/claims/recovery to the authenticated owner. Exact-head CI remains pending; do not mark parity complete until workflows pass and CLI/API composition is verified.
 - PR #1572 was closed as a duplicate and its branch is not the release integration base. Do not stack new work on that closed lineage.
 
 
@@ -213,3 +213,6 @@ Relevant older PRs:
 ## Explicitly not production claims
 
 An open PR, a branch being mergeable, a 100-entry catalog, a passing focused test suite, or a documented architecture does not mean the capability is integrated or production-ready. The local MVP should ship only after clean install, CLI startup, provider setup, persistent chat, Brain planning, supervised task approval/execution, privacy defaults, lifecycle shutdown, and cross-platform CI are verified on the exact release commit.
+
+
+- Desktop worker execution now resolves specialist handlers through the same `hosted-specialist-manifests.sqlite3` and `hosted-specialist-activations.sqlite3` used by the authenticated governance API. Catalog presence alone does not authorize execution; the active approved manifest pin is required. See draft PR #1580; exact-head CI is pending.

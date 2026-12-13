@@ -68,11 +68,34 @@ class WorkerSupervisor:
         self.max_tasks_per_cycle = max_tasks_per_cycle
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
+        self._cycle_lock = threading.Lock()
 
     def run_cycle(self) -> WorkerCycleReport:
-        """Recover expired leases, then process at most the configured task batch."""
+        """Reject overlapping cycles so one desktop action has one bounded batch."""
+        if not self._cycle_lock.acquire(blocking=False):
+            raise RuntimeError("a worker cycle is already running.")
+        try:
+            return self._run_cycle()
+        finally:
+            self._cycle_lock.release()
+
+    def _run_cycle(self) -> WorkerCycleReport:
+        """Recover and process a bounded batch for the current authenticated owner."""
+        owner_id = None
+        if self.worker.owner_id_provider is not None:
+            owner_id = self.worker.owner_id_provider()
+            if owner_id is None:
+                return WorkerCycleReport(
+                    recovered_task_ids=(), processed_count=0,
+                    succeeded_count=0, failed_count=0, idle=True,
+                )
+            if (not isinstance(owner_id, str) or not owner_id.strip()
+                    or len(owner_id) > 200 or "\x00" in owner_id):
+                raise ValueError("worker owner identity is invalid.")
         recovered = self.runtime.recover_expired(
-            actor_id=self.worker.service_actor_id, limit=self.recovery_limit,
+            actor_id=self.worker.service_actor_id,
+            limit=self.recovery_limit,
+            owner_id=owner_id,
         )
         if self.max_workers == 1:
             results = []

@@ -308,6 +308,7 @@ class SpecialistTaskWorker:
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
         activation_registry: AgentActivationRegistry | None = None,
+        owner_id_provider: Callable[[], str | None] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -319,6 +320,8 @@ class SpecialistTaskWorker:
             raise ValueError("at least one explicit specialist handler is required.")
         if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry")
+        if owner_id_provider is not None and not callable(owner_id_provider):
+            raise TypeError("owner_id_provider must be callable.")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -331,6 +334,7 @@ class SpecialistTaskWorker:
         self.service_actor_id = service_actor_id.strip()
         self.handlers = validated
         self.activation_registry = activation_registry
+        self.owner_id_provider = owner_id_provider
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
@@ -360,6 +364,7 @@ class SpecialistTaskWorker:
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 activation_registry=self.activation_registry,
+                owner_id_provider=self.owner_id_provider,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -377,7 +382,17 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
-        claimed = self.runtime.store.claim_next(worker_id=self.worker_id)
+        owner_id = None
+        if self.owner_id_provider is not None:
+            owner_id = self.owner_id_provider()
+            if owner_id is None:
+                return None
+            if (not isinstance(owner_id, str) or not owner_id.strip()
+                    or len(owner_id) > 200 or "\x00" in owner_id):
+                raise ValueError("worker owner identity is invalid.")
+        claimed = self.runtime.store.claim_next(
+            worker_id=self.worker_id, owner_id=owner_id,
+        )
         if claimed is None:
             return None
 

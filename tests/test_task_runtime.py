@@ -36,6 +36,62 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual([e.kind for e in events], ["task.created"])
         self.assertEqual(events[0].payload["step_count"], 1)
 
+    def test_task_reads_lists_and_worker_claims_are_owner_scoped(self):
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: (
+                (actor in {"alice", "bob"} and action in self.grants)
+                or (actor == "worker-service" and action == "task:recover")
+            ),
+        )
+        alice_task = runtime.enqueue(
+            actor_id="alice", idempotency_key="same-owner-key",
+            name="agent-research-alice",
+            steps=self.steps,
+        )
+        bob_task = runtime.enqueue(
+            actor_id="bob", idempotency_key="same-owner-key",
+            name="agent-research-bob",
+            steps=self.steps,
+        )
+        alice_duplicate = runtime.enqueue(
+            actor_id="alice", idempotency_key="same-owner-key",
+            name="agent-research-alice",
+            steps=self.steps,
+        )
+        self.assertEqual(alice_duplicate.task_id, alice_task.task_id)
+        self.assertNotEqual(alice_task.task_id, bob_task.task_id)
+
+        self.assertEqual(
+            [item.task_id for item in runtime.list_tasks(actor_id="alice")],
+            [alice_task.task_id],
+        )
+        self.assertEqual(
+            [item.task_id for item in runtime.list_tasks(actor_id="bob")],
+            [bob_task.task_id],
+        )
+        with self.assertRaises(KeyError):
+            runtime.get(actor_id="alice", task_id=bob_task.task_id)
+        with self.assertRaises(KeyError):
+            runtime.events(actor_id="alice", task_id=bob_task.task_id)
+
+        claimed = self.store.claim_next(worker_id="worker-bob", owner_id="bob")
+        self.assertEqual(claimed.run_id, bob_task.task_id)
+        claimed = self.store.claim_next(worker_id="worker-alice", owner_id="alice")
+        self.assertEqual(claimed.run_id, alice_task.task_id)
+
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id IN (?, ?)",
+                ("2000-01-01T00:00:00+00:00", bob_task.task_id, alice_task.task_id),
+            )
+        recovered = runtime.recover_expired(
+            actor_id="worker-service", owner_id="alice",
+        )
+        self.assertEqual([item.task_id for item in recovered], [alice_task.task_id])
+        self.assertEqual(self.store.get(alice_task.task_id).state, "interrupted")
+        self.assertEqual(self.store.get(bob_task.task_id).state, "running")
+
     def test_task_listing_requires_separate_capability_and_is_bounded(self):
         first = self.create("list-first")
         second = self.create("list-second")

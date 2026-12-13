@@ -125,6 +125,7 @@ def build_local_worker_runtime(
         worker_id="yuki-local-worker",
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
+        owner_id_provider=lambda: LOCAL_OPERATOR_ACTOR,
     )
     supervisor = WorkerSupervisor(
         runtime,

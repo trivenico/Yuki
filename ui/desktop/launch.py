@@ -180,6 +180,10 @@ def _build_services():
     from automation.specialist_catalog import build_specialist_agents
     from automation.task_runtime import TaskRuntime
     from automation.workflow_store import WorkflowRunStore
+    from automation.desktop_worker_runtime import (
+        authorize_desktop_task_action,
+        build_desktop_worker_runtime,
+    )
     from ui.desktop.auth import DesktopSessionManager, load_os_keyring
     from ui.desktop.lifecycle import DesktopServiceLifecycle
 
@@ -200,6 +204,7 @@ def _build_services():
         {
             "authentication": root / "auth.sqlite3",
             "task_workflow": root / "tasks.sqlite3",
+            "provider_health": root / "provider-health.sqlite3",
             "conversation_history": Path(config["workspace"]) / "conversations.sqlite3",
         },
         additional_checks=(inspect_encrypted_memory_store(
@@ -230,8 +235,23 @@ def _build_services():
         task_db = str(root / "tasks.sqlite3")
         workflow_store = WorkflowRunStore(task_db)
         startup_resources.append(workflow_store)
-        runtime = TaskRuntime(workflow_store, authorize=permission_check)
+        runtime = TaskRuntime(
+            workflow_store,
+            authorize=lambda actor_id, action, resource_id: authorize_desktop_task_action(
+                actor_id, action, resource_id, user_authorizer=permission_check,
+            ),
+        )
         startup_resources.append(runtime)
+        def current_worker_owner():
+            current_identity = sessions.current_identity()
+            return current_identity.actor_id if current_identity is not None else None
+
+        desktop_workers = build_desktop_worker_runtime(
+            runtime, provider_runtime.manager, root,
+            owner_id_provider=current_worker_owner,
+            max_tasks_per_cycle=3,
+        )
+        worker_supervisor = desktop_workers.supervisor
         built_in_agents = (
             SpecialistAgent("research", "Research specialist", frozenset({"research"}), "emit"),
             SpecialistAgent("coding", "Software engineering specialist", frozenset({"coding"}), "emit"),
@@ -244,7 +264,7 @@ def _build_services():
         )
         startup_resources.append(coordinator)
         lifecycle = DesktopServiceLifecycle((auth, sessions, provider_runtime, runtime, coordinator))
-        return auth, sessions, provider, coordinator, runtime, lifecycle
+        return auth, sessions, provider, coordinator, runtime, worker_supervisor, lifecycle
     except Exception as startup_error:
         # Release every successfully constructed resource in reverse order.
         # Retain failed handles on the original exception for the window's
@@ -431,6 +451,24 @@ def run() -> int:
                 self.signals.finished.emit(
                     self.controller.propose_agent_plan(self.goal), None
                 )
+            except Exception as exc:
+                self.signals.finished.emit(None, exc)
+
+    class TaskCycleWorkerSignals(QObject):
+        finished = Signal(object, object)
+
+    class TaskCycleWorker(QRunnable):
+        """Run one explicitly requested bounded desktop worker cycle."""
+
+        def __init__(self, controller):
+            super().__init__()
+            self.controller = controller
+            self.signals = TaskCycleWorkerSignals()
+
+        @Slot()
+        def run(self):
+            try:
+                self.signals.finished.emit(self.controller.run_worker_cycle(), None)
             except Exception as exc:
                 self.signals.finished.emit(None, exc)
 
@@ -672,10 +710,16 @@ def run() -> int:
             self.task_approve_button.clicked.connect(self._review_and_approve_task)
             task_progress = QPushButton("View progress")
             task_progress.clicked.connect(self._show_selected_progress)
+            self.task_run_button = QPushButton("Run approved work")
+            self.task_run_button.setToolTip(
+                "Run one bounded cycle of already-approved tasks. No background worker is started."
+            )
+            self.task_run_button.clicked.connect(self._run_worker_cycle)
             task_actions.addWidget(task_refresh)
             task_actions.addWidget(task_progress)
             task_actions.addWidget(self.task_approve_button)
             task_actions.addWidget(self.task_cancel_button)
+            task_actions.addWidget(self.task_run_button)
             tasks_layout.addLayout(task_actions)
             tabs.addTab(tasks_page, "Tasks")
 
@@ -1078,7 +1122,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             try:
                 (
                     self.auth, self.sessions, self.provider,
-                    self.coordinator, self.runtime, self.lifecycle,
+                    self.coordinator, self.runtime, self.worker_supervisor, self.lifecycle,
                 ) = _build_services()
                 identity = self.sessions.current_identity()
                 if identity is not None:
@@ -1193,6 +1237,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             specialist_controller = DesktopCompanionController(
                 context.application, context.identity, self.sessions,
                 workspace_path=Path(config["workspace"]),
+                worker_supervisor=self.worker_supervisor,
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
             # The existing specialist controller remains the authority for task
@@ -1334,6 +1379,33 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 self._refresh_tasks()
             except Exception as exc:
                 QMessageBox.warning(self, "Cancellation failed", "The plan could not be cancelled (" + type(exc).__name__ + ").")
+
+        def _run_worker_cycle(self):
+            if self.controller is None or getattr(self, "_task_cycle_worker", None) is not None:
+                return
+            self.task_run_button.setEnabled(False)
+            self.chat_status.setText("Running one bounded cycle of approved tasks…")
+            worker = TaskCycleWorker(self.controller)
+            worker.signals.finished.connect(self._task_cycle_finished)
+            self._task_cycle_worker = worker
+            self.pool.start(worker)
+
+        def _task_cycle_finished(self, report, error):
+            self._task_cycle_worker = None
+            self.task_run_button.setEnabled(self.controller is not None)
+            if error is not None:
+                self.chat_status.setText(
+                    "Worker cycle failed safely (" + type(error).__name__ + ")."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            self.chat_status.setText(
+                f"Worker cycle complete: {report.processed_count} processed, "
+                f"{report.succeeded_count} succeeded, {report.failed_count} failed, "
+                f"{len(report.recovered_task_ids)} recovered."
+            )
+            self._refresh_tasks()
 
         def _refresh_tasks(self):
             if self.controller is None:

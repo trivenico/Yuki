@@ -116,6 +116,18 @@ class WorkerSupervisorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             WorkerSupervisor(other, self.worker)
 
+    def test_overlapping_cycles_are_rejected(self):
+        supervisor = WorkerSupervisor(
+            self.runtime, self.worker,
+            max_tasks_per_cycle=1, recovery_limit=1, max_workers=1,
+        )
+        self.assertTrue(supervisor._cycle_lock.acquire(blocking=False))
+        try:
+            with self.assertRaisesRegex(RuntimeError, "already running"):
+                supervisor.run_cycle()
+        finally:
+            supervisor._cycle_lock.release()
+
     def test_empty_cycle_returns_idle(self):
         report = WorkerSupervisor(self.runtime, self.worker).run_cycle()
         self.assertTrue(report.idle)
