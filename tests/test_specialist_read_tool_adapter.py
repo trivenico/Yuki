@@ -85,6 +85,16 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
             ]))
         self.assertEqual(self.provider.prompts, [])
 
+    @unittest.skipIf(_HAS_SECURE_DESCRIPTOR_RELATIVE_ACCESS, "POSIX descriptor-relative access is available")
+    def test_read_and_search_both_fail_closed_before_provider_call_without_secure_descriptors(self):
+        for name, arguments in (
+            ("workspace.read", {"path": "README.md"}),
+            ("workspace.search", {"query": "Project"}),
+        ):
+            with self.subTest(tool=name), self.assertRaises(ToolInputError):
+                self.handler(self.request(calls=[{"name": name, "arguments": arguments}]))
+        self.assertEqual(self.provider.prompts, [])
+
     def test_model_is_never_allowed_to_invent_or_execute_calls(self):
         handler = build_read_tool_specialist_handler(
             self.provider, self.tools, principal_resolver=lambda: self.principal,
