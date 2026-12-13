@@ -210,7 +210,7 @@ The following older PR families have now been inspected at the file/patch level 
 
 | Legacy PR(s) | Recovered capability | Current integration PR(s) |
 |---|---|---|
-| #1430 | Durable owner-scoped event inbox, bounded dispatch and authenticated owner-scoped API | [#1531](https://github.com/trivenico/Yuki/pull/1531), [#1563](https://github.com/trivenico/Yuki/pull/1563) |
+| #1430 | Durable owner-scoped event inbox, bounded dispatch and authenticated owner-scoped API | [#1531](https://github.com/trivenico/Yuki/pull/1531), [#1563](https://github.com/trivenico/Yuki/pull/1569) |
 | #1440–#1441 | Versioned manifest catalog, authenticated governance API, audit/revocation | [#1532](https://github.com/trivenico/Yuki/pull/1532), [#1533](https://github.com/trivenico/Yuki/pull/1533) |
 | #1442 | Approved activation control plane and trusted host-handler binding | [#1534](https://github.com/trivenico/Yuki/pull/1534) |
 | #1443 | Worker heartbeat store, explicit supervised lifecycle, desired-state reconciliation | [#1535](https://github.com/trivenico/Yuki/pull/1535) |
