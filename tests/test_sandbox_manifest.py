@@ -51,7 +51,7 @@ class SandboxManifestTests(unittest.TestCase):
 
     def test_approval_binding_rejects_null_identifier(self):
         with self.assertRaises(SandboxManifestError):
-            SandboxApprovalBinding("bad\\x00approval", "a" * 64)
+            SandboxApprovalBinding("bad" + chr(0) + "approval", "a" * 64)
 
     def test_approval_binding_requires_sha256(self):
         with self.assertRaises(SandboxManifestError):
