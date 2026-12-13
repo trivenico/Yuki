@@ -812,7 +812,7 @@ class WorkflowRunStore:
                 (task_id, sequence, kind, actor_id.strip(), payload_json, now),
             )
             return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
-                             json.loads(payload_json), now)
+                             _strict_json_loads(payload_json, 8 * 1024, "task event payload"), now)
 
     def list_task_events(self, task_id: str, *, after_sequence: int = 0, limit: int = 100):
         from automation.task_runtime import TaskEvent
