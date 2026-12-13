@@ -48,16 +48,6 @@ class AgentExecutionLoopTests(unittest.TestCase):
         from core.tool_execution_context import ToolExecutionContext
 
         observed = []
-        class Protocol:
-            def dispatch(self, envelope, *, execution_context=None):
-                observed.append(execution_context)
-                return ()
-            @staticmethod
-            def format_results(results):
-                return '{"tool_results":[]}'
-
-        # A real protocol is required by the loop constructor; wrap its dispatch
-        # method to observe the exact trusted context while preserving behavior.
         protocol = StructuredToolProtocol(
             GuardedToolRuntime({"echo": lambda raw: raw}, AllowPolicy())
         )
@@ -67,11 +57,19 @@ class AgentExecutionLoopTests(unittest.TestCase):
             return original(envelope, execution_context=execution_context)
         protocol.dispatch = dispatch
         context = ToolExecutionContext("actor", "session", "request")
-        model = lambda **kwargs: {"text": "", "tool_calls": {"tool_calls": [
-            {"id": "call_1", "name": "echo", "arguments": {"value": "x"}}
-        ]}}
-        AgentExecutionLoop(model, protocol).run("Use tool", tools=self.tools,
-                                                execution_context=context)
+        turns = []
+        def model(**kwargs):
+            turns.append(True)
+            if len(turns) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "call_1", "name": "echo", "arguments": {"value": "x"}}
+                ]}}
+            return {"text": "done", "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(model, protocol).run(
+            "Use tool", tools=self.tools, execution_context=context
+        )
+        self.assertEqual(result.text, "done")
         self.assertEqual(observed, [context])
 
     def test_invalid_execution_context_is_rejected(self):
