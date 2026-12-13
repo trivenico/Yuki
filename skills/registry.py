@@ -153,11 +153,4 @@ class SkillRegistry:
             raise ValueError(
                 "plugin_discovery_requires_persistent_approval_and_isolation"
             )
-            discovered = loader.discover()
-            for skill in discovered["loaded"]:
-                if skill.name not in registry._skills:
-                    try:
-                        registry.register(skill)
-                    except (ValueError, TypeError):
-                        continue
         return registry
