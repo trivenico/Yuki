@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'api/worker_fleet.py'
+      - 'ui/web/chat.js'
+      - 'ui/web/index.html'
+      - 'ui/web/chat.css'
       - 'api/runtime.py'
       - 'core/auth.py'
       - 'automation/worker_process_manager.py'
@@ -26,6 +29,7 @@ on:
       - 'tests/test_worker_supervisor_service.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - 'docs/WORKER_FLEET_OPERATIONS_API.md'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   push:
     branches: [main, integration/authenticated-worker-fleet-operations]
@@ -70,6 +74,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Check browser operations UI JavaScript
+        run: node --check ui/web/chat.js
       - name: Compile process lifecycle and API modules
         run: |
           python -m compileall -q automation/worker_process_manager.py automation/posix_multiprocessing_worker_adapter.py automation/worker_host_bootstrap.py automation/specialist_worker_deployment.py automation/worker_fleet_audit.py automation/worker_fleet_observability.py api/worker_fleet.py api/runtime.py core/auth.py tests/test_worker_process_manager.py tests/test_posix_multiprocessing_worker_adapter.py tests/test_worker_fleet_audit.py tests/test_specialist_worker_deployment.py tests/test_worker_fleet_api.py tests/test_api_runtime.py tests/test_auth.py
