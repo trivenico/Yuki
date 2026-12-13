@@ -137,6 +137,10 @@ class AgentActivationRegistry:
             raise AgentActivationConflict("manifest_permissions_exceed_host_binding")
         return record, binding
 
+    def validate_candidate(self, *, agent_id: str, version: str, digest: str) -> None:
+        """Validate a candidate against current catalog state and host authority."""
+        self._approved_binding(agent_id, version, digest)
+
     def activate(
         self, *, actor_id: str, agent_id: str, version: str,
         expected_digest: str, now: datetime | None = None,
