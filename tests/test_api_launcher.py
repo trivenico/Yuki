@@ -7,6 +7,15 @@ from unittest.mock import Mock, patch
 from api import launcher
 
 
+
+
+def _hosted_specialists():
+    return SimpleNamespace(
+        coordinator=object(), manifest_store=object(),
+        activation_registry=object(), health_store=object(),
+        deployment_supervisor=object(), tool_audit_store=object(),
+    )
+
 class ApiLauncherTests(unittest.TestCase):
     def test_create_app_closes_auth_if_provider_runtime_construction_fails(self):
         import tempfile
@@ -34,6 +43,8 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "DevicePairingService", return_value=object()
         ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
         ), patch.object(
             launcher, "build_conversation_runtime", side_effect=RuntimeError("API failed")
         ):
@@ -67,6 +78,8 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+        ), patch.object(
             launcher, "build_conversation_runtime", side_effect=build_runtime
         ):
             launcher.create_app()
@@ -78,6 +91,12 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertFalse(consent.is_enabled("first-owner"))
         self.assertFalse(consent.is_enabled("second-owner"))
         self.assertFalse(memory_factory("first-owner").context_enabled)
+        self.assertIsInstance(captured["agent_coordinator"], object)
+        self.assertIsInstance(captured["agent_manifest_store"], object)
+        self.assertIsInstance(captured["agent_activation_registry"], object)
+        self.assertIsInstance(captured["agent_health_store"], object)
+        self.assertIsInstance(captured["agent_deployment_supervisor"], object)
+        self.assertIsInstance(captured["specialist_tool_audit_store"], object)
 
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
