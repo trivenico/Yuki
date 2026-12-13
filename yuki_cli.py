@@ -217,6 +217,7 @@ def run_cli(
     config_loader: Callable = load_config,
     provider_factory: Callable = create_provider,
     readiness_builder: Callable = build_readiness_report,
+    provider_readiness_builder: Callable = build_provider_readiness,
     conversation_runtime_factory: Callable = build_local_conversation_runtime,
     brain_runtime_factory: Callable = build_local_brain_application_runtime,
     application_runtime_factory: Callable = build_yuki_application_runtime,
@@ -258,7 +259,7 @@ def run_cli(
     if args.command == "doctor":
         report = readiness_builder().to_dict()
         try:
-            report["provider"] = build_provider_readiness(config_loader())
+            report["provider"] = provider_readiness_builder(config_loader())
         except Exception as exc:
             report["provider"] = {
                 "provider": "unknown",
