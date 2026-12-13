@@ -121,8 +121,12 @@ def main():
     config = load_config()
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
+    recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
     brain_application = build_yuki_application_runtime(
-        config, include_skills=True, skill_approver=_ask_approval,
+        config,
+        include_skills=True,
+        skill_approver=_ask_approval,
+        skill_audit=recovery_audit.record,
     )
     try:
         agent = brain_application.agent
@@ -140,7 +144,6 @@ def main():
         memory_owner_id = brain_application.owner_id
         indexer = KnowledgeIndexer(searchable_memory)
         brain = brain_application.brain
-        recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
         recovery = SelfHealingEngine(
             approve=lambda proposal: _confirm(
                 "recovery:" + proposal.action, proposal.reason, proposal.risk
