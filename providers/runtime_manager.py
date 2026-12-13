@@ -48,6 +48,42 @@ class ProviderRuntimeManager:
         self._closed_provider_ids: set[int] = set()
         self._load_persisted_selection()
 
+    def create_selected_adapter(self):
+        """Return a non-owning text adapter that follows provider switches.
+
+        Specialist handlers retain this adapter, not a snapshot of the currently
+        selected provider, so subsequent administrator selections take effect
+        without rebuilding the worker runtime.
+        """
+        manager = self
+
+        class SelectedProviderTextAdapter:
+            def _provider(self):
+                with manager._lock:
+                    if manager._closed:
+                        raise RuntimeError("provider_runtime_closed")
+                    provider = getattr(manager.adapter, "provider", None)
+                    if provider is None:
+                        raise RuntimeError("selected_provider_unavailable")
+                    return provider
+
+            def is_available(self) -> bool:
+                try:
+                    provider = self._provider()
+                    check = getattr(provider, "is_available", None)
+                    return callable(check) and check() is True
+                except Exception:
+                    return False
+
+            def generate(self, prompt: str) -> str:
+                provider = self._provider()
+                generate = getattr(provider, "generate", None)
+                if not callable(generate):
+                    raise RuntimeError("selected_provider_text_generation_unsupported")
+                return generate(prompt)
+
+        return SelectedProviderTextAdapter()
+
     def catalog(self) -> list[dict[str, Any]]:
         with self._lock:
             if self._closed:
