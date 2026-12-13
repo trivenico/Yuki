@@ -394,7 +394,75 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(history[-1]["content"], "Hello from Yuki")
 
 
+    def test_authenticated_stream_rejects_invalid_tool_schemas_before_sse(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        duplicate = {
+            "type": "function",
+            "function": {"name": "duplicate.tool", "parameters": {"type": "object"}},
+        }
+        self.app.tools_for_user = lambda user: [duplicate, duplicate]
+
+        async def run():
+            body = json.dumps({
+                "content": "Stream please", "request_id": "stream-invalid-tools",
+                "expected_version": 0,
+            }).encode()
+            events = [{"type": "http.request", "body": body, "more_body": False}]
+            sent = []
+            async def receive():
+                if events:
+                    return events.pop(0)
+                await asyncio.Future()
+            async def send(message):
+                sent.append(message)
+            await self.app(
+                {"type": "http", "method": "POST",
+                 "path": f"/v1/conversations/{cid}/messages/stream",
+                 "headers": [(b"authorization", f"Bearer {self.issued.token}".encode())],
+                 "query_string": b""},
+                receive, send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 500)
+        self.assertNotEqual(
+            dict(sent[0]["headers"]).get(b"content-type"),
+            b"text/event-stream; charset=utf-8",
+        )
+        self.assertIn(b"tool_configuration_error", sent[-1].get("body", b""))
+
     def test_authenticated_cancel_endpoint_only_cancels_active_owned_generation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        cid = conversation["conversation_id"]
+        cancellation = threading.Event()
+        key = (self.user.user_id, cid, "cancel-me")
+        with self.app._active_lock:
+            self.app._active_generations[key] = cancellation
+        status, data, _ = self.request(
+            "POST", f"/v1/conversations/{cid}/messages/cancel",
+            {"request_id": "cancel-me"}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {"cancel_requested": True})
+        self.assertTrue(cancellation.is_set())
+        with self.app._active_lock:
+            self.app._active_generations.pop(key, None)
+
+    def test_cancel_endpoint_does_not_cancel_another_users_generation(self):
+        other = self.app.conversations.create(owner_id="another-owner")
+        cid = other["conversation_id"]
+        status, data, _ = self.request(
+            "POST", f"/v1/conversations/{cid}/messages/cancel",
+            {"request_id": "guess"}, self.issued.token,
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(data, {"error": "not_found"})
+
+if __name__ == "__main__":
+    unittest.main()
+
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         cid = conversation["conversation_id"]
         cancellation = threading.Event()
