@@ -98,6 +98,21 @@ class DockerSandboxArgvTests(unittest.TestCase):
 
     @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
     @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    def test_execution_container_labels_are_bounded_and_attached(self, _uid, _gid):
+        argv = build_docker_argv(
+            SandboxPolicy(), image=IMAGE, workspace=self.tmp.name,
+            command=["python"], labels=("yuki.execution=true", "yuki.task_id=task-1"),
+        )
+        labels = [argv[i + 1] for i, value in enumerate(argv[:-1]) if value == "--label"]
+        self.assertEqual(labels, ["yuki.execution=true", "yuki.task_id=task-1"])
+        with self.assertRaises(SandboxRuntimeError):
+            build_docker_argv(
+                SandboxPolicy(), image=IMAGE, workspace=self.tmp.name,
+                command=["python"], labels=("yuki.task_id=task-1 --privileged",),
+            )
+
+    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
     def test_worker_launcher_rejects_invalid_identity_and_cidfile(self, _uid, _gid):
         for runtime_user in ((0, 1000), (1000, 0), (True, 1000), [1000, 1000]):
             with self.subTest(runtime_user=runtime_user), self.assertRaises(SandboxRuntimeError):
