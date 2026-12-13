@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import re
 import sqlite3
 
-from automation.agent_activation import AgentActivationRegistry
+from automation.agent_activation import AgentActivationConflict, AgentActivationRegistry
 from automation.agent_health import AgentHealthStore
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -101,18 +101,24 @@ class AgentDeploymentSupervisor:
         actor_id = self._identity(actor_id, "actor_id")
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
-        if desired_state not in {"active", "stopped"}:
+        if not isinstance(desired_state, str) or desired_state not in {"active", "stopped"}:
             raise ValueError("desired_state_invalid")
-        if expected_generation is not None and (type(expected_generation) is not int or expected_generation < 0):
+        if type(expected_generation) is not int or expected_generation < 0:
             raise ValueError("expected_generation_invalid")
         if desired_state == "active":
             if not isinstance(version, str) or not _VERSION.fullmatch(version):
                 raise ValueError("version_invalid")
             if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
                 raise ValueError("digest_invalid")
+            self.activation_registry.validate_candidate(
+                agent_id=agent_id, version=version, digest=digest,
+            )
         elif version is not None or digest is not None:
             raise ValueError("stopped_state_cannot_pin_version")
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        current_time = now or datetime.now(timezone.utc)
+        if not isinstance(current_time, datetime) or current_time.tzinfo is None:
+            raise ValueError("now_must_be_timezone_aware")
+        timestamp = current_time.astimezone(timezone.utc).isoformat()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute(
@@ -151,6 +157,19 @@ class AgentDeploymentSupervisor:
             ).fetchone()
         if desired is None:
             return {"agent_id": agent_id, "status": "unmanaged", "actions": []}
+        if desired["desired_state"] == "active":
+            try:
+                self.activation_registry.validate_candidate(
+                    agent_id=agent_id, version=desired["version"], digest=desired["digest"],
+                )
+            except AgentActivationConflict:
+                return {
+                    "agent_id": agent_id, "desired_state": desired["desired_state"],
+                    "desired_version": desired["version"], "desired_digest": desired["digest"],
+                    "generation": desired["generation"], "actual_version": None,
+                    "status": "activation_invalid",
+                    "actions": ["operator_review_catalog_and_activation"],
+                }
         actual = self.activation_registry.get_active(agent_id=agent_id)
         if desired["desired_state"] == "stopped":
             status = "deactivation_required" if actual is not None else "stopped"
