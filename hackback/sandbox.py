@@ -79,7 +79,9 @@ class DockerSandbox:
                 workspace=str(self.workspace),
                 command=argv,
                 docker_binary=self.docker_binary,
-                runtime_user=(65534, 65534),
+                # Match the non-root host worker UID/GID so the private
+                # 0700 workspace remains accessible through the bind mount.
+                # DockerSandbox refuses a root host identity before dispatch.
                 cidfile=cid_file,
                 labels=(
                     ("yuki.execution=true", f"yuki.task_id={task_id}")
