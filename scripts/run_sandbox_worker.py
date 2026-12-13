@@ -61,12 +61,9 @@ def run_worker(
             task_types=(EXECUTION_TASK_TYPE,),
         )
         for record in expired:
-            payload = record.get("payload")
-            task_payload = payload.get("task") if isinstance(payload, dict) else None
-            task_id = task_payload.get("task_id") if isinstance(task_payload, dict) else None
-            # Fail startup if the expired task cannot be mapped to a safe cleanup
-            # label; do not free its lease and allow further execution.
-            runtime.sandbox.cleanup_task_containers(task_id)
+            # The database task UUID is unique across owners and goals; never
+            # use the client-provided task label for orphan cleanup.
+            runtime.sandbox.cleanup_task_containers(record.get("id"))
             if not runtime.engine.renew_worker_lock(
                 lock_name, worker_id, lease_seconds=LEASE_SECONDS,
             ):
