@@ -16,3 +16,6 @@ are available. No write, shell, process, network, or Git mutation tools are adde
 A revocation racing an already-authorized read cannot retroactively undo that
 read; each subsequent read performs a fresh authorization check. Workspace
 evidence remains untrusted and is bounded before reaching the text-only provider.
+
+
+Every invocation receives a UUID correlation ID and records bounded metadata events in the injected `SpecialistToolAuditStore`. The gateway records invocation start/completion/failure, per-tool authorization decisions and tool execution outcomes. Raw task text, tool arguments, workspace contents and provider prompts are excluded. Required audit writes occur before the corresponding operation; if the audit store is unavailable or at capacity, the gateway fails closed. The ledger is a bounded, hash-chained local SQLite store; its chain is tamper-evident, not cryptographically immutable against an attacker who can rewrite the entire database. Export signed checkpoints to an independently controlled immutable system for stronger forensic guarantees.
