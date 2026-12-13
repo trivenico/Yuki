@@ -57,6 +57,9 @@ class ApprovedSkillRuntime:
     def invoke(self, skill_name: str, argument: str = "") -> SkillInvocationResult:
         candidate = self._approved_candidates.get(skill_name)
         if candidate is not None and not self.approval_store.is_approved(candidate):
+            # Burn any pending one-shot consent as part of revocation; a later
+            # re-approval must not resurrect an authorization from before revoke.
+            self.invocation_approvals.consume(skill_name, argument)
             # Persistent revocation takes effect immediately, even when the
             # skill object remains registered in this process.
             if self.audit is not None:
