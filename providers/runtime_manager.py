@@ -56,8 +56,22 @@ class ProviderRuntimeManager:
         without rebuilding the worker runtime.
         """
         manager = self
+        from threading import local
+        generation_context = local()
 
         class SelectedProviderTextAdapter:
+            def begin_generation_observation(self) -> None:
+                """Clear per-thread provider attribution before a specialist invocation."""
+                generation_context.provider_id = None
+                generation_context.probed_provider_id = None
+
+            def generation_provider_id(self) -> str | None:
+                """Return the provider that passed the locked probe for this thread's generation."""
+                return getattr(generation_context, "provider_id", None)
+
+            def probed_provider_id(self) -> str | None:
+                """Return the provider identity captured atomically with the preflight probe."""
+                return getattr(generation_context, "probed_provider_id", None)
             def _provider(self):
                 with manager._lock:
                     if manager._closed:
@@ -67,12 +81,31 @@ class ProviderRuntimeManager:
                         raise RuntimeError("selected_provider_unavailable")
                     return provider
 
+            @property
+            def provider_id(self) -> str:
+                """Return the selected provider's stable catalog ID under the manager lock."""
+                with manager._lock:
+                    if manager._closed:
+                        raise RuntimeError("provider_runtime_closed")
+                    name = manager.config.get("provider")
+                    if not isinstance(name, str) or not name.strip():
+                        raise RuntimeError("selected_provider_unavailable")
+                    return name.strip().lower()
+
             def probe(self) -> bool:
-                """Probe the currently selected provider; never trust config-only readiness."""
+                """Probe and capture provider identity under the selection lock."""
                 try:
-                    provider = self._provider()
-                    probe = getattr(provider, "probe", None)
-                    return callable(probe) and probe() is True
+                    with manager._lock:
+                        if manager._closed:
+                            return False
+                        provider = getattr(manager.adapter, "provider", None)
+                        name = manager.config.get("provider")
+                        if provider is None or not isinstance(name, str) or not name.strip():
+                            return False
+                        probe = getattr(provider, "probe", None)
+                        available = callable(probe) and probe() is True
+                        generation_context.probed_provider_id = name.strip().lower()
+                        return available
                 except Exception:
                     return False
 
@@ -91,6 +124,12 @@ class ProviderRuntimeManager:
                 with manager._lock:
                     if manager._closed:
                         raise RuntimeError("provider_runtime_closed")
+                    name = manager.config.get("provider")
+                    if not isinstance(name, str) or not name.strip():
+                        raise RuntimeError("selected_provider_unavailable")
+                    # Capture the selected identity before probing so failed
+                    # probes are attributed to the provider that actually failed.
+                    generation_context.provider_id = name.strip().lower()
                     provider = getattr(manager.adapter, "provider", None)
                     if provider is None:
                         raise RuntimeError("selected_provider_unavailable")

@@ -83,6 +83,10 @@ def observe_provider_handler(
     provider_id: str,
     agent_id: str,
     probe: Callable[[], bool] | None = None,
+    provider_id_resolver: Callable[[], str] | None = None,
+    outcome_provider_id_resolver: Callable[[], str | None] | None = None,
+    probe_provider_id_resolver: Callable[[], str | None] | None = None,
+    reset_provider_context: Callable[[], None] | None = None,
 ) -> Callable[[str], str]:
     """Gate specialist calls on fresh provider health and record bounded outcomes.
 
@@ -104,26 +108,53 @@ def observe_provider_handler(
     validate_agent(agent_id)
     if probe is not None and not callable(probe):
         raise TypeError("provider_probe_invalid")
+    if provider_id_resolver is not None and not callable(provider_id_resolver):
+        raise TypeError("provider_id_resolver_invalid")
+    if outcome_provider_id_resolver is not None and not callable(outcome_provider_id_resolver):
+        raise TypeError("outcome_provider_id_resolver_invalid")
+    if probe_provider_id_resolver is not None and not callable(probe_provider_id_resolver):
+        raise TypeError("probe_provider_id_resolver_invalid")
+    if reset_provider_context is not None and not callable(reset_provider_context):
+        raise TypeError("provider_context_reset_invalid")
 
     def observed(request: str) -> str:
         if (not isinstance(request, str) or not request.strip()
                 or len(request) > _MAX_INPUT_CHARS or "\x00" in request):
             raise ValueError("specialist input must be bounded non-empty text.")
+        if reset_provider_context is not None:
+            reset_provider_context()
+        active_provider_id = provider_id
+        if provider_id_resolver is not None:
+            try:
+                active_provider_id = provider_id_resolver()
+                validate_provider(active_provider_id)
+            except Exception as exc:
+                raise RuntimeError("specialist provider identity unavailable.") from exc
         if probe is not None:
             try:
                 probe_available = probe() is True
             except Exception:
                 probe_available = False
+            if probe_provider_id_resolver is not None:
+                try:
+                    probed_provider_id = probe_provider_id_resolver()
+                    if probed_provider_id is not None:
+                        validate_provider(probed_provider_id)
+                        active_provider_id = probed_provider_id
+                except Exception as exc:
+                    raise RuntimeError("specialist probe provider identity unavailable.") from exc
             health_store.record_probe(
-                provider_id=provider_id, available=probe_available,
+                provider_id=active_provider_id, available=probe_available,
             )
             if not probe_available:
                 raise RuntimeError("specialist provider live probe failed.")
-        if health_store.provider_available(provider_id) is not True:
+        if health_store.provider_available(active_provider_id) is not True:
             raise RuntimeError("specialist provider health gate is closed.")
         started = monotonic()
         succeeded = False
         error_code = None
+        if reset_provider_context is not None:
+            reset_provider_context()
         try:
             result = handler(request)
             succeeded = True
@@ -138,8 +169,17 @@ def observe_provider_handler(
         finally:
             elapsed_ms = min(3_600_000.0, max(0.0, (monotonic() - started) * 1000))
             try:
+                outcome_provider_id = active_provider_id
+                if outcome_provider_id_resolver is not None:
+                    try:
+                        captured_id = outcome_provider_id_resolver()
+                        if captured_id is not None:
+                            validate_provider(captured_id)
+                            outcome_provider_id = captured_id
+                    except Exception as identity_error:
+                        raise RuntimeError("provider generation identity unavailable.") from identity_error
                 health_store.record_outcome(
-                    provider_id=provider_id, agent_id=agent_id,
+                    provider_id=outcome_provider_id, agent_id=agent_id,
                     succeeded=succeeded, latency_ms=elapsed_ms,
                     error_code=error_code,
                 )
@@ -230,6 +270,10 @@ def build_handlers_from_provider_manager(
                 handler, health_store=provider_health_store,
                 provider_id=provider_ids[agent_id], agent_id=agent_id,
                 probe=getattr(cache[cache_key], "probe", None),
+                provider_id_resolver=getattr(cache[cache_key], "provider_id", None),
+                outcome_provider_id_resolver=getattr(cache[cache_key], "generation_provider_id", None),
+                probe_provider_id_resolver=getattr(cache[cache_key], "probed_provider_id", None),
+                reset_provider_context=getattr(cache[cache_key], "begin_generation_observation", None),
             )
         handlers[agent_id] = handler
     return handlers
