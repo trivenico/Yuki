@@ -225,3 +225,28 @@ A missing IPv6 route file is recorded as unavailable; it is not interpreted as p
 ### Expanded Linux socket-table diagnostics
 
 The Linux network observer additionally reads available `tcp6`, `udp`, `udp6`, and `unix` procfs tables. It reports TCP6 listeners, UDP local endpoints, and Unix socket type/state/inode/path metadata with bounded parsing. IPv6 addresses remain in raw kernel hexadecimal form; normalization is deferred until byte-order handling is validated against supported Linux architectures. Missing optional tables are not interpreted as proof that a protocol is disabled. Socket metadata is diagnostic only and does not prove cross-namespace reachability or isolation.
+
+
+### Canonical execution manifest foundation
+
+`core.sandbox_manifest` defines an immutable canonical JSON representation for a proposed sandbox workload. Its SHA-256 digest covers the source snapshot digest, immutable image reference, policy version, target, exact argv tuple and every validated sandbox policy field. A minimal approval-binding value can be compared against that digest so a change to source, command, image, target or resource/network policy invalidates the prior binding.
+
+This is a manifest-integrity primitive only. It does not authenticate the actor, establish approval expiry or single-use storage, verify that the source snapshot was hashed correctly, attest the runtime, launch a worker or authorize artifact import. Those remain separate control-plane and host-verifier responsibilities. Do not treat possession of an actor ID or a matching digest as proof of authenticated approval. No sandbox execution is enabled by this work.
+
+
+### Nonce- and manifest-bound evidence envelope with durable replay protection
+
+`core.sandbox_evidence` defines a short-lived unpredictable challenge bound to one execution ID and exact canonical manifest digest. A host-side verifier can return a bounded canonical HMAC-SHA256 envelope containing issuer identity, runtime/container ID, host boot identity, PID plus process-start token, observation timestamp and explicit control observations. The control-plane verifier checks trusted issuer keys, signature, challenge/manifest binding, freshness, required-control completeness and positive enforcement observations.
+
+Replay protection is now injected through `SQLiteSandboxNonceStore`, which atomically consumes each nonce under a SQLite write transaction and persists consumption across verifier restarts on one host. The verifier requires a nonce-store implementation; it no longer silently falls back to a process-local cache. SQLite remains single-host. Multi-host deployments must inject a shared atomic nonce service. Expired nonce rows are pruned during later consumes.
+
+This is still a protocol/control-plane verification primitive, **not an implemented privileged host verifier or runtime attestation service**. The signing helper is safe only inside a separately hardened host service whose key is unavailable to Yuki workers, generated workloads, model processes and ordinary application code. If an untrusted process can access the HMAC key, it can forge evidence. Issuer-key provisioning/rotation, authenticated challenge transport, host-side process/container identity collection, evidence persistence and independent adversarial validation remain outstanding. A valid HMAC proves only that a configured key holder signed the payload; it does not prove that the collector observed the real host or that kernel enforcement is effective. The report deliberately has no `attested` or `verified` boolean. No sandbox execution is enabled by this work.
+
+
+### Linux host-side sandbox policy observation service (diagnostic-only)
+
+`core.linux_host_verifier.inspect_linux_sandbox_process` composes the existing bounded procfs and cgroup-v2 readers and compares available observations with a validated `SandboxPolicy`. It reports effective UID, no-new-privileges, seccomp filter mode, effective capability mask, CPU quota, memory maximum, swap maximum and process-count maximum as explicit pass/fail observations. Missing cgroup-v2 membership or malformed/unavailable required files fail closed.
+
+The result always has `eligible_for_execution=False` and `signed_evidence=False`. It does not call the evidence signing helper. It explicitly retains unknowns for trusted host mount identity, namespace baseline, rootless runtime identity, mount topology, network reachability, LSM profile enforcement, cgroup delegation/descendant coverage, immutable runtime image identity and process-tree teardown. Procfs/cgroup roots supplied to this function are paths, not proof that the service is reading authentic host mounts. This module is an operator/host diagnostic and policy-comparison layer—not the privileged verifier, not attestation and not an execution authorization point.
+
+Before any signing integration, deploy the collector in a separately hardened host service, establish trusted mount roots and runtime/container identity, inspect mount/network/LSM/runtime socket exposure, validate cgroup controller enablement and descendants, bind observations to the exact runtime instance and independently review adversarial tests. Do not expose signing keys to this module's caller or to agent workers.
