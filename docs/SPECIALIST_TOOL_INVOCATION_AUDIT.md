@@ -38,3 +38,15 @@ stores metadata needed to reconstruct authorization decisions, not the data
 being read. At capacity, new specialist tool calls fail closed until an
 operator provisions a new audited store or performs a separately designed
 verified archival procedure. Do not delete rows manually.
+
+
+## Authenticated operations API
+
+When a `SpecialistToolAuditStore` is supplied to `build_conversation_runtime(..., specialist_tool_audit_store=...)`, Yuki mounts a read-only authenticated API:
+
+- `GET /v1/specialist-tool-audit?after_sequence=0&limit=100` — bounded event page; optional exact `agent_id` and `correlation_id` filters.
+- `GET /v1/specialist-tool-audit/correlations/{uuid}` — bounded correlated trace; supports `after_sequence` and `limit`.
+- `GET /v1/specialist-tool-audit/status` — current entry count, configured capacity, remaining capacity and last sequence.
+- `GET /v1/specialist-tool-audit/integrity` — full hash-chain verification; returns HTTP 409 when corruption is detected.
+
+Every route requires a valid bearer session and `agents:read` or `agents:manage`. Requests are read-only; non-GET methods are rejected. Responses set `Cache-Control: no-store`. The API does not expose a mutation or deletion endpoint. The ledger is optional at runtime; if not configured, the routes are not mounted. Configure a dedicated private local database path and include the store in the host's resource lifecycle if the host manages explicit closeable resources.
