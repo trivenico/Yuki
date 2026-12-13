@@ -43,3 +43,8 @@ verified archival procedure. Do not delete rows manually.
 ## Authenticated operations API
 
 When `specialist_tool_audit_store` is explicitly injected into `build_conversation_runtime`, the read-only `AuthenticatedSpecialistToolAuditAPI` exposes `GET /v1/specialist-tool-audit` with optional `agent_id`, `correlation_id`, `after_sequence` and `limit` filters; `GET /v1/specialist-tool-audit/correlations/{uuid}` for one bounded invocation trace; `GET /v1/specialist-tool-audit/integrity` for a full chain verification; and `GET /v1/specialist-tool-audit/status` for capacity. All routes require an authenticated session with `agents:read` or `agents:manage`, reject duplicate query parameters and duplicate authorization headers, and return `Cache-Control: no-store`. The API is read-only and exposes no delete, reset, export or capacity mutation operation. The host must inject the same store instance into both the invocation gateway and API runtime; no implicit database is created.
+
+
+## Web operations console
+
+The authenticated web workspace includes a compact Specialist Tool Audit panel. After sign-in, users with `agents:read` see audit capacity; they can explicitly request bounded history filtered by specialist ID or correlation UUID and open an invocation trace. Full hash-chain verification is an explicit operator action because it scans the complete ledger and may take time as the ledger grows. The UI creates event elements with DOM APIs and writes all audit values through `textContent`; it does not render event payloads as HTML. The panel is read-only and does not poll automatically.
