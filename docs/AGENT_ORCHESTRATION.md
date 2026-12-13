@@ -36,3 +36,6 @@ Before connecting this primitive to the runtime:
 6. Test the complete runtime path, CLI/desktop parity, denial behavior, audit persistence, and clean installation.
 
 The intended scaling model is a catalogue of many lightweight specialist definitions with a small number of active executions—not 100 permanently running heavyweight model processes.
+
+
+The `agent_allowlist` setting is consumed only by this in-process `AgentRegistry.from_config` construction path. It is not a substitute for the web-approved manifest/activation registry used by the production local Brain worker path, and it does not grant execution authority by itself. The default remains an empty allow-list. Do not claim the standalone orchestrator is active in Yuki's runtime until an explicit application composition path constructs it with this setting and the required approval/audit controls.
