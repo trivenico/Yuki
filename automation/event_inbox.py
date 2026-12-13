@@ -219,6 +219,7 @@ class EventInboxStore:
     def dispatch_pending(
         self, workflow_store: WorkflowRunStore, *, worker_id: str,
         limit: int = 25, lease_seconds: int = 60,
+        owner_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Create queued runs idempotently, then acknowledge each leased inbox event."""
         if not isinstance(workflow_store, WorkflowRunStore):
@@ -229,6 +230,12 @@ class EventInboxStore:
             raise ValueError("limit must be an integer from 1 to 100.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id.strip()
+            or len(owner_id) > 200 or "\x00" in owner_id
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
+        owner_hash = self._hash(owner_id.strip()) if owner_id is not None else None
 
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
@@ -236,15 +243,26 @@ class EventInboxStore:
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("""
-                UPDATE event_inbox SET state='pending',claimed_by=NULL,lease_expires_at=NULL,
-                    updated_at=?
-                WHERE state='claimed' AND lease_expires_at < ?
-            """, (now, now))
-            rows = db.execute("""
-                SELECT * FROM event_inbox WHERE state='pending'
-                ORDER BY created_at,event_id LIMIT ?
-            """, (limit,)).fetchall()
+            if owner_hash is None:
+                db.execute("""
+                    UPDATE event_inbox SET state='pending',claimed_by=NULL,lease_expires_at=NULL,
+                        updated_at=?
+                    WHERE state='claimed' AND lease_expires_at < ?
+                """, (now, now))
+                rows = db.execute("""
+                    SELECT * FROM event_inbox WHERE state='pending'
+                    ORDER BY created_at,event_id LIMIT ?
+                """, (limit,)).fetchall()
+            else:
+                db.execute("""
+                    UPDATE event_inbox SET state='pending',claimed_by=NULL,lease_expires_at=NULL,
+                        updated_at=?
+                    WHERE state='claimed' AND lease_expires_at < ? AND owner_hash=?
+                """, (now, now, owner_hash))
+                rows = db.execute("""
+                    SELECT * FROM event_inbox WHERE state='pending' AND owner_hash=?
+                    ORDER BY created_at,event_id LIMIT ?
+                """, (owner_hash, limit)).fetchall()
             claimed = []
             for row in rows:
                 updated = db.execute("""
@@ -293,8 +311,22 @@ class EventInboxStore:
                 results.append({"event_id": row["event_id"], "state": "retryable_failure"})
         return results
 
+    def list(self, *, owner_id: str, limit: int = 50) -> tuple[dict[str, Any], ...]:
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
+            raise ValueError("owner_id must be non-empty bounded text.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100.")
+        with self._connection() as db:
+            rows = db.execute("""
+                SELECT * FROM event_inbox WHERE owner_hash=?
+                ORDER BY created_at DESC,event_id DESC LIMIT ?
+            """, (self._hash(owner_id.strip()), limit)).fetchall()
+            return tuple(self._public(row) for row in rows)
+
     def get(self, event_id: str, *, owner_id: str) -> dict[str, Any] | None:
-        if not isinstance(owner_id, str) or not owner_id.strip():
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 128:
+            raise ValueError("event_id must be non-empty bounded text.")
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
             raise ValueError("owner_id must be non-empty text.")
         with self._connection() as db:
             row = db.execute("""
