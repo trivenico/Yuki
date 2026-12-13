@@ -66,6 +66,27 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
                 selected.resolve_provider()
 
+    def test_current_selection_returns_provider_and_id_as_one_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            initial = object()
+            adapter = SimpleNamespace(provider=initial)
+            config = {"provider": "openai"}
+            manager = ProviderRuntimeManager(
+                config, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: (cfg["provider"], object()),
+                catalog_factory=_catalog,
+            )
+            provider_id, provider = manager.current_selection()
+            self.assertEqual(provider_id, "openai")
+            self.assertIs(provider, initial)
+            manager.select("ollama")
+            provider_id, provider = manager.current_selection()
+            self.assertEqual(provider_id, "ollama")
+            self.assertIs(provider, adapter.provider)
+            manager.close()
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                manager.current_selection()
     def test_unready_and_unimplemented_providers_are_rejected_without_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
             config = {"provider": "openai"}
