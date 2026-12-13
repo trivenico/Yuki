@@ -1,7 +1,7 @@
 """Bounded, permission-gated tool loop; never exposes arbitrary shell execution."""
 from dataclasses import dataclass
 import hashlib
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from companion import DEFAULT_PERSONA, EmotionState
 from core.permissions import PermissionGate
@@ -23,9 +23,13 @@ class AgentResponse:
 class YukiCoreAgent:
     """One intent -> registered skill -> explicit approval -> observed result."""
 
-    def __init__(self, skills: Optional[Iterable[Skill]] = None,
-                 permission_gate: Optional[PermissionGate] = None,
-                 registry: Optional[SkillRegistry] = None):
+    def __init__(
+        self,
+        skills: Optional[Iterable[Skill]] = None,
+        permission_gate: Optional[PermissionGate] = None,
+        registry: Optional[SkillRegistry] = None,
+        audit: Optional[Callable[[str, str], None]] = None,
+    ):
         if registry is not None and skills is not None:
             raise ValueError("Pass either skills or registry, not both.")
         if registry is not None:
@@ -35,9 +39,35 @@ class YukiCoreAgent:
             self.registry = SkillRegistry(available)
         self.permission_gate = permission_gate or PermissionGate()
         self.invocation_approvals = OneShotSkillApprovals()
+        self.audit = audit
         self.persona = DEFAULT_PERSONA
         self.emotion = EmotionState()
         self.max_steps = 3
+
+    def _record_audit(self, name: str, status: str) -> None:
+        """Persist only bounded metadata; never record arguments or results."""
+        if self.audit is None:
+            return
+        if status == "completed":
+            safe_status = "completed"
+        elif status == "approval_required":
+            safe_status = "approval_required"
+        elif status in {"execution_failed", "skill_failed"}:
+            safe_status = "failed"
+        elif status in {"invalid_argument", "invalid_name", "invalid_skill"}:
+            safe_status = "invalid"
+        elif status == "permission_denied":
+            safe_status = "denied"
+        else:
+            safe_status = "blocked"
+        safe_name = name if isinstance(name, str) else "unknown"
+        safe_name = "".join(char for char in safe_name if char.isalnum() or char in "_-")[:64] or "unknown"
+        try:
+            self.audit(f"skill:{safe_name}:invoke", safe_status)
+        except Exception:
+            # Audit failure must not turn a denied invocation into an allowed one,
+            # or mask the actual skill result.
+            pass
 
     @property
     def skills(self):
@@ -51,11 +81,7 @@ class YukiCoreAgent:
         return SkillCatalog(self.registry).search(task_query, limit=limit)
 
     def run_skill_for_task(self, task_query: str, argument: str = "") -> AgentResponse:
-        """Select the best catalog match, then use the normal approval-gated path.
-
-        Empty queries and missing matches fail closed. Catalog ranking is discovery,
-        not authorization; PermissionGate remains the final approval boundary.
-        """
+        """Select the best catalog match, then use the normal approval-gated path."""
         cards = self.discover_skills(task_query, limit=5)
         if not cards:
             return AgentResponse(
@@ -68,6 +94,7 @@ class YukiCoreAgent:
 
     def run_skill(self, name: str, argument: str = "") -> AgentResponse:
         if not isinstance(argument, str) or len(argument) > 20000:
+            self._record_audit(name, "invalid_argument")
             return AgentResponse(
                 False,
                 "Blocked: skill arguments must be text no longer than 20000 characters.",
@@ -77,16 +104,17 @@ class YukiCoreAgent:
         try:
             argument_bytes = argument.encode("utf-8")
         except UnicodeEncodeError:
+            self._record_audit(name, "invalid_argument")
             return AgentResponse(
                 False, "Blocked: skill arguments must be valid UTF-8 text.",
                 name if isinstance(name, str) else None, stage="invalid_argument",
             )
         skill = self.registry.get(name)
         if skill is None:
+            self._record_audit(name, "not_found")
             return AgentResponse(False, "Blocked: that skill is not registered.", name, stage="blocked")
-        # Strict policy: request fresh approval for every skill invocation. This is
-        # intentionally stricter than per-skill defaults so model output cannot
-        # invoke a state-changing or external capability without human confirmation.
+
+        # Strict policy: request fresh approval for every skill invocation.
         argument_fingerprint = hashlib.sha256(argument_bytes).hexdigest()
         approved = self.permission_gate.request(
             action=f"skill:{skill.name}:sha256:{argument_fingerprint}",
@@ -97,8 +125,11 @@ class YukiCoreAgent:
             risk=skill.risk,
         )
         if not approved:
-            return AgentResponse(False, "Not executed: explicit human approval was not granted.",
-                                 name, stage="permission_denied")
+            self._record_audit(name, "permission_denied")
+            return AgentResponse(
+                False, "Not executed: explicit human approval was not granted.",
+                name, stage="permission_denied",
+            )
         risk = str(getattr(skill, "risk", "high")).lower()
         needs_guard_approval = (
             bool(getattr(skill, "requires_approval", True))
@@ -114,6 +145,7 @@ class YukiCoreAgent:
             approvals=self.invocation_approvals,
             expected_skill=skill,
         )
+        self._record_audit(name, result.status)
         return AgentResponse(
             result.ok,
             result.message,
