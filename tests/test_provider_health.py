@@ -25,6 +25,20 @@ class ProviderHealthStoreTests(unittest.TestCase):
             db.execute("UPDATE provider_health SET probed_at=?", (old,))
         self.assertFalse(self.store.provider_available("local"))
 
+    def test_corrupt_or_timezone_naive_probe_timestamp_fails_closed(self):
+        self.store.record_probe(provider_id="cloud", available=True)
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("UPDATE provider_health SET probed_at=?", ("not-a-timestamp",))
+        row = self.store.snapshot()[0]
+        self.assertFalse(row["probe_fresh"])
+        self.assertFalse(row["available"])
+
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute("UPDATE provider_health SET probed_at=?", ("2026-01-01T00:00:00",))
+        row = self.store.snapshot()[0]
+        self.assertFalse(row["probe_fresh"])
+        self.assertFalse(row["available"])
+
     def test_consecutive_failures_open_circuit_and_successful_probe_closes(self):
         self.store.record_probe(provider_id="cloud", available=True)
         self.store.record_outcome(provider_id="cloud", agent_id="research",
