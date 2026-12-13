@@ -69,6 +69,19 @@ class ApprovedSkillWiringTests(unittest.TestCase):
         self.store.approve(self.candidate, approved_by="operator")
         self.assertTrue(SkillApprovalStore(self.db).is_approved(self.candidate))
 
+    def test_list_approvals_reports_active_and_revoked_digests(self):
+        self.store.approve(self.candidate, approved_by="operator")
+        self.assertEqual(self.store.list_approvals(), ({
+            "name": "weather",
+            "manifest_sha256": self.candidate.content_sha256,
+            "approved_by": "operator",
+            "approved_at": self.store.list_approvals()[0]["approved_at"],
+            "revoked": False,
+        },))
+        self.store.revoke(self.candidate.name, self.candidate.content_sha256)
+        self.assertTrue(self.store.list_approvals()[0]["revoked"])
+        self.assertEqual(self.store.list_approvals(include_revoked=False), ())
+
     def test_missing_instance_never_imports_entrypoint(self):
         self.store.approve(self.candidate, approved_by="operator")
         self.assertEqual(self.service.wire_approved((self.candidate,), {}), ())
