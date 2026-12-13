@@ -93,7 +93,9 @@ class KnowledgeSearchTool:
                 query=query,
                 limit=limit,
             )
-            serialized = json.dumps(results, ensure_ascii=False, separators=(",", ":"))
+            serialized = json.dumps(
+                results, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            )
             if len(serialized.encode("utf-8")) > _MAX_RESULT_BYTES:
                 return "Knowledge search denied."
         except Exception:
