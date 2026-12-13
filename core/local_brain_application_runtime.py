@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from automation.local_worker_runtime import LocalWorkerRuntime, build_local_worker_runtime
+from automation.specialist_catalog import SpecialistIntentPlanner
 from core.brain_runtime import BrainRuntime
 from core.config import load_config
 from core.planner import Planner
@@ -68,8 +69,8 @@ def build_local_brain_application_runtime(
     if not isinstance(configured_workspace, (str, Path)) or not str(configured_workspace).strip():
         raise ValueError("workspace must be a non-empty path")
     max_steps = resolved_config.get("max_agent_steps")
-    if type(max_steps) is not int or not 1 <= max_steps <= 100:
-        raise ValueError("max_agent_steps must be an integer from 1 to 100")
+    if type(max_steps) is not int or not 1 <= max_steps <= 10:
+        raise ValueError("max_agent_steps must be an integer from 1 to 10")
     root = Path(configured_workspace).expanduser()
     root.mkdir(parents=True, exist_ok=True)
 
@@ -79,7 +80,8 @@ def build_local_brain_application_runtime(
     )
     try:
         workers = build_local_worker_runtime(root, provider=provider_runtime.adapter.provider)
-        brain = BrainRuntime(Planner(max_steps=max_steps), workers)
+        planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
+        brain = BrainRuntime(planner, workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
     except Exception:
         try:
