@@ -50,3 +50,8 @@ When a `SpecialistToolAuditStore` is supplied to `build_conversation_runtime(...
 - `GET /v1/specialist-tool-audit/integrity` — full hash-chain verification; returns HTTP 409 when corruption is detected.
 
 Every route requires a valid bearer session and `agents:read` or `agents:manage`. Requests are read-only; non-GET methods are rejected. Responses set `Cache-Control: no-store`. The API does not expose a mutation or deletion endpoint. The ledger is optional at runtime; if not configured, the routes are not mounted. Configure a dedicated private local database path and include the store in the host's resource lifecycle if the host manages explicit closeable resources.
+
+
+## Specialist audit console
+
+The authenticated web sidebar includes a collapsible Specialist Tool Audit panel. After sign-in it loads the ledger's capacity status. Operators can filter the latest 100 events by specialist ID or correlation UUID and open a per-invocation trace. Full chain verification is deliberately manual because it scans the entire ledger and can become expensive as history grows. The UI renders all returned fields through DOM text nodes; it does not interpret audit data as HTML. If the host has not injected the audit store, the panel reports that the API is unavailable without blocking conversations. The panel exposes no write, delete, reset or archive controls.
