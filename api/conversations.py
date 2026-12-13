@@ -59,6 +59,7 @@ class YukiConversationAPI:
         conversation_service: ConversationService,
         *,
         tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
+        tool_capability_for_user: Callable[[Any], Any] | None = None,
         provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
         memory_consent_store: Any | None = None,
@@ -69,6 +70,11 @@ class YukiConversationAPI:
             raise TypeError("conversation_service must be a ConversationService.")
         if tools_for_user is not None and not callable(tools_for_user):
             raise TypeError("tools_for_user must be callable.")
+        if tool_capability_for_user is not None and not callable(tool_capability_for_user):
+            raise TypeError("tool_capability_for_user must be callable.")
+        if tool_capability_for_user is not None and tools_for_user is not None:
+            raise ValueError("configure either tools_for_user or tool_capability_for_user, not both.")
+        self.tool_capability_for_user = tool_capability_for_user
         self.auth = auth_service
         self.conversations = conversation_service
         self.tools_for_user = tools_for_user or (lambda user: [])
@@ -98,6 +104,30 @@ class YukiConversationAPI:
             snapshot = copy.deepcopy(tools)
             AgentExecutionLoop._advertised_tool_names(snapshot)
             return snapshot
+        except Exception as exc:
+            raise RuntimeError("tool_configuration_error") from exc
+
+    def _tool_binding_for_authenticated_user(self, user: Any):
+        """Resolve schemas and their exact guarded protocol as one request binding."""
+        if self.tool_capability_for_user is None:
+            return self._tools_for_authenticated_user(user), None
+        from core.structured_tool_protocol import StructuredToolProtocol
+
+        try:
+            capability = self.tool_capability_for_user(user)
+            protocol = getattr(capability, "protocol", None)
+            schema_factory = getattr(capability, "tools_for_user", None)
+            if not isinstance(protocol, StructuredToolProtocol) or not callable(schema_factory):
+                raise ValueError("invalid tool capability binding")
+            tools = schema_factory(user)
+            if not isinstance(tools, list) or len(tools) > 32:
+                raise ValueError("invalid tool schema collection")
+            snapshot = copy.deepcopy(tools)
+            from core.agent_execution_loop import AgentExecutionLoop
+            advertised = AgentExecutionLoop._advertised_tool_names(snapshot)
+            if not advertised.issubset(protocol.registered_tool_names):
+                raise ValueError("advertised tools lack guarded handlers")
+            return snapshot, protocol
         except Exception as exc:
             raise RuntimeError("tool_configuration_error") from exc
 
@@ -277,7 +307,7 @@ class YukiConversationAPI:
                 if set(payload) != required or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 try:
-                    tools = self._tools_for_authenticated_user(user)
+                    tools, tool_protocol = self._tool_binding_for_authenticated_user(user)
                 except RuntimeError:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
                 execution_context = ToolExecutionContext(
@@ -287,6 +317,7 @@ class YukiConversationAPI:
                 return await self._stream_reply(
                     send, receive=receive, owner_id=user.user_id, conversation_id=conversation_id,
                     payload=payload, tools=tools, execution_context=execution_context,
+                    tool_protocol=tool_protocol,
                 )
 
             if match and method == "GET":
@@ -315,7 +346,7 @@ class YukiConversationAPI:
                 if type(payload["expected_version"]) is not int:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 try:
-                    tools = self._tools_for_authenticated_user(user)
+                    tools, tool_protocol = self._tool_binding_for_authenticated_user(user)
                 except RuntimeError:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
                 execution_context = ToolExecutionContext(
@@ -331,6 +362,7 @@ class YukiConversationAPI:
                     expected_version=payload["expected_version"],
                     tools=tools,
                     execution_context=execution_context,
+                    tool_protocol=tool_protocol,
                 )
                 return await self._respond(send, 200, result)
 
@@ -345,7 +377,7 @@ class YukiConversationAPI:
             # Never leak credentials, provider output, SQL, or internal traces.
             return await self._respond(send, 500, {"error": "internal_error"})
 
-    async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools, execution_context):
+    async def _stream_reply(self, send, *, receive, owner_id, conversation_id, payload, tools, execution_context, tool_protocol=None):
         """Run synchronous generation off-loop and emit bounded SSE events."""
         loop = asyncio.get_running_loop()
         events = asyncio.Queue(maxsize=64)
@@ -383,6 +415,7 @@ class YukiConversationAPI:
                     on_text_delta=lambda text: publish({"type": "delta", "text": text}),
                     cancellation_requested=cancellation.is_set,
                     execution_context=execution_context,
+                    tool_protocol=tool_protocol,
                 )
                 publish({"type": "cancelled" if result.get("status") == "cancelled" else "completed", "result": result})
             except ConversationNotFound:
