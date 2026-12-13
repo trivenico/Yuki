@@ -21,15 +21,22 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
         self._write_docker_stub(rootless=True)
 
     def _write_docker_stub(self, *, rootless):
-        security = '["name=rootless","name=seccomp"]' if rootless else '["name=seccomp"]'
-        self.docker.write_text(
-            "#!/bin/sh\n"
-            "printf '%s\n' "
-            + "'{\\"ServerVersion\\":\\"27.0\\",\\"SecurityOptions\\":"
-            + security
-            + ",\\"CgroupVersion\\":\\"2\\"}'\n",
-            encoding="utf-8",
+        import json
+
+        security = ["name=seccomp"]
+        if rootless:
+            security.insert(0, "name=rootless")
+        payload = {
+            "ServerVersion": "27.0",
+            "SecurityOptions": security,
+            "CgroupVersion": "2",
+        }
+        script = (
+            "#!/usr/bin/env python3\\n"
+            "import json\\n"
+            "print(json.dumps(" + repr(payload) + "))\\n"
         )
+        self.docker.write_text(script, encoding="utf-8")
         self.docker.chmod(0o700)
 
     def _config(self, **overrides):
