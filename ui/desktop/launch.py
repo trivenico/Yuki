@@ -205,6 +205,7 @@ def _build_services():
         {
             "authentication": root / "auth.sqlite3",
             "task_workflow": root / "tasks.sqlite3",
+            "provider_health": root / "provider-health.sqlite3",
             "conversation_history": Path(config["workspace"]) / "conversations.sqlite3",
         },
         additional_checks=(inspect_encrypted_memory_store(
