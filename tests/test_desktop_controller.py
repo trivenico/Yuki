@@ -8,6 +8,7 @@ from companion.application import CompanionApplicationService
 from companion.conversation import ConversationReply
 from companion.memory_consent import CompanionMemory
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.specialist_catalog import build_specialist_agents
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.auth import BuiltInAuthService
@@ -51,7 +52,7 @@ class ControllerTests(unittest.TestCase):
         )
         self.coordinator = SpecialistAgentCoordinator(
             self.runtime, str(Path(self.temp.name) / "tasks.sqlite3"),
-            [SpecialistAgent("research", "Research specialist", frozenset({"research"}), "emit")],
+            [SpecialistAgent("research", "Research specialist", frozenset({"research"}), "emit"), *build_specialist_agents()],
             authorize=lambda actor, action, resource: actor == self.identity.actor_id,
         )
         self.app = CompanionApplicationService(
@@ -96,7 +97,8 @@ class ControllerTests(unittest.TestCase):
 
     def test_specialist_catalog_is_exposed_only_for_live_authenticated_actor(self):
         agents = self.controller.list_specialists()
-        self.assertEqual(agents[0]["agent_id"], "research")
+        self.assertIn("research", {item["agent_id"] for item in agents})
+        self.assertEqual(len(agents), 101)
         self.auth.revoke_session(self.identity.session_id)
         with self.assertRaises(PermissionError):
             self.controller.list_specialists()
