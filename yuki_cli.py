@@ -68,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     skill_approvals = skill_commands.add_parser("approvals", help="Inspect persistent manifest approvals")
     approval_commands = skill_approvals.add_subparsers(dest="approval_command", required=True)
     approval_commands.add_parser("list", help="List approved and revoked manifest digests")
+    approval_commands.add_parser("audit", help="Compare stored approvals with current manifests")
     skill_approve = skill_commands.add_parser("approve", help="Approve the current manifest digest after confirmation")
     skill_approve.add_argument("name", help="Exact discovered skill name")
     skill_revoke = skill_commands.add_parser("revoke", help="Revoke an exact approved manifest digest")
@@ -304,7 +305,34 @@ def run_cli(
             store = SkillApprovalStore(workspace / "skill-approvals.sqlite3")
 
             if args.skill_command == "approvals":
-                _write_json(store.list_approvals(), output_fn)
+                records = store.list_approvals()
+                if args.approval_command == "list":
+                    _write_json(records, output_fn)
+                    return 0
+
+                candidates = discover_skill_manifests(Path(__file__).resolve().parent / "skills")
+                current = {
+                    (item.name, item.content_sha256): item
+                    for item in candidates
+                }
+                current_names = {item.name for item in candidates}
+                audited = []
+                for record in records:
+                    key = (record["name"], record["manifest_sha256"])
+                    if record["revoked"]:
+                        status = "revoked"
+                    elif key in current:
+                        status = "approved_current_manifest"
+                    elif record["name"] in current_names:
+                        status = "stale_manifest_digest"
+                    else:
+                        status = "manifest_not_found"
+                    audited.append({**record, "status": status})
+                _write_json({
+                    "execution_enabled": False,
+                    "approval_count": len(audited),
+                    "approvals": audited,
+                }, output_fn)
                 return 0
 
             if args.skill_command == "approve":
