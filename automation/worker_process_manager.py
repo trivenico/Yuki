@@ -187,13 +187,15 @@ class WorkerProcessManager:
                 if worker_id is not None and worker_id in self._handles
                 else ([] if worker_id is not None else sorted(self._handles.items()))
             )
-            result = tuple({
-                "worker_id": key,
-                "status": (
-                    "starting_failed_stopping" if self._alive(handle) and key in self._startup_failed
-                    else "running" if self._alive(handle) else "exited"
-                ),
-            } for key, (handle, _stop_event) in items)
+            snapshots = []
+            for key, (handle, _stop_event) in items:
+                alive = self._alive(handle)
+                status = (
+                    "starting_failed_stopping" if alive and key in self._startup_failed
+                    else "running" if alive else "exited"
+                )
+                snapshots.append({"worker_id": key, "status": status})
+            result = tuple(snapshots)
             return result[0] if worker_id is not None and result else (
                 {"worker_id": worker_id, "status": "not_managed"}
                 if worker_id is not None else result
