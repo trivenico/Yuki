@@ -141,7 +141,9 @@ class SkillRegistry:
                     "file": skill.name,
                     "error": f"skill pack could not be registered ({type(exc).__name__})",
                 })
-        if plugin_discovery_enabled:
+        if plugin_discovery_enabled and (
+            trusted_plugin_modules is None or bool(trusted_plugin_modules)
+        ):
             # Importing a Python module executes it with Yuki's privileges. The
             # legacy loader has no persistent manifest approval or isolation
             # boundary, so production composition must not activate it.
