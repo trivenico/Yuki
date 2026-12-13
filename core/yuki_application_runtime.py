@@ -8,6 +8,7 @@ and owns only its conversation store, preventing duplicate provider lifetimes.
 from __future__ import annotations
 
 from pathlib import Path
+import uuid
 from typing import Any, Callable
 
 from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
@@ -170,10 +171,12 @@ def build_yuki_application_runtime(
             )
 
             def audit_skill_invocation(_action: str, status: str) -> None:
-                event_type = "executed" if status == "completed" else "execution_failed"
+                event_type = "executed" if status == "completed" else (
+                    "execution_failed" if status in {"execution_failed", "skill_failed"} else "denied"
+                )
                 skill_approval_audit.append(
                     event_type=event_type,
-                    pending_id=__import__("uuid").uuid4().hex,
+                    pending_id=uuid.uuid4().hex,
                     actor=owner_id,
                     skill_id="skill:invoke",
                 )
