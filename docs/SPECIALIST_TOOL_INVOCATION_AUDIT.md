@@ -38,3 +38,8 @@ stores metadata needed to reconstruct authorization decisions, not the data
 being read. At capacity, new specialist tool calls fail closed until an
 operator provisions a new audited store or performs a separately designed
 verified archival procedure. Do not delete rows manually.
+
+
+## Authenticated operations API
+
+When `specialist_tool_audit_store` is explicitly injected into `build_conversation_runtime`, the read-only `AuthenticatedSpecialistToolAuditAPI` exposes `GET /v1/specialist-tool-audit` with optional `agent_id`, `correlation_id`, `after_sequence` and `limit` filters; `GET /v1/specialist-tool-audit/correlations/{uuid}` for one bounded invocation trace; `GET /v1/specialist-tool-audit/integrity` for a full chain verification; and `GET /v1/specialist-tool-audit/status` for capacity. All routes require an authenticated session with `agents:read` or `agents:manage`, reject duplicate query parameters and duplicate authorization headers, and return `Cache-Control: no-store`. The API is read-only and exposes no delete, reset, export or capacity mutation operation. The host must inject the same store instance into both the invocation gateway and API runtime; no implicit database is created.
