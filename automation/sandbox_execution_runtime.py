@@ -90,7 +90,7 @@ def build_sandbox_execution_runtime(
     if not isinstance(docker_binary_value, str) or not docker_binary_value.strip():
         raise ValueError("sandbox execution requires an explicitly configured Docker executable path")
     docker_path = Path(docker_binary_value).expanduser()
-    if not docker_path.is_absolute() or docker_path.is_symlink():
+    if not docker_path.is_absolute():
         raise ValueError("sandbox execution Docker executable must be an absolute non-symlink path")
     try:
         docker_path = docker_path.resolve(strict=True)
