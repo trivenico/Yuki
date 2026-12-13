@@ -61,6 +61,10 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
             health.record_probe(provider_id="ollama", available=True)
             manager = Mock()
             manager.config = {"provider": "ollama"}
+            def select(name):
+                manager.config["provider"] = name
+                return {"name": name}
+            manager.select.side_effect = select
             runtime = ProviderApplicationRuntime(
                 manager, object(), object(), health_store=health,
             )
