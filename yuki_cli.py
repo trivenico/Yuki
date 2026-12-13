@@ -65,6 +65,14 @@ def build_parser() -> argparse.ArgumentParser:
     skill_commands = skills.add_subparsers(dest="skill_command", required=True)
     skill_commands.add_parser("scan", help="Statically scan skills without importing or executing them")
     skill_commands.add_parser("manifests", help="Discover JSON skill manifests without importing or executing them")
+    skill_approvals = skill_commands.add_parser("approvals", help="Inspect persistent manifest approvals")
+    approval_commands = skill_approvals.add_subparsers(dest="approval_command", required=True)
+    approval_commands.add_parser("list", help="List approved and revoked manifest digests")
+    skill_approve = skill_commands.add_parser("approve", help="Approve the current manifest digest after confirmation")
+    skill_approve.add_argument("name", help="Exact discovered skill name")
+    skill_revoke = skill_commands.add_parser("revoke", help="Revoke an exact approved manifest digest")
+    skill_revoke.add_argument("name", help="Exact skill name")
+    skill_revoke.add_argument("--sha256", required=True, help="Exact manifest SHA-256 digest")
     skill_commands.add_parser("audit", help="Compare skill modules with static registry wiring")
 
     agents = sub.add_parser("agents", help="Inspect registered Yuki specialist profiles")
@@ -279,6 +287,66 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki skill registry audit failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "skills" and args.skill_command in {"approvals", "approve", "revoke"}:
+        try:
+            from core.approved_skill_wiring import SkillApprovalStore
+            from core.local_owner_identity import load_or_create_local_owner_id
+            from skills.metadata_discovery import discover_skill_manifests
+
+            config = config_loader()
+            workspace_value = config.get("workspace") if isinstance(config, dict) else None
+            if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+                raise ValueError("A configured local workspace is required.")
+            workspace = Path(workspace_value).expanduser()
+            workspace.mkdir(parents=True, exist_ok=True)
+            store = SkillApprovalStore(workspace / "skill-approvals.sqlite3")
+
+            if args.skill_command == "approvals":
+                _write_json(store.list_approvals(), output_fn)
+                return 0
+
+            if args.skill_command == "approve":
+                candidates = discover_skill_manifests(Path(__file__).resolve().parent / "skills")
+                matches = [item for item in candidates if item.name == args.name]
+                if len(matches) != 1:
+                    output_fn("Yuki: Skill name must match exactly one current manifest.")
+                    return 2
+                candidate = matches[0]
+                output_fn(
+                    f"Review manifest {candidate.manifest_path} "
+                    f"(sha256 {candidate.content_sha256})"
+                )
+                output_fn(
+                    "Approval records this manifest digest only. It does not trust, "
+                    "import, register, or execute the skill."
+                )
+                confirmation = input_fn("Approve this exact manifest digest? [y/N] ")
+                if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+                    output_fn("Yuki: Skill manifest approval cancelled.")
+                    return 2
+                store.approve(
+                    candidate,
+                    approved_by=load_or_create_local_owner_id(workspace),
+                )
+                _write_json({
+                    "name": candidate.name,
+                    "manifest_sha256": candidate.content_sha256,
+                    "status": "approved_manifest_only",
+                    "execution_enabled": False,
+                }, output_fn)
+                return 0
+
+            changed = store.revoke(args.name, args.sha256)
+            _write_json({
+                "name": args.name,
+                "manifest_sha256": args.sha256,
+                "revoked": changed,
+            }, output_fn)
+            return 0 if changed else 2
+        except Exception as exc:
+            output_fn(f"Yuki skill approval operation failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "skills" and args.skill_command == "manifests":
