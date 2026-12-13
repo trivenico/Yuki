@@ -314,8 +314,9 @@ class YukiConversationAPI:
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 if type(payload["expected_version"]) is not int:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                tools = self.tools_for_user(user)
-                if not isinstance(tools, list) or len(tools) > 32:
+                try:
+                    tools = self._tools_for_authenticated_user(user)
+                except RuntimeError:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
                 execution_context = ToolExecutionContext(
                     actor_id=user.user_id, session_token=session_token,
