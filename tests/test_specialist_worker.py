@@ -344,6 +344,25 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(snapshot[0]["provider_id"], "ollama")
         self.assertEqual(snapshot[0]["outcome_count"], 1)
 
+    def test_observed_handler_attributes_outcome_to_provider_used_for_generation(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "generation-identity-health.sqlite3"))
+        health.record_probe(provider_id="openai", available=True)
+        active = {"id": "openai"}
+        observed = observe_provider_handler(
+            lambda request: (active.__setitem__("id", "ollama") or "generated"),
+            health_store=health,
+            provider_id="selected-provider",
+            provider_id_resolver=lambda: "openai",
+            outcome_provider_id_resolver=lambda: active["id"],
+            reset_provider_context=lambda: active.__setitem__("id", "openai"),
+            agent_id="research-agent",
+        )
+        self.assertEqual(observed("request"), "generated")
+        by_provider = {item["provider_id"]: item for item in health.snapshot()}
+        self.assertEqual(by_provider["openai"]["probe_count"], 1)
+        self.assertEqual(by_provider["ollama"]["outcome_count"], 1)
+        self.assertNotIn("outcome_count", by_provider["openai"])
+
     def test_observed_handler_fails_closed_when_provider_identity_is_invalid(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "invalid-provider-id.sqlite3"))
         calls = []
