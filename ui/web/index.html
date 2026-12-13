@@ -60,6 +60,19 @@
           </div>
           <p class="provider-health-note">Read-only operational evidence. Full integrity verification scans the ledger and runs only when requested.</p>
         </section>
+        <section class="agent-governance-panel" aria-labelledby="agent-governance-heading">
+          <div class="integration-heading">
+            <span id="agent-governance-heading" class="section-label">MANIFEST GOVERNANCE</span>
+            <button id="refresh-agent-governance" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div id="agent-governance-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Pending manifest reviews are administrator-only.</p>
+          </div>
+          <div class="agent-governance-subheading">CATALOG HISTORY &amp; REVOCATION</div>
+          <div id="agent-catalog-history-list" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Approved and revoked versions are administrator-only.</p>
+          </div>
+        </section>
         <p class="section-label">RECENT</p>
         <nav id="conversation-list" aria-label="Conversations"></nav>
         <div class="sidebar-bottom">
