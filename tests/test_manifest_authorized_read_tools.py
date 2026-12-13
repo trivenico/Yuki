@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.authorized_read_tools import AuthorizedReadOnlyTools, ToolPrincipal
 from automation.manifest_authorized_read_tools import build_manifest_authorized_read_handler
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 
 
 class Provider:
@@ -35,11 +37,11 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
             self.workspace, audit=self.audit.append,
             principal_is_trusted=lambda p: p.actor_id == "worker-service",
         )
-        self.provider = Provider()
+        self.provider = Provider()\n        self.tool_audit = SpecialistToolAuditStore(str(root / "tool-audit.sqlite3"))
         self.service = ToolPrincipal("worker-service", frozenset({"workspace:read", "workspace:write"}))
         self.handler = build_manifest_authorized_read_handler(
             self.provider, self.tools, self.activation, agent_id="research",
-            principal_resolver=lambda: self.service,
+            principal_resolver=lambda: self.service, audit_store=self.tool_audit,
         )
 
     def approve(self, permissions=("workspace:read",)):
@@ -60,14 +62,14 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         self.assertEqual(self.handler(self.request([{"name":"workspace.read","arguments":{"path":"README.md"}}])), "Reviewed.")
         self.assertIn("Workspace fixture", self.provider.prompts[0])
         self.assertEqual(self.audit[-1]["actor_id"], "worker-service")
-        self.assertEqual(self.audit[-1]["outcome"], "succeeded")
+        self.assertEqual(self.audit[-1]["outcome"], "succeeded")\n        events = self.tool_audit.list_events(limit=20)\n        self.assertEqual(events[-1]["event_type"], "invocation_completed")\n        self.assertEqual(len({event["correlation_id"] for event in events}), 1)\n        self.assertTrue(self.tool_audit.verify_integrity()["valid"])
 
     def test_manifest_missing_permission_denies_even_when_service_has_it(self):
         self.approve(("web:read",))
         with self.assertRaises(PermissionError):
             self.handler(self.request([{"name":"workspace.read","arguments":{"path":"README.md"}}]))
         self.assertEqual(self.provider.prompts, [])
-        self.assertEqual(self.audit[-1]["outcome"], "denied")
+        self.assertEqual(self.audit[-1]["outcome"], "denied")\n        decisions = [e for e in self.tool_audit.list_events(limit=20) if e["event_type"] == "tool_authorization"]\n        self.assertEqual(decisions[-1]["outcome"], "denied")\n        self.assertEqual(decisions[-1]["payload"]["reason"], "manifest_grant_missing")
 
     def test_deactivation_is_rechecked_and_fails_closed(self):
         approved = self.approve()
@@ -76,7 +78,34 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         with self.assertRaises(PermissionError): self.handler(self.request())
         self.assertEqual(self.provider.prompts, [])
 
-    def test_rejects_duplicate_json_keys_and_non_finite_constants(self):
+    def test_invocation_events_are_correlated_and_do_not_store_raw_content(self):
+        self.approve()
+        self.handler(self.request([{"name":"workspace.read","arguments":{"path":"README.md"}}]))
+        events = self.audit_store.list_events(limit=20)
+        self.assertGreaterEqual(len(events), 5)
+        correlation_ids = {event["correlation_id"] for event in events}
+        self.assertEqual(len(correlation_ids), 1)
+        serialized = json.dumps([event["payload"] for event in events])
+        self.assertNotIn("Workspace fixture", serialized)
+        self.assertNotIn("README.md", serialized)
+        self.assertIn("invocation_started", {event["event_type"] for event in events})
+        self.assertIn("invocation_completed", {event["event_type"] for event in events})
+
+    def test_audit_capacity_failure_prevents_provider_or_tool_execution(self):
+        tiny = SpecialistToolAuditStore(
+            str(Path(self.tmp.name) / "full-audit.sqlite3"), max_entries=1,
+        )
+        self.handler = build_manifest_authorized_read_handler(
+            self.provider, self.tools, self.activation, agent_id="research",
+            principal_resolver=lambda: self.service, audit_store=tiny,
+        )
+        self.approve()
+        with self.assertRaises(RuntimeError):
+            self.handler(self.request([{"name":"workspace.read","arguments":{"path":"README.md"}}]))
+        self.assertEqual(self.provider.prompts, [])
+        self.assertEqual(len(self.audit), 0)
+
+    def test_strict_json_rejects_duplicate_keys_and_non_finite_constants(self):
         self.approve()
         with self.assertRaisesRegex(ValueError, "JSON object"):
             self.handler('{"task":"first","task":"second","tool_calls":[]}')
