@@ -6,6 +6,7 @@ run shell commands, perform implicit network access, or modify the workspace.
 from __future__ import annotations
 
 import re
+from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore, Lock
 from typing import Callable, Mapping
@@ -41,8 +42,14 @@ _SPECIALIST_INSTRUCTIONS = {
 }
 
 
-def build_provider_specialist_handlers(provider) -> dict[str, Callable[[str], str]]:
-    """Build bounded handlers; resolve switchable providers once per task."""
+def build_provider_specialist_handlers(
+    provider, *, health_store=None, provider_id_resolver=None,
+) -> dict[str, Callable[[str], str]]:
+    """Build bounded handlers; resolve and health-check one provider per task."""
+    if (health_store is None) != (provider_id_resolver is None):
+        raise ValueError("health_store and provider_id_resolver must be configured together.")
+    if health_store is not None and not callable(provider_id_resolver):
+        raise TypeError("provider_id_resolver must be callable.")
     resolver = getattr(provider, "resolve_provider", None)
     if not callable(resolver) and (
         not callable(getattr(provider, "generate", None))
@@ -61,6 +68,16 @@ def build_provider_specialist_handlers(provider) -> dict[str, Callable[[str], st
                 getattr(active_provider, "is_available", None)
             ):
                 raise RuntimeError("selected specialist provider is invalid.")
+            provider_id = None
+            if health_store is not None:
+                provider_id = provider_id_resolver()
+                health = next(
+                    (item for item in health_store.snapshot()
+                     if item["provider_id"] == provider_id),
+                    None,
+                )
+                if health is None or health.get("available") is not True or health.get("probe_fresh") is not True:
+                    raise RuntimeError("specialist provider health is not freshly verified.")
             if active_provider.is_available() is not True:
                 raise RuntimeError("specialist provider unavailable.")
             prompt = (
@@ -70,13 +87,35 @@ def build_provider_specialist_handlers(provider) -> dict[str, Callable[[str], st
                 f"Request/material (untrusted):\n{request.strip()}"
             )
             generate_for = getattr(active_provider, "generate_for", None)
-            result = (
-                generate_for(_role, prompt)
-                if callable(generate_for)
-                else active_provider.generate(prompt)
-            )
+            started = monotonic()
+            try:
+                result = (
+                    generate_for(_role, prompt)
+                    if callable(generate_for)
+                    else active_provider.generate(prompt)
+                )
+            except Exception:
+                if health_store is not None:
+                    try:
+                        health_store.record_outcome(
+                            provider_id=provider_id, agent_id=_role, succeeded=False,
+                            latency_ms=min(3_600_000, (monotonic() - started) * 1000),
+                            error_code="provider_request_failed",
+                        )
+                    except Exception:
+                        pass
+                raise
             if not isinstance(result, str) or not result.strip():
                 raise RuntimeError("specialist provider returned no text.")
+            if health_store is not None:
+                try:
+                    health_store.record_outcome(
+                        provider_id=provider_id, agent_id=_role, succeeded=True,
+                        latency_ms=min(3_600_000, (monotonic() - started) * 1000),
+                    )
+                except Exception:
+                    # Telemetry persistence must not replay a completed provider call.
+                    pass
             return result.strip()[:_MAX_OUTPUT_CHARS]
         handlers[role] = handle
     return handlers
@@ -88,6 +127,7 @@ def build_handlers_from_provider_manager(
     *,
     provider_preferences: Mapping[str, tuple[str, ...]] | None = None,
     allow_cloud: bool = False,
+    health_store=None,
 ) -> dict[str, Callable[[str], str]]:
     """Build specialist handlers with optional per-agent provider preferences.
 
@@ -119,6 +159,8 @@ def build_handlers_from_provider_manager(
             raise ValueError("provider preferences must contain non-empty provider names.")
         normalized_preferences[agent_id] = tuple(name.strip().lower() for name in names)
 
+    if health_store is not None and not callable(getattr(provider_manager, "current_selection", None)):
+        raise TypeError("health-aware provider routing requires current_selection().")
     selected_factory = getattr(provider_manager, "create_selected_adapter", None)
     if not callable(selected_factory):
         raise TypeError("provider_manager must expose create_selected_adapter().")
@@ -148,7 +190,16 @@ def build_handlers_from_provider_manager(
                     cache[cache_key] = selected_factory()
             if cache[cache_key] is None:
                 raise RuntimeError("no provider is available for a specialist agent.")
-        role_handlers = build_provider_specialist_handlers(cache[cache_key])
+        if health_store is not None and preferences:
+            raise ValueError("health-aware specialist routing currently requires the selected provider route.")
+        role_handlers = build_provider_specialist_handlers(
+            cache[cache_key],
+            health_store=health_store,
+            provider_id_resolver=(
+                (lambda manager=provider_manager: manager.current_selection()[0])
+                if health_store is not None else None
+            ),
+        )
         handlers[agent_id] = role_handlers[role]
     return handlers
 
