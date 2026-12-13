@@ -126,9 +126,10 @@ class SkillRegistry:
         registry._trusted_builtin_instances = {
             name: registry.get(name) for name in registry.names()
         }
-        # Installed packs contain bounded, data-only guidance. They are loaded from
-        # the shared YUKI_HOME data root and remain subject to the normal skill
-        # approval runtime; importing a pack never imports or executes its code.
+        # Installed packs contain bounded, data-only guidance. They may be listed
+        # for discovery, but are not in the trusted-instance snapshot above.
+        # The persistent runtime blocks their execution until a manifest-bound
+        # review and trusted wiring path is available.
         installed_packs, load_errors = load_installed_skill_packs()
         registry.skill_pack_load_errors = load_errors
         for skill in installed_packs:
