@@ -142,6 +142,9 @@ class AgentExecutionLoop:
         if not isinstance(tools, (list, tuple)) or len(tools) > 32:
             raise ValueError("tools must contain at most 32 definitions.")
         advertised_tool_names = self._advertised_tool_names(tools)
+        registered_tool_names = self.tool_protocol.registered_tool_names
+        if not advertised_tool_names.issubset(registered_tool_names):
+            raise ValueError("advertised tools must have registered guarded handlers.")
         if not isinstance(history, (list, tuple)) or len(history) > 126:
             raise ValueError("history must contain at most 126 prior messages.")
         normalized_history: list[dict[str, str]] = []
