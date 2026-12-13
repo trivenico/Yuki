@@ -11,6 +11,7 @@ from automation.specialist_worker import (
 )
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
+from automation.provider_health import ProviderHealthStore
 
 
 class FakeProvider:
@@ -138,6 +139,42 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             handlers["research"]("x" * 2_001)
 
+    def test_provider_handlers_fail_closed_without_fresh_probe_and_record_outcomes(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite3"))
+        provider = FakeProvider(output="verified specialist output")
+        class Resolver:
+            def resolve_provider(self):
+                return provider
+        handlers = build_provider_specialist_handlers(
+            Resolver(), health_store=health, provider_id_resolver=lambda: "test-provider"
+        )
+        with self.assertRaisesRegex(RuntimeError, "health is not freshly verified"):
+            handlers["research"]("Inspect the supplied material")
+        self.assertEqual(provider.prompts, [])
+        health.record_probe(provider_id="test-provider", available=True)
+        result = handlers["research"]("Inspect the supplied material")
+        self.assertEqual(result, "verified specialist output")
+        metrics = health.agent_metrics("research")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 1.0)
+
+    def test_provider_handler_records_failed_attempt_without_leaking_error(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health-failure.sqlite3"))
+        class FailingProvider(FakeProvider):
+            def generate(self, prompt):
+                raise RuntimeError("secret-bearing provider exception")
+        class Resolver:
+            def resolve_provider(self):
+                return FailingProvider()
+        health.record_probe(provider_id="test-provider", available=True)
+        handlers = build_provider_specialist_handlers(
+            Resolver(), health_store=health, provider_id_resolver=lambda: "test-provider"
+        )
+        with self.assertRaisesRegex(RuntimeError, "secret-bearing"):
+            handlers["coding"]("Review this change")
+        metrics = health.agent_metrics("coding")
+        self.assertEqual(metrics["outcome_count"], 1)
+        self.assertEqual(metrics["success_rate"], 0.0)
     def test_hybrid_specialists_use_only_explicit_cloud_task_allowlist(self):
         from providers.hybrid import HybridProvider
         local = FakeProvider(output="local result")
