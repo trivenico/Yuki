@@ -171,7 +171,7 @@ class SpecialistToolAuditStore:
             raise ValueError("after_sequence_invalid")
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError("limit_out_of_range")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute("""
                 SELECT sequence,event_id,correlation_id,event_type,outcome,occurred_at,
                        payload_json,previous_hash,entry_hash
@@ -186,6 +186,8 @@ class SpecialistToolAuditStore:
         } for row in rows)
 
     def verify_integrity(self) -> dict:
+        # Iterate the cursor rather than fetchall(): the configured ledger can
+        # contain up to one million entries, so verification must stay bounded.
         with closing(self._connect()) as db:
             rows = db.execute("""
                 SELECT sequence,event_id,correlation_id,event_type,outcome,occurred_at,
@@ -195,26 +197,26 @@ class SpecialistToolAuditStore:
             previous = "0" * 64
             verified = 0
             for expected, row in enumerate(rows, start=1):
-            if row["sequence"] != expected or row["previous_hash"] != previous:
-                return {"valid":False,"verified_entries":expected-1,
-                        "failed_sequence":row["sequence"],"reason":"chain_link_invalid"}
-            try:
-                payload = json.loads(row["payload_json"])
-                if self._canonical(payload) != row["payload_json"]:
-                    raise ValueError("noncanonical")
-                digest = self._entry_hash(
-                    sequence=row["sequence"],event_id=row["event_id"],
-                    correlation_id=row["correlation_id"],event_type=row["event_type"],
-                    outcome=row["outcome"],occurred_at=row["occurred_at"],
-                    payload_json=row["payload_json"],previous_hash=row["previous_hash"],
-                )
-            except (TypeError, ValueError, json.JSONDecodeError):
-                return {"valid":False,"verified_entries":expected-1,
-                        "failed_sequence":row["sequence"],"reason":"entry_invalid"}
-            if not _HASH.fullmatch(row["entry_hash"]) or row["entry_hash"] != digest:
-                return {"valid":False,"verified_entries":expected-1,
-                        "failed_sequence":row["sequence"],"reason":"entry_hash_invalid"}
+                if row["sequence"] != expected or row["previous_hash"] != previous:
+                    return {"valid": False, "verified_entries": expected - 1,
+                            "failed_sequence": row["sequence"], "reason": "chain_link_invalid"}
+                try:
+                    payload = json.loads(row["payload_json"])
+                    if self._canonical(payload) != row["payload_json"]:
+                        raise ValueError("noncanonical")
+                    digest = self._entry_hash(
+                        sequence=row["sequence"], event_id=row["event_id"],
+                        correlation_id=row["correlation_id"], event_type=row["event_type"],
+                        outcome=row["outcome"], occurred_at=row["occurred_at"],
+                        payload_json=row["payload_json"], previous_hash=row["previous_hash"],
+                    )
+                except (TypeError, ValueError, json.JSONDecodeError, RecursionError):
+                    return {"valid": False, "verified_entries": expected - 1,
+                            "failed_sequence": row["sequence"], "reason": "entry_invalid"}
+                if not _HASH.fullmatch(row["entry_hash"]) or row["entry_hash"] != digest:
+                    return {"valid": False, "verified_entries": expected - 1,
+                            "failed_sequence": row["sequence"], "reason": "entry_hash_invalid"}
                 previous = row["entry_hash"]
                 verified = expected
-        return {"valid":True,"verified_entries":verified,"last_sequence":verified,
-                "last_hash":previous}
+        return {"valid": True, "verified_entries": verified, "last_sequence": verified,
+                "last_hash": previous}
