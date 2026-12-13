@@ -177,7 +177,11 @@ class SandboxEvidenceVerifier:
     consumption. This in-memory implementation is process-local by design.
     """
 
-    def __init__(self, *, issuer_keys: Mapping[str, bytes], required_controls: frozenset[str] = _ALLOWED_CONTROLS):
+    def __init__(
+        self, *, issuer_keys: Mapping[str, bytes],
+        required_controls: frozenset[str] = _ALLOWED_CONTROLS,
+        max_nonce_entries: int = 100_000,
+    ):
         if not isinstance(issuer_keys, Mapping) or not issuer_keys:
             raise SandboxEvidenceError("at least one trusted issuer key is required")
         checked = {}
@@ -189,9 +193,12 @@ class SandboxEvidenceVerifier:
             checked[issuer] = key
         if type(required_controls) is not frozenset or not required_controls <= _ALLOWED_CONTROLS:
             raise SandboxEvidenceError("required controls contain unsupported fields")
+        if type(max_nonce_entries) is not int or not 1 <= max_nonce_entries <= 1_000_000:
+            raise SandboxEvidenceError("nonce cache capacity is invalid")
         self._keys = checked
         self._required = required_controls
-        self._used_nonces: set[str] = set()
+        self._max_nonce_entries = max_nonce_entries
+        self._used_nonces: dict[str, int] = {}
         self._lock = threading.Lock()
 
     def verify(
@@ -252,6 +259,16 @@ class SandboxEvidenceVerifier:
         if type(report.signature) is not str or not hmac.compare_digest(expected, report.signature):
             raise SandboxEvidenceError("evidence signature is invalid")
         with self._lock:
+            # Expire replay entries as challenges expire; bounded memory is
+            # mandatory for a long-running control-plane verifier.
+            expired = [
+                nonce for nonce, expiry in self._used_nonces.items()
+                if expiry < now
+            ]
+            for nonce in expired:
+                del self._used_nonces[nonce]
             if challenge.nonce in self._used_nonces:
                 raise SandboxEvidenceError("challenge nonce has already been consumed")
-            self._used_nonces.add(challenge.nonce)
+            if len(self._used_nonces) >= self._max_nonce_entries:
+                raise SandboxEvidenceError("challenge nonce replay cache is full")
+            self._used_nonces[challenge.nonce] = challenge.expires_at_unix_ns
