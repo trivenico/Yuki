@@ -1,8 +1,10 @@
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 from automation.agent_coordinator import SubtaskSpec
+from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from core.planner import Planner
 
 from automation.specialist_catalog import specialist_catalog
@@ -14,10 +16,14 @@ from automation.local_worker_runtime import (
 
 
 class FakeProvider:
+    def __init__(self):
+        self.prompts = []
+
     def is_available(self):
         return True
 
     def generate(self, prompt):
+        self.prompts.append(prompt)
         return "bounded specialist output"
 
 
@@ -33,6 +39,41 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
+
+    def test_local_worker_uses_shared_approved_activation_and_fails_closed_when_inactive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = FakeProvider()
+            hosted = build_hosted_specialist_runtime(
+                directory, SimpleNamespace(provider=provider),
+            )
+            built = build_local_worker_runtime(
+                directory, provider=provider,
+                activation_registry=hosted.activation_registry,
+                health_store=hosted.health_store,
+            )
+            self.assertIs(built.supervisor.worker.activation_registry, hosted.activation_registry)
+            self.assertIs(built.supervisor.agent_health_store, hosted.health_store)
+            plan = built.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="inactive-specialist-plan",
+                subtasks=[SubtaskSpec(
+                    "research", "Collect public sources", ("research",),
+                )],
+            )
+            plan = built.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            task = built.runtime.get(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=plan.subtasks[0].task_id,
+            )
+            built.runtime.approve(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.run_id,
+                session_id=built.approval_session_id, expected_version=task.version,
+            )
+            result = built.supervisor.worker.run_once()
+            self.assertEqual(result.state, "failed")
+            self.assertEqual(result.error_code, "agent_activation_required")
+            self.assertEqual(provider.prompts, [])
 
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
