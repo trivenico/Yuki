@@ -6,7 +6,7 @@ history and silently breaking the verification chain. SQLite is single-host.
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 import hashlib
 import json
@@ -222,6 +222,174 @@ class SpecialistToolAuditStore:
             "remaining": max(0, self.max_entries - entries),
             "capacity_reached": entries >= self.max_entries,
             "last_sequence": int(row["last_sequence"]),
+        }
+
+    @staticmethod
+    def _reliability_now(value: datetime | None) -> datetime:
+        current = value or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("reliability_datetime_must_be_aware")
+        return current.astimezone(timezone.utc)
+
+    def get_reliability_metrics(
+        self, *, window_seconds: int = 86_400, sample_limit: int = 5_000,
+        now: datetime | None = None,
+    ) -> dict:
+        """Return exact invocation counts and bounded latency samples per specialist."""
+        if type(window_seconds) is not int or not 60 <= window_seconds <= 604_800:
+            raise ValueError("reliability_window_out_of_range")
+        if type(sample_limit) is not int or not 1 <= sample_limit <= 5_000:
+            raise ValueError("reliability_sample_limit_out_of_range")
+        current = self._reliability_now(now)
+        cutoff = (current - timedelta(seconds=window_seconds)).isoformat()
+        with closing(self._connect()) as db:
+            grouped = db.execute("""
+                SELECT json_extract(payload_json, '$.agent_id') AS agent_id,
+                       event_type, COUNT(*) AS event_count
+                FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND event_type IN
+                    ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
+                GROUP BY agent_id, event_type
+            """, (cutoff,)).fetchall()
+            total = db.execute("""
+                SELECT COUNT(*) FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND event_type IN
+                    ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
+            """, (cutoff,)).fetchone()[0]
+            terminal_rows = db.execute("""
+                SELECT payload_json FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND event_type IN ('invocation_completed','invocation_failed')
+                ORDER BY sequence DESC LIMIT ?
+            """, (cutoff, sample_limit + 1)).fetchall()
+        agents = {}
+        for row in grouped:
+            agent_id = row["agent_id"]
+            if not isinstance(agent_id, str) or re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", agent_id
+            ) is None:
+                continue
+            item = agents.setdefault(agent_id, {
+                "agent_id": agent_id, "started": 0, "completed": 0,
+                "failed": 0, "denied": 0, "terminal_events": 0,
+                "failure_rate": None, "latency_samples": 0,
+                "latency_min_ms": None, "latency_max_ms": None,
+                "latency_avg_ms": None,
+            })
+            key = {
+                "invocation_started": "started",
+                "invocation_completed": "completed",
+                "invocation_failed": "failed",
+                "invocation_denied": "denied",
+            }[row["event_type"]]
+            item[key] = row["event_count"]
+        latency_values = {agent_id: [] for agent_id in agents}
+        terminal_sample = terminal_rows[:sample_limit]
+        for row in terminal_sample:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            agent_id, duration = payload.get("agent_id"), payload.get("duration_ms")
+            if (isinstance(agent_id, str) and agent_id in latency_values
+                    and type(duration) is int and 0 <= duration <= 86_400_000):
+                latency_values[agent_id].append(duration)
+        for agent_id, item in agents.items():
+            terminal = item["completed"] + item["failed"] + item["denied"]
+            item["terminal_events"] = terminal
+            item["failure_rate"] = round((item["failed"] + item["denied"]) / terminal, 4) if terminal else None
+            values = latency_values[agent_id]
+            if values:
+                item["latency_samples"] = len(values)
+                item["latency_min_ms"] = min(values)
+                item["latency_max_ms"] = max(values)
+                item["latency_avg_ms"] = round(sum(values) / len(values), 2)
+        return {
+            "window_started_at": cutoff,
+            "window_ended_at": current.isoformat(),
+            "window_seconds": window_seconds,
+            "event_count": total,
+            "terminal_event_sample_count": len(terminal_sample),
+            "sample_limit": sample_limit,
+            "sample_truncated": len(terminal_rows) > sample_limit,
+            "agents": [agents[key] for key in sorted(agents)],
+        }
+
+    def get_reliability_trends(
+        self, *, days: int = 7, minimum_terminal_events: int = 5,
+        now: datetime | None = None,
+    ) -> dict:
+        """Return exact daily invocation counts with conservative sample thresholds."""
+        if type(days) is not int or not 2 <= days <= 30:
+            raise ValueError("reliability_trend_days_out_of_range")
+        if type(minimum_terminal_events) is not int or not 3 <= minimum_terminal_events <= 100:
+            raise ValueError("reliability_minimum_terminal_events_out_of_range")
+        current = self._reliability_now(now)
+        start = (current - timedelta(days=days - 1)).date().isoformat()
+        end = current.date().isoformat()
+        start_at, end_at = start + "T00:00:00", end + "T23:59:59.999999"
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT substr(occurred_at, 1, 10) AS day,
+                       json_extract(payload_json, '$.agent_id') AS agent_id,
+                       event_type, COUNT(*) AS event_count
+                FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND occurred_at <= ? AND event_type IN
+                    ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
+                GROUP BY day, agent_id, event_type ORDER BY day ASC, agent_id ASC
+            """, (start_at, end_at)).fetchall()
+            total = db.execute("""
+                SELECT COUNT(*) FROM specialist_tool_audit
+                WHERE occurred_at >= ? AND occurred_at <= ? AND event_type IN
+                    ('invocation_started','invocation_completed','invocation_failed','invocation_denied')
+            """, (start_at, end_at)).fetchone()[0]
+        agents = {}
+        for row in rows:
+            agent_id = row["agent_id"]
+            if not isinstance(agent_id, str) or re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", agent_id
+            ) is None:
+                continue
+            by_day = agents.setdefault(agent_id, {})
+            counts = by_day.setdefault(row["day"], {
+                "started": 0, "completed": 0, "failed": 0, "denied": 0,
+            })
+            counts[{
+                "invocation_started": "started",
+                "invocation_completed": "completed",
+                "invocation_failed": "failed",
+                "invocation_denied": "denied",
+            }[row["event_type"]]] = row["event_count"]
+        output = []
+        for agent_id in sorted(agents):
+            daily = []
+            for day in sorted(agents[agent_id]):
+                counts = agents[agent_id][day]
+                terminal = counts["completed"] + counts["failed"] + counts["denied"]
+                failures = counts["failed"] + counts["denied"]
+                rate = round(failures / terminal, 4) if terminal else None
+                if terminal < minimum_terminal_events:
+                    signal = "insufficient_data"
+                elif rate >= 0.5:
+                    signal = "severe_degradation"
+                elif rate >= 0.2:
+                    signal = "degradation"
+                else:
+                    signal = "within_threshold"
+                daily.append({
+                    "date": day, **counts, "terminal_events": terminal,
+                    "failure_rate": rate, "signal": signal,
+                })
+            output.append({"agent_id": agent_id, "days": daily})
+        return {
+            "window_started_date": start, "window_ended_date": end,
+            "days": days, "minimum_terminal_events": minimum_terminal_events,
+            "event_count": total, "sampled": False, "agents": output,
+            "signal_policy": {
+                "insufficient_data_below": minimum_terminal_events,
+                "degradation_failure_rate": 0.2,
+                "severe_degradation_failure_rate": 0.5,
+                "denied_counts_as_failure": True,
+            },
         }
 
     def verify_integrity(self) -> dict:
