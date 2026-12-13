@@ -1,5 +1,12 @@
 # Legacy PR integration backlog
 
+### Follow-up — streaming capability execution coverage
+
+- Clarified the host wiring contract: pass the `KnowledgeSearchCapability` object through `tool_capability_for_user`; do not independently wire a schema callback and protocol.
+- Added a streaming API regression test that exercises a request-specific guarded handler through the authenticated SSE endpoint, alongside the existing non-streaming integration test.
+- Exact-head CI has not returned workflow runs or commit statuses for the latest commit. The tests are committed but remain unexecuted/unverified here.
+- The Knowledge Core trust dependencies and production enablement gates are unchanged.
+
 ## Latest integration progress — 2026-12-13 (request-scoped capability binding)
 
 - Added an authenticated request capability binding: the API resolves a single object containing both the user's advertised schemas and the exact `StructuredToolProtocol` that owns their guarded handlers.
