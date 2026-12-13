@@ -143,10 +143,11 @@ class SpecialistWorkerTests(unittest.TestCase):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-health.sqlite3"))
         provider = FakeProvider(output="verified specialist output")
         class Resolver:
-            def resolve_provider(self):
-                return provider
+            def resolve_provider_selection(self):
+                return "test-provider", provider
         handlers = build_provider_specialist_handlers(
-            Resolver(), health_store=health, provider_id_resolver=lambda: "test-provider"
+            Resolver(), health_store=health,
+            provider_selection_resolver=Resolver().resolve_provider_selection,
         )
         with self.assertRaisesRegex(RuntimeError, "health is not freshly verified"):
             handlers["research"]("Inspect the supplied material")
@@ -163,12 +164,15 @@ class SpecialistWorkerTests(unittest.TestCase):
         class FailingProvider(FakeProvider):
             def generate(self, prompt):
                 raise RuntimeError("secret-bearing provider exception")
+        failing_provider = FailingProvider()
         class Resolver:
-            def resolve_provider(self):
-                return FailingProvider()
+            def resolve_provider_selection(self):
+                return "test-provider", failing_provider
+        resolver = Resolver()
         health.record_probe(provider_id="test-provider", available=True)
         handlers = build_provider_specialist_handlers(
-            Resolver(), health_store=health, provider_id_resolver=lambda: "test-provider"
+            resolver, health_store=health,
+            provider_selection_resolver=resolver.resolve_provider_selection,
         )
         with self.assertRaisesRegex(RuntimeError, "secret-bearing"):
             handlers["coding"]("Review this change")
