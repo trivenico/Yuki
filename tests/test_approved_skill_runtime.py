@@ -97,7 +97,8 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         self.assertTrue(self.runtime.invoke("weather", "sunny").ok)
 
         self.assertTrue(self.store.revoke(self.candidate.name, self.candidate.content_sha256))
-        self.runtime.approve_invocation("weather", "sunny")
+        with self.assertRaises(ValueError):
+            self.runtime.approve_invocation("weather", "sunny")
         result = self.runtime.invoke("weather", "sunny")
         self.assertFalse(result.ok)
         self.assertEqual(result.status, "approval_revoked")
@@ -191,13 +192,23 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
 
 
     def test_approval_is_bound_to_exact_argument(self):
+        from skills.metadata_discovery import SkillCandidate
+
         class HighRisk:
             name = "weather"
             risk = "high"
             requires_approval = True
             def execute(self, argument=""):
                 return type("Result", (), {"ok": True, "message": "executed:" + argument})()
-        self.registry.register(HighRisk())
+
+        candidate = SkillCandidate(
+            name="weather", description="Reviewed high-risk test skill",
+            risk="high", permissions=(), manifest_path="weather.skill.json",
+            entrypoint="weather.py", content_sha256="b" * 64,
+        )
+        skill = HighRisk()
+        self.store.approve(candidate, approved_by="operator")
+        self.runtime.wire_approved((candidate,), {"weather": skill})
         self.runtime.approve_invocation("weather", "approved-input")
         changed = self.runtime.invoke("weather", "changed-input")
         self.assertEqual(changed.status, "approval_required")
