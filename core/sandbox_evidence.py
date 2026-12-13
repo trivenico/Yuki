@@ -20,6 +20,7 @@ from core.sandbox_manifest import SandboxExecutionManifest, SandboxManifestError
 _HEX_256 = re.compile(r"^[0-9a-f]{64}$")
 _RUNTIME_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _MAX_EVIDENCE_BYTES = 65_536
+_MAX_USED_NONCES = 100_000
 _ALLOWED_CONTROLS = frozenset({
     "rootless", "user_namespace", "pid_namespace", "mount_namespace",
     "ipc_namespace", "network_namespace", "seccomp_enforced",
@@ -187,8 +188,9 @@ class SandboxEvidenceVerifier:
             if type(key) is not bytes or len(key) < 32:
                 raise SandboxEvidenceError("trusted issuer key must contain at least 32 bytes")
             checked[issuer] = key
-        if type(required_controls) is not frozenset or not required_controls <= _ALLOWED_CONTROLS:
-            raise SandboxEvidenceError("required controls contain unsupported fields")
+        if (type(required_controls) is not frozenset or not required_controls
+                or not required_controls <= _ALLOWED_CONTROLS):
+            raise SandboxEvidenceError("required controls must be a non-empty supported set")
         self._keys = checked
         self._required = required_controls
         self._used_nonces: set[str] = set()
@@ -216,7 +218,10 @@ class SandboxEvidenceVerifier:
             challenge.nonce, challenge.execution_id, challenge.manifest_digest
         ):
             raise SandboxEvidenceError("evidence does not match challenge")
-        if report.schema_version != 1 or report.issuer_id not in self._keys:
+        if (type(report.schema_version) is not int or report.schema_version != 1
+                or type(report.issuer_id) is not str
+                or not _RUNTIME_ID.fullmatch(report.issuer_id)
+                or report.issuer_id not in self._keys):
             raise SandboxEvidenceError("evidence schema or issuer is not trusted")
         if type(report.runtime_id) is not str or not _RUNTIME_ID.fullmatch(report.runtime_id):
             raise SandboxEvidenceError("runtime identity is malformed")
@@ -236,11 +241,15 @@ class SandboxEvidenceVerifier:
             raise SandboxEvidenceError("evidence observation is stale or from the future")
         if now - report.observed_at_unix_ns > 30_000_000_000:
             raise SandboxEvidenceError("evidence observation is older than 30 seconds")
-        if type(report.controls) is not tuple or len({name for name, _ in report.controls}) != len(report.controls):
-            raise SandboxEvidenceError("control observations are malformed or duplicated")
-        observed_controls = dict(report.controls)
-        if set(observed_controls) - _ALLOWED_CONTROLS or any(type(v) is not bool for v in observed_controls.values()):
-            raise SandboxEvidenceError("control observations contain invalid values")
+        if type(report.controls) is not tuple or len(report.controls) > len(_ALLOWED_CONTROLS):
+            raise SandboxEvidenceError("control observations are malformed")
+        observed_controls = {}
+        for item in report.controls:
+            if (type(item) is not tuple or len(item) != 2
+                    or type(item[0]) is not str or item[0] not in _ALLOWED_CONTROLS
+                    or type(item[1]) is not bool or item[0] in observed_controls):
+                raise SandboxEvidenceError("control observations are malformed or duplicated")
+            observed_controls[item[0]] = item[1]
         if self._required - set(observed_controls):
             raise SandboxEvidenceError("required control observations are incomplete")
         if report.unknown_controls or any(not observed_controls[name] for name in self._required):
@@ -249,9 +258,12 @@ class SandboxEvidenceVerifier:
         expected = hmac.new(key, _canonical_payload(
             SignedSandboxEvidence(**{**report.__dict__, "signature": ""})
         ), hashlib.sha256).hexdigest()
-        if type(report.signature) is not str or not hmac.compare_digest(expected, report.signature):
+        if (type(report.signature) is not str or not _HEX_256.fullmatch(report.signature)
+                or not hmac.compare_digest(expected, report.signature)):
             raise SandboxEvidenceError("evidence signature is invalid")
         with self._lock:
             if challenge.nonce in self._used_nonces:
                 raise SandboxEvidenceError("challenge nonce has already been consumed")
+            if len(self._used_nonces) >= _MAX_USED_NONCES:
+                raise SandboxEvidenceError("process-local nonce capacity reached; verifier must fail closed")
             self._used_nonces.add(challenge.nonce)
