@@ -15,6 +15,8 @@ class GuardedToolRuntime:
         audit: Callable[[str, str], None] | None = None,
         max_argument_chars: int = 20_000,
         max_result_chars: int = 4_000,
+        context_required_tools: set[str] | frozenset[str] | None = None,
+        legacy_tools: set[str] | frozenset[str] | None = None,
     ):
         if not isinstance(tools, dict):
             raise TypeError("tools must be a dictionary")
@@ -33,7 +35,30 @@ class GuardedToolRuntime:
             raise TypeError("policy must provide authorize_tool(name)")
         if audit is not None and not callable(audit):
             raise TypeError("audit must be callable when provided")
+        if context_required_tools is not None and not isinstance(context_required_tools, (set, frozenset)):
+            raise TypeError("context_required_tools must be a set or frozenset")
+        if legacy_tools is not None and not isinstance(legacy_tools, (set, frozenset)):
+            raise TypeError("legacy_tools must be a set or frozenset")
+        protected = set(context_required_tools or ())
+        legacy = set(legacy_tools or ())
+        if protected & legacy:
+            raise ValueError("tools cannot be both context-required and legacy")
+        if (protected | legacy) - set(tools):
+            raise ValueError("tool classification contains an unregistered tool")
+        # Direct legacy callers retain the historical contract. Compositions
+        # that expose protected capabilities pass both sets explicitly and
+        # thereby require a complete, non-overlapping classification.
+        if context_required_tools is not None and legacy_tools is not None:
+            if protected | legacy != set(tools):
+                raise ValueError("every registered tool must be classified")
+        else:
+            legacy |= set(tools) - protected
+        for name in protected:
+            if not callable(getattr(tools[name], "invoke_with_context", None)):
+                raise TypeError("context-required tools must implement invoke_with_context")
         self._tools = dict(tools)
+        self._context_required_tools = frozenset(protected)
+        self._legacy_tools = frozenset(legacy)
         self._policy = policy
         self._audit = audit
         self._max_argument_chars = max_argument_chars
@@ -67,15 +92,16 @@ class GuardedToolRuntime:
         if not authorized:
             self._record(name, "denied")
             return "Tool blocked by Yuki's local security policy."
+        if name in self._context_required_tools and execution_context is None:
+            self._record(name, "missing_execution_context")
+            return "A trusted execution context is required for this tool."
         try:
             handler = self._tools[name]
-            contextual = getattr(handler, "invoke_with_context", None)
-            if execution_context is not None and callable(contextual):
-                result = str(contextual(argument, execution_context))
+            if name in self._context_required_tools:
+                result = str(handler.invoke_with_context(argument, execution_context))
             else:
-                # Legacy/unprotected handlers retain their existing contract.
-                # Protected handlers must make __call__ deny and expose
-                # invoke_with_context for authenticated access.
+                # Explicitly classified legacy handlers keep their old contract;
+                # an ambient request context never upgrades their permissions.
                 result = str(handler(argument))
         except Exception:
             self._record(name, "failed")
