@@ -225,3 +225,12 @@ A missing IPv6 route file is recorded as unavailable; it is not interpreted as p
 ### Expanded Linux socket-table diagnostics
 
 The Linux network observer additionally reads available `tcp6`, `udp`, `udp6`, and `unix` procfs tables. It reports TCP6 listeners, UDP local endpoints, and Unix socket type/state/inode/path metadata with bounded parsing. IPv6 addresses remain in raw kernel hexadecimal form; normalization is deferred until byte-order handling is validated against supported Linux architectures. Missing optional tables are not interpreted as proof that a protocol is disabled. Socket metadata is diagnostic only and does not prove cross-namespace reachability or isolation.
+
+
+## Digest-bound execution manifests and host evidence
+
+`SandboxExecutionManifest` canonically binds the source digest, immutable image digest, target, argv, policy version and validated `SandboxPolicy`. Its SHA-256 digest is the identity that a separate approval system must authorize. `SandboxApprovalBinding` only compares that digest; it does not authenticate an approver, enforce expiry, consume an approval, or launch a process.
+
+`SandboxEvidenceVerifier` checks a short-lived nonce challenge, exact execution and manifest bindings, a trusted HMAC issuer, bounded observation freshness, complete required controls, and one-time nonce consumption. Its replay cache is deliberately bounded and fails closed at capacity. The current verifier stores consumed nonces only in process memory; restarts lose replay history, so it is not production attestation until nonce consumption is durable and shared across verifier instances. HMAC keys must remain in a separately protected host verifier service; sharing the key with an untrusted worker would permit forged evidence.
+
+`inspect_linux_sandbox_process()` compares a process snapshot and cgroup v2 limits with a requested policy. It is diagnostic-only: it reports unknown mount, network, LSM, namespace, runtime-image and teardown controls, and always returns `eligible_for_execution=False` and `signed_evidence=False`. Procfs/cgroup observations are not proof that the host mounts are authentic or that the runtime enforces the policy. No module in this change launches a sandbox or authorizes generated code.
