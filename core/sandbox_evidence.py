@@ -219,8 +219,10 @@ class SandboxEvidenceVerifier:
             challenge.nonce, challenge.execution_id, challenge.manifest_digest
         ):
             raise SandboxEvidenceError("evidence does not match challenge")
-        if report.schema_version != 1 or report.issuer_id not in self._keys:
-            raise SandboxEvidenceError("evidence schema or issuer is not trusted")
+        if type(report.schema_version) is not int or report.schema_version != 1:
+            raise SandboxEvidenceError("evidence schema is not trusted")
+        if type(report.issuer_id) is not str or report.issuer_id not in self._keys:
+            raise SandboxEvidenceError("evidence issuer is not trusted")
         if type(report.runtime_id) is not str or not _RUNTIME_ID.fullmatch(report.runtime_id):
             raise SandboxEvidenceError("runtime identity is malformed")
         if type(report.host_boot_id) is not str or not _HEX_256.fullmatch(report.host_boot_id):
@@ -239,11 +241,20 @@ class SandboxEvidenceVerifier:
             raise SandboxEvidenceError("evidence observation is stale or from the future")
         if now - report.observed_at_unix_ns > 30_000_000_000:
             raise SandboxEvidenceError("evidence observation is older than 30 seconds")
-        if type(report.controls) is not tuple or len({name for name, _ in report.controls}) != len(report.controls):
-            raise SandboxEvidenceError("control observations are malformed or duplicated")
-        observed_controls = dict(report.controls)
-        if set(observed_controls) - _ALLOWED_CONTROLS or any(type(v) is not bool for v in observed_controls.values()):
+        if type(report.controls) is not tuple or len(report.controls) > len(_ALLOWED_CONTROLS):
+            raise SandboxEvidenceError("control observations are malformed")
+        if any(
+            type(item) is not tuple or len(item) != 2
+            or type(item[0]) is not str or type(item[1]) is not bool
+            for item in report.controls
+        ):
             raise SandboxEvidenceError("control observations contain invalid values")
+        names = [item[0] for item in report.controls]
+        if len(set(names)) != len(names):
+            raise SandboxEvidenceError("control observations are duplicated")
+        observed_controls = dict(report.controls)
+        if set(observed_controls) - _ALLOWED_CONTROLS:
+            raise SandboxEvidenceError("control observations contain unsupported fields")
         if self._required - set(observed_controls):
             raise SandboxEvidenceError("required control observations are incomplete")
         if report.unknown_controls or any(not observed_controls[name] for name in self._required):
@@ -252,7 +263,9 @@ class SandboxEvidenceVerifier:
         expected = hmac.new(key, _canonical_payload(
             SignedSandboxEvidence(**{**report.__dict__, "signature": ""})
         ), hashlib.sha256).hexdigest()
-        if type(report.signature) is not str or not hmac.compare_digest(expected, report.signature):
+        if type(report.signature) is not str or _HEX_256.fullmatch(report.signature) is None:
+            raise SandboxEvidenceError("evidence signature is malformed")
+        if not hmac.compare_digest(expected, report.signature):
             raise SandboxEvidenceError("evidence signature is invalid")
         # Consume only after every signature, freshness and manifest check has
         # passed. The store must provide atomic compare-and-insert semantics.
