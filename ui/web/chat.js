@@ -739,7 +739,7 @@
         "Fleet audit unavailable: " + (auditResult.reason?.message || "not configured")));
     }
     const stop = $("stop-worker-fleet");
-    if (stop) stop.hidden = state.user.role !== "admin";
+    if (stop) stop.hidden = state.user.role !== "admin" || fleetResult.status !== "fulfilled";
   };
   const verifyWorkerFleetAudit = async () => {
     const node = $("worker-fleet-integrity");
