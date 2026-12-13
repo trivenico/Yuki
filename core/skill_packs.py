@@ -124,11 +124,14 @@ def validate_skill_pack(value: Any) -> dict[str, Any]:
     return result
 
 
-def _read_agent_skill_markdown(source: Path) -> dict[str, Any]:
-    try:
-        raw = source.read_bytes()
-    except OSError as exc:
-        raise ValueError("Skill markdown source cannot be read.") from exc
+def _read_agent_skill_markdown(source: Path | bytes) -> dict[str, Any]:
+    if isinstance(source, bytes):
+        raw = source
+    else:
+        try:
+            raw = source.read_bytes()
+        except OSError as exc:
+            raise ValueError("Skill markdown source cannot be read.") from exc
     if len(raw) > MAX_PACK_BYTES:
         raise ValueError("Skill pack file exceeds the 64 KiB limit.")
     try:
@@ -183,20 +186,32 @@ def _read_agent_skill_markdown(source: Path) -> dict[str, Any]:
     return validate_skill_pack(value)
 
 
+def read_skill_pack_bytes(raw: bytes, filename: str = "") -> dict[str, Any]:
+    """Parse an already-opened skill source without reopening its filesystem path."""
+    if not isinstance(raw, bytes):
+        raise TypeError("skill_pack_source_must_be_bytes")
+    if len(raw) > MAX_PACK_BYTES:
+        raise ValueError("Skill pack file exceeds the 64 KiB limit.")
+    if str(filename).lower().endswith((".md", ".markdown")):
+        return _read_agent_skill_markdown(raw)
+    try:
+        parsed = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    except (UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
+        raise ValueError("Skill pack is not valid UTF-8 JSON.") from exc
+    return validate_skill_pack(parsed)
+
+
 def read_skill_pack(path: str | Path) -> dict[str, Any]:
     source = Path(path).expanduser()
     if source.is_symlink() or not source.is_file():
         raise ValueError("Skill pack source must be a regular, non-symlink file.")
     if source.stat().st_size > MAX_PACK_BYTES:
         raise ValueError("Skill pack file exceeds the 64 KiB limit.")
-    if source.suffix.lower() in {".md", ".markdown"}:
-        return _read_agent_skill_markdown(source)
     try:
-        raw = source.read_text(encoding="utf-8")
-        parsed = json.loads(raw, object_pairs_hook=_unique_object)
-    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
-        raise ValueError("Skill pack is not valid UTF-8 JSON.") from exc
-    return validate_skill_pack(parsed)
+        raw = source.read_bytes()
+    except OSError as exc:
+        raise ValueError("Skill pack source cannot be read.") from exc
+    return read_skill_pack_bytes(raw, source.suffix)
 
 
 def installed_skill_directory() -> Path:
