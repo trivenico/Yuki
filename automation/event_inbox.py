@@ -90,11 +90,64 @@ class EventInboxStore:
 
     @staticmethod
     def _json(value: Any, limit: int, field: str) -> str:
+        # Accept only exact JSON primitives/containers. This prevents custom
+        # serialization hooks, key coercion, cycles, non-finite numbers and
+        # deeply nested payloads from entering the durable inbox.
+        import math
+        active: set[int] = set()
+        stack: list[tuple[Any, int, bool]] = [(value, 0, False)]
+        nodes = 0
+        while stack:
+            current, depth, exiting = stack.pop()
+            if exiting:
+                active.remove(id(current))
+                continue
+            nodes += 1
+            if nodes > 1000 or depth > 8:
+                raise ValueError(field + " exceeds structural limits.")
+            kind = type(current)
+            if current is None or kind in (bool, int):
+                if kind is int and abs(current) > (2 ** 63 - 1):
+                    raise ValueError(field + " contains an out-of-range integer.")
+                continue
+            if kind is float:
+                if not math.isfinite(current):
+                    raise ValueError(field + " contains a non-finite number.")
+                continue
+            if kind is str:
+                try:
+                    current.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ValueError(field + " contains invalid Unicode.") from exc
+                continue
+            if kind not in (dict, list):
+                raise ValueError(field + " must contain only exact JSON values.")
+            identity = id(current)
+            if identity in active:
+                raise ValueError(field + " contains a circular reference.")
+            active.add(identity)
+            stack.append((current, depth, True))
+            if kind is dict:
+                for key, item in current.items():
+                    if type(key) is not str:
+                        raise ValueError(field + " object keys must be strings.")
+                    stack.append((key, depth + 1, False))
+                    stack.append((item, depth + 1, False))
+            else:
+                for item in current:
+                    stack.append((item, depth + 1, False))
         try:
-            encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            encoded = json.dumps(
+                value, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
         except (TypeError, ValueError) as exc:
             raise ValueError(field + " must be JSON-serializable.") from exc
-        if len(encoded.encode("utf-8")) > limit:
+        try:
+            encoded_bytes = encoded.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError(field + " contains invalid Unicode.") from exc
+        if len(encoded_bytes) > limit:
             raise ValueError(field + " exceeds its size limit.")
         return encoded
 
