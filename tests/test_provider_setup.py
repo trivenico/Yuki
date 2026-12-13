@@ -22,6 +22,30 @@ class ProviderSetupTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
 
+    def test_saves_hybrid_provider_with_local_model_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            save_provider_preferences(path, "hybrid", "qwen2.5:7b")
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            self.assertEqual(config["provider"], "hybrid")
+            self.assertEqual(config["ollama_model"], "qwen2.5:7b")
+            self.assertNotIn("YUKI_CLOUD_TASKS", config)
+            self.assertNotIn("OPENAI_API_KEY", path.read_text(encoding="utf-8"))
+
+    def test_hybrid_setup_keeps_cloud_routes_explicit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            answers = iter(["hybrid", "qwen2.5:7b"])
+            output = []
+            result = run_provider_setup(input_fn=lambda prompt: next(answers),
+                                        output_fn=output.append, path=path)
+            self.assertEqual(result, 0)
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            self.assertEqual(config["provider"], "hybrid")
+            self.assertEqual(config["ollama_model"], "qwen2.5:7b")
+            self.assertTrue(any("YUKI_CLOUD_TASKS" in line for line in output))
+            self.assertFalse(any("OPENAI_API_KEY=" in line for line in output))
+
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics")
     def test_preserves_existing_parent_directory_permissions(self):
         with tempfile.TemporaryDirectory() as directory:

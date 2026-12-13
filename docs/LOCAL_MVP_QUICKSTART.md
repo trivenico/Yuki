@@ -26,11 +26,13 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 
 ## First run
 
-1. Inspect local runtime readiness:
+1. Inspect local runtime and selected-provider setup. This is read-only and does not contact the model provider:
 
    ```sh
    python main.py doctor
    ```
+
+   The report distinguishes configured credentials/tools from a verified live connection.
 
 2. Select a provider and model. This saves non-secret preferences only:
 
@@ -42,6 +44,7 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
    - OpenAI: set `OPENAI_API_KEY` in the current user's environment or secret manager.
    - Ollama: start Ollama and install the model selected during setup.
    - Gemini: install and authenticate the supported Gemini CLI.
+   - Hybrid: install Ollama and its local model. Cloud routing remains off until you explicitly set `YUKI_CLOUD_TASKS`, `YUKI_CLOUD_MODEL`, and the environment variable named by `YUKI_CLOUD_API_KEY_ENV` (default `OPENAI_API_KEY`).
 
 4. Check provider availability, then explicitly verify a live request:
 
