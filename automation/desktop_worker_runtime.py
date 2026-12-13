@@ -79,8 +79,6 @@ def build_desktop_worker_runtime(
             {role: role for role in roles},
             allow_cloud=False,
             provider_health_store=health_store,
-            manifest_store=manifest_store,
-            activation_registry=activation_registry,
             provider_ids={role: "selected-provider" for role in roles},
         )
         handlers = {
@@ -133,6 +131,8 @@ def build_desktop_worker_runtime(
         return DesktopWorkerRuntime(
             supervisor=supervisor,
             provider_health_store=health_store,
+            manifest_store=manifest_store,
+            activation_registry=activation_registry,
         )
     except Exception:
         # ProviderHealthStore opens and closes each SQLite connection per
