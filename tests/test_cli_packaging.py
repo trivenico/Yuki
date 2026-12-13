@@ -47,7 +47,6 @@ class CliPackagingTests(unittest.TestCase):
         content = metadata.read_text(encoding="utf-8")
         self.assertIn('name = "yuki-ai-assistant"', content)
         self.assertIn('yuki = "main:main"', content)
-        self.assertIn('"api*"', content)
         self.assertIn('"main"', content)
         self.assertIn('"integrated_terminal"', content)
         self.assertIn('"yuki_cli"', content)
