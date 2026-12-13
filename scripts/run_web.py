@@ -20,6 +20,7 @@ from core.structured_tool_protocol import StructuredToolProtocol
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
+from automation.sandbox_execution_runtime import build_sandbox_execution_runtime
 
 
 class DenyAllTools:
@@ -67,12 +68,16 @@ def create_app():
     income_opportunities = SQLiteIncomeOpportunityStore(
         str(workspace / "income-opportunities.sqlite3")
     )
+    sandbox_runtime = build_sandbox_execution_runtime(config, auth_service=auth)
+    owned_resources = (sandbox_runtime,) if sandbox_runtime is not None else ()
     return build_conversation_runtime(
         config, auth_service=auth, agent_loop=agent_loop,
         provider_catalog=provider_manager.catalog,
         provider_selector=provider_manager.select,
         device_pairing=device_pairing, inference_jobs=inference_jobs,
         income_opportunities=income_opportunities,
+        sandbox_execution_runtime=sandbox_runtime,
+        owned_resources=owned_resources,
     )
 
 
