@@ -49,6 +49,7 @@ class YukiApplicationRuntime:
         agent: Any | None = None,
         approved_skill_runtime: ApprovedSkillRuntime | None = None,
         skill_approval_audit: SQLiteApprovalAuditLog | None = None,
+        external_skill_catalog: Any | None = None,
     ) -> None:
         if not callable(getattr(brain_runtime, "close", None)):
             raise TypeError("brain_runtime must expose close().")
@@ -62,6 +63,7 @@ class YukiApplicationRuntime:
         self.agent = agent
         self.approved_skill_runtime = approved_skill_runtime
         self.skill_approval_audit = skill_approval_audit
+        self.external_skill_catalog = external_skill_catalog
         # Constructed in this order; close conversation storage before releasing
         # the provider borrowed by its model adapter.
         self._lifecycle = ResourceLifecycle((brain_runtime, conversation_runtime))
@@ -140,12 +142,14 @@ def build_yuki_application_runtime(
         agent = None
         approved_skill_runtime = None
         skill_approval_audit = None
+        external_skill_catalog = None
         if include_skills:
             # Import the full skill catalog only for surfaces that explicitly need it.
             # A missing approver intentionally creates a fail-closed PermissionGate.
             from core.agent import YukiCoreAgent
             from core.permissions import PermissionGate
             from skills.registry import SkillRegistry
+            from core.external_skill_catalog import ExternalSkillCatalog
 
             registry = SkillRegistry.defaults(
                 workspace,
@@ -158,6 +162,7 @@ def build_yuki_application_runtime(
                 github_allowed_roots=resolved.get("github_allowed_roots", ()),
                 mcp_servers=resolved.get("mcp_servers", ()),
             )
+            external_skill_catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
             agent = YukiCoreAgent(
                 registry=registry,
                 permission_gate=PermissionGate(skill_approver),
@@ -201,6 +206,7 @@ def build_yuki_application_runtime(
             brain_runtime, conversation_runtime, consent_store, agent=agent,
             approved_skill_runtime=approved_skill_runtime,
             skill_approval_audit=skill_approval_audit,
+            external_skill_catalog=external_skill_catalog,
         )
     except Exception:
         try:
