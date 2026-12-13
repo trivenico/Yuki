@@ -64,6 +64,20 @@ class RoleAndPluginTests(unittest.TestCase):
                         del sys.modules[name]
                 importlib.invalidate_caches()
 
+    def test_registry_refuses_executable_plugin_discovery_without_approval_boundary(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(
+                ValueError, "plugin_discovery_requires_persistent_approval_and_isolation"
+            ):
+                SkillRegistry.defaults(
+                    Path(d), plugin_discovery_enabled=True,
+                    trusted_plugin_modules=["unreviewed_module"],
+                )
+            with self.assertRaisesRegex(
+                ValueError, "plugin_discovery_requires_persistent_approval_and_isolation"
+            ):
+                SkillRegistry.defaults(Path(d), plugin_discovery_enabled=True)
+
     def test_registry_registers_role_skill_and_discovery_is_opt_in(self):
         with tempfile.TemporaryDirectory() as d:
             default = SkillRegistry.defaults(Path(d))
