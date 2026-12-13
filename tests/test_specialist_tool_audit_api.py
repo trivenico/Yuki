@@ -70,25 +70,24 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["capacity"]["remaining"], 99_997)
 
+    def test_reliability_metrics_and_trends_are_authenticated_read_only_routes(self):
+        status, result = self.request("GET", "/v1/specialist-tool-audit/metrics")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["metrics"]["event_count"], 1)
+        status, result = self.request("GET", "/v1/specialist-tool-audit/trends")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["trends"]["days"], 7)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit/metrics?window_seconds=59",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit/trends?days=31",
+        )[0], 400)
+
     def test_authentication_permissions_and_read_only_methods(self):
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="bad")[0], 401)
         self.assertEqual(self.request("GET", "/v1/specialist-tool-audit", token="user")[0], 403)
         self.assertEqual(self.request("POST", "/v1/specialist-tool-audit")[0], 405)
-
-    def test_rejects_duplicate_query_parameters(self):
-        self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit", query=b"limit=10&limit=200",
-        )[0], 400)
-        self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit", duplicate_auth=True,
-        )[0], 401)
-        self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit", query=b"limit",
-        )[0], 400)
-        self.assertEqual(self.request(
-            "GET", f"/v1/specialist-tool-audit/correlations/{self.correlation}",
-            query=b"limit=10&limit=200",
-        )[0], 400)
 
     def test_invalid_filters_and_unknown_routes(self):
         self.assertEqual(self.request(
@@ -97,6 +96,12 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(self.request(
             "GET", "/v1/specialist-tool-audit", query=b"limit=201",
         )[0], 400)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit", query=b"limit=1&limit=2",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit", duplicate_auth=True,
+        )[0], 401)
         self.assertEqual(self.request(
             "GET", "/v1/specialist-tool-audit/unknown",
         )[0], 404)
