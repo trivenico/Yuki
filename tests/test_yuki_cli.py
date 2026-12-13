@@ -1020,8 +1020,8 @@ class YukiCliTests(unittest.TestCase):
         from pathlib import Path
         import os
 
-        if not hasattr(os, "symlink"):
-            self.skipTest("symlinks are unavailable")
+        if os.name != "posix" or not hasattr(os, "symlink"):
+            self.skipTest("POSIX symlink semantics are required for this test")
         with TemporaryDirectory() as directory:
             root = Path(directory)
             knowledge_dir = root / "knowledge"
