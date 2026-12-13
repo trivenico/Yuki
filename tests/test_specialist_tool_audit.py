@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 
 from automation.specialist_tool_audit import (
     SpecialistToolAuditCapacityError,
@@ -58,6 +59,55 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         tiny = SpecialistToolAuditStore(str(Path(self.tmp.name) / "capacity.sqlite"), max_entries=1)
         self.append(store=tiny)
         self.assertTrue(tiny.get_status()["capacity_reached"])
+
+    def test_reliability_metrics_count_outcomes_and_bounded_latency_samples(self):
+        now = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
+        occurred = (now - timedelta(minutes=30)).isoformat()
+        for index in range(4):
+            self.store.append(
+                correlation_id=str(uuid.uuid4()), event_type="invocation_started",
+                outcome="started", payload={"agent_id":"research"}, occurred_at=occurred,
+            )
+            self.store.append(
+                correlation_id=str(uuid.uuid4()), event_type="invocation_completed",
+                outcome="completed", payload={"agent_id":"research","duration_ms":100 + index * 100},
+                occurred_at=occurred,
+            )
+        self.store.append(
+            correlation_id=str(uuid.uuid4()), event_type="invocation_failed",
+            outcome="failed", payload={"agent_id":"research","duration_ms":500},
+            occurred_at=occurred,
+        )
+        metrics = self.store.get_reliability_metrics(
+            window_seconds=3600, sample_limit=10, now=now,
+        )
+        research = metrics["agents"][0]
+        self.assertEqual((research["started"], research["completed"], research["failed"]), (4, 4, 1))
+        self.assertEqual(research["failure_rate"], 0.2)
+        self.assertEqual(research["latency_samples"], 5)
+        self.assertEqual(research["latency_min_ms"], 100)
+        self.assertEqual(research["latency_max_ms"], 500)
+        self.assertEqual(research["latency_avg_ms"], 300)
+        self.assertFalse(metrics["sample_truncated"])
+
+    def test_reliability_trends_require_minimum_terminal_sample(self):
+        now = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
+        occurred = (now - timedelta(hours=1)).isoformat()
+        for index in range(5):
+            event_type = "invocation_failed" if index == 0 else "invocation_completed"
+            outcome = "failed" if index == 0 else "completed"
+            self.store.append(
+                correlation_id=str(uuid.uuid4()), event_type=event_type,
+                outcome=outcome, payload={"agent_id":"research"}, occurred_at=occurred,
+            )
+        trends = self.store.get_reliability_trends(
+            days=7, minimum_terminal_events=5, now=now,
+        )
+        day = trends["agents"][0]["days"][0]
+        self.assertEqual(day["terminal_events"], 5)
+        self.assertEqual(day["failure_rate"], 0.2)
+        self.assertEqual(day["signal"], "degradation")
+        self.assertFalse(trends["sampled"])
 
     def test_tampered_payload_is_detected(self):
         self.append()
