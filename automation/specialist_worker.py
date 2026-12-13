@@ -84,6 +84,8 @@ def observe_provider_handler(
     agent_id: str,
     probe: Callable[[], bool] | None = None,
     provider_id_resolver: Callable[[], str] | None = None,
+    outcome_provider_id_resolver: Callable[[], str | None] | None = None,
+    reset_provider_context: Callable[[], None] | None = None,
 ) -> Callable[[str], str]:
     """Gate specialist calls on fresh provider health and record bounded outcomes.
 
@@ -107,6 +109,10 @@ def observe_provider_handler(
         raise TypeError("provider_probe_invalid")
     if provider_id_resolver is not None and not callable(provider_id_resolver):
         raise TypeError("provider_id_resolver_invalid")
+    if outcome_provider_id_resolver is not None and not callable(outcome_provider_id_resolver):
+        raise TypeError("outcome_provider_id_resolver_invalid")
+    if reset_provider_context is not None and not callable(reset_provider_context):
+        raise TypeError("provider_context_reset_invalid")
 
     def observed(request: str) -> str:
         if (not isinstance(request, str) or not request.strip()
@@ -134,6 +140,8 @@ def observe_provider_handler(
         started = monotonic()
         succeeded = False
         error_code = None
+        if reset_provider_context is not None:
+            reset_provider_context()
         try:
             result = handler(request)
             succeeded = True
@@ -148,8 +156,17 @@ def observe_provider_handler(
         finally:
             elapsed_ms = min(3_600_000.0, max(0.0, (monotonic() - started) * 1000))
             try:
+                outcome_provider_id = active_provider_id
+                if outcome_provider_id_resolver is not None:
+                    try:
+                        captured_id = outcome_provider_id_resolver()
+                        if captured_id is not None:
+                            validate_provider(captured_id)
+                            outcome_provider_id = captured_id
+                    except Exception as identity_error:
+                        raise RuntimeError("provider generation identity unavailable.") from identity_error
                 health_store.record_outcome(
-                    provider_id=active_provider_id, agent_id=agent_id,
+                    provider_id=outcome_provider_id, agent_id=agent_id,
                     succeeded=succeeded, latency_ms=elapsed_ms,
                     error_code=error_code,
                 )
@@ -241,6 +258,8 @@ def build_handlers_from_provider_manager(
                 provider_id=provider_ids[agent_id], agent_id=agent_id,
                 probe=getattr(cache[cache_key], "probe", None),
                 provider_id_resolver=getattr(cache[cache_key], "provider_id", None),
+                outcome_provider_id_resolver=getattr(cache[cache_key], "generation_provider_id", None),
+                reset_provider_context=getattr(cache[cache_key], "begin_generation_observation", None),
             )
         handlers[agent_id] = handler
     return handlers
