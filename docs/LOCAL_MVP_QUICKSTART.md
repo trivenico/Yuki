@@ -121,3 +121,17 @@ Yuki stores its workspace and local runtime data outside the source files accord
 ## Current limitations
 
 This is a practical development MVP, not a production release. Provider credentials and model availability are machine-specific. Optional desktop/voice/security capabilities require additional installation and validation. Review the repository's release-readiness documentation and CI results before relying on Yuki for sensitive or unattended work.
+
+
+## Canonical launch commands
+
+Use the lightweight root launcher for every supported entry surface:
+
+- `python main.py` — guarded interactive terminal and local Brain. No specialist task runs automatically; explicit planning, approval and supervised execution remain separate actions.
+- `python main.py web` — authenticated local web workspace. The canonical web bootstrap composes provider selection, auth, hosted specialist governance, manifest activation, health, audit and the durable event inbox. It binds to loopback by default; public binding requires explicit opt-in behind a trusted TLS reverse proxy.
+- `python main.py desktop` — native desktop application.
+- `python main.py doctor` — read-only readiness report.
+
+`main.py` remains a lightweight dispatcher: it does not import optional API, desktop, voice or worker dependencies until the selected runtime is invoked. The actual composition lives in the dedicated application-runtime factories and `api.launcher`, not in a monolithic launcher module.
+
+The hosted control plane currently does not auto-start worker processes. POSIX worker fleet startup is an explicit host bootstrap step and requires the configured process adapter, readiness checks and operator review. The local Brain worker path is separately activation-gated and only runs when the local operator explicitly advances supervised tasks.
