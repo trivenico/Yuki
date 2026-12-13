@@ -225,3 +225,12 @@ This is a source inspection finding, not a claim that API tools are broken in ev
 - Added focused unit coverage and a GuardedToolRuntime integration test.
 
 **Not yet wired to Knowledge Core or the default local runtime:** the adapter deliberately does not invent a session validator, workspace grant repository, or resource resolver. A host must supply those real services and revalidate session, actor/owner, conversation, workspace, and resource grants inside the authorization callback. The shared local runtime remains deny-all until that host contract and its end-to-end negative tests are implemented.
+
+
+### Request-scoped advertised-tool enforcement
+
+A security review found that the agent loop parsed model-proposed calls and delegated them to the guarded registry, but did not compare those calls against the function schemas advertised in the current request. This meant the model could propose a registered tool that the caller's per-request schema callback had not exposed.
+
+The agent loop now derives a unique allowlist from the current request's function-tool schemas and rejects the entire proposed batch before dispatch if any call name is not in that allowlist. Malformed or duplicate advertised schemas fail before the model is invoked. This is enforced in the common post-response path, covering both streaming and non-streaming model adapters.
+
+Regression coverage includes an unadvertised registered tool and a mixed batch containing one advertised and one unadvertised tool; neither may execute. This complements—not replaces—the guarded runtime's name policy and the Knowledge Search handler's live session/workspace/resource checks.
