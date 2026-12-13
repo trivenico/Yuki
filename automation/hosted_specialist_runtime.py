@@ -1,0 +1,127 @@
+"""Hosted specialist control-plane composition for the authenticated web app.
+
+This composes metadata, governance and health services only. It deliberately
+does not start workers or grant task execution: a real host process adapter,
+approved activation and an explicit deployment lifecycle are still required.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+from automation.agent_catalog import AgentManifestStore
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_deployment import AgentDeploymentSupervisor
+from automation.agent_health import AgentHealthStore
+from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
+from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.specialist_worker import build_provider_specialist_handlers
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
+
+
+@dataclass(frozen=True)
+class HostedSpecialistRuntime:
+    """Shared hosted specialist stores and registries; no worker is running."""
+
+    task_runtime: TaskRuntime
+    coordinator: SpecialistAgentCoordinator
+    manifest_store: AgentManifestStore
+    activation_registry: AgentActivationRegistry
+    health_store: AgentHealthStore
+    deployment_supervisor: AgentDeploymentSupervisor
+    tool_audit_store: SpecialistToolAuditStore
+
+
+def build_hosted_specialist_runtime(
+    workspace: str | Path,
+    provider,
+) -> HostedSpecialistRuntime:
+    """Build a fail-closed hosted specialist control plane for API composition.
+
+    The authenticated API performs user/role authorization before calling the
+    coordinator. The coordinator callback independently restricts its own
+    surface to registry read/manage operations. TaskRuntime intentionally
+    denies every task operation until a separate owner-scoped execution service
+    and an isolated host worker deployment are configured.
+    """
+    if not callable(getattr(provider, "generate", None)) or not callable(
+        getattr(provider, "is_available", None)
+    ):
+        raise TypeError("provider must implement generate() and is_available()")
+    root = Path(workspace).expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+
+    role_names = ("research", "coding", "testing", "reporting")
+    base_agents = tuple(
+        SpecialistAgent(
+            agent_id=role,
+            name=f"Yuki {role.title()} Generalist",
+            capabilities=frozenset({role}),
+            action="emit",
+        )
+        for role in role_names
+    )
+    specialist_agents = build_specialist_agents()
+    agents = (*base_agents, *specialist_agents)
+
+    role_handlers = build_provider_specialist_handlers(provider)
+    handlers = {**role_handlers, **build_specialist_handlers(role_handlers)}
+    if set(handlers) != {agent.agent_id for agent in agents}:
+        raise RuntimeError("host_specialist_handler_catalog_mismatch")
+
+    bindings = {
+        agent.agent_id: TrustedHandlerBinding(
+            handler=handlers[agent.agent_id],
+            capabilities=agent.capabilities,
+            permissions=agent.permissions,
+        )
+        for agent in agents
+    }
+
+    task_runtime = TaskRuntime(
+        WorkflowRunStore(str(root / "hosted-specialist-tasks.sqlite3")),
+        authorize=lambda _actor, _action, _task: False,
+    )
+
+    def authorize_registry(actor_id: str, action: str, _resource_id: str) -> bool:
+        return (
+            isinstance(actor_id, str) and bool(actor_id.strip())
+            and action in {"agent:read", "agent:manage"}
+        )
+
+    coordinator = SpecialistAgentCoordinator(
+        task_runtime,
+        str(root / "hosted-specialist-registry.sqlite3"),
+        agents,
+        authorize=authorize_registry,
+    )
+    manifest_store = AgentManifestStore(
+        str(root / "hosted-specialist-manifests.sqlite3"),
+    )
+    activation_registry = AgentActivationRegistry(
+        str(root / "hosted-specialist-activations.sqlite3"),
+        manifest_store,
+        bindings,
+    )
+    health_store = AgentHealthStore(
+        str(root / "hosted-specialist-health.sqlite3"),
+    )
+    deployment_supervisor = AgentDeploymentSupervisor(
+        str(root / "hosted-specialist-deployments.sqlite3"),
+        activation_registry,
+        health_store,
+    )
+    tool_audit_store = SpecialistToolAuditStore(
+        str(root / "hosted-specialist-tool-audit.sqlite3"),
+    )
+    return HostedSpecialistRuntime(
+        task_runtime=task_runtime,
+        coordinator=coordinator,
+        manifest_store=manifest_store,
+        activation_registry=activation_registry,
+        health_store=health_store,
+        deployment_supervisor=deployment_supervisor,
+        tool_audit_store=tool_audit_store,
+    )
