@@ -197,6 +197,44 @@ class ConversationAPITests(unittest.TestCase):
         status, _, _ = self.request("GET", "/v1/conversations", token=token)
         self.assertEqual(status, 401)
 
+    def test_tool_schema_configuration_fails_closed_before_generation(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        duplicate = {
+            "type": "function",
+            "function": {"name": "duplicate.tool", "parameters": {"type": "object"}},
+        }
+        self.app.tools_for_user = lambda user: [duplicate, duplicate]
+        status, data, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "hello", "request_id": "bad-tools-1", "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 500)
+        self.assertEqual(data, {"error": "tool_configuration_error"})
+
+    def test_tool_schema_is_snapshotted_before_request_dispatch(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        shared = [{
+            "type": "function",
+            "function": {"name": "snapshot.tool", "parameters": {"type": "object"}},
+        }]
+        observed = []
+        original_reply = self.app.conversations.reply
+        def capture_reply(**kwargs):
+            observed.append(kwargs["tools"])
+            shared[0]["function"]["name"] = "mutated.after.snapshot"
+            return original_reply(**kwargs)
+        self.app.conversations.reply = capture_reply
+        self.app.tools_for_user = lambda user: shared
+        status, _, _ = self.request(
+            "POST", f"/v1/conversations/{conversation['conversation_id']}/messages",
+            {"content": "hello", "request_id": "snapshot-1", "expected_version": 0},
+            self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(observed[0][0]["function"]["name"], "snapshot.tool")
+        self.assertEqual(shared[0]["function"]["name"], "mutated.after.snapshot")
+
     def test_authenticated_request_context_reaches_context_aware_tool(self):
         observed = []
 
