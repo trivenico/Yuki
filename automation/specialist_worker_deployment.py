@@ -121,6 +121,8 @@ class SpecialistWorkerFleet:
     deployments: tuple[SpecialistWorkerDeployment, ...]
 
     def __post_init__(self) -> None:
+        if type(self.deployments) is not tuple:
+            raise TypeError("worker_fleet_deployments_must_be_tuple")
         if not self.deployments:
             raise ValueError("worker_fleet_empty")
         if any(not isinstance(item, SpecialistWorkerDeployment) for item in self.deployments):
