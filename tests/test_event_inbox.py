@@ -80,6 +80,26 @@ class EventInboxStoreTests(unittest.TestCase):
                 workflow_name="large", definition=self.definition,
             )
 
+    def test_payload_rejects_non_json_values_cycles_and_structural_abuse(self):
+        import math
+        invalid_payloads = (
+            {"score": math.nan},
+            {1: "non-string-key"},
+            {"items": (1, 2)},
+        )
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                self.accept(key="invalid-payload", payload=payload)
+        cyclic = {}
+        cyclic["self"] = cyclic
+        with self.assertRaisesRegex(ValueError, "circular reference"):
+            self.accept(key="cyclic-payload", payload=cyclic)
+        deeply_nested = {"value": 1}
+        for _ in range(10):
+            deeply_nested = {"nested": deeply_nested}
+        with self.assertRaisesRegex(ValueError, "structural limits"):
+            self.accept(key="deep-payload", payload=deeply_nested)
+
     def test_dispatched_event_is_not_enqueued_twice(self):
         self.accept()
         first = self.inbox.dispatch_pending(self.workflows, worker_id="dispatcher")[0]
