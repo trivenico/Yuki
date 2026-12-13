@@ -38,3 +38,10 @@
 .specialist-audit-event .recurring-detail,.specialist-audit-event .agent-review-digest{font-size:9px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
 .specialist-audit-event>button{padding:4px 0}
 .specialist-audit-panel .integration-list{max-height:28vh}
+
+.specialist-audit-status{display:grid;grid-template-columns:1fr;gap:6px;margin:4px 3px 8px}
+.specialist-audit-status .agent-operations-metric{min-width:0;padding:8px;background:#1a1c22;border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:3px}
+.specialist-audit-status .agent-operations-label{font-size:8px;letter-spacing:.8px;color:var(--muted);font-weight:700}
+.specialist-audit-status .agent-operations-value{font-size:15px;line-height:1.2;overflow-wrap:anywhere}
+.specialist-audit-status .agent-operations-detail{font-size:9px;color:var(--muted);line-height:1.4;overflow-wrap:anywhere}
+.specialist-audit-panel{max-height:45vh;overflow:auto}
