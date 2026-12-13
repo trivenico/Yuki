@@ -76,10 +76,14 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
     def test_every_registered_non_builtin_requires_persistent_review(self):
         self.registry.register(DemoSkill())
         self.assertTrue(self.runtime.manages("weather"))
+        builtin = DemoSkill()
+        self.registry.register(builtin)
         trusted_runtime = ApprovedSkillRuntime(
-            self.registry, self.store, trusted_builtin_names={"weather"},
+            self.registry, self.store, trusted_builtin_instances={"weather": builtin},
         )
         self.assertFalse(trusted_runtime.manages("weather"))
+        self.registry.items["weather"] = DemoSkill()
+        self.assertTrue(trusted_runtime.manages("weather"))
         self.assertFalse(self.runtime.manages("missing"))
 
     def test_only_approved_matching_risk_instance_is_wired(self):
