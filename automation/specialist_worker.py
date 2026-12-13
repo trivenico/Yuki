@@ -131,6 +131,7 @@ def observe_provider_handler(
             except Exception as exc:
                 raise RuntimeError("specialist provider identity unavailable.") from exc
         if probe is not None:
+            probe_started = monotonic()
             try:
                 probe_available = probe() is True
             except Exception:
@@ -147,6 +148,22 @@ def observe_provider_handler(
                 provider_id=active_provider_id, available=probe_available,
             )
             if not probe_available:
+                # A failed live probe is a failed provider attempt too. Account
+                # for it against the exact provider captured by the probe.
+                probe_latency_ms = min(
+                    3_600_000.0,
+                    max(0.0, (monotonic() - probe_started) * 1000),
+                )
+                try:
+                    health_store.record_outcome(
+                        provider_id=active_provider_id, agent_id=agent_id,
+                        succeeded=False, latency_ms=probe_latency_ms,
+                        error_code="provider_unavailable",
+                    )
+                except Exception as telemetry_error:
+                    raise RuntimeError(
+                        "provider health telemetry could not be persisted."
+                    ) from telemetry_error
                 raise RuntimeError("specialist provider live probe failed.")
         if health_store.provider_available(active_provider_id) is not True:
             raise RuntimeError("specialist provider health gate is closed.")
