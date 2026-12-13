@@ -50,33 +50,46 @@ def run_worker(
     if not 0.1 <= poll_interval <= 30:
         raise ValueError("poll_interval must be between 0.1 and 30 seconds")
 
-    expired = runtime.engine.list_expired_tasks(
-        task_types=(EXECUTION_TASK_TYPE,),
-    )
-    for record in expired:
-        payload = record.get("payload")
-        task_payload = payload.get("task") if isinstance(payload, dict) else None
-        task_id = task_payload.get("task_id") if isinstance(task_payload, dict) else None
-        # Fail startup if the expired task cannot be mapped to a safe cleanup
-        # label; do not free its lease and allow further execution.
-        runtime.sandbox.cleanup_task_containers(task_id)
-    recovered = runtime.engine.recover_expired_leases(
-        unknown_outcome_task_types=(EXECUTION_TASK_TYPE,),
-    )
-    if recovered:
-        _LOG.warning("Marked %d expired sandbox task lease(s) for reconciliation", recovered)
-    _LOG.info("Sandbox worker started")
-    while not stop_event.is_set():
-        try:
-            task = runtime.worker.run_once(lease_seconds=LEASE_SECONDS)
-        except Exception:
-            _LOG.error("Sandbox task processing failed; inspect durable task state")
-            task = None
-        if task is None:
-            stop_event.wait(float(poll_interval))
-        else:
-            _LOG.info("Sandbox task reached state: %s", task.get("state", "unknown"))
-    _LOG.info("Sandbox worker stopped at a task boundary")
+    lock_name = "sandbox-execution"
+    worker_id = runtime.worker.worker_id
+    if not runtime.engine.acquire_worker_lock(
+        lock_name, worker_id, lease_seconds=LEASE_SECONDS,
+    ):
+        raise RuntimeError("another sandbox worker currently owns the execution lease")
+    try:
+        expired = runtime.engine.list_expired_tasks(
+            task_types=(EXECUTION_TASK_TYPE,),
+        )
+        for record in expired:
+            payload = record.get("payload")
+            task_payload = payload.get("task") if isinstance(payload, dict) else None
+            task_id = task_payload.get("task_id") if isinstance(task_payload, dict) else None
+            # Fail startup if the expired task cannot be mapped to a safe cleanup
+            # label; do not free its lease and allow further execution.
+            runtime.sandbox.cleanup_task_containers(task_id)
+        recovered = runtime.engine.recover_expired_leases(
+            unknown_outcome_task_types=(EXECUTION_TASK_TYPE,),
+        )
+        if recovered:
+            _LOG.warning("Marked %d expired sandbox task lease(s) for reconciliation", recovered)
+        _LOG.info("Sandbox worker started")
+        while not stop_event.is_set():
+            if not runtime.engine.renew_worker_lock(
+                lock_name, worker_id, lease_seconds=LEASE_SECONDS,
+            ):
+                raise RuntimeError("sandbox worker lost its singleton execution lease")
+            try:
+                task = runtime.worker.run_once(lease_seconds=LEASE_SECONDS)
+            except Exception:
+                _LOG.error("Sandbox task processing failed; inspect durable task state")
+                task = None
+            if task is None:
+                stop_event.wait(float(poll_interval))
+            else:
+                _LOG.info("Sandbox task reached state: %s", task.get("state", "unknown"))
+        _LOG.info("Sandbox worker stopped at a task boundary")
+    finally:
+        runtime.engine.release_worker_lock(lock_name, worker_id)
 
 
 def main() -> None:
