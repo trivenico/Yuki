@@ -100,6 +100,11 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             agent_type.assert_called_once()
             kwargs = agent_type.call_args.kwargs
             self.assertIs(kwargs["registry"], registry)
+            from core.approved_skill_runtime import ApprovedSkillRuntime
+            self.assertIsInstance(kwargs["approved_skill_runtime"], ApprovedSkillRuntime)
+            self.assertIs(
+                kwargs["approved_skill_runtime"].registry, registry
+            )
             gate = kwargs["permission_gate"]
             self.assertTrue(gate.request("skill:test", "test approval", "low"))
 
