@@ -12,7 +12,7 @@
 - `AgentOrchestrator` accepts only `PlanTask` objects validated by `Planner.validate_tasks`.
 - Plans are limited to ten tasks by default, have unique IDs, and must form an acyclic dependency graph.
 - Tasks run sequentially in stable plan order. No background workers, parallel fan-out, recursive agent spawning, or hidden model calls are started.
-- Each task marked `requires_approval=True` needs a fresh positive `PermissionGate` decision immediately before its handler is invoked. Missing approvers and denied requests fail closed.
+- Each task marked `requires_approval=True` needs a fresh positive `PermissionGate` decision immediately before its handler is invoked. The approval action is bound to the agent, task ID, description, requested capabilities, dependencies and approval flag using a SHA-256 fingerprint; the raw task description is not copied into the approval reason. Missing approvers and denied requests fail closed.
 - A task can consume results only from its declared completed dependencies.
 - A missing specialist, ambiguous capability, denied approval, or handler exception stops the plan. Exception details are sanitized in the result.
 
