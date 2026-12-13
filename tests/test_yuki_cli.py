@@ -186,6 +186,42 @@ class YukiCliTests(unittest.TestCase):
         self.assertNotIn("path", payload["candidates"][0])
         self.assertEqual(payload["skipped"][0]["module"], "helper")
 
+    def test_skills_manifests_is_metadata_only_and_does_not_initialize_provider(self):
+        candidate = SimpleNamespace(
+            name="weather",
+            description="Weather lookup",
+            risk="low",
+            permissions=("network",),
+            manifest_path="weather.skill.json",
+            entrypoint="weather.py",
+            content_sha256="a" * 64,
+        )
+        output = []
+        with patch("skills.metadata_discovery.discover_skill_manifests", return_value=(candidate,)) as discover:
+            code = run_cli(
+                ["skills", "manifests"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("manifest discovery must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("manifest discovery must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        discover.assert_called_once()
+        payload = json.loads(output[0])
+        self.assertEqual(payload["discovery_mode"], "json_manifest_metadata_only")
+        self.assertFalse(payload["execution_enabled"])
+        self.assertEqual(payload["candidates"][0]["status"], "pending_review")
+        self.assertEqual(payload["candidates"][0]["manifest_sha256"], "a" * 64)
+
+    def test_skills_manifests_command_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        skill_choices = choices["skills"]._subparsers._group_actions[0].choices
+        self.assertIn("manifests", skill_choices)
+
     def test_skills_scan_command_is_exposed_in_cli_parser(self):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
