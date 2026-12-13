@@ -2,7 +2,7 @@ name: Phase 88 authorized read-only tools
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, security/descriptor-safe-workspace-tools]
 permissions:
   contents: read
 concurrency:
