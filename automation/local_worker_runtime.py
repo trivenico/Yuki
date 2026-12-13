@@ -116,7 +116,6 @@ def build_local_worker_runtime(
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel"}
         ),
     )
-    provider_health_store = None
     if provider_manager is not None:
         if provider_health_store is None:
             provider_health_store = ProviderHealthStore(
