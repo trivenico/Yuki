@@ -73,11 +73,14 @@ class ExternalSkillCatalog:
     """Local metadata registry; it does not grant runtime execution capability."""
 
     def __init__(self, directory: str | Path | None = None):
-        self.directory = Path(directory).expanduser().resolve() if directory else (
-            data_root() / "external_skill_catalog"
-        ).resolve()
+        requested_directory = (
+            Path(directory).expanduser() if directory else data_root() / "external_skill_catalog"
+        )
+        if requested_directory.is_symlink():
+            raise ValueError("external_skill_catalog_directory_unsafe")
+        self.directory = requested_directory.resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
-        if self.directory.is_symlink() or not self.directory.is_dir():
+        if not self.directory.is_dir():
             raise ValueError("external_skill_catalog_directory_unsafe")
         if os.name == "posix":
             self.directory.chmod(0o700)
@@ -86,7 +89,9 @@ class ExternalSkillCatalog:
         if not isinstance(skill_id, str) or not _ID_RE.fullmatch(skill_id):
             raise ValueError("invalid_external_skill_id")
         filename = hashlib.sha256(skill_id.encode("utf-8")).hexdigest() + ".json"
-        path = (self.directory / filename).resolve()
+        # Keep the final path unresolved so _read_json can detect a symlink
+        # rather than silently following it to another catalog record.
+        path = self.directory / filename
         if path.parent != self.directory:
             raise ValueError("invalid_catalog_path")
         return path
