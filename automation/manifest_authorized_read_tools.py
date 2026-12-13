@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import uuid
+from time import monotonic_ns
 from typing import Callable
 from automation.agent_activation import AgentActivationRegistry
 from automation.authorized_read_tools import AuthorizedReadOnlyTools, ToolAuthorizationError, ToolInputError, ToolPrincipal
@@ -16,6 +17,19 @@ _MAX_PROVIDER_OUTPUT_CHARS = 12_000
 _DEFAULT_TOOLS = ("workspace.list", "workspace.read", "workspace.search")
 _TOOL_PERMISSIONS = {"workspace.list":"workspace:read", "workspace.read":"workspace:read",
                      "workspace.search":"workspace:read"}
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value):
+    raise ValueError("non_finite_json_constant")
 
 
 def build_manifest_authorized_read_handler(
@@ -67,11 +81,15 @@ def build_manifest_authorized_read_handler(
 
     def handle(request: str) -> str:
         correlation_id = str(uuid.uuid4())
+        started_ns = monotonic_ns()
         if not isinstance(request, str) or not request.strip() or len(request) > _MAX_REQUEST_CHARS or "\x00" in request:
             raise ValueError("specialist request must be bounded non-empty text.")
         try:
-            envelope = json.loads(request)
-        except (json.JSONDecodeError, TypeError) as exc:
+            envelope = json.loads(
+                request, object_pairs_hook=_unique_json_object,
+                parse_constant=_reject_json_constant,
+            )
+        except (json.JSONDecodeError, TypeError, ValueError, RecursionError) as exc:
             raise ValueError("read-tool specialist input must be a JSON object.") from exc
         if not isinstance(envelope, dict) or set(envelope) - {"task", "tool_calls"}:
             raise ValueError("request must contain only task and tool_calls fields.")
@@ -148,12 +166,14 @@ def build_manifest_authorized_read_handler(
             if not isinstance(output, str) or not output.strip():
                 raise RuntimeError("specialist provider returned no text.")
             audit(correlation_id,"invocation_completed","completed",{"agent_id":agent_id,
-                  "actor_id":service.actor_id,"tool_count":len(calls)})
+                  "actor_id":service.actor_id,"tool_count":len(calls),
+                  "duration_ms":max(0, (monotonic_ns() - started_ns) // 1_000_000)})
             return output.strip()[:_MAX_PROVIDER_OUTPUT_CHARS]
         except Exception as exc:
             # A failed final audit is intentionally visible: the caller must not
             # treat an operation as cleanly completed if evidence could not persist.
             audit(correlation_id,"invocation_failed","failed",{"agent_id":agent_id,
-                  "actor_id":service.actor_id,"error_code":type(exc).__name__})
+                  "actor_id":service.actor_id,"error_code":type(exc).__name__,
+                  "duration_ms":max(0, (monotonic_ns() - started_ns) // 1_000_000)})
             raise
     return handle
