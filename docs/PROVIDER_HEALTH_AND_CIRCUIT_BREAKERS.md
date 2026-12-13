@@ -21,9 +21,15 @@ that a worker is alive; a fresh positive provider probe is required before
 
 This store is telemetry and a dependency gate, not an agent router. It does not
 select agents, grant permissions, retry tasks, or replay uncertain side effects.
-A future routing adapter must still enforce capability and permission matching,
-approval requirements, and execution idempotency. Probe scheduling and provider
-adapters are intentionally outside this module. SQLite is single-host/local
+The local provider-backed specialist worker now consumes this store as a fail-closed
+execution gate when composed by `LocalBrainApplicationRuntime`: it requires a fresh
+successful explicit probe for the atomically selected provider before each specialist
+call and records bounded success/failure latency outcomes. A provider switch takes
+effect at the next task and the provider ID plus provider instance are resolved under
+the same manager lock. The worker does not automatically retry or replay a task.
+Probe scheduling, automatic failover, and cloud preference routing remain outside
+this integration. The operator must run `yuki provider-test` after provider setup or
+a provider switch before specialist tasks can execute. SQLite is single-host/local
 filesystem storage; multi-host deployment requires shared transactional storage
 and distributed coordination.
 
