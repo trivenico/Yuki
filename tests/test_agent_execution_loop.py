@@ -72,6 +72,45 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.text, "done")
         self.assertEqual(observed, [context])
 
+    def test_request_scoped_protocol_overrides_default_guarded_protocol(self):
+        calls = []
+        request_protocol = StructuredToolProtocol(
+            GuardedToolRuntime(
+                {"echo": lambda raw: calls.append(json.loads(raw)) or "request-scoped"},
+                AllowPolicy(),
+            )
+        )
+        model_turns = []
+        def model(**kwargs):
+            model_turns.append(True)
+            if len(model_turns) == 1:
+                return {"text": "", "tool_calls": {"tool_calls": [
+                    {"id": "request-1", "name": "echo", "arguments": {"value": "bound"}}
+                ]}}
+            self.assertIn("request-scoped", kwargs["messages"][-1]["content"])
+            return {"text": "done", "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(model, self.protocol).run(
+            "Use the request capability", tools=self.tools,
+            tool_protocol=request_protocol,
+        )
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.text, "done")
+        self.assertEqual(calls, [{"value": "bound"}])
+        self.assertEqual(self.invocations, [])
+
+    def test_request_scoped_protocol_must_register_every_advertised_tool(self):
+        empty_protocol = StructuredToolProtocol(
+            GuardedToolRuntime({}, AllowPolicy())
+        )
+        model_calls = []
+        with self.assertRaisesRegex(ValueError, "registered guarded handlers"):
+            AgentExecutionLoop(
+                lambda **kwargs: model_calls.append(True) or {},
+                self.protocol,
+            ).run("No dispatch", tools=self.tools, tool_protocol=empty_protocol)
+        self.assertEqual(model_calls, [])
+
     def test_invalid_execution_context_is_rejected(self):
         with self.assertRaises(TypeError):
             AgentExecutionLoop(lambda **kwargs: {}, self.protocol).run(
