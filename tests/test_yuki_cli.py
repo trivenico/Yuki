@@ -37,6 +37,46 @@ class FakeReport:
 
 class YukiCliTests(unittest.TestCase):
 
+    def test_skills_scan_is_static_and_does_not_initialize_provider(self):
+        candidate = SimpleNamespace(
+            module="sample_skill",
+            class_names=("SampleSkill",),
+            declared_names=("declared-name",),
+            has_execute_method=True,
+        )
+        report = SimpleNamespace(
+            candidates=(candidate,),
+            skipped=({"module": "helper", "reason": "no statically identifiable Skill subclass"},),
+            failed=(),
+        )
+        output = []
+        with patch("skills.skill_catalog.discover_skill_candidates", return_value=report) as discover:
+            code = run_cli(
+                ["skills", "scan"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("static skill scan must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("static skill scan must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        discover.assert_called_once()
+        payload = json.loads(output[0])
+        self.assertEqual(payload["discovery_mode"], "static_ast_no_import")
+        self.assertEqual(payload["candidates"][0]["module"], "sample_skill")
+        self.assertNotIn("path", payload["candidates"][0])
+        self.assertEqual(payload["skipped"][0]["module"], "helper")
+
+    def test_skills_scan_command_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("skills", choices)
+        skill_choices = choices["skills"]._subparsers._group_actions[0].choices
+        self.assertIn("scan", skill_choices)
+
+
     def test_brain_tasks_list_returns_only_authorized_redacted_summaries(self):
         summary = TaskSummary(
             task_id="task-123",
