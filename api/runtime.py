@@ -16,7 +16,6 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
-from automation.agent_health import AgentHealthStore
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -99,7 +98,7 @@ def build_conversation_runtime(
     evaluation_service: EvaluationService | None = None,
     agent_coordinator: SpecialistAgentCoordinator | None = None,
     agent_manifest_store: AgentManifestStore | None = None,
-    agent_health_store: AgentHealthStore | None = None,
+    agent_health_store: Any | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -142,8 +141,8 @@ def build_conversation_runtime(
         raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
     if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
         raise TypeError("agent_manifest_store must be an AgentManifestStore")
-    if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
-        raise TypeError("agent_health_store must be an AgentHealthStore")
+    if agent_health_store is not None and not callable(getattr(agent_health_store, "snapshot", None)):
+        raise TypeError("agent_health_store must provide snapshot()")
     if agent_manifest_store is not None and agent_coordinator is None:
         raise ValueError("agent manifest API requires the specialist agent coordinator")
     if agent_health_store is not None and agent_coordinator is None:
