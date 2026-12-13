@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
+from automation.agent_coordinator import SpecialistAgent
 from automation.provider_health import ProviderHealthStore
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
-from automation.agent_coordinator import SpecialistAgent
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
@@ -51,10 +51,10 @@ def authorize_desktop_task_action(
 
 def build_desktop_worker_runtime(
     runtime: TaskRuntime,
-    provider_manager,
+    provider_manager: Any,
     workspace: str | Path,
     *,
-    owner_id_provider,
+    owner_id_provider: Callable[[], str | None],
     max_tasks_per_cycle: int = 3,
 ) -> DesktopWorkerRuntime:
     """Compose specialist handlers and a bounded supervisor over an existing runtime."""
