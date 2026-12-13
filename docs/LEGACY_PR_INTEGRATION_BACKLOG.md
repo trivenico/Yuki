@@ -1,5 +1,13 @@
 # Legacy PR integration backlog
 
+### Follow-up — specialist lease renewal and result fencing
+
+- Specialist workers now renew their SQLite task lease while a handler is executing. Renewal uses compare-and-swap against the latest task version; completion uses the latest renewed version.
+- Lease renewal failure fences the provider/handler result: the worker does not complete or fail the task under uncertain ownership. Explicit supervisor recovery later journals expired work as interrupted; there is no automatic replay.
+- Lease duration and renewal interval are configurable through `SpecialistTaskWorker` and `build_local_worker_runtime`; parallel workers inherit the same policy with distinct lease owners.
+- Added regression coverage for a handler running beyond its initial lease, renewal failure fencing, and local runtime lease configuration. Tests are committed but have not been executed here.
+- Added `docs/WORKER_LEASE_LIFECYCLE.md` describing the contract, configuration, and single-host SQLite limitations.
+
 ### Follow-up — provider health now gates specialist calls
 
 - Connected `ProviderHealthStore` to the local Brain worker composition. Each specialist call now requires a fresh positive probe for the selected provider; missing, stale, negative, or open-circuit health denies execution.
