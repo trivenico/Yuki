@@ -1,7 +1,10 @@
 import json
 import unittest
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from yuki_cli import run_cli
+from yuki_cli import build_parser, run_cli
 
 
 class FakeProvider:
@@ -24,6 +27,42 @@ class FakeReport:
 
 
 class YukiCliTests(unittest.TestCase):
+
+    def test_web_command_dispatches_without_provider_initialization(self):
+        launcher = Mock(return_value=0)
+        with patch.dict(sys.modules, {"api.launcher": SimpleNamespace(main=launcher)}):
+            code = run_cli(
+                ["web"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("web startup owns its API composition")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("web command must not create CLI provider")
+                ),
+            )
+        self.assertEqual(code, 0)
+        launcher.assert_called_once_with()
+
+    def test_desktop_command_dispatches_without_provider_initialization(self):
+        launcher = Mock(return_value=0)
+        with patch.dict(sys.modules, {"ui.desktop.launch": SimpleNamespace(run=launcher)}):
+            code = run_cli(
+                ["desktop"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("desktop startup owns its composition")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("desktop command must not create CLI provider")
+                ),
+            )
+        self.assertEqual(code, 0)
+        launcher.assert_called_once_with()
+
+    def test_web_and_desktop_are_visible_in_cli_help(self):
+        parser = build_parser()
+        self.assertIn("web", parser._subparsers._group_actions[0].choices)
+        self.assertIn("desktop", parser._subparsers._group_actions[0].choices)
+
     def test_chat_uses_persistent_runtime_and_closes_it(self):
         class Conversations:
             def __init__(self):
