@@ -228,9 +228,16 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(selected.provider_id, "openai")
             self.assertTrue(selected.is_available())
             self.assertEqual(selected.generate("hello"), "initial:hello")
+            self.assertEqual(selected.generation_provider_id(), "openai")
             manager.select("ollama")
+            # The completed generation retains its exact provider attribution
+            # even though the administrator has already switched selection.
+            self.assertEqual(selected.generation_provider_id(), "openai")
             self.assertEqual(selected.provider_id, "ollama")
             self.assertEqual(selected.generate("hello"), "ollama:hello")
+            self.assertEqual(selected.generation_provider_id(), "ollama")
+            selected.begin_generation_observation()
+            self.assertIsNone(selected.generation_provider_id())
             manager.close()
             self.assertFalse(selected.is_available())
             with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
