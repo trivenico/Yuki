@@ -2,12 +2,24 @@ name: Specialist manifest catalog
 on:
   pull_request:
     paths:
+      - 'api/agents.py'
+      - 'api/runtime.py'
+      - 'core/auth.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_auth.py'
       - 'automation/agent_catalog.py'
       - 'tests/test_agent_catalog.py'
       - '.github/workflows/agent-manifest-catalog.yml'
   push:
-    branches: [main, integration/versioned-specialist-manifest-catalog]
+    branches: [main, integration/authenticated-specialist-manifest-api]
     paths:
+      - 'api/agents.py'
+      - 'api/runtime.py'
+      - 'core/auth.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_auth.py'
       - 'automation/agent_catalog.py'
       - 'tests/test_agent_catalog.py'
       - '.github/workflows/agent-manifest-catalog.yml'
@@ -27,4 +39,8 @@ jobs:
         with:
           python-version: '3.11'
       - name: Specialist manifest catalog tests
-        run: python -m unittest discover -s tests -p 'test_agent_catalog.py' -v
+        run: |
+          python -m unittest discover -s tests -p 'test_agent_catalog.py' -v
+          python -m unittest discover -s tests -p 'test_authenticated_agent_manifest_api.py' -v
+          python -m unittest discover -s tests -p 'test_api_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_auth.py' -v
