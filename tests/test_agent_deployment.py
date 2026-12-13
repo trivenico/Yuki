@@ -61,7 +61,7 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
         )
         state = self.supervisor.reconcile(agent_id="research")
         self.assertEqual(state["status"], "active_with_heartbeat")
-        self.assertEqual(state["actions"], [])
+        self.assertEqual(state["actions"], ["verify_worker_activation_enforcement"])
 
     def test_drift_and_degraded_health_are_distinguished(self):
         self.desired_active()
