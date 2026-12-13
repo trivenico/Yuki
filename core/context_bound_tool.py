@@ -42,6 +42,25 @@ class ContextBoundToolHandler:
     def _reject_constant(value: str) -> None:
         raise ValueError("non-standard JSON constant is not permitted")
 
+    @staticmethod
+    def _unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON object key")
+            result[key] = value
+        return result
+
+    @classmethod
+    def _freeze(cls, value):
+        if isinstance(value, dict):
+            return MappingProxyType({
+                key: cls._freeze(item) for key, item in value.items()
+            })
+        if isinstance(value, list):
+            return tuple(cls._freeze(item) for item in value)
+        return value
+
     def invoke_with_context(
         self, argument: str, execution_context: ToolExecutionContext
     ) -> str:
@@ -53,13 +72,18 @@ class ContextBoundToolHandler:
             encoded = argument.encode("utf-8")
             if len(encoded) > self._max_argument_bytes:
                 return "Tool argument is invalid or too large."
-            payload = json.loads(argument, parse_constant=self._reject_constant)
+            payload = json.loads(
+                argument,
+                parse_constant=self._reject_constant,
+                object_pairs_hook=self._unique_object,
+            )
             if not isinstance(payload, dict):
                 return "Tool arguments must be a JSON object."
         except (UnicodeEncodeError, json.JSONDecodeError, ValueError, TypeError):
             return "Tool arguments must be valid bounded JSON."
-        # Top-level mutation is prevented between authorization and execution.
-        arguments = MappingProxyType(payload)
+        # Nested objects and arrays are frozen too, so authorization inputs
+        # cannot be changed before the operation callback receives them.
+        arguments = self._freeze(payload)
         try:
             permitted = self._authorize(execution_context, arguments)
         except Exception:
