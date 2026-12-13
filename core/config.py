@@ -189,6 +189,11 @@ def load_config(path=None):
     execution_workspace = raw.get("sandbox_execution_workspace", "")
     if not isinstance(execution_workspace, str) or len(execution_workspace) > 4096:
         raise RuntimeError("sandbox_execution_workspace must be a path of at most 4096 characters.")
+    execution_docker_binary = raw.get("sandbox_execution_docker_binary", "")
+    if not isinstance(execution_docker_binary, str) or len(execution_docker_binary) > 1024:
+        raise RuntimeError("sandbox_execution_docker_binary must be a path of at most 1024 characters.")
+    if execution_docker_binary.strip() and not Path(execution_docker_binary).expanduser().is_absolute():
+        raise RuntimeError("sandbox_execution_docker_binary must be an absolute path.")
     execution_worker_id = raw.get("sandbox_execution_worker_id", "yuki-sandbox-worker")
     if not isinstance(execution_worker_id, str) or not execution_worker_id.strip() or len(execution_worker_id) > 220:
         raise RuntimeError("sandbox_execution_worker_id must be non-empty and at most 220 characters.")
@@ -227,6 +232,7 @@ def load_config(path=None):
         "sandbox_allowed_images": _string_list(raw, "sandbox_allowed_images"),
         "sandbox_execution_enabled": _bool_setting("YUKI_SANDBOX_EXECUTION_ENABLED", raw, "sandbox_execution_enabled", False),
         "sandbox_execution_allowed_images": _string_list(raw, "sandbox_execution_allowed_images"),
+        "sandbox_execution_docker_binary": execution_docker_binary.strip(),
         "sandbox_execution_workspace": execution_workspace.strip(),
         "sandbox_execution_worker_id": execution_worker_id.strip(),
         "sandbox_execution_poll_interval_seconds": float(poll_interval),
