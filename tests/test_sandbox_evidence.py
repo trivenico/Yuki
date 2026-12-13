@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 
 from core.sandbox_evidence import (
     SandboxEvidenceChallenge, SandboxEvidenceError, SandboxEvidenceVerifier,
@@ -6,6 +8,7 @@ from core.sandbox_evidence import (
 )
 from core.sandbox_manifest import SandboxExecutionManifest
 from core.sandbox_policy import SandboxPolicy
+from core.sandbox_nonce_store import SQLiteSandboxNonceStore
 
 
 KEY = b"k" * 32
@@ -22,6 +25,9 @@ ALL_CONTROLS = frozenset({
 
 class SandboxEvidenceTests(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.nonce_path = str(Path(self.tmp.name) / "evidence-nonces.sqlite3")
         self.manifest = SandboxExecutionManifest(
             source_digest="a" * 64,
             image="python@sha256:" + "b" * 64,
@@ -52,7 +58,10 @@ class SandboxEvidenceTests(unittest.TestCase):
         return sign_host_evidence(self.challenge, **values)
 
     def verifier(self):
-        return SandboxEvidenceVerifier(issuer_keys={ISSUER: KEY})
+        return SandboxEvidenceVerifier(
+            issuer_keys={ISSUER: KEY},
+            nonce_store=SQLiteSandboxNonceStore(self.nonce_path),
+        )
 
     def test_challenge_factory_uses_random_nonce_and_bounds_ttl(self):
         first = create_sandbox_evidence_challenge(
@@ -75,6 +84,16 @@ class SandboxEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(SandboxEvidenceError, "already been consumed"):
             verifier.verify(self.challenge, report, self.manifest, now_unix_ns=NOW + 1)
 
+    def test_nonce_replay_is_rejected_after_verifier_restart(self):
+        report = self.report()
+        self.verifier().verify(self.challenge, report, self.manifest, now_unix_ns=NOW + 1)
+        restarted = SandboxEvidenceVerifier(
+            issuer_keys={ISSUER: KEY},
+            nonce_store=SQLiteSandboxNonceStore(self.nonce_path),
+        )
+        with self.assertRaisesRegex(SandboxEvidenceError, "already been consumed"):
+            restarted.verify(self.challenge, report, self.manifest, now_unix_ns=NOW + 1)
+
     def test_rejects_wrong_manifest_or_challenge_binding(self):
         report = self.report()
         changed = SandboxExecutionManifest(
@@ -92,7 +111,10 @@ class SandboxEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(SandboxEvidenceError, "signature"):
             self.verifier().verify(self.challenge, tampered, self.manifest, now_unix_ns=NOW + 1)
         with self.assertRaises(SandboxEvidenceError):
-            SandboxEvidenceVerifier(issuer_keys={"other-host": KEY}).verify(
+            SandboxEvidenceVerifier(
+                issuer_keys={"other-host": KEY},
+                nonce_store=SQLiteSandboxNonceStore(self.nonce_path),
+            ).verify(
                 self.challenge, report, self.manifest, now_unix_ns=NOW + 1
             )
 
