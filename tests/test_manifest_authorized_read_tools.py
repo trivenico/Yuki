@@ -118,7 +118,6 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
             self.handler(self.request())
         self.assertEqual(self.provider.prompts, [])
 
-    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_invocation_events_are_correlated_and_do_not_store_raw_content(self):
         self.approve()
         self.handler(self.request([{
