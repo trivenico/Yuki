@@ -575,6 +575,214 @@
         "integrity verification and worker lifecycle actions remain explicit controls.";
     }
   };
+  const loadAgentActivations = async () => {
+    const list = $("agent-activation-list");
+    if (!list || !state.user) return;
+    list.replaceChildren(auditNode("p", "integration-empty", "Loading approved specialists…"));
+    try {
+      const data = await api("/v1/agent-manifests");
+      const manifests = data.manifests || [];
+      const byAgent = new Map();
+      manifests.forEach((record) => {
+        const manifest = record.manifest || {};
+        if (!manifest.agent_id) return;
+        if (!byAgent.has(manifest.agent_id)) byAgent.set(manifest.agent_id, []);
+        byAgent.get(manifest.agent_id).push(record);
+      });
+      const agents = [...byAgent.entries()];
+      const activeByAgent = new Map();
+      let failures = 0;
+      for (let offset = 0; offset < agents.length; offset += 8) {
+        const batch = agents.slice(offset, offset + 8);
+        const results = await Promise.allSettled(batch.map(([agentId]) =>
+          api("/v1/agent-activations/" + encodeURIComponent(agentId))));
+        results.forEach((result, index) => {
+          const agentId = batch[index][0];
+          if (result.status === "fulfilled") {
+            activeByAgent.set(agentId, result.value.activation || null);
+          } else if (result.reason && result.reason.message === "not_found") {
+            activeByAgent.set(agentId, null);
+          } else {
+            failures += 1;
+            activeByAgent.set(agentId, undefined);
+          }
+        });
+      }
+      list.replaceChildren();
+      if (!agents.length) {
+        list.append(auditNode("p", "integration-empty",
+          "No approved specialist manifests are available."));
+      }
+      agents.forEach(([agentId, records]) => {
+        const active = activeByAgent.get(agentId);
+        const card = auditNode("article", "agent-activation-card");
+        const heading = auditNode("div", "recurring-card-heading");
+        heading.append(
+          auditNode("strong", "", records[0].manifest.name || agentId),
+          auditNode("span", "recurring-status",
+            active === undefined ? "Unknown" : active ? "Active" : "Inactive")
+        );
+        card.append(heading);
+        card.append(auditNode("p", "recurring-detail", agentId));
+        records.forEach((record) => {
+          const manifest = record.manifest || {};
+          const row = auditNode("div", "agent-version-row");
+          const selected = Boolean(active && active.version === manifest.version &&
+            active.digest === record.digest);
+          row.append(auditNode("span", "recurring-detail",
+            "v" + manifest.version + (selected ? " · active pin" : "")));
+          if (state.user.role === "admin" && active !== undefined) {
+            const control = auditNode("button", "integration-action",
+              selected ? "Deactivate" : "Activate");
+            control.type = "button";
+            control.addEventListener("click", async () => {
+              const action = selected ? "deactivate" : "activate";
+              const warning = selected
+                ? "Deactivate " + agentId + " version " + manifest.version +
+                  "? Subsequent worker resolution will fail closed; in-flight work is not forcibly stopped."
+                : "Activate " + agentId + " version " + manifest.version +
+                  "? This pins the exact approved manifest digest for future handler resolution.";
+              if (!window.confirm(warning)) return;
+              control.disabled = true;
+              try {
+                const path = "/v1/agent-activations/" + encodeURIComponent(agentId);
+                await api(path, {
+                  method: selected ? "DELETE" : "POST",
+                  body: JSON.stringify(selected
+                    ? { version: active.version, digest: active.digest }
+                    : { version: manifest.version, digest: record.digest })
+                });
+                toast("Specialist " + action + " completed.");
+                await loadAgentActivations();
+                await loadAgentOperationsOverview();
+              } catch (error) {
+                toast("Specialist " + action + " failed: " + error.message);
+                control.disabled = false;
+              }
+            });
+            row.append(control);
+          }
+          card.append(row);
+        });
+        if (active && !records.some((record) =>
+          record.manifest.version === active.version && record.digest === active.digest)) {
+          card.append(auditNode("p", "provider-health-note",
+            "Active pin does not match a currently listed approved manifest. Investigate catalog or activation state."));
+        }
+        list.append(card);
+      });
+      if (failures) {
+        list.append(auditNode("p", "provider-health-note",
+          failures + " activation record(s) could not be read."));
+      }
+      if (state.user.role !== "admin") {
+        list.append(auditNode("p", "provider-health-note",
+          "Read-only view. Administrator permission is required to change activation state."));
+      }
+    } catch (error) {
+      list.replaceChildren(auditNode("p", "integration-empty",
+        error.message === "forbidden" ? "Specialist catalog access requires agents:read." :
+          "Specialist activation data unavailable: " + error.message));
+    }
+  };
+  const loadWorkerFleet = async () => {
+    const summary = $("worker-fleet-summary");
+    const rows = $("worker-fleet-list");
+    const audit = $("worker-fleet-audit");
+    if (!summary || !rows || !audit || !state.user) return;
+    summary.replaceChildren(auditNode("p", "integration-empty", "Loading worker fleet…"));
+    const [fleetResult, auditResult] = await Promise.allSettled([
+      api("/v1/worker-fleet"),
+      api("/v1/worker-fleet/audit?limit=20")
+    ]);
+    summary.replaceChildren();
+    rows.replaceChildren();
+    audit.replaceChildren();
+    if (fleetResult.status === "fulfilled") {
+      const fleet = fleetResult.value.fleet || {};
+      const status = fleet.status || "unknown";
+      summary.append(
+        auditNode("strong", "", "FLEET " + status.toUpperCase()),
+        auditNode("span", "", (fleet.running_count ?? "—") + " running · " +
+          (fleet.stopped_count ?? "—") + " stopped · " +
+          (fleet.unresolved_count ?? "—") + " unresolved")
+      );
+      (fleet.workers || []).forEach((worker) => {
+        const row = auditNode("div", "worker-fleet-row");
+        row.append(
+          auditNode("strong", "", worker.worker_id || "Unknown worker"),
+          auditNode("span", "", worker.status || "unknown")
+        );
+        rows.append(row);
+      });
+      if (!(fleet.workers || []).length) {
+        rows.append(auditNode("p", "integration-empty", "No configured worker processes."));
+      }
+    } else {
+      summary.append(auditNode("strong", "", "FLEET UNAVAILABLE"));
+      summary.append(auditNode("span", "", fleetResult.reason?.message || "Worker fleet API unavailable"));
+      rows.append(auditNode("p", "integration-empty", "Host worker fleet is not configured or reachable."));
+    }
+    if (auditResult.status === "fulfilled") {
+      const events = auditResult.value.events || [];
+      const capacity = auditResult.value.capacity || {};
+      audit.append(auditNode("p", "recurring-detail",
+        (capacity.entries ?? events.length) + " lifecycle events · " +
+        (capacity.remaining ?? "—") + " remaining"));
+      events.forEach((event) => {
+        audit.append(auditNode("p", "worker-fleet-audit-row",
+          "#" + event.sequence + " · " + event.operation + " · " +
+          event.outcome + " · " + event.occurred_at));
+      });
+    } else {
+      audit.append(auditNode("p", "integration-empty",
+        "Fleet audit unavailable: " + (auditResult.reason?.message || "not configured")));
+    }
+    const stop = $("stop-worker-fleet");
+    if (stop) stop.hidden = state.user.role !== "admin";
+  };
+  const verifyWorkerFleetAudit = async () => {
+    const node = $("worker-fleet-integrity");
+    if (!node) return;
+    node.replaceChildren(auditNode("span", "", "Verifying full audit chain…"));
+    try {
+      const result = await api("/v1/worker-fleet/audit/verify");
+      const integrity = result.integrity || {};
+      node.dataset.valid = integrity.valid === true ? "true" : "false";
+      node.replaceChildren(
+        auditNode("strong", "", integrity.valid === true ? "Integrity verified" : "Integrity failed"),
+        auditNode("span", "", (integrity.verified_entries ?? 0) + " entries verified")
+      );
+    } catch (error) {
+      node.dataset.valid = "false";
+      node.replaceChildren(
+        auditNode("strong", "", "Verification unavailable or failed"),
+        auditNode("span", "", error.message)
+      );
+    }
+  };
+  const stopWorkerFleet = async () => {
+    if (!state.user || state.user.role !== "admin") return;
+    if (!window.confirm(
+      "Request cooperative shutdown of every managed specialist worker? " +
+      "In-flight handlers may remain in a stopping state; no process is force-killed."
+    )) return;
+    const button = $("stop-worker-fleet");
+    if (button) button.disabled = true;
+    try {
+      const result = await api("/v1/worker-fleet/stop", {
+        method: "POST", body: JSON.stringify({ confirm: true })
+      });
+      toast("Worker fleet stop outcome: " + (result.report?.outcome || "unknown"));
+      await loadWorkerFleet();
+      await loadAgentOperationsOverview();
+    } catch (error) {
+      toast("Worker fleet stop did not complete cleanly: " + error.message);
+      await loadWorkerFleet();
+    } finally {
+      if (button) button.disabled = false;
+    }
+  };
   const loadConversations = async () => {
     const data = await api("/v1/conversations");
     state.conversations = data.conversations || [];
@@ -655,7 +863,7 @@
     try {
       const data = await api("/v1/auth/login", { method: "POST", body: JSON.stringify({ username: $("username").value, password: $("password").value }) });
       state.token = data.access_token; state.user = data.user; sessionStorage.setItem("yuki_token", state.token);
-      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadSpecialistAuditStatus(); await loadAgentGovernance(); await loadAgentOperationsOverview(); await handleOAuthCallback(); await loadConversations();
+      $("account-label").textContent = data.user.username; showChat(); await loadProviderStatus(); await loadIntegrations(); await loadSpecialistAuditStatus(); await loadAgentGovernance(); await loadAgentActivations(); await loadWorkerFleet(); await loadAgentOperationsOverview(); await handleOAuthCallback(); await loadConversations();
       if (state.conversations.length) await openConversation(state.conversations[0].conversation_id); else showWelcome();
     } catch (error) { $("login-error").textContent = error.message === "invalid_credentials" ? "Incorrect username or password." : error.message; }
   });
@@ -685,6 +893,10 @@
   $("refresh-specialist-audit")?.addEventListener("click", () => loadSpecialistAuditStatus(true));
   $("refresh-agent-governance")?.addEventListener("click", () => loadAgentGovernance());
   $("refresh-agent-operations")?.addEventListener("click", () => loadAgentOperationsOverview());
+  $("refresh-agent-activations")?.addEventListener("click", () => loadAgentActivations());
+  $("refresh-worker-fleet")?.addEventListener("click", () => loadWorkerFleet());
+  $("verify-worker-fleet-audit")?.addEventListener("click", () => verifyWorkerFleetAudit());
+  $("stop-worker-fleet")?.addEventListener("click", () => stopWorkerFleet());
   $("search-specialist-audit")?.addEventListener("click", () => searchSpecialistAudit());
   $("logout").addEventListener("click", async () => { try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch (_) {} signOut(); });
   $("composer").addEventListener("submit", (event) => { event.preventDefault(); sendMessage($("message-input").value).catch((error) => toast(error.message)); });
