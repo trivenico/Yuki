@@ -18,6 +18,35 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 
 This progress note supplements the capability-family audit below; it does not claim that every historical PR has been individually code-reviewed or that the MVP release gates have passed.
 
+## Repository-wide PR metadata sweep
+
+A paginated GitHub PR metadata sweep retrieved 1,460 PR records numbered 1–1,500 (40 numbers were absent from the API result). Snapshot counts:
+
+| PR state | Count |
+|---|---:|
+| Open | 1,031 |
+| Open drafts | 700 |
+| Open non-drafts | 331 |
+| Closed without merge | 141 |
+| Merged | 288 |
+
+This is a metadata inventory, not a source-code audit of all 1,460 PRs. Many open PRs are dependency updates, experiments, or branches stacked on other unmerged PRs. The counts must not be interpreted as 1,031 independently usable features.
+
+Additional older feature families surfaced in the sweep and should be included in recovery planning:
+
+- #128–146: durable skill execution approvals, strict skill result contracts, runtime environment guards, performance/token telemetry, side-effect inventory, and explicit CLI confirmation.
+- #160–172: telemetry efficiency, non-blocking GPU metrics, safe self-improvement staging and integrity checks, honest capability/permission catalog, provider failover and routing diagnostics.
+- #180–182: real provider wiring and authenticated ChatGPT MCP bridge hardening.
+- #264: ASGI authentication and CSRF integration.
+- #326 and #337: instance-bound skill approvals and atomic local JSON persistence.
+- #486–487: native Anthropic Messages streaming and authenticated conversation cancellation.
+- #519 and #545: approved skill-container request contract and quarantined external skill catalog.
+- #808: trusted portable bootstrap.
+- #1027 and #1040: wake-phrase training pipeline and opt-in read-only desktop security dashboard.
+- #1200–1207: paired-device inference publication authorization, policy revision enforcement, durable authorization audit, independent audit anchors, and production readiness gating.
+
+Before integrating any of these, inspect the PR's exact head, base dependency, changed files, test evidence, and overlap with code already present on the #1498 integration branch. Prefer extracting narrowly scoped changes over merging long dependent stacks.
+
 ## Integration rules
 
 1. Keep `main.py` as the only canonical launcher. It remains a stdlib-only lazy dispatcher into `yuki_cli.py` and the integrated terminal.
