@@ -22,17 +22,20 @@ class ApprovedSkillRuntime:
         approval_store: SkillApprovalStore,
         invocation_approvals: OneShotSkillApprovals | None = None,
         audit: Callable[[str, str], None] | None = None,
-        trusted_builtin_names: frozenset[str] | set[str] | tuple[str, ...] = (),
+        trusted_builtin_instances: dict[str, Any] | None = None,
     ):
         self.registry = registry
         self.approval_store = approval_store
         self.invocation_approvals = invocation_approvals or OneShotSkillApprovals()
         self.audit = audit
-        if not isinstance(trusted_builtin_names, (frozenset, set, tuple)) or any(
-            not isinstance(name, str) or not name for name in trusted_builtin_names
+        if trusted_builtin_instances is None:
+            trusted_builtin_instances = {}
+        if not isinstance(trusted_builtin_instances, dict) or any(
+            not isinstance(name, str) or not name or instance is None
+            for name, instance in trusted_builtin_instances.items()
         ):
-            raise TypeError("trusted_builtin_names must contain non-empty skill names.")
-        self.trusted_builtin_names = frozenset(trusted_builtin_names)
+            raise TypeError("trusted_builtin_instances must map names to skill instances.")
+        self._trusted_builtin_instances = dict(trusted_builtin_instances)
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         self._approved_candidates: dict[str, SkillCandidate] = {}
         self._approved_instances: dict[str, Any] = {}
@@ -82,9 +85,12 @@ class ApprovedSkillRuntime:
         """Require persistent review for every registered non-built-in skill."""
         if not isinstance(skill_name, str) or not skill_name:
             return False
-        if skill_name in self.trusted_builtin_names:
+        registered = self.registry.get(skill_name)
+        # Trust is tied to the exact first-party object captured during registry
+        # construction, never to a reusable name that could later be replaced.
+        if self._trusted_builtin_instances.get(skill_name) is registered and registered is not None:
             return False
-        return self.registry.get(skill_name) is not None
+        return registered is not None
 
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
         candidate = self._approved_candidates.get(skill_name)
