@@ -48,8 +48,13 @@ class SandboxExecutionManifest:
             raise SandboxManifestError("command must contain 1-64 arguments")
         if any(type(arg) is not str or not arg or len(arg) > 4096 or "\x00" in arg for arg in self.command):
             raise SandboxManifestError("command contains an invalid argument")
-        if type(self.target) is not str or not self.target or len(self.target) > 256 or "\x00" in self.target:
-            raise SandboxManifestError("target must be bounded non-empty text")
+        if (type(self.target) is not str or not self.target or len(self.target) > 256
+                or "\x00" in self.target or "\\" in self.target
+                or self.target.startswith("/") or self.target.endswith("/")
+                or "//" in self.target
+                or any(part in {"", ".", ".."} for part in self.target.split("/"))
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,255}", self.target)):
+            raise SandboxManifestError("target must be a bounded safe relative target")
         if type(self.policy_version) is not str or not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", self.policy_version):
             raise SandboxManifestError("policy_version is invalid")
 
