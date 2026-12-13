@@ -40,6 +40,71 @@ class CompanionSkillAgentTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.stage, "permission_denied")
 
+    def test_persistently_managed_skill_uses_review_runtime_after_human_approval(self):
+        class ReviewRuntime:
+            def __init__(self):
+                self.events = []
+
+            def manages(self, name):
+                self.events.append(("manages", name))
+                return True
+
+            def approve_invocation(self, name, argument):
+                self.events.append(("approve", name, argument))
+
+            def invoke(self, name, argument):
+                self.events.append(("invoke", name, argument))
+                return type("Result", (), {
+                    "ok": True, "message": "reviewed skill executed", "data": {"safe": True},
+                })()
+
+        review = ReviewRuntime()
+        prompts = []
+        agent = YukiCoreAgent(
+            [TimeSkill()],
+            PermissionGate(lambda request: prompts.append(request) or True),
+            approved_skill_runtime=review,
+        )
+        result = agent.run_skill("time", "exact argument")
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.message, "reviewed skill executed")
+        self.assertEqual(result.data, {"safe": True})
+        self.assertEqual([event[0] for event in review.events], ["manages", "approve", "invoke"])
+        self.assertEqual(review.events[1], ("approve", "time", "exact argument"))
+        self.assertEqual(len(prompts), 1)
+
+    def test_builtin_skill_keeps_existing_guard_when_not_persistently_managed(self):
+        class ReviewRuntime:
+            def manages(self, _name):
+                return False
+
+        prompts = []
+        agent = YukiCoreAgent(
+            [TimeSkill()],
+            PermissionGate(lambda request: prompts.append(request) or True),
+            approved_skill_runtime=ReviewRuntime(),
+        )
+        result = agent.run_skill("time")
+        self.assertTrue(result.ok)
+        self.assertEqual(len(prompts), 1)
+
+    def test_persistent_review_runtime_failure_fails_closed(self):
+        class BrokenReviewRuntime:
+            def manages(self, _name):
+                raise RuntimeError("approval database unavailable")
+
+        prompts = []
+        agent = YukiCoreAgent(
+            [TimeSkill()],
+            PermissionGate(lambda request: prompts.append(request) or True),
+            approved_skill_runtime=BrokenReviewRuntime(),
+        )
+        result = agent.run_skill("time")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.stage, "persistent_approval_unavailable")
+        self.assertEqual(len(prompts), 1)
+
     def test_unknown_skill_is_blocked(self):
         agent = YukiCoreAgent([TimeSkill()], PermissionGate(lambda _: True))
         self.assertEqual(agent.run_skill("shell").stage, "blocked")

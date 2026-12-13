@@ -22,11 +22,17 @@ class ApprovedSkillRuntime:
         approval_store: SkillApprovalStore,
         invocation_approvals: OneShotSkillApprovals | None = None,
         audit: Callable[[str, str], None] | None = None,
+        trusted_builtin_names: frozenset[str] | set[str] | tuple[str, ...] = (),
     ):
         self.registry = registry
         self.approval_store = approval_store
         self.invocation_approvals = invocation_approvals or OneShotSkillApprovals()
         self.audit = audit
+        if not isinstance(trusted_builtin_names, (frozenset, set, tuple)) or any(
+            not isinstance(name, str) or not name for name in trusted_builtin_names
+        ):
+            raise TypeError("trusted_builtin_names must contain non-empty skill names.")
+        self.trusted_builtin_names = frozenset(trusted_builtin_names)
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         self._approved_candidates: dict[str, SkillCandidate] = {}
         self._approved_instances: dict[str, Any] = {}
@@ -71,6 +77,14 @@ class ApprovedSkillRuntime:
                 self._approved_candidates[candidate.name] = candidate
                 self._approved_instances[candidate.name] = trusted_instances[candidate.name]
         return wired
+
+    def manages(self, skill_name: str) -> bool:
+        """Require persistent review for every registered non-built-in skill."""
+        if not isinstance(skill_name, str) or not skill_name:
+            return False
+        if skill_name in self.trusted_builtin_names:
+            return False
+        return self.registry.get(skill_name) is not None
 
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
         candidate = self._approved_candidates.get(skill_name)
