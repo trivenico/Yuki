@@ -156,6 +156,13 @@ def test_fails_closed_when_workspace_resolver_or_repository_fails():
     assert repository.calls == []
 
 
+def test_rejects_non_finite_repository_results():
+    repository = Repository(results=[{"score": float("nan")}])
+    tool, auth, _ = build(repository=repository)
+    assert tool.invoke_with_context('{"query":"roadmap"}', context()) == "Knowledge search denied."
+    assert auth.calls == 1
+
+
 def test_tool_schema_is_strict_and_does_not_expose_workspace():
     properties = KNOWLEDGE_SEARCH_TOOL["function"]["parameters"]["properties"]
     assert set(properties) == {"query", "limit"}
