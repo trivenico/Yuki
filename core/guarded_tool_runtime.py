@@ -70,12 +70,12 @@ class GuardedToolRuntime:
         try:
             handler = self._tools[name]
             contextual = getattr(handler, "invoke_with_context", None)
-            if execution_context is not None:
-                if not callable(contextual):
-                    self._record(name, "context_unsupported")
-                    return "Tool requires a context-aware handler."
+            if execution_context is not None and callable(contextual):
                 result = str(contextual(argument, execution_context))
             else:
+                # Legacy/unprotected handlers retain their existing contract.
+                # Protected handlers must make __call__ deny and expose
+                # invoke_with_context for authenticated access.
                 result = str(handler(argument))
         except Exception:
             self._record(name, "failed")
