@@ -61,7 +61,8 @@ class PosixSecureSourceReaderTests(unittest.TestCase):
 
     def test_rejects_traversal_absolute_and_backslash_paths(self):
         with self.reader() as reader:
-            for path in ("../outside", "/etc/passwd", "docs/../guide", "docs\\\\guide.md"):
+            for path in ("../outside", "/etc/passwd", "docs/../guide", "docs/./guide.md",
+                         "docs//guide.md", "docs/", "./docs/guide.md", "docs\\\\guide.md"):
                 with self.subTest(path=path), self.assertRaises(SecureSourceReadError):
                     reader.read(path)
 
