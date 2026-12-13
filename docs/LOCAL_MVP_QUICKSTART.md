@@ -60,6 +60,8 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 - `python main.py brain plan "Review the architecture and propose the next safe implementation steps"` creates a durable, supervised Brain plan.
 - `python main.py brain status PLAN_ID` retrieves a saved plan.
 - `python main.py brain tasks list` shows bounded, redacted durable task summaries; add `--state STATE` or `--limit N` to filter the list.
+- `python main.py brain tasks approve TASK_ID --version VERSION` requests explicit confirmation before approving that exact queued task version.
+- `python main.py brain tasks run-cycle` requests explicit confirmation, then runs one bounded worker cycle for approved tasks only.
 - `python main.py capabilities list` prints the read-only capability manifest and evidence status without starting a provider or executing skills.
 - `python main.py skills scan` statically inspects skill candidates with Python AST; it never imports or executes candidate modules.
 - `python main.py skills audit` compares skill modules with static imports in the built-in registry; it is a heuristic and does not import or execute skills.
