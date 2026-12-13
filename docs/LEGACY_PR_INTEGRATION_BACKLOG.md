@@ -215,3 +215,13 @@ A source-level pass over the #1498 shared-runtime branch confirmed the following
 **Next implementation gate:** do not wire Knowledge Search or other read tools into the shared local chat loop yet. First define a host-owned capability factory that revalidates the authenticated session, actor/owner, conversation ownership, workspace grant, and requested resource on every invocation; then bind the resulting handler to the exact trusted context and add negative tests for missing, expired, mismatched, and revoked grants. Keep the empty registry in place until that complete contract exists. API tool schemas must be derived from the same registered capability set so the model cannot be shown tools that the runtime cannot safely execute.
 
 This is a source inspection finding, not a claim that API tools are broken in every embedding: an embedding may provide a separate correctly composed `ConversationService`. The shared local application builder inspected here does not currently provide that wiring.
+
+
+### Context-bound tool adapter foundation
+
+- Added `core/context_bound_tool.py` with `ContextBoundToolHandler`, a reusable adapter for host-supplied live authorization and execution callbacks.
+- The adapter requires trusted `ToolExecutionContext`, parses bounded JSON object arguments, rejects duplicate keys and non-standard constants, freezes nested argument data, and calls the authorization callback on every invocation.
+- Authorization must return exactly `True`; callback exceptions and all other outcomes deny execution. The legacy one-argument call path cannot execute the operation.
+- Added focused unit coverage and a GuardedToolRuntime integration test.
+
+**Not yet wired to Knowledge Core or the default local runtime:** the adapter deliberately does not invent a session validator, workspace grant repository, or resource resolver. A host must supply those real services and revalidate session, actor/owner, conversation, workspace, and resource grants inside the authorization callback. The shared local runtime remains deny-all until that host contract and its end-to-end negative tests are implemented.
