@@ -166,6 +166,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
         self.assertEqual(completed["result"]["stdout"], "ok")
         self.assertEqual(engine.get_task(text_task["id"])["state"], "queued")
         run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["task_id"], queued["id"])
 
     def test_durable_worker_never_retries_side_effecting_execution(self):
         engine = DurableTaskEngine(":memory:")
@@ -175,6 +176,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             engine, worker_id="sandbox-worker", sandbox=self.sandbox,
             verify_approval=lambda _approval, _task: True,
             audit=lambda _event: True,
+            consume_approval=lambda _approval, _task: True,
         )
         run = Mock(side_effect=RuntimeError("simulated sandbox failure"))
         self.sandbox.run = run
@@ -196,6 +198,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             engine, worker_id="sandbox-worker", sandbox=self.sandbox,
             verify_approval=lambda _approval, _task: True,
             audit=lambda _event: True,
+            consume_approval=lambda _approval, _task: True,
         )
         queued = worker.submit(
             goal, self.task, self.approval, idempotency_key="cancel-before-run",
@@ -212,6 +215,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             engine, worker_id="sandbox-worker", sandbox=self.sandbox,
             verify_approval=lambda _approval, _task: True,
             audit=lambda _event: True,
+            consume_approval=lambda _approval, _task: True,
         )
         elsewhere = tempfile.TemporaryDirectory()
         self.addCleanup(elsewhere.cleanup)
@@ -274,6 +278,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             engine, worker_id="sandbox-worker", sandbox=self.sandbox,
             verify_approval=lambda _approval, _task: True,
             audit=lambda _event: True,
+            consume_approval=lambda _approval, _task: True,
         )
         with self.assertRaisesRegex(PermissionError, "different task type"):
             worker.cancel(text_task["id"])
