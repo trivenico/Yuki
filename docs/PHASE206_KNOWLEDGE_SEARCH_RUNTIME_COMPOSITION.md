@@ -99,7 +99,15 @@ The canonical launcher exposes the isolated schema lifecycle:
 ```bash
 python main.py knowledge status
 python main.py knowledge init
+python main.py knowledge verify
 ```
+
+`verify` opens the existing database in SQLite read-only mode and reports the
+schema version, `PRAGMA integrity_check`, and `PRAGMA foreign_key_check`.
+It returns a non-zero status when the database is missing, the schema version
+is unsupported, integrity is not clean, or foreign-key violations are present.
+It never initializes, migrates, or repairs the database. Use `init` only as an
+explicit operator action after reviewing the current database state.
 
 The database is stored below the private desktop data root at
 `.yuki/knowledge/knowledge.sqlite3` (or the configured desktop data root).
