@@ -15,6 +15,7 @@ from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.provider_application_runtime import build_provider_application_runtime
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 
 
@@ -58,6 +59,9 @@ def create_app():
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
+        specialist_tool_audit_store = SpecialistToolAuditStore(
+            str(workspace / "specialist-tool-audit.sqlite3")
+        )
         return build_conversation_runtime(
             config,
             auth_service=auth,
@@ -69,6 +73,7 @@ def create_app():
             income_opportunities=income_opportunities,
             memory_for_owner=memory_for_owner,
             memory_consent_store=memory_consent_store,
+            specialist_tool_audit_store=specialist_tool_audit_store,
             owned_resources=(provider_runtime,),
         )
     except Exception:
