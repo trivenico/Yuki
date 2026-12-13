@@ -5,7 +5,7 @@
 
 **Current status update: 13 December 2026**
 
-The 40% estimate and workstream percentages below are a historical 20 November snapshot, not a current measurement. The active integration base is PR #1555, which descends from the shared application runtime in #1498. PR #1576 adds provider-specific live health probes, exact provider attribution, failed-probe reliability accounting, and deterministic provider-health database cleanup. It also restores the missing session-bound desktop task permission authorizer and registers the 100 specialist profiles in desktop planning.
+The 40% estimate and workstream percentages below are a historical 20 November snapshot, not a current measurement. The active integration base is PR #1555, which descends from the shared application runtime in #1498. PR #1578 adds provider-specific live health probes, exact provider attribution, failed-probe reliability accounting, and deterministic provider-health database cleanup. It also restores the missing session-bound desktop task permission authorizer and registers the 100 specialist profiles in desktop planning.
 
 **Current release decision: NOT READY.** The integration work is in draft PRs and its exact-head GitHub Actions runs must pass. Desktop still has a separate task database and does not yet run the shared supervised worker cycle. Fresh-install acceptance, provider inference acceptance, backup/restore drills, cross-platform tests, security review, and the full release gate remain required. Do not distribute a production build based on code presence or queued workflows.
 
