@@ -120,9 +120,10 @@ def execute_approved_task(
         raise PermissionError("task workspace does not match the configured sandbox workspace")
     if not callable(audit):
         raise TypeError("a durable audit writer is required")
-    if consume_approval is not None:
-        if not callable(consume_approval) or consume_approval(approval, task) is not True:
-            raise PermissionError("execution approval could not be atomically consumed")
+    if not callable(consume_approval):
+        raise PermissionError("a trusted one-shot approval consumer is required")
+    if consume_approval(approval, task) is not True:
+        raise PermissionError("execution approval could not be atomically consumed")
 
     audit_base = {
         "task_id": task.task_id,
