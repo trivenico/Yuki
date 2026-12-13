@@ -9,10 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from typing import Any
 
 from automation.agent_coordinator import AgentPlanError, SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestConflict, AgentManifestStore
-from automation.agent_health import AgentHealthStore
 
 _PREFIX = "/v1/agents"
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -25,12 +25,12 @@ class AuthenticatedAgentRegistryAPI:
     """ASGI registry API with explicit role/permission checks and bounded input."""
 
     def __init__(self, app, auth_service, coordinator: SpecialistAgentCoordinator,
-                 health_store: AgentHealthStore | None = None,
+                 health_store: Any | None = None,
                  agent_manifest_store: AgentManifestStore | None = None):
         if not isinstance(coordinator, SpecialistAgentCoordinator):
             raise TypeError("coordinator must be a SpecialistAgentCoordinator")
-        if health_store is not None and not isinstance(health_store, AgentHealthStore):
-            raise TypeError("health_store must be an AgentHealthStore")
+        if health_store is not None and not callable(getattr(health_store, "snapshot", None)):
+            raise TypeError("health_store must provide snapshot()")
         self.app, self.auth, self.coordinator = app, auth_service, coordinator
         self.health_store = health_store
         if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
