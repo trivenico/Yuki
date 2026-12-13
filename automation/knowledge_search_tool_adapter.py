@@ -5,6 +5,7 @@ code. Model arguments contain only the search query and result limit.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 from typing import Any, Callable
@@ -141,6 +142,63 @@ KNOWLEDGE_SEARCH_TOOL = {
         },
     },
 }
+
+
+
+class KnowledgeSearchCapability:
+    """Bind protocol registration and per-user schema exposure in one object."""
+
+    def __init__(self, protocol, policy, *, enabled_for_user: Callable[[Any], bool]):
+        if not callable(getattr(policy, "authorize_tool", None)):
+            raise TypeError("policy must provide authorize_tool(name)")
+        if not callable(enabled_for_user):
+            raise TypeError("enabled_for_user must be callable")
+        self.protocol = protocol
+        self._policy = policy
+        self._enabled_for_user = enabled_for_user
+
+    def tools_for_user(self, user: Any) -> list[dict[str, Any]]:
+        """Return an isolated schema copy only when both host gates allow it."""
+        try:
+            if self._enabled_for_user(user) is not True:
+                return []
+            if self._policy.authorize_tool("knowledge.search") is not True:
+                return []
+        except Exception:
+            return []
+        return [copy.deepcopy(KNOWLEDGE_SEARCH_TOOL)]
+
+
+def build_knowledge_search_capability(
+    tools: dict[str, Any],
+    policy: Any,
+    auth_service: Any,
+    repository: KnowledgeGenerationRepository,
+    *,
+    workspace_resolver: Callable[[Any], str],
+    context_required_tools: set[str] | frozenset[str],
+    legacy_tools: set[str] | frozenset[str],
+    enabled_for_user: Callable[[Any], bool],
+    audit: Callable[[str, str], None] | None = None,
+) -> KnowledgeSearchCapability:
+    """Build the executable protocol and matching per-user schema gate.
+
+    Use capability.protocol in AgentExecutionLoop and pass
+    capability.tools_for_user directly to YukiConversationAPI.
+    """
+    protocol, _schema = build_knowledge_search_protocol(
+        tools,
+        policy,
+        auth_service,
+        repository,
+        workspace_resolver=workspace_resolver,
+        context_required_tools=context_required_tools,
+        legacy_tools=legacy_tools,
+        audit=audit,
+    )
+    return KnowledgeSearchCapability(
+        protocol, policy, enabled_for_user=enabled_for_user
+    )
 
 
 def build_knowledge_search_protocol(
