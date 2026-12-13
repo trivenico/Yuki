@@ -51,7 +51,6 @@ from skills.github_push import GitHubPushSkill
 from skills.mcp_plugin import MCPPluginSkill
 from skills.github_lifecycle import GitHubLifecycleSkill
 from skills.connector_management import ConnectorManagementSkill
-from core.plugin_loader import PluginLoader
 from core.skill_packs import load_installed_skill_packs
 
 
