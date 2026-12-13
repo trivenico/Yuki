@@ -8,6 +8,7 @@ from automation.agent_coordinator import (
 )
 from automation.specialist_worker import (
     SpecialistTaskWorker, build_provider_specialist_handlers, build_handlers_from_provider_manager,
+    observe_provider_handler,
 )
 from automation.provider_health import ProviderHealthStore
 from automation.task_runtime import TaskRuntime
@@ -285,6 +286,29 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.worker({"not valid": lambda _: "no"})
 
+
+    def test_observed_provider_handler_rejects_actual_nul_byte_before_call(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "nul-health.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=True)
+        calls = []
+        observed = observe_provider_handler(
+            lambda request: calls.append(request) or "ok",
+            health_store=health, provider_id="provider-a", agent_id="research-agent",
+        )
+        with self.assertRaises(ValueError):
+            observed("valid-prefix\x00invalid-suffix")
+        self.assertEqual(calls, [])
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 0)
+
+    def test_observed_provider_handler_accepts_ordinary_text(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "ordinary-health.sqlite3"))
+        health.record_probe(provider_id="provider-a", available=True)
+        observed = observe_provider_handler(
+            lambda request: "handled:" + request,
+            health_store=health, provider_id="provider-a", agent_id="research-agent",
+        )
+        self.assertEqual(observed("ordinary request"), "handled:ordinary request")
+        self.assertEqual(health.agent_metrics("research-agent")["outcome_count"], 1)
 
     def test_provider_health_gate_records_success_and_latency(self):
         health = ProviderHealthStore(
