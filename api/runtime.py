@@ -12,7 +12,6 @@ from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
-from companion.memory import OwnerMemoryContextFactory
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_application_runtime import (
@@ -160,11 +159,8 @@ def build_conversation_runtime(
             raise ValueError("workspace is required when authenticated memory is enabled.")
         memory_root = Path(workspace_value).expanduser() / "owner-memory"
         memory_service = OwnerMemoryService(memory_root, memory_consent_store)
-        if memory_for_owner is None:
-            memory_for_owner = OwnerMemoryContextFactory(
-                memory_root,
-                consent_for_owner=memory_consent_store.is_enabled,
-            )
+        # CRUD and model context must use the same per-owner files and consent.
+        memory_for_owner = memory_service.context_for_owner
 
     application = build_conversation_application_runtime(
         config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
