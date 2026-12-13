@@ -6,7 +6,7 @@ Authenticated API requests may expose different tool schemas to different users.
 
 ## Composition contract
 
-An embedding API host may pass `tool_capability_for_user(user)` to `YukiConversationAPI`. It returns an immutable capability object with:
+An embedding API host may pass `tool_capability_for_user(user)` to `YukiConversationAPI`. It returns a capability object with a stable protocol binding and these members:
 
 - `protocol`: a `StructuredToolProtocol` containing guarded handlers.
 - `tools_for_user(user)`: the schemas this authenticated user is currently permitted to see.
@@ -17,9 +17,42 @@ The legacy `tools_for_user` callback remains supported for deployments whose too
 
 ## Knowledge Search
 
-`build_knowledge_search_capability(...)` returns the matching protocol/schema provider pair. A host can supply the capability object to the API factory without separately wiring its protocol and schema callback.
+`build_knowledge_search_capability(...)` returns the matching protocol/schema provider pair. A host can supply the capability object through `tool_capability_for_user=lambda user: capability` on `YukiConversationAPI`, without separately wiring its protocol and schema callback.
 
 This does **not** automatically enable Knowledge Search. The host must still provide live session validation, trusted workspace membership and root resolution, durable authorization auditing, a private migrated Knowledge Core database, trusted mount topology, and parser/source verification dependencies. Any missing or failing dependency must deny the operation. Do not advertise the capability until the complete host composition has been acceptance-tested.
+
+## Minimal host wiring example
+
+After constructing the repository and guarded capability with the authoritative host callbacks:
+
+```python
+capability = build_knowledge_search_capability(
+    existing_tool_handlers,
+    tool_policy,
+    auth_service,
+    knowledge.repository,
+    workspace_resolver=trusted_workspace_resolver,
+    context_required_tools=existing_context_required_names,
+    legacy_tools=explicit_legacy_names,
+    enabled_for_user=host_allows_knowledge_search,
+    audit=tool_audit,
+)
+
+# The conversation service's default loop remains deny-all for this capability.
+# The authenticated API resolves the capability for each authenticated request.
+api = YukiConversationAPI(
+    auth_service,
+    conversation_service,
+    tool_capability_for_user=lambda user: capability,
+)
+```
+
+The API verifies that each user's advertised schema name is registered in
+that exact capability protocol before invoking the model. The host callback
+may return different capability objects per user when policy or handler sets
+differ; it must never return a capability selected from model-controlled
+arguments. The capability's own `tools_for_user(user)` gate remains the
+authoritative schema exposure check.
 
 ## Security properties
 
