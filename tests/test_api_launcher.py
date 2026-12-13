@@ -99,6 +99,57 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertIs(captured["agent_deployment_supervisor"], specialists.deployment_supervisor)
         self.assertIs(captured["specialist_tool_audit_store"], specialists.tool_audit_store)
 
+    def test_create_app_builds_real_hosted_specialist_control_plane(self):
+        import tempfile
+        from automation.agent_activation import AgentActivationRegistry
+        from automation.agent_catalog import AgentManifestStore
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+        from automation.agent_deployment import AgentDeploymentSupervisor
+        from automation.agent_health import AgentHealthStore
+        from automation.specialist_tool_audit import SpecialistToolAuditStore
+
+        class Provider:
+            def is_available(self):
+                return True
+
+            def generate(self, prompt):
+                return "bounded test response"
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider_runtime = SimpleNamespace(
+                adapter=SimpleNamespace(provider=Provider()),
+                agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
+                close=Mock(),
+            )
+            captured = {}
+            def capture_runtime(*args, **kwargs):
+                captured.update(kwargs)
+                return object()
+
+            with patch.object(
+                launcher, "load_config",
+                return_value={"workspace": directory, "storage_backend": "sqlite"},
+            ), patch.object(
+                launcher, "build_provider_application_runtime",
+                return_value=provider_runtime,
+            ), patch.object(
+                launcher, "build_conversation_runtime", side_effect=capture_runtime,
+            ):
+                launcher.create_app()
+
+            self.assertIsInstance(captured["agent_coordinator"], SpecialistAgentCoordinator)
+            self.assertIsInstance(captured["agent_manifest_store"], AgentManifestStore)
+            self.assertIsInstance(captured["agent_activation_registry"], AgentActivationRegistry)
+            self.assertIsInstance(captured["agent_health_store"], AgentHealthStore)
+            self.assertIsInstance(captured["agent_deployment_supervisor"], AgentDeploymentSupervisor)
+            self.assertIsInstance(captured["specialist_tool_audit_store"], SpecialistToolAuditStore)
+            self.assertEqual(
+                len(captured["agent_coordinator"].list_agents(actor_id="web-admin")), 104,
+            )
+            self.assertIsNone(captured["agent_activation_registry"].resolve(agent_id="research"))
+            self.assertEqual(captured["agent_health_store"].snapshot(), ())
+            self.assertEqual(captured["specialist_tool_audit_store"].get_status()["entries"], 0)
+
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
         run = Mock()
