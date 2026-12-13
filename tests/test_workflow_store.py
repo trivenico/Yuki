@@ -72,6 +72,19 @@ class WorkflowRunStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.get(queued.run_id)
 
+        queued = self.create(key="tampered-event")
+        event = self.store.append_task_event(
+            queued.run_id, kind="task.progress", actor_id="worker",
+            payload={"progress": 1}, expected_version=queued.version,
+        )
+        with closing(self.store._connect()) as db, db:
+            db.execute(
+                "UPDATE task_events SET payload_json=? WHERE event_id=?",
+                ('{"bad":NaN}', event.event_id),
+            )
+        with self.assertRaises(ValueError):
+            self.store.list_task_events(queued.run_id)
+
     def test_create_and_idempotent_retry(self):
         first = self.create()
         second = self.create()
