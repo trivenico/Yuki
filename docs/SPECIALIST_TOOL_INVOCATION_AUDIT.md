@@ -55,3 +55,10 @@ Every route requires a valid bearer session and `agents:read` or `agents:manage`
 ## Specialist audit console
 
 The authenticated web sidebar includes a collapsible Specialist Tool Audit panel. After sign-in it loads the ledger's capacity status. Operators can filter the latest 100 events by specialist ID or correlation UUID and open a per-invocation trace. Full chain verification is deliberately manual because it scans the entire ledger and can become expensive as history grows. The UI renders all returned fields through DOM text nodes; it does not interpret audit data as HTML. If the host has not injected the audit store, the panel reports that the API is unavailable without blocking conversations. The panel exposes no write, delete, reset or archive controls.
+
+
+## Reliability metrics and trends
+
+The read-only operations API also exposes `GET /v1/specialist-tool-audit/metrics?window_seconds=86400&sample_limit=5000` and `GET /v1/specialist-tool-audit/trends?days=7&minimum_terminal_events=5`. These endpoints use the same `agents:read` / `agents:manage` permission gate. Counts are exact over the selected UTC time window. Latency summaries use only the newest bounded terminal-event sample and are explicitly reported with sample counts/truncation. A missing duration is not inferred. New manifest-authorized invocation completion/failure events record monotonic elapsed milliseconds as bounded integer metadata; task text, tool arguments, workspace contents and prompts remain excluded.
+
+Daily signals are conservative indicators, not an automated diagnosis or action trigger: fewer than the configured minimum terminal events is `insufficient_data`; failure/denial rates at or above 20% are `degradation`; rates at or above 50% are `severe_degradation`. Denials count as unsuccessful terminal outcomes. Metrics do not start, stop, route or revoke specialists. Operators should inspect correlation traces before taking action. The metrics endpoint has bounded latency sampling; trend aggregation is exact for the configured 2–30 day window and relies on SQLite JSON1 support.
