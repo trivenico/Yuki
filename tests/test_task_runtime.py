@@ -45,15 +45,22 @@ class TaskRuntimeTests(unittest.TestCase):
             ),
         )
         alice_task = runtime.enqueue(
-            actor_id="alice", idempotency_key="alice-owned",
+            actor_id="alice", idempotency_key="same-owner-key",
             name="agent-research-alice",
             steps=self.steps,
         )
         bob_task = runtime.enqueue(
-            actor_id="bob", idempotency_key="bob-owned",
+            actor_id="bob", idempotency_key="same-owner-key",
             name="agent-research-bob",
             steps=self.steps,
         )
+        alice_duplicate = runtime.enqueue(
+            actor_id="alice", idempotency_key="same-owner-key",
+            name="agent-research-alice",
+            steps=self.steps,
+        )
+        self.assertEqual(alice_duplicate.task_id, alice_task.task_id)
+        self.assertNotEqual(alice_task.task_id, bob_task.task_id)
 
         self.assertEqual(
             [item.task_id for item in runtime.list_tasks(actor_id="alice")],
