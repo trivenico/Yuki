@@ -266,7 +266,179 @@ class AgentExecutionLoopTests(unittest.TestCase):
             loop.run("Use the advertised tool only", tools=self.tools)
         self.assertEqual(executed, [])
 
+    def test_advertised_tool_without_registered_handler_fails_before_model_call(self):
+        model_calls = []
+        def model(**kwargs):
+            model_calls.append(True)
+            return {"text": "should not run", "tool_calls": {"tool_calls": []}}
+
+        unsupported = [{
+            "type": "function",
+            "function": {"name": "not.registered", "parameters": {"type": "object"}},
+        }]
+        loop = AgentExecutionLoop(model, self.protocol)
+        with self.assertRaisesRegex(ValueError, "registered guarded handlers"):
+            loop.run("hello", tools=unsupported)
+        self.assertEqual(model_calls, [])
+
     def test_invalid_or_duplicate_advertised_tool_schemas_fail_before_model_call(self):
+        calls = []
+        loop = AgentExecutionLoop(
+            lambda **kwargs: calls.append(True) or {
+                "text": "unused", "tool_calls": {"tool_calls": []}
+            },
+            self.protocol,
+        )
+        for schemas in (
+            [{"type": "other", "function": {"name": "echo"}}],
+            [{"type": "function", "function": {}}],
+            [self.tools[0], self.tools[0]],
+        ):
+            with self.subTest(schemas=schemas), self.assertRaises(ValueError):
+                loop.run("Validate schema", tools=schemas)
+        self.assertEqual(calls, [])
+
+    def test_model_failure_is_wrapped_and_reported(self):
+        events = []
+        def fail(**kwargs):
+            raise TimeoutError("private provider details")
+        with self.assertRaises(AgentExecutionError):
+            AgentExecutionLoop(
+                fail, self.protocol, on_event=lambda kind, data: events.append((kind, data))
+            ).run("Test", tools=[])
+        self.assertEqual(events[-1][0], "agent.model_failed")
+        self.assertNotIn("private provider details", str(events[-1]))
+
+    def test_event_callback_failure_fails_closed(self):
+        def broken_event(*args):
+            raise OSError("journal unavailable")
+        with self.assertRaises(OSError):
+            AgentExecutionLoop(
+                lambda **kwargs: {"text": "never called", "tool_calls": {"tool_calls": []}},
+                self.protocol, on_event=broken_event,
+            ).run("Test", tools=[])
+
+    def test_invalid_limits_are_rejected(self):
+        for kwargs in ({"max_model_turns": 0}, {"max_tool_calls": True},
+                       {"max_duration_seconds": 0}, {"max_transcript_chars": 0}):
+            with self.subTest(kwargs=kwargs), self.assertRaises((TypeError, ValueError)):
+                AgentExecutionLoop(lambda **kw: {}, self.protocol, **kwargs)
+
+
+    def test_stream_model_emits_validated_incremental_text(self):
+        deltas = []
+        def stream_model(**kwargs):
+            yield {"type": "text_delta", "text": "Hello "}
+            yield {"type": "text_delta", "text": "Yuki"}
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "fallback", "tool_calls": {"tool_calls": []}},
+            self.protocol,
+            stream_model=stream_model,
+        )
+        result = loop.run("Hi", tools=[], on_text_delta=deltas.append)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.text, "Hello Yuki")
+        self.assertEqual(deltas, ["Hello ", "Yuki"])
+
+    def test_stream_model_preserves_final_tool_calls_for_guarded_dispatch(self):
+        observed = []
+        def stream_model(**kwargs):
+            if not observed:
+                observed.append(True)
+                yield {"type": "response", "response": {
+                    "text": "", "tool_calls": {"tool_calls": [
+                        {"id": "call_stream", "name": "echo", "arguments": {"value": "safe"}}
+                    ]}
+                }}
+            else:
+                yield {"type": "text_delta", "text": "Tool completed"}
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            self.protocol,
+            stream_model=stream_model,
+        )
+        deltas = []
+        result = loop.run("Use echo", tools=self.tools, on_text_delta=deltas.append)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.text, "Tool completed")
+        self.assertEqual(self.invocations, [{"value": "safe"}])
+        self.assertEqual(deltas, ["Tool completed"])
+
+    def test_invalid_stream_event_fails_closed(self):
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "fallback", "tool_calls": {"tool_calls": []}},
+            self.protocol,
+            stream_model=lambda **kwargs: iter([{"type": "unknown"}]),
+        )
+        with self.assertRaises(AgentExecutionError):
+            loop.run("Hi", tools=[], on_text_delta=lambda delta: None)
+
+    def test_streamed_text_must_match_final_provider_text(self):
+        def stream_model(**kwargs):
+            yield {"type": "text_delta", "text": "visible"}
+            yield {"type": "response", "response": {
+                "text": "different", "tool_calls": {"tool_calls": []}
+            }}
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            self.protocol, stream_model=stream_model,
+        )
+        with self.assertRaises(AgentExecutionError):
+            loop.run("Hi", tools=[], on_text_delta=lambda delta: None)
+
+
+    def test_stream_duration_budget_closes_stream_and_stops_after_delta(self):
+        elapsed = [0.0]
+        closed = []
+        deltas = []
+
+        def stream_model(**kwargs):
+            try:
+                yield {"type": "text_delta", "text": "partial"}
+                yield {"type": "text_delta", "text": "must-not-appear"}
+            finally:
+                closed.append(True)
+
+        def on_delta(value):
+            deltas.append(value)
+            elapsed[0] = 1.0
+
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            self.protocol,
+            stream_model=stream_model,
+            max_duration_seconds=0.1,
+            clock=lambda: elapsed[0],
+        )
+        result = loop.run("Slow stream", tools=[], on_text_delta=on_delta)
+        self.assertEqual(result.status, "limit_reached")
+        self.assertEqual(deltas, ["partial"])
+        self.assertEqual(closed, [True])
+
+    def test_per_run_cancellation_stops_stream_between_provider_events(self):
+        cancelled = []
+        deltas = []
+        def stream_model(**kwargs):
+            yield {"type": "text_delta", "text": "partial"}
+            yield {"type": "text_delta", "text": "must-not-appear"}
+        def on_delta(value):
+            deltas.append(value)
+            cancelled.append(True)
+        loop = AgentExecutionLoop(
+            lambda **kwargs: {"text": "unused", "tool_calls": {"tool_calls": []}},
+            self.protocol,
+            stream_model=stream_model,
+        )
+        result = loop.run(
+            "Stop this", tools=[], on_text_delta=on_delta,
+            cancellation_requested=lambda: bool(cancelled),
+        )
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(deltas, ["partial"])
+
+if __name__ == "__main__":
+    unittest.main()
+
         calls = []
         loop = AgentExecutionLoop(
             lambda **kwargs: calls.append(True) or {
