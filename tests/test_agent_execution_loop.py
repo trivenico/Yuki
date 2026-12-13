@@ -44,6 +44,42 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(self.invocations, [{"value": "hello"}])
         self.assertEqual(len(observed), 2)
 
+    def test_execution_context_is_forwarded_to_guarded_protocol(self):
+        from core.tool_execution_context import ToolExecutionContext
+
+        observed = []
+        class Protocol:
+            def dispatch(self, envelope, *, execution_context=None):
+                observed.append(execution_context)
+                return ()
+            @staticmethod
+            def format_results(results):
+                return '{"tool_results":[]}'
+
+        # A real protocol is required by the loop constructor; wrap its dispatch
+        # method to observe the exact trusted context while preserving behavior.
+        protocol = StructuredToolProtocol(
+            GuardedToolRuntime({"echo": lambda raw: raw}, AllowPolicy())
+        )
+        original = protocol.dispatch
+        def dispatch(envelope, *, execution_context=None):
+            observed.append(execution_context)
+            return original(envelope, execution_context=execution_context)
+        protocol.dispatch = dispatch
+        context = ToolExecutionContext("actor", "session", "request")
+        model = lambda **kwargs: {"text": "", "tool_calls": {"tool_calls": [
+            {"id": "call_1", "name": "echo", "arguments": {"value": "x"}}
+        ]}}
+        AgentExecutionLoop(model, protocol).run("Use tool", tools=self.tools,
+                                                execution_context=context)
+        self.assertEqual(observed, [context])
+
+    def test_invalid_execution_context_is_rejected(self):
+        with self.assertRaises(TypeError):
+            AgentExecutionLoop(lambda **kwargs: {}, self.protocol).run(
+                "No tools", tools=[], execution_context=object()
+            )
+
     def test_persisted_history_is_preserved_before_current_user_message(self):
         observed = []
         model = lambda **kwargs: observed.append(kwargs["messages"]) or {
