@@ -64,6 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     skills = sub.add_parser("skills", help="Inspect local skill candidates safely")
     skill_commands = skills.add_subparsers(dest="skill_command", required=True)
     skill_commands.add_parser("scan", help="Statically scan skills without importing or executing them")
+    skill_commands.add_parser("manifests", help="Discover JSON skill manifests without importing or executing them")
     skill_commands.add_parser("audit", help="Compare skill modules with static registry wiring")
 
     agents = sub.add_parser("agents", help="Inspect registered Yuki specialist profiles")
@@ -278,6 +279,33 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki skill registry audit failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "skills" and args.skill_command == "manifests":
+        try:
+            from skills.metadata_discovery import discover_skill_manifests
+            candidates = discover_skill_manifests(Path(__file__).resolve().parent / "skills")
+            _write_json({
+                "discovery_mode": "json_manifest_metadata_only",
+                "execution_enabled": False,
+                "candidates": [
+                    {
+                        "name": item.name,
+                        "description": item.description,
+                        "risk": item.risk,
+                        "permissions": list(item.permissions),
+                        "manifest": item.manifest_path,
+                        "entrypoint": item.entrypoint,
+                        "manifest_sha256": item.content_sha256,
+                        "status": "pending_review",
+                    }
+                    for item in candidates
+                ],
+                "count": len(candidates),
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki skill manifest discovery failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "skills" and args.skill_command == "scan":
