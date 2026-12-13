@@ -92,8 +92,6 @@ class AgentExecutionLoop:
             self.on_event(kind, details)
 
     def _stop_reason(self, started: float, cancellation_requested=None) -> str | None:
-        if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
-            raise TypeError("execution_context must be a trusted ToolExecutionContext.")
         cancel_check = cancellation_requested or self.cancellation_requested
         if cancel_check():
             return "cancelled"
@@ -114,6 +112,8 @@ class AgentExecutionLoop:
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
+        if execution_context is not None and not isinstance(execution_context, ToolExecutionContext):
+            raise TypeError("execution_context must be a trusted ToolExecutionContext.")
         cancel_check = cancellation_requested or self.cancellation_requested
         if on_text_delta is not None and not callable(on_text_delta):
             raise TypeError("on_text_delta must be callable.")
