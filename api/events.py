@@ -35,6 +35,8 @@ _DEFINITIONS = {
           "argument": "Review the incoming email event.", "requires_approval": True}],
     ),
 }
+if frozenset(_DEFINITIONS) != ALLOWED_EVENT_TYPES:
+    raise RuntimeError("event_type_definition_catalog_mismatch")
 
 
 def _unique_object(pairs):
