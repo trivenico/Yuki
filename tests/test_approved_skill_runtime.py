@@ -190,8 +190,6 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
 
 
     def test_approval_is_bound_to_exact_argument(self):
-        from skills.metadata_discovery import SkillCandidate
-
         class HighRisk:
             name = "weather"
             risk = "high"
