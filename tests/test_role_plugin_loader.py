@@ -82,6 +82,15 @@ class RoleAndPluginTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             default = SkillRegistry.defaults(Path(d))
             self.assertIn("role", default.names())
+            self.assertIs(
+                default.trusted_builtin_instances["role"], default.get("role")
+            )
+            class LateSkill:
+                name = "late_skill"
+                def execute(self, argument=""):
+                    return argument
+            default.register(LateSkill())
+            self.assertNotIn("late_skill", default.trusted_builtin_instances)
             enabled = SkillRegistry.defaults(Path(d), plugin_discovery_enabled=True, trusted_plugin_modules=[])
             self.assertIn("role", enabled.names())
 
