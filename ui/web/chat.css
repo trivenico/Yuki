@@ -45,3 +45,12 @@
 .specialist-audit-status .agent-operations-value{font-size:15px;line-height:1.2;overflow-wrap:anywhere}
 .specialist-audit-status .agent-operations-detail{font-size:9px;color:var(--muted);line-height:1.4;overflow-wrap:anywhere}
 .specialist-audit-panel{max-height:45vh;overflow:auto}
+
+.agent-governance-panel{border-top:1px solid var(--line);margin-top:12px;padding-top:4px;max-height:42vh;overflow:auto}
+.agent-review-card{padding:10px;margin:6px 0;background:#1a1c22;border:1px solid var(--line);border-radius:8px}
+.agent-review-card .recurring-detail{overflow-wrap:anywhere}
+.agent-review-digest{font:9px/1.5 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere}
+.agent-review-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.agent-review-audit{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;padding:8px;margin-top:8px;background:#101216;border:1px solid var(--line);border-radius:8px;color:#c7cbd4;font-size:9px}
+.agent-governance-subheading{margin:12px 0 6px;padding-top:10px;border-top:1px solid var(--line);font-size:9px;letter-spacing:1px;color:var(--muted);font-weight:700}
+.agent-review-card .danger-action{border-color:#633c43;background:#2c2024;color:#ffb3b3}
