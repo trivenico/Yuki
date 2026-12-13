@@ -115,6 +115,8 @@ class EventInboxStore:
                     raise ValueError(field + " contains a non-finite number.")
                 continue
             if kind is str:
+                if len(current) > limit:
+                    raise ValueError(field + " exceeds its size limit.")
                 try:
                     current.encode("utf-8")
                 except UnicodeEncodeError as exc:
@@ -122,6 +124,9 @@ class EventInboxStore:
                 continue
             if kind not in (dict, list):
                 raise ValueError(field + " must contain only exact JSON values.")
+            child_count = len(current) * 2 if kind is dict else len(current)
+            if child_count > 1000 - nodes:
+                raise ValueError(field + " exceeds structural limits.")
             identity = id(current)
             if identity in active:
                 raise ValueError(field + " contains a circular reference.")
@@ -131,6 +136,8 @@ class EventInboxStore:
                 for key, item in current.items():
                     if type(key) is not str:
                         raise ValueError(field + " object keys must be strings.")
+                    if len(key) > limit:
+                        raise ValueError(field + " exceeds its size limit.")
                     stack.append((key, depth + 1, False))
                     stack.append((item, depth + 1, False))
             else:
