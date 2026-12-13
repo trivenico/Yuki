@@ -36,7 +36,7 @@ class DockerSandbox:
         self.docker_binary = docker_binary
 
     def run(self, image: str, argv: Sequence[str], *, timeout: int = 30, write_workspace: bool = False,
-            max_output_bytes: int = 24_000) -> dict:
+            max_output_bytes: int = 24_000, task_id: str | None = None) -> dict:
         if not self.enabled:
             raise SandboxError("Sandbox execution is disabled by configuration.")
         if image not in self.allowed_images or not image or "@sha256:" not in image:
@@ -45,6 +45,11 @@ class DockerSandbox:
             not isinstance(part, str) or not part or len(part) > 500 for part in argv
         ):
             raise SandboxError("argv must be a non-empty sequence of bounded strings.")
+        if task_id is not None and (
+            not isinstance(task_id, str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", task_id) is None
+        ):
+            raise SandboxError("task_id must be a bounded execution identifier.")
         if any(part in {"--privileged", "--network", "--volume", "-v", "--mount"} for part in argv):
             raise SandboxError("Container security flags cannot be supplied as program arguments.")
         if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 120:
@@ -76,6 +81,10 @@ class DockerSandbox:
                 docker_binary=self.docker_binary,
                 runtime_user=(65534, 65534),
                 cidfile=cid_file,
+                labels=(
+                    ("yuki.execution=true", f"yuki.task_id={task_id}")
+                    if task_id is not None else ()
+                ),
             )
         except (SandboxRuntimeError, ValueError) as exc:
             cid_dir.cleanup()
@@ -156,3 +165,44 @@ class DockerSandbox:
             "stdout": captured["stdout"].decode("utf-8", errors="replace"),
             "stderr": captured["stderr"].decode("utf-8", errors="replace"),
         }
+
+    def cleanup_task_containers(self, task_id: str) -> int:
+        """Remove orphaned containers tagged for one expired execution task."""
+        if (not isinstance(task_id, str)
+                or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", task_id) is None):
+            raise SandboxError("task_id must be a bounded execution identifier.")
+        query = [
+            self.docker_binary, "ps", "-aq", "--no-trunc",
+            "--filter", "label=yuki.execution=true",
+            "--filter", f"label=yuki.task_id={task_id}",
+        ]
+        try:
+            result = subprocess.run(
+                query, shell=False, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding="ascii", errors="strict",
+                timeout=10, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
+            raise SandboxError("Could not inspect orphaned sandbox containers.") from exc
+        if result.returncode != 0 or len(result.stdout) > 4096:
+            raise SandboxError("Could not inspect orphaned sandbox containers.")
+        container_ids = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        if len(container_ids) > 16 or any(
+            re.fullmatch(r"[0-9a-f]{64}", value) is None for value in container_ids
+        ):
+            raise SandboxError("Docker returned invalid orphaned container identifiers.")
+        if not container_ids:
+            return 0
+        try:
+            removed = subprocess.run(
+                [self.docker_binary, "rm", "--force", *container_ids],
+                shell=False, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=10, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SandboxError("Could not remove orphaned sandbox containers.") from exc
+        if removed.returncode != 0:
+            raise SandboxError("Could not remove orphaned sandbox containers.")
+        return len(container_ids)
