@@ -37,6 +37,47 @@ class FakeReport:
 
 class YukiCliTests(unittest.TestCase):
 
+    def test_specialist_catalog_list_is_read_only_and_does_not_initialize_provider(self):
+        profiles = (
+            SimpleNamespace(
+                agent_id="yuki_market_research",
+                name="Yuki Market Research Specialist",
+                capability="market_research",
+                family="research",
+                focus="Market sizing and demand signals.",
+            ),
+        )
+        output = []
+        with patch("automation.specialist_catalog.specialist_catalog", return_value=profiles):
+            code = run_cli(
+                ["agents", "catalog", "list"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("catalog inspection must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("catalog inspection must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0]), [{
+            "agent_id": "yuki_market_research",
+            "name": "Yuki Market Research Specialist",
+            "capability": "market_research",
+            "family": "research",
+            "focus": "Market sizing and demand signals.",
+        }])
+
+    def test_specialist_catalog_command_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("agents", choices)
+        agent_choices = choices["agents"]._subparsers._group_actions[0].choices
+        self.assertIn("catalog", agent_choices)
+        catalog_choices = agent_choices["catalog"]._subparsers._group_actions[0].choices
+        self.assertIn("list", catalog_choices)
+
+
     def test_skills_scan_is_static_and_does_not_initialize_provider(self):
         candidate = SimpleNamespace(
             module="sample_skill",
