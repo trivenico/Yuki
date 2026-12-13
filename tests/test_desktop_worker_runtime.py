@@ -50,7 +50,7 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertIs(workers.activation_registry.catalog, workers.manifest_store)
             self.assertIsNone(
-                workers.activation_registry.resolve(agent_id="research-analyst")
+                workers.activation_registry.resolve(agent_id="yuki_competitor_analysis")
             )
             self.assertEqual(
                 workers.manifest_store.database_path,
