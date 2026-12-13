@@ -22,7 +22,7 @@ These workstream estimates are rounded and overlap in places; they should not be
 
 The shared application integration branch now includes the provider-health store recovered selectively from PR #1437. The shared provider runtime exposes persisted health, and the explicit `provider-test` command records successful or failed live probes. `provider-status` reports the last recorded live-probe state separately from provider-defined availability. This does not yet provide automatic probe scheduling, provider-health-aware routing, or per-attempt telemetry for all chat/Brain generations.
 
-At the latest recorded check for integration commit `a419c8d10523fd286ea7d66bc3bd3de51469484d`, the five main GitHub Actions workflows were queued, not passed. Subsequent provider-health runtime/CLI commits require their own exact-head CI run. No local test execution is claimed. The release gates below remain open.
+At the latest recorded check for integration commit `1dba2bb76db44b18b6046a6f1f944b0b1dc63826`, the five main GitHub Actions workflows were queued, not passed. Subsequent provider-health runtime/CLI commits, including non-fatal handling when health telemetry storage is unavailable, require their own exact-head CI run. No local test execution is claimed. The release gates below remain open.
 
 ## What you can use now
 
