@@ -7,6 +7,7 @@ No request-supplied owner IDs or tool schemas are trusted.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import math
 import re
@@ -85,6 +86,20 @@ class YukiConversationAPI:
         self.memory_consent_store = memory_consent_store
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
+
+    def _tools_for_authenticated_user(self, user: Any) -> list[dict[str, Any]]:
+        """Resolve and snapshot request schemas; configuration faults fail closed."""
+        from core.agent_execution_loop import AgentExecutionLoop
+
+        try:
+            tools = self.tools_for_user(user)
+            if not isinstance(tools, list) or len(tools) > 32:
+                raise ValueError("invalid tool schema collection")
+            snapshot = copy.deepcopy(tools)
+            AgentExecutionLoop._advertised_tool_names(snapshot)
+            return snapshot
+        except Exception as exc:
+            raise RuntimeError("tool_configuration_error") from exc
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -261,8 +276,9 @@ class YukiConversationAPI:
                 required = {"content", "request_id", "expected_version"}
                 if set(payload) != required or not isinstance(payload.get("content"), str) or not isinstance(payload.get("request_id"), str) or type(payload.get("expected_version")) is not int:
                     return await self._respond(send, 400, {"error": "invalid_request"})
-                tools = self.tools_for_user(user)
-                if not isinstance(tools, list) or len(tools) > 32:
+                try:
+                    tools = self._tools_for_authenticated_user(user)
+                except RuntimeError:
                     return await self._respond(send, 500, {"error": "tool_configuration_error"})
                 execution_context = ToolExecutionContext(
                     actor_id=user.user_id, session_token=session_token,
