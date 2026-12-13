@@ -67,13 +67,21 @@ class ProviderRuntimeManager:
                         raise RuntimeError("selected_provider_unavailable")
                     return provider
 
-            def is_available(self) -> bool:
+            def probe(self) -> bool:
+                """Probe the currently selected provider; never trust config-only readiness."""
                 try:
                     provider = self._provider()
-                    check = getattr(provider, "is_available", None)
-                    return callable(check) and check() is True
+                    probe = getattr(provider, "probe", None)
+                    return callable(probe) and probe() is True
                 except Exception:
                     return False
+
+            def is_available(self) -> bool:
+                # Specialist handlers call this immediately before generation.
+                # Requiring an explicit live probe keeps unsupported providers
+                # closed instead of mistaking credentials or executable presence
+                # for a reachable, authenticated inference service.
+                return self.probe()
 
             def generate(self, prompt: str) -> str:
                 provider = self._provider()
