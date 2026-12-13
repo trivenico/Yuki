@@ -40,9 +40,11 @@ class AuthenticatedSpecialistToolAuditAPI:
             if scope.get("method", "GET").upper() != "GET":
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             if path == _PREFIX:
-                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
+                query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"), max_num_fields=8)
                 if set(query) - {"after_sequence", "limit", "agent_id", "correlation_id"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
+                if any(len(values) != 1 for values in query.values()):
+                    return await self._respond(send, 400, {"error": "duplicate_query_parameter"})
                 after = int(query.get("after_sequence", ["0"])[0])
                 limit = int(query.get("limit", ["100"])[0])
                 agent_id = query.get("agent_id", [None])[0]
@@ -74,6 +76,8 @@ class AuthenticatedSpecialistToolAuditAPI:
                 query = parse_qs(scope.get("query_string", b"").decode("ascii", "strict"))
                 if set(query) - {"after_sequence", "limit"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
+                if any(len(values) != 1 for values in query.values()):
+                    return await self._respond(send, 400, {"error": "duplicate_query_parameter"})
                 after = int(query.get("after_sequence", ["0"])[0])
                 limit = int(query.get("limit", ["200"])[0])
                 events = await asyncio.to_thread(
@@ -94,9 +98,14 @@ class AuthenticatedSpecialistToolAuditAPI:
         return permission in getattr(user, "permissions", frozenset())
 
     async def _user(self, scope):
-        headers = {key.lower(): value for key, value in scope.get("headers", [])
-                   if isinstance(key, bytes) and isinstance(value, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        authorization = [
+            value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and key.lower() == b"authorization"
+            and isinstance(value, bytes)
+        ]
+        if len(authorization) != 1:
+            return None
+        raw = authorization[0].decode("latin-1")
         scheme, separator, token = raw.partition(" ")
         if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
