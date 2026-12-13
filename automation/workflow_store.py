@@ -56,6 +56,20 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _reject_json_constant(_value: str):
+    raise ValueError("non_finite_json_constant")
+
+
+def _strict_json_loads(encoded: str, limit: int, field: str):
+    if not isinstance(encoded, str) or len(encoded) > limit:
+        raise ValueError(f"Stored {field} exceeds its size limit.")
+    try:
+        value = json.loads(encoded, parse_constant=_reject_json_constant)
+        return validate_agent_result(value, max_bytes=limit)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError(f"Stored {field} is not strict bounded JSON.") from exc
+
+
 def _bounded_json(value: Any, limit: int, field: str) -> str:
     try:
         safe_value = validate_agent_result(value, max_bytes=limit)
@@ -199,9 +213,9 @@ class WorkflowRunStore:
             run_id=row["run_id"],
             idempotency_key=row["idempotency_key"],
             workflow_name=row["workflow_name"],
-            definition=json.loads(row["definition_json"]),
+            definition=_strict_json_loads(row["definition_json"], _MAX_DEFINITION_BYTES, "definition"),
             state=row["state"],
-            result=json.loads(row["result_json"]) if row["result_json"] is not None else None,
+            result=_strict_json_loads(row["result_json"], _MAX_RESULT_BYTES, "result") if row["result_json"] is not None else None,
             error_code=row["error_code"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -309,7 +323,7 @@ class WorkflowRunStore:
             ).fetchall()
             row = next((
                 candidate for candidate in rows
-                if not self._requires_approval(json.loads(candidate["definition_json"]))
+                if not self._requires_approval(_strict_json_loads(candidate["definition_json"], _MAX_DEFINITION_BYTES, "definition"))
                 or (
                     candidate["approved_by"] and candidate["approved_at"]
                     and candidate["approved_session_hash"]
@@ -607,7 +621,7 @@ class WorkflowRunStore:
             (task_id, sequence, kind, actor_id.strip(), payload_json, now),
         )
         return TaskEvent(cursor.lastrowid, task_id, sequence, kind, actor_id.strip(),
-                         json.loads(payload_json), now)
+                         _strict_json_loads(payload_json, 8 * 1024, "task event payload"), now)
 
     def approve_with_event(
         self, run_id: str, *, actor_id: str, session_id: str, expected_version: int,
@@ -814,5 +828,5 @@ class WorkflowRunStore:
                 (task_id, after_sequence, limit),
             ).fetchall()
             return [TaskEvent(row["event_id"], row["task_id"], row["sequence"], row["kind"],
-                              row["actor_id"], json.loads(row["payload_json"]), row["created_at"])
+                              row["actor_id"], _strict_json_loads(row["payload_json"], 8 * 1024, "task event payload"), row["created_at"])
                     for row in rows]
