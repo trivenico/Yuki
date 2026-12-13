@@ -13,6 +13,7 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
     def test_factory_builds_bounded_tool_denied_loop_and_manager(self):
         provider = Mock()
         manager = Mock()
+        manager.config = {"provider": "test"}
         adapter = Mock(provider=provider, stream_model=Mock())
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.provider_application_runtime.create_provider", return_value=provider
@@ -31,6 +32,11 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.agent_loop.max_model_turns, 8)
         self.assertEqual(runtime.agent_loop.max_tool_calls, 1)
         self.assertEqual(runtime.agent_loop.max_duration_seconds, 120)
+        runtime.record_provider_probe(available=True)
+        health = runtime.provider_health()
+        self.assertEqual(health["provider_id"], "test")
+        self.assertTrue(health["probe_fresh"])
+        self.assertTrue(health["available"])
         runtime.close()
         manager.close.assert_called_once_with()
         provider.close.assert_called_once_with()
