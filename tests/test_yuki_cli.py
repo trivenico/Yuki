@@ -222,6 +222,31 @@ class YukiCliTests(unittest.TestCase):
         self.assertIn("plan", choices["brain"]._subparsers._group_actions[0].choices)
         self.assertIn("status", choices["brain"]._subparsers._group_actions[0].choices)
 
+    def test_capabilities_list_is_read_only_and_does_not_initialize_provider(self):
+        expected = [{"capability_id": "chat", "status": "implemented"}]
+        output = []
+        with patch("core.capabilities.capability_readiness", return_value=expected) as inventory:
+            code = run_cli(
+                ["capabilities", "list"],
+                config_loader=lambda: (_ for _ in ()).throw(
+                    AssertionError("capability inventory must not load provider configuration")
+                ),
+                provider_factory=lambda config: (_ for _ in ()).throw(
+                    AssertionError("capability inventory must not initialize a provider")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0]), expected)
+        inventory.assert_called_once()
+        self.assertIn("repository_root", inventory.call_args.kwargs)
+
+    def test_capabilities_list_is_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("capabilities", choices)
+        self.assertIn("list", choices["capabilities"]._subparsers._group_actions[0].choices)
+
     def test_web_command_dispatches_without_provider_initialization(self):
         launcher = Mock(return_value=0)
         with patch.dict(sys.modules, {"api.launcher": SimpleNamespace(main=launcher)}):
