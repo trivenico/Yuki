@@ -40,6 +40,10 @@ class OllamaProvider:
         self.model = model.strip()
         self.timeout = timeout
 
+    def probe(self) -> bool:
+        """Perform the bounded read-only server/model probe used by worker readiness."""
+        return self.is_available()
+
     def is_available(self):
         """Return true only when the local server responds and the model is installed."""
         request = urllib.request.Request(
