@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from threading import Event, Thread
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -127,6 +128,51 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                 manager.close()
             manager.close()
             self.assertEqual([item.close_count for item in providers], [1, 2])
+
+    def test_provider_switch_waits_for_inflight_probe_and_generation(self):
+        entered = Event()
+        release = Event()
+        switched = Event()
+        class BlockingProvider:
+            def probe(self):
+                entered.set()
+                return True
+            def generate(self, prompt):
+                if not release.wait(timeout=5):
+                    raise TimeoutError("test generation timed out")
+                return "completed:" + prompt
+        class NextProvider:
+            def probe(self):
+                return True
+            def generate(self, prompt):
+                return "next:" + prompt
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"}, SimpleNamespace(provider=BlockingProvider()),
+                Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: NextProvider(),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            generation_result = {}
+            generation = Thread(
+                target=lambda: generation_result.setdefault("value", selected.generate("work"))
+            )
+            generation.start()
+            self.assertTrue(entered.wait(timeout=5))
+            switch = Thread(target=lambda: (manager.select("ollama"), switched.set()))
+            switch.start()
+            self.assertFalse(switched.wait(timeout=0.05))
+            release.set()
+            generation.join(timeout=5)
+            switch.join(timeout=5)
+            self.assertFalse(generation.is_alive())
+            self.assertFalse(switch.is_alive())
+            self.assertEqual(generation_result["value"], "completed:work")
+            self.assertTrue(switched.is_set())
+            self.assertEqual(selected.generate("work"), "next:work")
 
     def test_close_releases_active_provider_once_and_blocks_selection(self):
         class Provider:
