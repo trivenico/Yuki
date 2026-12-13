@@ -11,6 +11,20 @@ class _Engine:
         self.recovery_calls = 0
         self.expired_tasks = []
         self.events = []
+        self.lock_acquired = False
+        self.lock_released = False
+
+    def acquire_worker_lock(self, lock_name, owner_id, *, lease_seconds):
+        self.events.append(("lock", lock_name, owner_id, lease_seconds))
+        self.lock_acquired = True
+        return True
+
+    def renew_worker_lock(self, lock_name, owner_id, *, lease_seconds):
+        return self.lock_acquired
+
+    def release_worker_lock(self, lock_name, owner_id):
+        self.lock_released = True
+        return True
 
     def list_expired_tasks(self, *, task_types):
         self.events.append(("list", task_types))
@@ -87,6 +101,7 @@ def test_worker_cleans_orphaned_container_before_recovering_expired_lease():
     assert engine.events.index(("cleanup", "expired-task-1")) < engine.events.index(
         ("recover", ("sandbox.execution.v1",))
     )
+    assert engine.lock_released
 
 
 def test_worker_process_finishes_current_task_before_stopping():
