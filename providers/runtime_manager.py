@@ -75,6 +75,17 @@ class ProviderRuntimeManager:
                 raise RuntimeError("provider_runtime_closed")
         return _SelectedProviderAdapter(self)
 
+    def current_selection(self) -> tuple[str, Any]:
+        """Atomically return the selected provider ID and its live provider."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("provider_runtime_closed")
+            provider_id = self.config.get("provider")
+            provider = getattr(self.adapter, "provider", None)
+            if not isinstance(provider_id, str) or not provider_id.strip() or provider is None:
+                raise RuntimeError("selected_provider_unavailable")
+            return provider_id.strip().lower(), provider
+
     def catalog(self) -> list[dict[str, Any]]:
         with self._lock:
             if self._closed:
