@@ -80,6 +80,8 @@ def build_sandbox_execution_runtime(
     sandbox_workspace = configured_workspace.resolve()
     if sandbox_workspace == Path(sandbox_workspace.anchor) or sandbox_workspace == root:
         raise ValueError("sandbox execution requires a dedicated non-root workspace")
+    if root not in sandbox_workspace.parents:
+        raise ValueError("sandbox execution workspace must be contained within the configured Yuki workspace")
     if "," in str(sandbox_workspace):
         raise ValueError("sandbox execution workspace contains unsupported mount syntax")
 
