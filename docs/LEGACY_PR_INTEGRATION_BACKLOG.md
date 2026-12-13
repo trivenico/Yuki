@@ -1,5 +1,14 @@
 # Legacy PR integration backlog
 
+## Latest integration progress — 2026-12-13 (request-scoped capability binding)
+
+- Added an authenticated request capability binding: the API resolves a single object containing both the user's advertised schemas and the exact `StructuredToolProtocol` that owns their guarded handlers.
+- The binding is passed through `ConversationService` and `AgentExecutionLoop`; the execution loop validates advertised names against that request protocol before the model call and dispatches through the same protocol.
+- Both streaming and non-streaming API chat paths use the shared binding resolver. The legacy schema callback remains supported for handlers already present in the default loop; the two configuration modes cannot be combined.
+- Added regression tests for alternate request protocol dispatch, unregistered advertised handler rejection, and authenticated API capability binding. These tests have been committed but have not yet been executed in this environment.
+- Added `docs/REQUEST_SCOPED_CAPABILITY_COMPOSITION.md` describing the host contract and Knowledge Search integration prerequisites.
+- This closes the previous manual-wiring gap between Knowledge Search schema exposure and executable protocol registration. It does not provide the host-owned live session/workspace/audit/database dependencies; Knowledge Search remains disabled by default until those dependencies are composed and acceptance-tested.
+
 **Audit snapshot:** 2026-12-13 (refreshed after provider-health selective port)  
 **Purpose:** Preserve the existing Yuki capability backlog, identify dependency order, and prevent duplicate implementations while the local MVP is integrated through `main.py`.
 
