@@ -473,7 +473,8 @@ def run_cli(
                     connection.close()
         connection = None
         try:
-            ensure_private_directory(database_path.parent)
+            private_root = prepare_private_desktop_root(desktop_data_root())
+            ensure_private_directory(private_root / "knowledge")
             connection = sqlite3.connect(database_path, timeout=5.0)
             version = initialize_knowledge_schema(connection)
             connection.close()
