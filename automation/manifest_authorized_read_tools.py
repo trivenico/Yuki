@@ -14,6 +14,19 @@ _MAX_PROVIDER_OUTPUT_CHARS = 12_000
 _DEFAULT_TOOLS = ("workspace.list", "workspace.read", "workspace.search")
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value):
+    raise ValueError("non_finite_json_constant")
+
+
 def build_manifest_authorized_read_handler(
     provider, tools: AuthorizedReadOnlyTools, activation_registry: AgentActivationRegistry,
     *, agent_id: str, principal_resolver: Callable[[], ToolPrincipal],
@@ -52,8 +65,11 @@ def build_manifest_authorized_read_handler(
         if not isinstance(request, str) or not request.strip() or len(request) > _MAX_REQUEST_CHARS or "\x00" in request:
             raise ValueError("specialist request must be bounded non-empty text.")
         try:
-            envelope = json.loads(request)
-        except (json.JSONDecodeError, TypeError) as exc:
+            envelope = json.loads(
+                request, object_pairs_hook=_unique_json_object,
+                parse_constant=_reject_json_constant,
+            )
+        except (json.JSONDecodeError, TypeError, ValueError, RecursionError) as exc:
             raise ValueError("read-tool specialist input must be a JSON object.") from exc
         if not isinstance(envelope, dict) or set(envelope) - {"task", "tool_calls"}:
             raise ValueError("request must contain only task and tool_calls fields.")
