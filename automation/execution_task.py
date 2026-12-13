@@ -17,7 +17,7 @@ from hackback.sandbox import DockerSandbox
 
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _ACTOR_ID = re.compile(r"^[A-Za-z0-9_.@:-][A-Za-z0-9_.@:-]{0,199}$")
-_APPROVAL_ID = re.compile(r"^[A-Za-z0-9_.:-][A-Za-z0-9_.:-]{0,127}$")
+_APPROVAL_ID = re.compile(r"^[-A-Za-z0-9_.:][-A-Za-z0-9_.:]{0,127}$")
 
 
 @dataclass(frozen=True)
@@ -210,8 +210,8 @@ class DurableSandboxExecutionWorker:
             raise ValueError("worker_id must be bounded non-empty text")
         if not isinstance(sandbox, DockerSandbox):
             raise TypeError("sandbox must be a configured DockerSandbox")
-        if not callable(verify_approval) or not callable(audit):
-            raise TypeError("trusted approval verifier and durable audit writer are required")
+        if not callable(verify_approval) or not callable(audit) or not callable(consume_approval):
+            raise TypeError("trusted approval verifier, atomic approval consumer and durable audit writer are required")
         self.engine = engine
         self.worker_id = worker_id.strip()
         self.sandbox = sandbox
