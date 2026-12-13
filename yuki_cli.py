@@ -52,6 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
     task_list = task_commands.add_parser("list", help="List redacted task summaries")
     task_list.add_argument("--state", help="Filter by durable task state")
     task_list.add_argument("--limit", type=int, choices=range(1, 101), default=20)
+    task_approve = task_commands.add_parser("approve", help="Approve one exact queued task version")
+    task_approve.add_argument("task_id")
+    task_approve.add_argument("--version", type=int, required=True)
+    task_commands.add_parser("run-cycle", help="Run one explicitly confirmed bounded worker cycle")
 
     capabilities = sub.add_parser("capabilities", help="Inspect registered capability contracts")
     capability_commands = capabilities.add_subparsers(dest="capability_command", required=True)
@@ -369,13 +373,49 @@ def run_cli(
             elif args.brain_command == "status":
                 result = runtime.brain.get_plan(args.plan_id)
                 payload = asdict(result)
-            else:
+            elif args.brain_command == "tasks" and args.task_command == "list":
                 summaries = runtime.workers.runtime.list_task_summaries(
                     actor_id=runtime.workers.operator_actor_id,
                     state=args.state,
                     limit=args.limit,
                 )
                 payload = [asdict(item) for item in summaries]
+            elif args.brain_command == "tasks" and args.task_command == "approve":
+                confirmation = input_fn(
+                    f"Approve task {args.task_id} at version {args.version}? [y/N] "
+                )
+                if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+                    output_fn("Yuki: Task approval cancelled.")
+                    return 2
+                record = runtime.workers.runtime.approve(
+                    actor_id=runtime.workers.operator_actor_id,
+                    task_id=args.task_id,
+                    session_id=runtime.workers.approval_session_id,
+                    expected_version=args.version,
+                )
+                payload = {
+                    "task_id": record.task_id,
+                    "state": record.state,
+                    "version": record.version,
+                    "approval": "recorded",
+                }
+            else:
+                confirmation = input_fn(
+                    "Run one bounded specialist worker cycle for approved tasks? [y/N] "
+                )
+                if not isinstance(confirmation, str) or confirmation.strip().lower() not in {"y", "yes"}:
+                    output_fn("Yuki: Worker cycle cancelled.")
+                    return 2
+                report = runtime.workers.supervisor.run_cycle()
+                payload = {
+                    "recovered_task_ids": list(report.recovered_task_ids),
+                    "processed_count": report.processed_count,
+                    "succeeded_count": report.succeeded_count,
+                    "failed_count": report.failed_count,
+                    "idle": report.idle,
+                    "max_tasks_per_cycle": runtime.workers.supervisor.max_tasks_per_cycle,
+                    "max_workers": runtime.workers.supervisor.max_workers,
+                }
             _write_json(payload, output_fn)
             return 0
         except Exception as exc:
