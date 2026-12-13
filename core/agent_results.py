@@ -69,6 +69,8 @@ def validate_agent_result(
         if current_type not in (dict, list):
             raise ValueError("Agent result contains an unsupported value type.")
 
+        if len(current) > max_nodes - nodes:
+            raise ValueError("Agent result contains too many values.")
         identity = id(current)
         if identity in active:
             raise ValueError("Agent result contains a circular reference.")
