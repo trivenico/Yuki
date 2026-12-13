@@ -211,7 +211,8 @@ class AgentOrchestrator:
                     ))
                     return OrchestrationResult(tuple(executions))
                 dependency_results = {
-                    dependency: completed[dependency] for dependency in task.depends_on
+                    dependency: validate_agent_result(completed[dependency])
+                    for dependency in task.depends_on
                 }
                 try:
                     result = agent.handler(task, dependency_results)
