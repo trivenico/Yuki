@@ -29,11 +29,13 @@ on:
       - 'tests/test_worker_supervisor_service.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - 'docs/WORKER_FLEET_OPERATIONS_API.md'
-      - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   push:
-    branches: [main, integration/authenticated-worker-fleet-operations]
+    branches: [main, integration/specialist-operations-overview]
     paths:
+      - 'ui/web/chat.js'
+      - 'ui/web/index.html'
+      - 'ui/web/chat.css'
       - 'api/worker_fleet.py'
       - 'api/runtime.py'
       - 'core/auth.py'
