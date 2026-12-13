@@ -8,6 +8,7 @@ from companion.memory import MemoryStore
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.config import load_config
+from core.planner import Planner
 from core.permissions import ApprovalRequest
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
@@ -41,6 +42,11 @@ def _ask_approval(request):
 
 def _confirm(action, reason, risk="medium"):
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
+
+
+def build_planner(config):
+    """Build the bounded proposal planner used by the /plan command."""
+    return Planner(max_steps=config["max_agent_steps"])
 
 
 def print_help():
@@ -132,6 +138,7 @@ def main():
         provider = brain_application.provider
         ai = YukiAgent(provider)
         task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
+        planner = build_planner(config)
         local_workers = brain_application.workers
         memory_path = workspace / "yuki_memory.json"
         memory = MemoryStore(memory_path)
