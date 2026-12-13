@@ -34,7 +34,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.store.append(correlation_id=str(uuid.uuid4()), event_type="invocation_started",
                           outcome="started", payload={"agent_id": "planner"})
 
-    def request(self, method, path, *, token="operator", query=b""):
+    def request(self, method, path, *, token="operator", query=b"", duplicate_auth=False):
         messages = [{"type": "http.request", "body": b"", "more_body": False}]
         sent = []
 
@@ -46,7 +46,7 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
 
         asyncio.run(self.app({
             "type": "http", "method": method, "path": path, "query_string": query,
-            "headers": [(b"authorization", f"Bearer {token}".encode())],
+            "headers": ([(b"authorization", f"Bearer {token}".encode())] * (2 if duplicate_auth else 1)),
         }, receive, send))
         return sent[0]["status"], json.loads(sent[1].get("body", b"{}") or b"{}")
 
@@ -82,6 +82,12 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(self.request(
             "GET", "/v1/specialist-tool-audit", query=b"limit=201",
         )[0], 400)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit", query=b"limit=1&limit=2",
+        )[0], 400)
+        self.assertEqual(self.request(
+            "GET", "/v1/specialist-tool-audit", duplicate_auth=True,
+        )[0], 401)
         self.assertEqual(self.request(
             "GET", "/v1/specialist-tool-audit/unknown",
         )[0], 404)
