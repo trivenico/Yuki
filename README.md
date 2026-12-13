@@ -311,3 +311,13 @@ yuki chat
 ```
 
 The installed CLI creates a user-owned configuration from packaged safe defaults on first use. See [installation and provider setup](docs/INSTALLATION.md). This packaging milestone provides the stable CLI entry point; it does not make the broader agent runtime, desktop application, or product production-ready.
+
+## Inspect the specialist catalog
+
+Yuki includes 100 bounded specialist profiles across research, coding, testing, and reporting. They share four supervised execution families; they are not 100 permanently running model processes.
+
+```sh
+python main.py agents catalog list
+```
+
+This read-only command lists profile metadata without initializing a provider, starting workers, or granting execution permissions. Specialist task execution remains operator-driven and approval-gated.
