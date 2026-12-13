@@ -110,3 +110,41 @@ This is trusted in-process handler selection, not a process or container
 sandbox. Untrusted third-party skill or agent code must remain disabled until a
 separate isolated execution boundary, pinned artifact verification and
 revocable execution lease are implemented.
+
+
+## Agent health and finite worker supervision
+
+`AgentHealthStore` records private SQLite heartbeats for each worker/agent
+pair. Snapshots aggregate multiple workers, distinguish healthy, degraded and
+stale signals, and retain stale records for diagnostics. Heartbeats are bounded
+to a finite set of validated agent IDs and error codes. A heartbeat is a
+liveness signal only; it does not prove provider availability, task quality,
+readiness, or that a process is isolated.
+
+`WorkerSupervisor.run_cycle()` remains a finite, explicitly invoked recovery
+and task-processing cycle. `run_forever()` is an opt-in service lifecycle
+that must be run inside a host-managed process with an explicit stop event.
+It publishes bounded health state, applies bounded exponential backoff, and
+stops on authorization failure or a configured consecutive-error threshold.
+It does not create a hidden thread or process, forcibly cancel in-flight
+provider calls, or automatically restart a process. Heartbeat persistence
+failures do not stop task processing, but operators must monitor the health
+store independently.
+
+## Desired-state reconciliation
+
+`AgentDeploymentSupervisor` persists operator desired state with generation
+compare-and-set and an audit record. An active desired state must reference a
+currently approved digest and a trusted host handler binding within its
+authority ceiling. Reconciliation compares desired state to the current
+activation pin and fresh worker heartbeats; it only reports bounded status and
+operator actions. It never starts, stops, restarts, activates, deactivates, or
+replays work.
+
+A revoked or otherwise invalid candidate is reported as
+`activation_invalid`, distinct from a valid but not-yet-activated desired
+version (`activation_drift`). A desired stop remains
+`deactivation_required` until an authorized operator deactivates the pin.
+SQLite stores are single-host/local-filesystem components; multi-host
+deployment requires shared transactional persistence and distributed
+coordination.
