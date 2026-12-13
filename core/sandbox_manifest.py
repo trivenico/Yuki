@@ -98,7 +98,8 @@ class SandboxApprovalBinding:
     manifest_digest: str
 
     def __post_init__(self) -> None:
-        if type(self.approval_id) is not str or not self.approval_id or len(self.approval_id) > 128:
+        if (type(self.approval_id) is not str or not self.approval_id
+                or len(self.approval_id) > 128 or "\x00" in self.approval_id):
             raise SandboxManifestError("approval_id must be bounded non-empty text")
         if type(self.manifest_digest) is not str or not _SHA256_RE.fullmatch(self.manifest_digest):
             raise SandboxManifestError("manifest_digest must be a lowercase SHA-256 digest")
