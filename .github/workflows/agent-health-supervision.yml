@@ -2,6 +2,8 @@ name: Agent health and supervised lifecycle
 on:
   pull_request:
     paths:
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'tests/test_api_runtime.py'
       - 'automation/agent_health.py'
       - 'automation/worker_supervisor.py'
       - 'automation/agent_deployment.py'
@@ -16,6 +18,9 @@ on:
   push:
     branches: [main, integration/agent-health-and-supervised-lifecycle]
     paths:
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_authenticated_agent_deployment_api.py'
       - 'automation/agent_health.py'
       - 'automation/worker_supervisor.py'
       - 'automation/agent_deployment.py'
