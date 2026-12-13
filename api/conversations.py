@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import queue
 import threading
@@ -24,6 +25,28 @@ from core.conversation_store import (
 
 _MAX_BODY_BYTES = 24_000
 _CONVERSATION_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
+
+
+def _reject_duplicate_json_keys(pairs):
+    """Reject ambiguous JSON objects instead of silently applying last-key-wins."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value):
+    """Reject JavaScript-style NaN/Infinity tokens, which are not JSON."""
+    raise ValueError("non-standard JSON numeric constant")
+
+
+def _parse_finite_json_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("non-finite JSON number")
+    return parsed
 
 
 class YukiConversationAPI:
@@ -423,8 +446,13 @@ class YukiConversationAPI:
             if not event.get("more_body", False):
                 break
         try:
-            value = json.loads(chunks.decode("utf-8") or "{}")
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            value = json.loads(
+                chunks.decode("utf-8") or "{}",
+                object_pairs_hook=_reject_duplicate_json_keys,
+                parse_constant=_reject_json_constant,
+                parse_float=_parse_finite_json_float,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
             raise ValueError("invalid JSON") from None
         if not isinstance(value, dict):
             raise ValueError("JSON body must be an object")
