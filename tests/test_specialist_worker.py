@@ -353,6 +353,8 @@ class SpecialistWorkerTests(unittest.TestCase):
             health_store=health,
             provider_id="selected-provider",
             provider_id_resolver=lambda: "openai",
+            probe=lambda: True,
+            probe_provider_id_resolver=lambda: "ollama",
             outcome_provider_id_resolver=lambda: active["id"],
             reset_provider_context=lambda: active.__setitem__("id", "openai"),
             agent_id="research-agent",
