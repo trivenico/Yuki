@@ -1,0 +1,44 @@
+name: Durable sandbox evidence replay protection
+on:
+  pull_request:
+    paths:
+      - 'core/sandbox_evidence.py'
+      - 'core/sandbox_nonce_store.py'
+      - 'core/sandbox_manifest.py'
+      - 'core/sandbox_policy.py'
+      - 'tests/test_sandbox_evidence.py'
+      - 'tests/test_sandbox_nonce_store.py'
+      - 'docs/ISOLATED_EXECUTION_THREAT_MODEL.md'
+      - '.github/workflows/sandbox-evidence.yml'
+  push:
+    branches: [main, security/durable-sandbox-evidence-replay-protection]
+    paths:
+      - 'core/sandbox_evidence.py'
+      - 'core/sandbox_nonce_store.py'
+      - 'core/sandbox_manifest.py'
+      - 'core/sandbox_policy.py'
+      - 'tests/test_sandbox_evidence.py'
+      - 'tests/test_sandbox_nonce_store.py'
+      - 'docs/ISOLATED_EXECUTION_THREAT_MODEL.md'
+      - '.github/workflows/sandbox-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sandbox-evidence-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile evidence protocol and nonce store
+        run: python -m compileall -q core/sandbox_evidence.py core/sandbox_nonce_store.py core/sandbox_manifest.py core/sandbox_policy.py tests/test_sandbox_evidence.py tests/test_sandbox_nonce_store.py
+      - name: Test evidence verification
+        run: python -m unittest discover -s tests -p 'test_sandbox_evidence.py' -v
+      - name: Test durable nonce replay protection
+        run: python -m unittest discover -s tests -p 'test_sandbox_nonce_store.py' -v
