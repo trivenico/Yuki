@@ -5,6 +5,7 @@ from pathlib import Path
 from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 
+from automation.specialist_catalog import specialist_catalog
 from automation.local_worker_runtime import (
     LOCAL_OPERATOR_ACTOR,
     WORKER_SERVICE_ACTOR,
@@ -28,7 +29,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(built.operator_actor_id, LOCAL_OPERATOR_ACTOR)
             self.assertEqual(
                 set(built.supervisor.worker.handlers),
-                {"research", "coding", "testing", "reporting"},
+                {"research", "coding", "testing", "reporting"}
+                | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
 
@@ -56,7 +58,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertEqual(
                 set(built.supervisor.worker.handlers),
-                {"research", "coding", "testing", "reporting"},
+                {"research", "coding", "testing", "reporting"}
+                | {item.agent_id for item in specialist_catalog()},
             )
             self.assertEqual(manager.calls, [
                 (("text",), ("ollama",), True),
