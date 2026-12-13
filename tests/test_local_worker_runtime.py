@@ -75,6 +75,57 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(result.error_code, "agent_activation_required")
             self.assertEqual(provider.prompts, [])
 
+    def test_web_approved_activation_is_shared_with_separate_local_runtime_instance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = FakeProvider()
+            adapter = SimpleNamespace(provider=provider)
+            web_runtime = build_hosted_specialist_runtime(directory, adapter)
+            submitted = web_runtime.manifest_store.submit(
+                owner_id="admin", manifest={
+                    "agent_id": "research", "name": "Yuki Research Generalist",
+                    "version": "1.0.0", "capabilities": ["research"],
+                    "action": "emit", "permissions": [],
+                },
+            )
+            approved = web_runtime.manifest_store.review(
+                reviewer_id="admin", agent_id="research", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            web_runtime.activation_registry.activate(
+                actor_id="admin", agent_id="research", version="1.0.0",
+                expected_digest=approved["digest"],
+            )
+
+            local_control_plane = build_hosted_specialist_runtime(directory, adapter)
+            self.assertIsNotNone(
+                local_control_plane.activation_registry.resolve(agent_id="research"),
+            )
+            local = build_local_worker_runtime(
+                directory, provider=provider,
+                activation_registry=local_control_plane.activation_registry,
+                health_store=local_control_plane.health_store,
+            )
+            plan = local.coordinator.submit(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="shared-approved-specialist",
+                subtasks=[SubtaskSpec(
+                    "research", "Collect public sources", ("research",),
+                )],
+            )
+            plan = local.coordinator.advance(
+                actor_id=LOCAL_OPERATOR_ACTOR, plan_id=plan.plan_id,
+            )
+            task = local.runtime.get(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=plan.subtasks[0].task_id,
+            )
+            local.runtime.approve(
+                actor_id=LOCAL_OPERATOR_ACTOR, task_id=task.run_id,
+                session_id=local.approval_session_id, expected_version=task.version,
+            )
+            result = local.supervisor.worker.run_once()
+            self.assertEqual(result.state, "succeeded")
+            self.assertEqual(len(provider.prompts), 1)
+
     def test_local_runtime_accepts_per_specialist_provider_preferences(self):
         class RoutedManager:
             def __init__(self):
