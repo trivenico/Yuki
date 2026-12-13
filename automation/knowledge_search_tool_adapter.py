@@ -61,7 +61,7 @@ class KnowledgeSearchTool:
                 object_pairs_hook=reject_duplicate_keys,
                 parse_constant=reject_nonstandard_constant,
             )
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
             return "Knowledge search denied."
         if not isinstance(payload, dict) or set(payload) - {"query", "limit"}:
             return "Knowledge search denied."
