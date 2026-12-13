@@ -98,6 +98,15 @@ class DockerSandboxArgvTests(unittest.TestCase):
 
     @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
     @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
+    def test_default_container_identity_matches_non_root_worker_account(self, _uid, _gid):
+        argv = build_docker_argv(
+            SandboxPolicy(), image=IMAGE, workspace=self.tmp.name,
+            command=["python"],
+        )
+        self.assertEqual(argv[argv.index("--user") + 1], "1000:1000")
+
+    @patch("core.sandbox_runtime.os.getgid", return_value=1000, create=True)
+    @patch("core.sandbox_runtime.os.getuid", return_value=1000, create=True)
     def test_execution_container_labels_are_bounded_and_attached(self, _uid, _gid):
         argv = build_docker_argv(
             SandboxPolicy(), image=IMAGE, workspace=self.tmp.name,
