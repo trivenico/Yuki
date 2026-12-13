@@ -121,6 +121,7 @@ class EngineeringWorkflowTests(unittest.TestCase):
                 proposed_changes=[change], test_module="test_sample",
             )
         self.assertEqual(self.readme.read_text(encoding="utf-8"), "Yuki project.\n")
+        self.assertEqual(self.provider.prompts, [])
 
     def test_unknown_inspection_tool_stops_before_edit(self):
         change = FileChange(
