@@ -312,7 +312,8 @@ class EventInboxStore:
         return results
 
     def list(self, *, owner_id: str, limit: int = 50) -> tuple[dict[str, Any], ...]:
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200:
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 200 or "\x00" in owner_id):
             raise ValueError("owner_id must be non-empty bounded text.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
