@@ -42,7 +42,7 @@ class GuardedToolRuntimeTests(unittest.TestCase):
                 return "authorized-context"
 
         handler = ContextHandler()
-        runtime = GuardedToolRuntime({"protected": handler}, Policy())
+        runtime = GuardedToolRuntime({"protected": handler}, Policy(), context_required_tools={"protected"})
         context = ToolExecutionContext("actor", "session-secret", "request")
         self.assertEqual(runtime.invoke("protected", "{}"), "context required")
         self.assertEqual(runtime.invoke("protected", "{}", execution_context=context),
