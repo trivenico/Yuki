@@ -88,6 +88,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
         run.assert_called_once_with(
             self.image, self.task.argv, timeout=30,
             write_workspace=False, max_output_bytes=24_000,
+            task_id=self.task.task_id,
         )
         self.assertEqual(
             [event["event"] for event in events],
