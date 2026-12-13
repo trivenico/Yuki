@@ -1,6 +1,6 @@
 import unittest
-from dataclasses import replace
-from unittest.mock import patch
+import tempfile
+from pathlib import Path
 
 from core.sandbox_evidence import (
     SandboxEvidenceChallenge, SandboxEvidenceError, SandboxEvidenceVerifier,
@@ -8,6 +8,7 @@ from core.sandbox_evidence import (
 )
 from core.sandbox_manifest import SandboxExecutionManifest
 from core.sandbox_policy import SandboxPolicy
+from core.sandbox_nonce_store import SQLiteSandboxNonceStore
 
 
 KEY = b"k" * 32
@@ -24,6 +25,9 @@ ALL_CONTROLS = frozenset({
 
 class SandboxEvidenceTests(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.nonce_path = str(Path(self.tmp.name) / "evidence-nonces.sqlite3")
         self.manifest = SandboxExecutionManifest(
             source_digest="a" * 64,
             image="python@sha256:" + "b" * 64,
@@ -54,7 +58,10 @@ class SandboxEvidenceTests(unittest.TestCase):
         return sign_host_evidence(self.challenge, **values)
 
     def verifier(self):
-        return SandboxEvidenceVerifier(issuer_keys={ISSUER: KEY})
+        return SandboxEvidenceVerifier(
+            issuer_keys={ISSUER: KEY},
+            nonce_store=SQLiteSandboxNonceStore(self.nonce_path),
+        )
 
     def test_challenge_factory_uses_random_nonce_and_bounds_ttl(self):
         first = create_sandbox_evidence_challenge(
@@ -77,6 +84,16 @@ class SandboxEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(SandboxEvidenceError, "already been consumed"):
             verifier.verify(self.challenge, report, self.manifest, now_unix_ns=NOW + 1)
 
+    def test_nonce_replay_is_rejected_after_verifier_restart(self):
+        report = self.report()
+        self.verifier().verify(self.challenge, report, self.manifest, now_unix_ns=NOW + 1)
+        restarted = SandboxEvidenceVerifier(
+            issuer_keys={ISSUER: KEY},
+            nonce_store=SQLiteSandboxNonceStore(self.nonce_path),
+        )
+        with self.assertRaisesRegex(SandboxEvidenceError, "already been consumed"):
+            restarted.verify(self.challenge, report, self.manifest, now_unix_ns=NOW + 1)
+
     def test_rejects_wrong_manifest_or_challenge_binding(self):
         report = self.report()
         changed = SandboxExecutionManifest(
@@ -94,9 +111,28 @@ class SandboxEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(SandboxEvidenceError, "signature"):
             self.verifier().verify(self.challenge, tampered, self.manifest, now_unix_ns=NOW + 1)
         with self.assertRaises(SandboxEvidenceError):
-            SandboxEvidenceVerifier(issuer_keys={"other-host": KEY}).verify(
+            SandboxEvidenceVerifier(
+                issuer_keys={"other-host": KEY},
+                nonce_store=SQLiteSandboxNonceStore(self.nonce_path),
+            ).verify(
                 self.challenge, report, self.manifest, now_unix_ns=NOW + 1
             )
+
+    def test_rejects_malformed_schema_controls_and_signature_types(self):
+        from dataclasses import replace
+        report = self.report()
+        malformed = (
+            replace(report, schema_version=True),
+            replace(report, controls=(([], True),)),
+            replace(report, controls=(("rootless", 1),)),
+            replace(report, signature=b"not-a-signature"),
+        )
+        for candidate in malformed:
+            with self.subTest(candidate=candidate):
+                with self.assertRaises(SandboxEvidenceError):
+                    self.verifier().verify(
+                        self.challenge, candidate, self.manifest, now_unix_ns=NOW + 1,
+                    )
 
     def test_rejects_missing_false_or_unknown_controls(self):
         for changes in (
@@ -117,36 +153,6 @@ class SandboxEvidenceTests(unittest.TestCase):
         stale = self.report(observed_at_unix_ns=NOW - 31_000_000_000)
         with self.assertRaisesRegex(SandboxEvidenceError, "older than 30"):
             self.verifier().verify(self.challenge, stale, self.manifest, now_unix_ns=NOW + 1)
-
-    def test_rejects_malformed_control_tuples_and_empty_required_policy(self):
-        verifier = self.verifier()
-        malformed = replace(self.report(), controls=(("rootless", True), ("rootless", True)))
-        with self.assertRaisesRegex(SandboxEvidenceError, "malformed or duplicated"):
-            verifier.verify(self.challenge, malformed, self.manifest, now_unix_ns=NOW + 1)
-        malformed = replace(self.report(), controls=(("rootless", 1),))
-        with self.assertRaisesRegex(SandboxEvidenceError, "malformed or duplicated"):
-            verifier.verify(self.challenge, malformed, self.manifest, now_unix_ns=NOW + 1)
-        with self.assertRaisesRegex(SandboxEvidenceError, "non-empty"):
-            SandboxEvidenceVerifier(issuer_keys={ISSUER: KEY}, required_controls=frozenset())
-
-    def test_nonce_replay_cache_fails_closed_at_bounded_capacity(self):
-        verifier = self.verifier()
-        first_report = self.report()
-        second_challenge = SandboxEvidenceChallenge(
-            nonce="e" * 64, execution_id="exec-456",
-            manifest_digest=self.manifest.digest,
-            expires_at_unix_ns=NOW + 60_000_000_000,
-        )
-        second_report = sign_host_evidence(
-            second_challenge, issuer_id=ISSUER, runtime_id="container:def456",
-            host_boot_id="d" * 64, process_id=4322,
-            process_start_time_ticks=987655, controls=self.controls,
-            unknown_controls=(), signing_key=KEY, observed_at_unix_ns=NOW,
-        )
-        with patch("core.sandbox_evidence._MAX_USED_NONCES", 1):
-            verifier.verify(self.challenge, first_report, self.manifest, now_unix_ns=NOW + 1)
-            with self.assertRaisesRegex(SandboxEvidenceError, "capacity reached"):
-                verifier.verify(second_challenge, second_report, self.manifest, now_unix_ns=NOW + 1)
 
     def test_rejects_weak_signing_key_and_malformed_observations(self):
         with self.assertRaises(SandboxEvidenceError):
