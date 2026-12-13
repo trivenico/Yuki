@@ -46,6 +46,27 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual(self.policy.requests, ["echo"])
         self.assertEqual(self.audit[-1], ("tool:echo", "completed"))
 
+    def test_dispatch_propagates_context_out_of_band(self):
+        from core.tool_execution_context import ToolExecutionContext
+
+        observed = []
+        class Handler:
+            def __call__(self, argument):
+                return "context required"
+            def invoke_with_context(self, argument, context):
+                observed.append((argument, context))
+                return "ok"
+
+        runtime = GuardedToolRuntime({"protected": Handler()}, self.policy)
+        protocol = StructuredToolProtocol(runtime)
+        context = ToolExecutionContext("actor", "private-token", "request")
+        results = protocol.dispatch(
+            self.envelope([self.call(name="protected", arguments={"q": "x"})]),
+            execution_context=context,
+        )
+        self.assertEqual(results[0].output, "ok")
+        self.assertEqual(observed, [('{"q":"x"}', context)])
+
     def test_multiple_calls_preserve_order_and_ids(self):
         results = self.protocol.dispatch(self.envelope([
             self.call("first", arguments={"n": 1}),
