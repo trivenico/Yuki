@@ -82,7 +82,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             self.task, self.approval, sandbox=self.sandbox,
             verify_approval=lambda approval, task: approval.task_id == task.task_id,
             audit=events.append,
-                consume_approval=lambda _approval, _task: True,
+            consume_approval=lambda _approval, _task: True,
         )
         self.assertEqual(returned, result)
         run.assert_called_once_with(
