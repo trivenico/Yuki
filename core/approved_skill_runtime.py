@@ -2,7 +2,8 @@
 
 Discovery/registration approval and invocation approval are separate controls.
 This facade never imports entrypoints and routes every invocation through the
-shared guarded skill runtime.
+shared guarded skill runtime. A one-shot approval cannot replace persistent
+review approval for a skill registered outside this facade.
 """
 from __future__ import annotations
 
@@ -49,6 +50,9 @@ class ApprovedSkillRuntime:
         return wired
 
     def approve_invocation(self, skill_name: str, argument: str = "") -> None:
+        candidate = self._approved_candidates.get(skill_name)
+        if candidate is None or not self.approval_store.is_approved(candidate):
+            raise ValueError("Cannot approve invocation without current persistent skill approval.")
         skill = self.registry.get(skill_name)
         if skill is None:
             raise ValueError("Cannot approve an invocation for an unregistered skill.")
@@ -56,7 +60,40 @@ class ApprovedSkillRuntime:
 
     def invoke(self, skill_name: str, argument: str = "") -> SkillInvocationResult:
         candidate = self._approved_candidates.get(skill_name)
-        if candidate is not None and not self.approval_store.is_approved(candidate):
+        if candidate is None:
+            try:
+                registered = self.registry.get(skill_name)
+            except Exception:
+                if self.audit is not None:
+                    try:
+                        self.audit("skill:invoke", "registry_failed")
+                    except Exception:
+                        pass
+                return SkillInvocationResult(False, "Skill registry is unavailable.", skill_name, "registry_failed")
+            if registered is None:
+                return invoke_registered_skill(
+                    self.registry, skill_name, argument,
+                    approvals=self.invocation_approvals, audit=self.audit,
+                )
+            # A pre-populated or manually registered object is not proof of
+            # metadata review. Burn stale one-shot consent and fail closed.
+            self.invocation_approvals.consume(skill_name, argument)
+            if self.audit is not None:
+                try:
+                    self.audit("skill:invoke", "persistent_approval_required")
+                except Exception:
+                    pass
+            return SkillInvocationResult(
+                False,
+                "Skill has not been approved through the persistent review workflow.",
+                skill_name,
+                "persistent_approval_required",
+            )
+        try:
+            persistently_approved = self.approval_store.is_approved(candidate)
+        except Exception:
+            persistently_approved = False
+        if not persistently_approved:
             # Burn any pending one-shot consent as part of revocation; a later
             # re-approval must not resurrect an authorization from before revoke.
             self.invocation_approvals.consume(skill_name, argument)
