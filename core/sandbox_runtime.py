@@ -10,6 +10,7 @@ from typing import Sequence
 from core.sandbox_policy import SandboxPolicy, SandboxPolicyError
 
 _IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:+-]{0,200}@sha256:[0-9a-f]{64}$")
+_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}=[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
 
 class SandboxRuntimeError(RuntimeError):
@@ -195,6 +196,7 @@ def build_docker_argv(
     docker_binary: str = "docker",
     runtime_user: tuple[int, int] | None = None,
     cidfile: str | None = None,
+    labels: Sequence[str] = (),
 ) -> list[str]:
     """Build a fail-closed Docker command, enforcing workspace capabilities.
 
@@ -251,6 +253,12 @@ def build_docker_argv(
         uid, gid = runtime_user
     if uid == 0 or gid == 0:
         raise SandboxRuntimeError("refusing root container identity")
+    if (not isinstance(labels, (list, tuple))
+            or len(labels) > 16
+            or any(type(label) is not str or not _LABEL_RE.fullmatch(label) for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise SandboxRuntimeError("container labels must be unique bounded key=value strings")
+    label_args = [item for label in labels for item in ("--label", label)]
     cid_args: list[str] = []
     if cidfile is not None:
         if not isinstance(cidfile, str) or not os.path.isabs(cidfile) or "," in cidfile or "\x00" in cidfile:
@@ -259,7 +267,7 @@ def build_docker_argv(
 
     workspace_access = "rw" if "write_workspace" in policy.capabilities else "ro"
     return [
-        docker_binary, "run", "--rm", "--init", "--interactive", "--pull=never", *cid_args, "--read-only",
+        docker_binary, "run", "--rm", "--init", "--interactive", "--pull=never", *cid_args, *label_args, "--read-only",
         "--user", f"{uid}:{gid}", "--memory", f"{policy.memory_mb}m",
         "--memory-swap", f"{policy.memory_mb}m",
         "--cpus", f"{policy.cpu_millis / 1000:.3f}",
