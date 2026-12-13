@@ -168,3 +168,29 @@ also exposes:
 The API records desired state only. It never performs activation, process
 launch, shutdown or restart; those remain explicit operations of the trusted
 deployment host and activation API.
+
+
+## Host-injected worker process management
+
+`WorkerProcessManager` starts and cooperatively stops only a
+`WorkerSupervisor` whose worker is configured with the exact same activation
+registry and whose every configured specialist currently resolves to an
+approved host handler. The host supplies the process adapter and its
+process-shareable stop event. The manager never constructs shell commands,
+chooses an executable, imports agent code, restarts an exited worker or
+replays uncertain tasks.
+
+The adapter must return a process handle only after OS process creation and
+must expose `is_alive()` and `join(timeout)`. Startup verifies that the
+returned process is alive; immediate exit or a failed liveness check triggers
+cooperative cleanup and startup failure. This is process-start verification,
+not application readiness. Worker heartbeats and provider health remain
+separate checks.
+
+Shutdown sets the stop event and waits for the configured grace period. If a
+provider call is still in flight, the process may remain in `stopping` state;
+the manager does not force-kill it. Exited handles can be pruned but are never
+automatically restarted. The adapter is a host trust boundary: production
+must supply and validate a real OS process implementation, process isolation,
+environment/secret policy, and platform-specific behavior. The fake adapter
+used in unit tests is not a production process implementation.
