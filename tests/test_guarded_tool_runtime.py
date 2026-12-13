@@ -13,6 +13,37 @@ class Policy:
 
 
 class GuardedToolRuntimeTests(unittest.TestCase):
+    def test_context_bound_handler_runs_only_through_protected_dispatch(self):
+        from core.context_bound_tool import ContextBoundToolHandler
+        from core.tool_execution_context import ToolExecutionContext
+
+        events = []
+        handler = ContextBoundToolHandler(
+            authorize=lambda context, arguments: (
+                events.append(("authorize", context.actor_id, arguments["resource"])) or True
+            ),
+            execute=lambda context, arguments: (
+                events.append(("execute", context.actor_id, arguments["resource"])) or "read-only-result"
+            ),
+        )
+        runtime = GuardedToolRuntime(
+            {"knowledge.search": handler},
+            Policy(),
+            context_required_tools={"knowledge.search"},
+        )
+        self.assertIn("context", runtime.invoke("knowledge.search", '{"resource":"doc-1"}'))
+        self.assertEqual(events, [])
+        context = ToolExecutionContext("owner-1", "session-secret", "request-1")
+        self.assertEqual(
+            runtime.invoke("knowledge.search", '{"resource":"doc-1"}',
+                           execution_context=context),
+            "read-only-result",
+        )
+        self.assertEqual(events, [
+            ("authorize", "owner-1", "doc-1"),
+            ("execute", "owner-1", "doc-1"),
+        ])
+
     def setUp(self):
         self.calls = []
         self.events = []
