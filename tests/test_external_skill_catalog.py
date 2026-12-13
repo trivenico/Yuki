@@ -101,7 +101,7 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         self.stage()
         path = next((self.root / "catalog").glob("*.json"))
         path.write_text('{"schema_version":1,"schema_version":1}', encoding="utf-8")
-        self.assertEqual(len(self.catalog.list()), 1)
+        self.assertEqual(self.catalog.list(), [])
         with self.assertRaisesRegex(ValueError, "invalid"):
             self.catalog.get("google.test-research")
 
@@ -122,6 +122,16 @@ class ExternalSkillCatalogTests(unittest.TestCase):
             self.skipTest("symlink creation is not permitted")
         self.assertEqual(self.catalog.list(), [])
         with self.assertRaisesRegex(ValueError, "invalid"):
+            self.catalog.get("google.test-research")
+
+    def test_catalog_rejects_record_identity_tampering(self):
+        self.stage()
+        record = next((self.root / "catalog").glob("*.json"))
+        payload = json.loads(record.read_text(encoding="utf-8"))
+        payload["skill_id"] = "google.other-skill"
+        record.write_text(json.dumps(payload), encoding="utf-8")
+        self.assertEqual(self.catalog.list(), [])
+        with self.assertRaisesRegex(ValueError, "identity_mismatch"):
             self.catalog.get("google.test-research")
 
     def test_catalog_rejects_hard_linked_record(self):
