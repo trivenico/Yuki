@@ -51,7 +51,7 @@ def build_provider_specialist_handlers(
     if health_store is not None and not callable(provider_selection_resolver):
         raise TypeError("provider_selection_resolver must be callable.")
     resolver = getattr(provider, "resolve_provider", None)
-    if not callable(resolver) and (
+    if health_store is None and not callable(resolver) and (
         not callable(getattr(provider, "generate", None))
         or not callable(getattr(provider, "is_available", None))
     ):
