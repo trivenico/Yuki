@@ -285,7 +285,10 @@ class WorkflowRunStore:
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone())
 
-    def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> WorkflowRun | None:
+    def claim_next(
+        self, *, worker_id: str, lease_seconds: int = 60,
+        owner_id: str | None = None,
+    ) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
@@ -298,10 +301,18 @@ class WorkflowRunStore:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='queued' "
-                "ORDER BY created_at, run_id LIMIT 100"
-            ).fetchall()
+            if owner_id is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' "
+                    "ORDER BY created_at, run_id LIMIT 100"
+                ).fetchall()
+            else:
+                owner_hash = self.owner_digest(owner_id)
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='queued' AND owner_hash=? "
+                    "ORDER BY created_at, run_id LIMIT 100",
+                    (owner_hash,),
+                ).fetchall()
             row = next((
                 candidate for candidate in rows
                 if not self._requires_approval(json.loads(candidate["definition_json"]))
@@ -644,6 +655,7 @@ class WorkflowRunStore:
 
     def recover_expired_with_events(
         self, *, actor_id: str, limit: int = 50,
+        owner_id: str | None = None,
     ) -> list[WorkflowRun]:
         """Atomically interrupt expired leases and append their audit events."""
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
@@ -655,12 +667,21 @@ class WorkflowRunStore:
         changed: list[WorkflowRun] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='running' "
-                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
-                "ORDER BY lease_expires_at LIMIT ?",
-                (now, limit),
-            ).fetchall()
+            if owner_id is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='running' "
+                    "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
+                    "ORDER BY lease_expires_at LIMIT ?",
+                    (now, limit),
+                ).fetchall()
+            else:
+                owner_hash = self.owner_digest(owner_id)
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='running' "
+                    "AND owner_hash=? AND lease_expires_at IS NOT NULL "
+                    "AND lease_expires_at < ? ORDER BY lease_expires_at LIMIT ?",
+                    (owner_hash, now, limit),
+                ).fetchall()
             for row in rows:
                 updated = db.execute(
                     "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
