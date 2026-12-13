@@ -161,12 +161,26 @@ class AuthenticatedSandboxExecutionAPI:
 
     @staticmethod
     def _summary(task):
-        return {
+        summary = {
             "task_id": task["id"], "goal_id": task["goal_id"],
             "state": task["state"], "task_type": task["task_type"],
             "attempts": task["attempts"], "last_error": task.get("last_error"),
             "created_at": task["created_at"], "updated_at": task["updated_at"],
         }
+        result = task.get("result")
+        if (
+            task["state"] == "succeeded"
+            and isinstance(result, dict)
+            and type(result.get("returncode")) is int
+            and isinstance(result.get("stdout"), str)
+            and isinstance(result.get("stderr"), str)
+        ):
+            summary["result"] = {
+                "returncode": result["returncode"],
+                "stdout": result["stdout"],
+                "stderr": result["stderr"],
+            }
+        return summary
 
     @staticmethod
     def _bearer(scope):
