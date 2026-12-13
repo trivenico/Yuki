@@ -43,13 +43,13 @@ _SPECIALIST_INSTRUCTIONS = {
 
 
 def build_provider_specialist_handlers(
-    provider, *, health_store=None, provider_id_resolver=None,
+    provider, *, health_store=None, provider_selection_resolver=None,
 ) -> dict[str, Callable[[str], str]]:
     """Build bounded handlers; resolve and health-check one provider per task."""
-    if (health_store is None) != (provider_id_resolver is None):
-        raise ValueError("health_store and provider_id_resolver must be configured together.")
-    if health_store is not None and not callable(provider_id_resolver):
-        raise TypeError("provider_id_resolver must be callable.")
+    if (health_store is None) != (provider_selection_resolver is None):
+        raise ValueError("health_store and provider_selection_resolver must be configured together.")
+    if health_store is not None and not callable(provider_selection_resolver):
+        raise TypeError("provider_selection_resolver must be callable.")
     resolver = getattr(provider, "resolve_provider", None)
     if not callable(resolver) and (
         not callable(getattr(provider, "generate", None))
@@ -63,14 +63,21 @@ def build_provider_specialist_handlers(
             if not isinstance(request, str) or not request.strip() or len(request) > _MAX_INPUT_CHARS or "\x00" in request:
                 raise ValueError("specialist input must be bounded non-empty text.")
             # Pin one provider for the full task; switches apply to the next task.
-            active_provider = resolver() if callable(resolver) else provider
+            provider_id = None
+            if health_store is not None:
+                selection = provider_selection_resolver()
+                if not isinstance(selection, tuple) or len(selection) != 2:
+                    raise RuntimeError("selected provider snapshot is invalid.")
+                provider_id, active_provider = selection
+                if not isinstance(provider_id, str) or not provider_id.strip():
+                    raise RuntimeError("selected provider ID is invalid.")
+            else:
+                active_provider = resolver() if callable(resolver) else provider
             if not callable(getattr(active_provider, "generate", None)) or not callable(
                 getattr(active_provider, "is_available", None)
             ):
                 raise RuntimeError("selected specialist provider is invalid.")
-            provider_id = None
             if health_store is not None:
-                provider_id = provider_id_resolver()
                 health = next(
                     (item for item in health_store.snapshot()
                      if item["provider_id"] == provider_id),
@@ -195,9 +202,8 @@ def build_handlers_from_provider_manager(
         role_handlers = build_provider_specialist_handlers(
             cache[cache_key],
             health_store=health_store,
-            provider_id_resolver=(
-                (lambda manager=provider_manager: manager.current_selection()[0])
-                if health_store is not None else None
+            provider_selection_resolver=(
+                provider_manager.current_selection if health_store is not None else None
             ),
         )
         handlers[agent_id] = role_handlers[role]
