@@ -83,9 +83,14 @@ class SkillRegistry:
                 for s in sorted(self._skills.values(), key=lambda item: item.name)]
 
     @property
+    def trusted_builtin_instances(self):
+        """Exact first-party default objects, excluding packs and discovered plugins."""
+        return dict(getattr(self, "_trusted_builtin_instances", {}))
+
+    @property
     def trusted_builtin_names(self):
         """Names of first-party defaults, excluding packs and discovered plugins."""
-        return getattr(self, "_trusted_builtin_names", frozenset())
+        return frozenset(self.trusted_builtin_instances)
 
     def __len__(self):
         return len(self._skills)
@@ -115,7 +120,9 @@ class SkillRegistry:
         ))
         # Only first-party defaults are exempt from persistent external-skill
         # review. Installed packs and dynamically loaded plugins are not.
-        registry._trusted_builtin_names = frozenset(registry.names())
+        registry._trusted_builtin_instances = {
+            name: registry.get(name) for name in registry.names()
+        }
         # Installed packs contain bounded, data-only guidance. They are loaded from
         # the shared YUKI_HOME data root and remain subject to the normal skill
         # approval runtime; importing a pack never imports or executes its code.
