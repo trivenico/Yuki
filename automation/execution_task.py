@@ -140,6 +140,7 @@ def execute_approved_task(
             timeout=task.timeout_seconds,
             write_workspace=task.write_workspace,
             max_output_bytes=task.max_output_bytes,
+            task_id=task.task_id,
         )
     except Exception as execution_error:
         # Docker timeout/termination errors do not prove that the process had
