@@ -388,7 +388,7 @@ class SpecialistTaskWorker:
             if owner_id is None:
                 return None
             if (not isinstance(owner_id, str) or not owner_id.strip()
-                    or len(owner_id) > 200 or "\\x00" in owner_id):
+                    or len(owner_id) > 200 or "\x00" in owner_id):
                 raise ValueError("worker owner identity is invalid.")
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, owner_id=owner_id,
