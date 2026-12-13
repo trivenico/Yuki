@@ -191,6 +191,9 @@ def build_yuki_application_runtime(
                 approval_store,
                 audit=audit_skill_invocation,
             )
+            # Route every agent entrypoint, including /skill and bounded task
+            # execution, through persistent review for externally managed skills.
+            agent.approved_skill_runtime = approved_skill_runtime
         consent_store = MemoryConsentStore(workspace / "memory-consent.json")
         memory_for_owner = OwnerMemoryContextFactory(
             workspace / "owner-memory",
