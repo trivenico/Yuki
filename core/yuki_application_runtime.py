@@ -101,8 +101,8 @@ def build_yuki_application_runtime(
     if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
         raise ValueError("workspace must be a non-empty path.")
     max_turns = resolved.get("max_agent_steps", 8)
-    if type(max_turns) is not int or not 1 <= max_turns <= 100:
-        raise ValueError("max_agent_steps must be an integer from 1 to 100.")
+    if type(max_turns) is not int or not 1 <= max_turns <= 10:
+        raise ValueError("max_agent_steps must be an integer from 1 to 10.")
 
     workspace = Path(workspace_value).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
