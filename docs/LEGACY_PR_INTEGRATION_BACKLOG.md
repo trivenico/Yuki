@@ -1,5 +1,14 @@
 # Legacy PR integration backlog
 
+### Follow-up — provider health now gates specialist calls
+
+- Connected `ProviderHealthStore` to the local Brain worker composition. Each specialist call now requires a fresh positive probe for the selected provider; missing, stale, negative, or open-circuit health denies execution.
+- Added an atomic `ProviderRuntimeManager.current_selection()` snapshot so provider ID and provider instance are pinned under the same manager lock, avoiding a provider-switch race between health verification and invocation.
+- Specialist provider attempts now record bounded success/failure latency outcomes. Telemetry write failure after a completed model response does not replay or invalidate that response.
+- Health-aware selected-provider routing is explicit. Per-agent provider-preference routing is rejected when health gating is enabled because the current manager does not yet expose an atomic routed-provider identity contract.
+- Added regression coverage for fail-closed health gating, outcome metrics, atomic provider snapshots, and invalid local worker composition. Tests are committed but have not been executed here.
+- A successful `yuki provider-test` is now required after provider setup or switching before health-gated specialist tasks run. No automatic retries, failover, or task replay were added.
+
 ### Follow-up — streaming capability execution coverage
 
 - Clarified the host wiring contract: pass the `KnowledgeSearchCapability` object through `tool_capability_for_user`; do not independently wire a schema callback and protocol.
