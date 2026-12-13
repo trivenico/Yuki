@@ -19,6 +19,27 @@ class FakeStopEvent:
     def set(self):
         self.stopped = True
 
+    def is_set(self):
+        return self.stopped
+
+    def wait(self, timeout):
+        return self.stopped
+
+
+class FakeReadyEvent:
+    def __init__(self):
+        self.ready = False
+        self.on_wait = None
+
+    def set(self):
+        self.ready = True
+
+    def wait(self, timeout):
+        if self.on_wait is not None:
+            callback, self.on_wait = self.on_wait, None
+            callback()
+        return self.ready
+
 
 class FakeHandle:
     def __init__(self):
@@ -32,7 +53,8 @@ class FakeHandle:
 
     def join(self, timeout):
         self.join_calls.append(timeout)
-        if getattr(self, "stop_event", None) and self.stop_event.stopped:
+        if (getattr(self, "stop_responsive", True)
+                and getattr(self, "stop_event", None) and self.stop_event.stopped):
             self.alive = False
 
 
@@ -41,11 +63,17 @@ class FakeProcessAdapter:
         self.handles = []
         self.exit_immediately = False
         self.fail_alive_check = False
+        self.signal_ready = True
+        self.exit_before_ready = False
+        self.stop_responsive = True
 
     def create_stop_event(self):
         return FakeStopEvent()
 
-    def start(self, target, *, stop_event, worker_id):
+    def create_ready_event(self):
+        return FakeReadyEvent()
+
+    def start(self, target, *, stop_event, ready_event, worker_id):
         handle = FakeHandle()
         handle.target = target
         handle.stop_event = stop_event
@@ -53,6 +81,11 @@ class FakeProcessAdapter:
         if self.exit_immediately:
             handle.alive = False
         handle.fail_alive_check = self.fail_alive_check
+        handle.stop_responsive = self.stop_responsive
+        if self.exit_before_ready:
+            ready_event.on_wait = lambda: setattr(handle, "alive", False)
+        elif self.signal_ready and not self.exit_immediately:
+            ready_event.set()
         self.handles.append(handle)
         return handle
 
@@ -96,7 +129,9 @@ class WorkerProcessManagerTests(unittest.TestCase):
             agent_health_store=AgentHealthStore(str(root / "health.sqlite")),
         )
         self.adapter = FakeProcessAdapter()
-        self.manager = WorkerProcessManager(self.registry, self.adapter)
+        self.manager = WorkerProcessManager(
+            self.registry, self.adapter, readiness_timeout_seconds=0.1,
+        )
 
     def test_start_uses_host_adapter_and_activation_enforced_supervisor(self):
         state = self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
@@ -104,6 +139,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertEqual(len(self.adapter.handles), 1)
         self.assertTrue(callable(self.adapter.handles[0].target))
         self.assertIs(self.worker.activation_registry, self.registry)
+        self.assertTrue(self.adapter.handles[0].ready_event.ready)
 
     def test_start_rejects_process_that_exits_before_start_returns(self):
         self.adapter.exit_immediately = True
@@ -120,6 +156,27 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertTrue(handle.stop_event.stopped)
         self.assertEqual(handle.join_calls, [10.0])
         self.assertEqual(self.manager.snapshot(), ())
+
+    def test_start_rejects_process_that_exits_before_readiness(self):
+        self.adapter.exit_before_ready = True
+        with self.assertRaisesRegex(RuntimeError, "worker_process_exited_before_ready"):
+            self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        self.assertEqual(self.manager.snapshot(), ())
+
+    def test_readiness_timeout_tracks_unresponsive_worker_for_follow_up_stop(self):
+        self.adapter.signal_ready = False
+        self.adapter.stop_responsive = False
+        with self.assertRaisesRegex(TimeoutError, "worker_readiness_timeout"):
+            self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        self.assertEqual(
+            self.manager.snapshot(worker_id="research-worker")["status"],
+            "starting_failed_stopping",
+        )
+        self.assertTrue(self.adapter.handles[0].stop_event.stopped)
+        self.adapter.handles[0].stop_responsive = True
+        self.assertEqual(
+            self.manager.request_stop(worker_id="research-worker")["status"], "stopped",
+        )
 
     def test_start_rejects_worker_without_activation_registry(self):
         legacy = SpecialistTaskWorker(
