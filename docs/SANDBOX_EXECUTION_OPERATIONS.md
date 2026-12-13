@@ -41,6 +41,7 @@ The approval fingerprint binds task ID, immutable image, argv, workspace, timeou
 ## Known gaps
 
 - No trusted host-side runtime attestation, container escape assessment, or privileged evidence collector.
+- Container UID/GID mapping against the host-owned workspace has not been validated against a real rootless/rootful Docker deployment. The mocked/unit test suite does not prove that a container can read or write the mounted directory; verify this in a disposable Linux acceptance environment before enabling execution.
 - No per-user execution quotas or API rate limits.
 - No multi-host task/nonce coordination; SQLite is a single-host store.
 - The API approval endpoint is a human authorization workflow, not a policy engine for model-generated commands.
