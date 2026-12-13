@@ -32,9 +32,13 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         self.store = EventInboxStore(str(Path(self.tmp.name) / "events.sqlite"))
         self.api = AuthenticatedEventInboxAPI(_App(), _Auth(), self.store)
 
-    def request(self, method, path, token, body=None, raw=None, query=b"", duplicate_auth=False):
+    def request(self, method, path, token, body=None, raw=None, query=b"", duplicate_auth=False, raw_chunks=None):
         payload = raw if raw is not None else (b"" if body is None else json.dumps(body).encode())
-        messages = [{"type": "http.request", "body": payload, "more_body": False}]
+        chunks = raw_chunks if raw_chunks is not None else [payload]
+        messages = [
+            {"type": "http.request", "body": chunk, "more_body": index < len(chunks) - 1}
+            for index, chunk in enumerate(chunks)
+        ]
         sent = []
         async def receive():
             return messages.pop(0)
@@ -121,6 +125,9 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         self.assertEqual(self.request(
             "GET", "/v1/events", "owner-one", duplicate_auth=True,
         )[0], 401)
+        self.assertEqual(self.request(
+            "POST", "/v1/events", "owner-one", raw_chunks=[b""] * 65,
+        )[0], 400)
         self.assertEqual(self.request(
             "GET", "/v1/events", "x" * 257,
         )[0], 401)
