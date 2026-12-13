@@ -32,9 +32,9 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
             "CgroupVersion": "2",
         }
         script = (
-            "#!/usr/bin/env python3\\n"
-            "import json\\n"
-            "print(json.dumps(" + repr(payload) + "))\\n"
+            "#!/usr/bin/env python3\n"
+            "import json\n"
+            "print(json.dumps(" + repr(payload) + "))\n"
         )
         self.docker.write_text(script, encoding="utf-8")
         self.docker.chmod(0o700)
