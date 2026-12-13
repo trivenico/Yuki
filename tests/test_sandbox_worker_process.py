@@ -51,6 +51,7 @@ def test_worker_process_recovers_expired_leases_and_polls_until_stop():
     worker = _Worker(event, [])
     run_worker(_runtime(engine, worker), stop_event=event, poll_interval=0.1)
     assert engine.recovery_calls == 1
+    assert engine.unknown_outcome_task_types == ("sandbox.execution.v1",)
     assert worker.calls == 1
 
 
