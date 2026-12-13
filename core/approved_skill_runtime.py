@@ -102,6 +102,19 @@ class ApprovedSkillRuntime:
         self.invocation_approvals.approve(skill_name, argument)
 
     def invoke(self, skill_name: str, argument: str = "") -> SkillInvocationResult:
+        if not isinstance(skill_name, str) or not skill_name or len(skill_name) > 128:
+            return SkillInvocationResult(False, "Invalid skill name.", str(skill_name)[:128], "invalid_name")
+        if not isinstance(argument, str) or len(argument) > 20000:
+            return SkillInvocationResult(
+                False, "Argument must be text no longer than 20000 characters.",
+                skill_name, "invalid_argument",
+            )
+        try:
+            argument.encode("utf-8")
+        except UnicodeEncodeError:
+            return SkillInvocationResult(
+                False, "Argument must be valid UTF-8 text.", skill_name, "invalid_argument",
+            )
         candidate = self._approved_candidates.get(skill_name)
         if candidate is None:
             try:
@@ -145,11 +158,31 @@ class ApprovedSkillRuntime:
                 False, "Skill approval has been revoked; invocation was blocked.",
                 skill_name, "approval_revoked",
             )
+        # Persistent review is necessary but not sufficient: every invocation,
+        # including low-risk skills, also needs a fresh one-shot human approval.
+        # Consume it here before dispatch so direct callers cannot bypass the
+        # PermissionGate by invoking this facade directly.
+        if not self.invocation_approvals.consume(skill_name, argument):
+            if self.audit is not None:
+                try:
+                    self.audit("skill:invoke", "invocation_approval_required")
+                except Exception:
+                    pass
+            return SkillInvocationResult(
+                False, "Fresh explicit invocation approval is required.",
+                skill_name, "approval_required",
+            )
+        # The shared guard still enforces risk-specific one-shot semantics. Use a
+        # private ephemeral approval after consuming the public authorization so
+        # high-risk execution remains guarded without making low-risk approvals
+        # reusable.
+        dispatch_approvals = OneShotSkillApprovals()
+        dispatch_approvals.approve(skill_name, argument)
         return invoke_registered_skill(
             self.registry,
             skill_name,
             argument,
-            approvals=self.invocation_approvals,
+            approvals=dispatch_approvals,
             audit=self.audit,
             expected_skill=self._approved_instances.get(skill_name),
         )

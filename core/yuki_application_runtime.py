@@ -163,10 +163,6 @@ def build_yuki_application_runtime(
                 mcp_servers=resolved.get("mcp_servers", ()),
             )
             external_skill_catalog = ExternalSkillCatalog(workspace / "external_skill_catalog")
-            agent = YukiCoreAgent(
-                registry=registry,
-                permission_gate=PermissionGate(skill_approver),
-            )
             # Persistent manifest approval and invocation audit are composed only
             # for the explicitly enabled interactive skill surface. Discovery
             # remains metadata-only; trusted instances must be supplied separately.
@@ -192,9 +188,11 @@ def build_yuki_application_runtime(
                 audit=audit_skill_invocation,
                 trusted_builtin_instances=registry.trusted_builtin_instances,
             )
-            # Route every agent entrypoint, including /skill and bounded task
-            # execution, through persistent review for externally managed skills.
-            agent.approved_skill_runtime = approved_skill_runtime
+            agent = YukiCoreAgent(
+                registry=registry,
+                permission_gate=PermissionGate(skill_approver),
+                approved_skill_runtime=approved_skill_runtime,
+            )
         consent_store = MemoryConsentStore(workspace / "memory-consent.json")
         memory_for_owner = OwnerMemoryContextFactory(
             workspace / "owner-memory",

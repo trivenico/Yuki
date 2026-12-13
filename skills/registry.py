@@ -51,7 +51,6 @@ from skills.github_push import GitHubPushSkill
 from skills.mcp_plugin import MCPPluginSkill
 from skills.github_lifecycle import GitHubLifecycleSkill
 from skills.connector_management import ConnectorManagementSkill
-from core.plugin_loader import PluginLoader
 from core.skill_packs import load_installed_skill_packs
 
 
@@ -61,6 +60,9 @@ class SkillRegistry:
         self.skill_pack_load_errors = []
         for skill in skills:
             self.register(skill)
+        # The constructor is the trusted bootstrap boundary. Later registrations
+        # are not trusted merely because they reuse a familiar skill name.
+        self._trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):
         name = getattr(skill, "name", None)
@@ -102,7 +104,7 @@ class SkillRegistry:
         configured_github_roots = [root]
         if github_allowed_roots:
             configured_github_roots.extend(Path(item).expanduser().resolve() for item in github_allowed_roots)
-        registry = cls((
+        builtin_skills = (
             TimeSkill(), SystemSkill(), FileSkill(root), InterviewSkill(), CourseCoachSkill(), WebSkill(allowed_hosts=web_allowed_hosts),
             GmailReadSkill(enabled=gmail_enabled, credentials_path=gmail_credentials, token_path=gmail_token),
             DeepReadSkill(allowed_hosts=web_allowed_hosts),
@@ -117,15 +119,17 @@ class SkillRegistry:
             FinancialManagerSkill(root), HealthAgentSkill(root), HomeSecuritySkill(root),
             MessagingExpandedSkill(root), TieredAutonomySkill(root),
             RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
-        ))
+        )
+        registry = cls(builtin_skills)
         # Only first-party defaults are exempt from persistent external-skill
         # review. Installed packs and dynamically loaded plugins are not.
         registry._trusted_builtin_instances = {
             name: registry.get(name) for name in registry.names()
         }
-        # Installed packs contain bounded, data-only guidance. They are loaded from
-        # the shared YUKI_HOME data root and remain subject to the normal skill
-        # approval runtime; importing a pack never imports or executes its code.
+        # Installed packs contain bounded, data-only guidance. They may be listed
+        # for discovery, but are not in the trusted-instance snapshot above.
+        # The persistent runtime blocks their execution until a manifest-bound
+        # review and trusted wiring path is available.
         installed_packs, load_errors = load_installed_skill_packs()
         registry.skill_pack_load_errors = load_errors
         for skill in installed_packs:
@@ -136,13 +140,13 @@ class SkillRegistry:
                     "file": skill.name,
                     "error": f"skill pack could not be registered ({type(exc).__name__})",
                 })
-        if plugin_discovery_enabled:
-            loader = PluginLoader(enabled=True, trusted_modules=trusted_plugin_modules)
-            discovered = loader.discover()
-            for skill in discovered["loaded"]:
-                if skill.name not in registry._skills:
-                    try:
-                        registry.register(skill)
-                    except (ValueError, TypeError):
-                        continue
+        if plugin_discovery_enabled and (
+            trusted_plugin_modules is None or bool(trusted_plugin_modules)
+        ):
+            # Importing a Python module executes it with Yuki's privileges. The
+            # legacy loader has no persistent manifest approval or isolation
+            # boundary, so production composition must not activate it.
+            raise ValueError(
+                "plugin_discovery_requires_persistent_approval_and_isolation"
+            )
         return registry
