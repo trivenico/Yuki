@@ -237,6 +237,103 @@ class YukiCliTests(unittest.TestCase):
         self.assertNotIn("steps", payload[0])
         runtime.close.assert_called_once_with()
 
+    def test_brain_task_approval_requires_confirmation_and_binds_version_and_session(self):
+        task_runtime = SimpleNamespace(
+            approve=Mock(return_value=SimpleNamespace(
+                task_id="task-123", state="queued", version=2,
+            )),
+        )
+        supervisor = SimpleNamespace(run_cycle=Mock())
+        workers = SimpleNamespace(
+            runtime=task_runtime,
+            operator_actor_id="local-operator",
+            approval_session_id="fresh-approval-session",
+            supervisor=supervisor,
+        )
+        runtime = SimpleNamespace(brain=Mock(), workers=workers, close=Mock())
+        output = []
+        code = run_cli(
+            ["brain", "tasks", "approve", "task-123", "--version", "1"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-task-approval"},
+            application_runtime_factory=lambda config: runtime,
+            input_fn=lambda prompt: "yes",
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        task_runtime.approve.assert_called_once_with(
+            actor_id="local-operator",
+            task_id="task-123",
+            session_id="fresh-approval-session",
+            expected_version=1,
+        )
+        self.assertEqual(json.loads(output[0])["approval"], "recorded")
+        runtime.close.assert_called_once_with()
+
+    def test_brain_task_approval_cancelled_without_operator_confirmation(self):
+        task_runtime = SimpleNamespace(approve=Mock())
+        workers = SimpleNamespace(
+            runtime=task_runtime,
+            operator_actor_id="local-operator",
+            approval_session_id="fresh-session",
+            supervisor=SimpleNamespace(run_cycle=Mock()),
+        )
+        runtime = SimpleNamespace(brain=Mock(), workers=workers, close=Mock())
+        output = []
+        code = run_cli(
+            ["brain", "tasks", "approve", "task-123", "--version", "1"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-task-approval"},
+            application_runtime_factory=lambda config: runtime,
+            input_fn=lambda prompt: "no",
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        task_runtime.approve.assert_not_called()
+        self.assertIn("cancelled", output[0].lower())
+        runtime.close.assert_called_once_with()
+
+    def test_brain_run_cycle_requires_confirmation_and_reports_bounded_result(self):
+        report = SimpleNamespace(
+            recovered_task_ids=("task-expired",),
+            processed_count=2,
+            succeeded_count=1,
+            failed_count=1,
+            idle=True,
+        )
+        supervisor = SimpleNamespace(
+            run_cycle=Mock(return_value=report),
+            max_tasks_per_cycle=3,
+            max_workers=2,
+        )
+        workers = SimpleNamespace(
+            runtime=SimpleNamespace(),
+            operator_actor_id="local-operator",
+            approval_session_id="fresh-session",
+            supervisor=supervisor,
+        )
+        runtime = SimpleNamespace(brain=Mock(), workers=workers, close=Mock())
+        output = []
+        code = run_cli(
+            ["brain", "tasks", "run-cycle"],
+            config_loader=lambda: {"workspace": "/tmp/yuki-task-cycle"},
+            application_runtime_factory=lambda config: runtime,
+            input_fn=lambda prompt: "yes",
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        supervisor.run_cycle.assert_called_once_with()
+        payload = json.loads(output[0])
+        self.assertEqual(payload["processed_count"], 2)
+        self.assertEqual(payload["max_tasks_per_cycle"], 3)
+        self.assertEqual(payload["max_workers"], 2)
+        runtime.close.assert_called_once_with()
+
+    def test_brain_task_operator_commands_are_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        task_choices = choices["brain"]._subparsers._group_actions[0].choices["tasks"]._subparsers._group_actions[0].choices
+        self.assertIn("approve", task_choices)
+        self.assertIn("run-cycle", task_choices)
+
     def test_brain_tasks_list_is_exposed_in_cli_parser(self):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
