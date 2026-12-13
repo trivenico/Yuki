@@ -36,6 +36,42 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual([e.kind for e in events], ["task.created"])
         self.assertEqual(events[0].payload["step_count"], 1)
 
+    def test_task_reads_lists_and_worker_claims_are_owner_scoped(self):
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor in {"alice", "bob"} and action in self.grants
+            ),
+        )
+        alice_task = runtime.enqueue(
+            actor_id="alice", idempotency_key="alice-owned",
+            name="agent-research-alice",
+            steps=self.steps,
+        )
+        bob_task = runtime.enqueue(
+            actor_id="bob", idempotency_key="bob-owned",
+            name="agent-research-bob",
+            steps=self.steps,
+        )
+
+        self.assertEqual(
+            [item.task_id for item in runtime.list_tasks(actor_id="alice")],
+            [alice_task.task_id],
+        )
+        self.assertEqual(
+            [item.task_id for item in runtime.list_tasks(actor_id="bob")],
+            [bob_task.task_id],
+        )
+        with self.assertRaises(KeyError):
+            runtime.get(actor_id="alice", task_id=bob_task.task_id)
+        with self.assertRaises(KeyError):
+            runtime.events(actor_id="alice", task_id=bob_task.task_id)
+
+        claimed = self.store.claim_next(worker_id="worker-bob", owner_id="bob")
+        self.assertEqual(claimed.run_id, bob_task.task_id)
+        claimed = self.store.claim_next(worker_id="worker-alice", owner_id="alice")
+        self.assertEqual(claimed.run_id, alice_task.task_id)
+
     def test_task_listing_requires_separate_capability_and_is_bounded(self):
         first = self.create("list-first")
         second = self.create("list-second")
