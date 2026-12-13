@@ -7,7 +7,7 @@
 - Specialist provider attempts now record bounded success/failure latency outcomes. Telemetry write failure after a completed model response does not replay or invalidate that response.
 - Health-aware selected-provider routing is explicit. Per-agent provider-preference routing is rejected when health gating is enabled because the current manager does not yet expose an atomic routed-provider identity contract.
 - Added regression coverage for fail-closed health gating, outcome metrics, atomic provider snapshots, and invalid local worker composition. Tests are committed but have not been executed here.
-- A successful `yuki provider-test` is now required after provider setup or switching before health-gated specialist tasks run. No automatic retries, failover, or task replay were added.
+- Provider selection invalidates the newly selected provider's prior probe; a successful `yuki provider-test` is required after provider setup or every switch before health-gated specialist tasks run. No automatic retries, failover, or task replay were added.
 
 ### Follow-up — streaming capability execution coverage
 
