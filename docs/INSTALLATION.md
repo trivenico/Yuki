@@ -50,6 +50,66 @@ This sends the fixed, non-sensitive prompt `Reply with exactly: YUKI_CONNECTION_
 
 Yuki defaults to the OpenAI API using model `gpt-4.1-mini`. Set `OPENAI_API_KEY` in your shell or secret manager before starting Yuki. Do not put the key in `config.yaml`, `.env.example`, source code, or Git. You can override the model with `YUKI_OPENAI_MODEL`; an alternate OpenAI-compatible endpoint requires an explicitly trusted hostname and `YUKI_OPENAI_BASE_URL`. Requests send your prompt to the configured provider. If the key is missing, Yuki reports the provider unavailable rather than fabricating a mock response or silently switching providers. For local inference, set `YUKI_PROVIDER=ollama`, install/run Ollama, and set `YUKI_OLLAMA_MODEL` to an installed model name.
 
+## Windows PowerShell first run
+
+Open PowerShell in the Yuki repository directory. Python 3.10 or newer must be installed and available through the Windows Python launcher (`py`).
+
+Create and activate a project virtual environment, then install Yuki:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install .
+```
+
+If PowerShell blocks activation because of the current execution policy, do not change the machine-wide policy. You can invoke the environment's interpreter directly instead:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\yuki.exe setup
+```
+
+For local inference, install Ollama for Windows from [ollama.com](https://ollama.com/download/windows), open a new PowerShell window after installation, and confirm that the server is running:
+
+```powershell
+ollama --version
+ollama list
+```
+
+If no model is installed, pull one you have chosen and have sufficient memory to run:
+
+```powershell
+ollama pull qwen3.5:4b
+ollama list
+```
+
+Then configure Yuki to use the exact installed model name:
+
+```powershell
+yuki setup
+# Select: ollama
+# Enter the model name shown by: ollama list
+yuki doctor
+yuki provider-status
+```
+
+Run `yuki provider-test` only when you consent to sending its fixed probe prompt to the local provider. Start persistent chat with:
+
+```powershell
+yuki chat
+```
+
+To use an OpenAI provider instead, choose `openai` in `yuki setup` and set the key only in the current PowerShell process (replace the placeholder locally; never paste a real key into source control or a chat):
+
+```powershell
+$env:OPENAI_API_KEY = "YOUR_KEY"
+yuki provider-status
+yuki chat
+```
+
+The environment variable lasts only for that PowerShell process and its child processes. Yuki's CLI chat intentionally starts with no executable tools; provider configuration does not grant local file, shell, or skill permissions.
+
 ## Optional integrations
 
 Install only what you intend to use:
