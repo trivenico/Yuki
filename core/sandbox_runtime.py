@@ -192,6 +192,9 @@ def build_docker_argv(
     workspace: str,
     command: Sequence[str],
     network_allowlist: Sequence[str] = (),
+    docker_binary: str = "docker",
+    runtime_user: tuple[int, int] | None = None,
+    cidfile: str | None = None,
 ) -> list[str]:
     """Build a fail-closed Docker command, enforcing workspace capabilities.
 
@@ -205,6 +208,8 @@ def build_docker_argv(
         raise SandboxRuntimeError("invalid sandbox policy") from exc
     if not isinstance(image, str) or not _IMAGE_RE.fullmatch(image):
         raise SandboxRuntimeError("sandbox image must be pinned by an immutable sha256 digest")
+    if not isinstance(docker_binary, str) or not docker_binary or "\x00" in docker_binary:
+        raise SandboxRuntimeError("invalid Docker executable")
     if (
         not isinstance(command, (list, tuple))
         or not command
@@ -233,13 +238,28 @@ def build_docker_argv(
         raise SandboxRuntimeError("allowlist mode requires a separately enforced egress gateway")
     if not hasattr(os, "getuid") or not hasattr(os, "getgid"):
         raise SandboxRuntimeError("non-root UID/GID detection unsupported on this host")
-    uid, gid = os.getuid(), os.getgid()
-    if uid == 0:
+    host_uid = os.getuid()
+    if host_uid == 0:
         raise SandboxRuntimeError("refusing sandbox launch from a root service")
+    if runtime_user is None:
+        uid, gid = host_uid, os.getgid()
+    else:
+        if (not isinstance(runtime_user, tuple) or len(runtime_user) != 2
+                or any(isinstance(value, bool) or not isinstance(value, int) or value < 1
+                       for value in runtime_user)):
+            raise SandboxRuntimeError("runtime_user must be a non-root (uid, gid) pair")
+        uid, gid = runtime_user
+    if uid == 0 or gid == 0:
+        raise SandboxRuntimeError("refusing root container identity")
+    cid_args: list[str] = []
+    if cidfile is not None:
+        if not isinstance(cidfile, str) or not os.path.isabs(cidfile) or "," in cidfile or "\x00" in cidfile:
+            raise SandboxRuntimeError("cidfile must be an absolute path without mount delimiters")
+        cid_args = ["--cidfile", cidfile]
 
     workspace_access = "rw" if "write_workspace" in policy.capabilities else "ro"
     return [
-        "docker", "run", "--rm", "--init", "--interactive", "--pull=never", "--read-only",
+        docker_binary, "run", "--rm", "--init", "--interactive", "--pull=never", *cid_args, "--read-only",
         "--user", f"{uid}:{gid}", "--memory", f"{policy.memory_mb}m",
         "--memory-swap", f"{policy.memory_mb}m",
         "--cpus", f"{policy.cpu_millis / 1000:.3f}",
