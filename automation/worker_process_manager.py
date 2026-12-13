@@ -1,14 +1,15 @@
 """Host-injected process adapter for activation-enforced specialist workers.
 
-No shell command, executable path, or implicit process implementation is used.
-The deployment host supplies a process adapter (for example, a carefully
-configured multiprocessing wrapper) and owns OS-level isolation and signals.
-This manager never restarts a process or replays an uncertain task.
+The adapter owns OS isolation and supplies process-shareable stop/readiness
+events. This manager verifies process creation and supervisor initialization;
+it never restarts a process or replays an uncertain task.
 """
 from __future__ import annotations
 
+import math
 import re
 from threading import RLock
+from time import monotonic
 
 from automation.agent_activation import AgentActivationRegistry
 from automation.worker_supervisor import WorkerSupervisor
@@ -17,38 +18,47 @@ _WORKER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 
 
 class WorkerProcessManager:
-    """Start/stop explicitly configured workers through a trusted host adapter.
+    """Start/stop workers through a trusted host adapter.
 
     Adapter contract:
-      - create_stop_event() -> object with set()
-      - start(target, *, stop_event, worker_id) -> handle
-      - handle must expose is_alive() and join(timeout)
-    The adapter is responsible for actually starting an isolated process and
-    ensuring its stop event is process-shareable. It must not run an untrusted
-    manifest-provided command or executable.
+      - create_stop_event() -> process-shareable set(), is_set(), wait()
+      - create_ready_event() -> process-shareable set(), wait(timeout)
+      - start(target, *, stop_event, ready_event, worker_id) -> process handle
+      - handle exposes is_alive() and join(timeout)
+
+    Readiness is published only after WorkerSupervisor.run_forever initializes
+    and reports its running state. Process creation alone is not readiness.
     """
 
     def __init__(
         self, activation_registry: AgentActivationRegistry, process_adapter,
-        *, join_timeout_seconds: float = 10.0,
+        *, join_timeout_seconds: float = 10.0, readiness_timeout_seconds: float = 15.0,
+        readiness_poll_seconds: float = 0.05,
     ):
         if not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry_invalid")
-        if not callable(getattr(process_adapter, "create_stop_event", None)) or not callable(
-            getattr(process_adapter, "start", None)
-        ):
+        if (not callable(getattr(process_adapter, "create_stop_event", None))
+                or not callable(getattr(process_adapter, "create_ready_event", None))
+                or not callable(getattr(process_adapter, "start", None))):
             raise TypeError("process_adapter_invalid")
-        if (isinstance(join_timeout_seconds, bool)
-                or not isinstance(join_timeout_seconds, (int, float))
-                or not 0.1 <= join_timeout_seconds <= 300):
-            raise ValueError("join_timeout_seconds_out_of_range")
+        for name, value, low, high in (
+            ("join_timeout_seconds", join_timeout_seconds, 0.1, 300.0),
+            ("readiness_timeout_seconds", readiness_timeout_seconds, 0.1, 300.0),
+            ("readiness_poll_seconds", readiness_poll_seconds, 0.01, 1.0),
+        ):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or not low <= value <= high):
+                raise ValueError(name + "_out_of_range")
         self.activation_registry = activation_registry
         self.process_adapter = process_adapter
         self.join_timeout_seconds = float(join_timeout_seconds)
+        self.readiness_timeout_seconds = float(readiness_timeout_seconds)
+        self.readiness_poll_seconds = float(readiness_poll_seconds)
         self._handles: dict[str, tuple[object, object]] = {}
+        self._startup_failed: set[str] = set()
         self._lock = RLock()
 
-    def _validate_supervisor(self, supervisor: WorkerSupervisor) -> None:
+    def validate_supervisor(self, supervisor: WorkerSupervisor) -> None:
         if not isinstance(supervisor, WorkerSupervisor):
             raise TypeError("worker_supervisor_invalid")
         worker = supervisor.worker
@@ -56,55 +66,100 @@ class WorkerProcessManager:
             raise ValueError("worker_activation_registry_mismatch")
         if not worker.handlers:
             raise ValueError("worker_handlers_empty")
-        # Fail closed before process creation if any configured specialist is
-        # not currently approved, activated, and backed by a trusted host binding.
         for agent_id in worker.handlers:
             if self.activation_registry.resolve(agent_id=agent_id) is None:
                 raise ValueError("worker_agent_not_activatable:" + agent_id)
 
+    @staticmethod
+    def _alive(handle) -> bool:
+        try:
+            return bool(handle.is_alive())
+        except Exception:
+            raise RuntimeError("worker_process_liveness_check_failed") from None
+
     def start(self, *, worker_id: str, supervisor: WorkerSupervisor):
         if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
             raise ValueError("worker_id_invalid")
-        self._validate_supervisor(supervisor)
+        self.validate_supervisor(supervisor)
         if supervisor.worker.worker_id != worker_id:
             raise ValueError("worker_id_mismatch")
         with self._lock:
             if worker_id in self._handles:
                 raise ValueError("worker_already_managed")
             stop_event = self.process_adapter.create_stop_event()
-            if not callable(getattr(stop_event, "set", None)):
+            ready_event = self.process_adapter.create_ready_event()
+            if (not callable(getattr(stop_event, "set", None))
+                    or not callable(getattr(stop_event, "is_set", None))
+                    or not callable(getattr(stop_event, "wait", None))):
                 raise TypeError("process_stop_event_invalid")
-            target = supervisor.run_forever
+            if (not callable(getattr(ready_event, "set", None))
+                    or not callable(getattr(ready_event, "wait", None))):
+                raise TypeError("process_ready_event_invalid")
+
+            def run_worker():
+                def on_health(health):
+                    if health.status == "running":
+                        ready_event.set()
+                return supervisor.run_forever(stop_event=stop_event, on_health=on_health)
+
             handle = self.process_adapter.start(
-                target, stop_event=stop_event, worker_id=worker_id,
+                run_worker, stop_event=stop_event,
+                ready_event=ready_event, worker_id=worker_id,
             )
             if not callable(getattr(handle, "is_alive", None)) or not callable(
                 getattr(handle, "join", None)
             ):
-                # If an adapter violated its contract after starting a process,
-                # request cooperative shutdown before surfacing the error.
                 stop_event.set()
                 join = getattr(handle, "join", None)
                 if callable(join):
-                    join(self.join_timeout_seconds)
+                    try:
+                        join(self.join_timeout_seconds)
+                    except Exception:
+                        pass
                 raise TypeError("process_handle_invalid")
-            # A real process adapter must return only after the OS has created
-            # the process. If it is already dead, fail startup rather than
-            # reporting a healthy deployment that never began running.
             try:
-                process_started = bool(handle.is_alive())
-            except Exception:
+                if not self._alive(handle):
+                    handle.join(0)
+                    raise RuntimeError("worker_process_failed_to_start")
+            except RuntimeError:
                 stop_event.set()
                 try:
                     handle.join(self.join_timeout_seconds)
                 except Exception:
                     pass
-                raise RuntimeError("worker_process_start_check_failed") from None
-            if not process_started:
-                handle.join(0)
-                raise RuntimeError("worker_process_failed_to_start")
-            self._handles[worker_id] = (handle, stop_event)
-            return self.snapshot(worker_id=worker_id)
+                raise
+
+            deadline = monotonic() + self.readiness_timeout_seconds
+            while True:
+                remaining = max(0.0, deadline - monotonic())
+                try:
+                    ready = bool(ready_event.wait(min(
+                        self.readiness_poll_seconds, remaining,
+                    )))
+                    alive = self._alive(handle)
+                except Exception:
+                    stop_event.set()
+                    try:
+                        handle.join(self.join_timeout_seconds)
+                    except Exception:
+                        pass
+                    raise RuntimeError("worker_process_readiness_check_failed") from None
+                if ready:
+                    if not alive:
+                        handle.join(0)
+                        raise RuntimeError("worker_process_exited_during_startup")
+                    self._handles[worker_id] = (handle, stop_event)
+                    return self.snapshot(worker_id=worker_id)
+                if not alive:
+                    handle.join(0)
+                    raise RuntimeError("worker_process_exited_before_ready")
+                if monotonic() >= deadline:
+                    stop_event.set()
+                    handle.join(self.join_timeout_seconds)
+                    if self._alive(handle):
+                        self._handles[worker_id] = (handle, stop_event)
+                        self._startup_failed.add(worker_id)
+                    raise TimeoutError("worker_readiness_timeout")
 
     def request_stop(self, *, worker_id: str) -> dict:
         with self._lock:
@@ -114,9 +169,10 @@ class WorkerProcessManager:
             handle, stop_event = managed
             stop_event.set()
             handle.join(self.join_timeout_seconds)
-            alive = bool(handle.is_alive())
+            alive = self._alive(handle)
             if not alive:
                 del self._handles[worker_id]
+                self._startup_failed.discard(worker_id)
             return {
                 "worker_id": worker_id,
                 "status": "stopping" if alive else "stopped",
@@ -132,7 +188,10 @@ class WorkerProcessManager:
             )
             result = tuple({
                 "worker_id": key,
-                "status": "running" if handle.is_alive() else "exited",
+                "status": (
+                    "starting_failed_stopping" if key in self._startup_failed
+                    else "running" if self._alive(handle) else "exited"
+                ),
             } for key, (handle, _stop_event) in items)
             return result[0] if worker_id is not None and result else (
                 {"worker_id": worker_id, "status": "not_managed"}
@@ -144,8 +203,9 @@ class WorkerProcessManager:
         with self._lock:
             exited = tuple(
                 worker_id for worker_id, (handle, _event) in self._handles.items()
-                if not handle.is_alive()
+                if not self._alive(handle)
             )
             for worker_id in exited:
                 del self._handles[worker_id]
+                self._startup_failed.discard(worker_id)
             return exited
