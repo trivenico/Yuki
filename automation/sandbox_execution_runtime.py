@@ -65,6 +65,8 @@ def build_sandbox_execution_runtime(
         return None
     if not isinstance(auth_service, BuiltInAuthService):
         raise TypeError("auth_service must be a BuiltInAuthService when sandbox execution is enabled")
+    if os.name == "posix" and hasattr(os, "getuid") and os.getuid() == 0:
+        raise PermissionError("sandbox execution must run under a non-root service account")
 
     workspace_value = config.get("workspace")
     if not isinstance(workspace_value, str) or not workspace_value.strip():
