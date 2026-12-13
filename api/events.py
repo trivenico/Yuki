@@ -146,6 +146,7 @@ class AuthenticatedEventInboxAPI:
     async def _body(self, receive):
         chunks = []
         size = 0
+        chunk_count = 0
         while True:
             message = await receive()
             if message.get("type") == "http.disconnect":
@@ -153,6 +154,11 @@ class AuthenticatedEventInboxAPI:
             if message.get("type") != "http.request":
                 continue
             chunk = message.get("body", b"")
+            if not isinstance(chunk, bytes):
+                raise ValueError("request_chunk_invalid")
+            chunk_count += 1
+            if chunk_count > 64:
+                raise ValueError("request_chunk_count_exceeded")
             size += len(chunk)
             if size > _MAX_BODY_BYTES:
                 raise ValueError("request_body_too_large")
