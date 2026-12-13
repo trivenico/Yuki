@@ -10,7 +10,6 @@ import hmac
 import json
 import re
 import secrets
-import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -20,7 +19,6 @@ from core.sandbox_manifest import SandboxExecutionManifest, SandboxManifestError
 _HEX_256 = re.compile(r"^[0-9a-f]{64}$")
 _RUNTIME_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _MAX_EVIDENCE_BYTES = 65_536
-_MAX_USED_NONCES = 100_000
 _ALLOWED_CONTROLS = frozenset({
     "rootless", "user_namespace", "pid_namespace", "mount_namespace",
     "ipc_namespace", "network_namespace", "seccomp_enforced",
@@ -172,13 +170,16 @@ def sign_host_evidence(
 
 
 class SandboxEvidenceVerifier:
-    """Control-plane verifier with in-memory nonce replay protection.
+    """Verify host evidence using an injected atomic one-time nonce store.
 
-    Production use requires a host-owned key registry and durable, shared nonce
-    consumption. This in-memory implementation is process-local by design.
+    Production requires a host-owned issuer-key registry and a durable nonce
+    store shared by every verifier process for the deployment.
     """
 
-    def __init__(self, *, issuer_keys: Mapping[str, bytes], required_controls: frozenset[str] = _ALLOWED_CONTROLS):
+    def __init__(
+        self, *, issuer_keys: Mapping[str, bytes], nonce_store,
+        required_controls: frozenset[str] = _ALLOWED_CONTROLS,
+    ):
         if not isinstance(issuer_keys, Mapping) or not issuer_keys:
             raise SandboxEvidenceError("at least one trusted issuer key is required")
         checked = {}
@@ -188,13 +189,13 @@ class SandboxEvidenceVerifier:
             if type(key) is not bytes or len(key) < 32:
                 raise SandboxEvidenceError("trusted issuer key must contain at least 32 bytes")
             checked[issuer] = key
-        if (type(required_controls) is not frozenset or not required_controls
-                or not required_controls <= _ALLOWED_CONTROLS):
-            raise SandboxEvidenceError("required controls must be a non-empty supported set")
+        if type(required_controls) is not frozenset or not required_controls <= _ALLOWED_CONTROLS:
+            raise SandboxEvidenceError("required controls contain unsupported fields")
+        if not callable(getattr(nonce_store, "consume", None)):
+            raise SandboxEvidenceError("a durable atomic nonce store is required")
         self._keys = checked
         self._required = required_controls
-        self._used_nonces: set[str] = set()
-        self._lock = threading.Lock()
+        self._nonce_store = nonce_store
 
     def verify(
         self,
@@ -218,11 +219,10 @@ class SandboxEvidenceVerifier:
             challenge.nonce, challenge.execution_id, challenge.manifest_digest
         ):
             raise SandboxEvidenceError("evidence does not match challenge")
-        if (type(report.schema_version) is not int or report.schema_version != 1
-                or type(report.issuer_id) is not str
-                or not _RUNTIME_ID.fullmatch(report.issuer_id)
-                or report.issuer_id not in self._keys):
-            raise SandboxEvidenceError("evidence schema or issuer is not trusted")
+        if type(report.schema_version) is not int or report.schema_version != 1:
+            raise SandboxEvidenceError("evidence schema is not trusted")
+        if type(report.issuer_id) is not str or report.issuer_id not in self._keys:
+            raise SandboxEvidenceError("evidence issuer is not trusted")
         if type(report.runtime_id) is not str or not _RUNTIME_ID.fullmatch(report.runtime_id):
             raise SandboxEvidenceError("runtime identity is malformed")
         if type(report.host_boot_id) is not str or not _HEX_256.fullmatch(report.host_boot_id):
@@ -243,13 +243,18 @@ class SandboxEvidenceVerifier:
             raise SandboxEvidenceError("evidence observation is older than 30 seconds")
         if type(report.controls) is not tuple or len(report.controls) > len(_ALLOWED_CONTROLS):
             raise SandboxEvidenceError("control observations are malformed")
-        observed_controls = {}
-        for item in report.controls:
-            if (type(item) is not tuple or len(item) != 2
-                    or type(item[0]) is not str or item[0] not in _ALLOWED_CONTROLS
-                    or type(item[1]) is not bool or item[0] in observed_controls):
-                raise SandboxEvidenceError("control observations are malformed or duplicated")
-            observed_controls[item[0]] = item[1]
+        if any(
+            type(item) is not tuple or len(item) != 2
+            or type(item[0]) is not str or type(item[1]) is not bool
+            for item in report.controls
+        ):
+            raise SandboxEvidenceError("control observations contain invalid values")
+        names = [item[0] for item in report.controls]
+        if len(set(names)) != len(names):
+            raise SandboxEvidenceError("control observations are duplicated")
+        observed_controls = dict(report.controls)
+        if set(observed_controls) - _ALLOWED_CONTROLS:
+            raise SandboxEvidenceError("control observations contain unsupported fields")
         if self._required - set(observed_controls):
             raise SandboxEvidenceError("required control observations are incomplete")
         if report.unknown_controls or any(not observed_controls[name] for name in self._required):
@@ -258,12 +263,15 @@ class SandboxEvidenceVerifier:
         expected = hmac.new(key, _canonical_payload(
             SignedSandboxEvidence(**{**report.__dict__, "signature": ""})
         ), hashlib.sha256).hexdigest()
-        if (type(report.signature) is not str or not _HEX_256.fullmatch(report.signature)
-                or not hmac.compare_digest(expected, report.signature)):
+        if type(report.signature) is not str or _HEX_256.fullmatch(report.signature) is None:
+            raise SandboxEvidenceError("evidence signature is malformed")
+        if not hmac.compare_digest(expected, report.signature):
             raise SandboxEvidenceError("evidence signature is invalid")
-        with self._lock:
-            if challenge.nonce in self._used_nonces:
-                raise SandboxEvidenceError("challenge nonce has already been consumed")
-            if len(self._used_nonces) >= _MAX_USED_NONCES:
-                raise SandboxEvidenceError("process-local nonce capacity reached; verifier must fail closed")
-            self._used_nonces.add(challenge.nonce)
+        # Consume only after every signature, freshness and manifest check has
+        # passed. The store must provide atomic compare-and-insert semantics.
+        if self._nonce_store.consume(
+            nonce=challenge.nonce,
+            expires_at_unix_ns=challenge.expires_at_unix_ns,
+            now_unix_ns=now,
+        ) is not True:
+            raise SandboxEvidenceError("challenge nonce has already been consumed or could not be consumed")
