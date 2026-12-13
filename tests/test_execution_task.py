@@ -54,6 +54,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             execute_approved_task(
                 self.task, self.approval, sandbox=self.sandbox,
                 verify_approval=lambda _approval, _task: False, audit=audit,
+                consume_approval=lambda _approval, _task: True,
             )
         run.assert_not_called()
         audit.assert_not_called()
@@ -68,6 +69,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             execute_approved_task(
                 changed, self.approval, sandbox=self.sandbox,
                 verify_approval=lambda _approval, _task: True, audit=Mock(),
+                consume_approval=lambda _approval, _task: True,
             )
         run.assert_not_called()
 
@@ -80,6 +82,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             self.task, self.approval, sandbox=self.sandbox,
             verify_approval=lambda approval, task: approval.task_id == task.task_id,
             audit=events.append,
+                consume_approval=lambda _approval, _task: True,
         )
         self.assertEqual(returned, result)
         run.assert_called_once_with(
@@ -101,6 +104,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
             execute_approved_task(
                 self.task, self.approval, sandbox=self.sandbox,
                 verify_approval=lambda _approval, _task: True, audit=fail_audit,
+                consume_approval=lambda _approval, _task: True,
             )
         run.assert_not_called()
 
