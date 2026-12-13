@@ -35,8 +35,10 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         class ContextHandler:
             def __init__(self):
                 self.contexts = []
+                self.legacy_calls = []
             def __call__(self, argument):
-                return "context required"
+                self.legacy_calls.append(argument)
+                return "legacy path must never run"
             def invoke_with_context(self, argument, context):
                 self.contexts.append((argument, context))
                 return "authorized-context"
@@ -46,9 +48,11 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         context = ToolExecutionContext("actor", "session-secret", "request")
         self.assertIn("context", runtime.invoke("protected", "{}").lower())
         self.assertEqual(handler.contexts, [])
+        self.assertEqual(handler.legacy_calls, [])
         self.assertEqual(runtime.invoke("protected", "{}", execution_context=context),
                          "authorized-context")
         self.assertEqual(handler.contexts, [("{}", context)])
+        self.assertEqual(handler.legacy_calls, [])
 
     def test_context_does_not_break_explicitly_unprotected_legacy_handlers(self):
         from core.tool_execution_context import ToolExecutionContext
@@ -60,6 +64,23 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         context = ToolExecutionContext("actor", "session-secret", "request")
         self.assertEqual(runtime.invoke("plain", "{}", execution_context=context), "ran")
         self.assertEqual(calls, ["{}"])
+
+    def test_explicit_classification_must_cover_every_registered_tool(self):
+        with self.assertRaisesRegex(ValueError, "every registered tool"):
+            GuardedToolRuntime(
+                {"protected": lambda _: "p", "legacy": lambda _: "l"},
+                Policy(),
+                context_required_tools=set(),
+                legacy_tools={"legacy"},
+            )
+
+    def test_context_required_handler_must_implement_context_dispatch(self):
+        with self.assertRaisesRegex(TypeError, "invoke_with_context"):
+            GuardedToolRuntime(
+                {"protected": lambda _: "unsafe"},
+                Policy(),
+                context_required_tools={"protected"},
+            )
 
     def test_denied_tool_does_not_execute(self):
         runtime = GuardedToolRuntime(
