@@ -47,6 +47,7 @@ mcp_servers: []
 # Separate, approval-bound Docker execution service; disabled by default.
 sandbox_execution_enabled: false
 sandbox_execution_allowed_images: []
+sandbox_execution_docker_binary: ""
 sandbox_execution_workspace: ""
 sandbox_execution_worker_id: yuki-sandbox-worker
 sandbox_execution_poll_interval_seconds: 1.0
