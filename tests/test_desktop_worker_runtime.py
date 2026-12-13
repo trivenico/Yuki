@@ -1,0 +1,88 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from automation.desktop_worker_runtime import (
+    DESKTOP_WORKER_ACTOR,
+    authorize_desktop_task_action,
+    build_desktop_worker_runtime,
+)
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
+
+
+class FakeProviderManager:
+    def create_selected_adapter(self):
+        raise AssertionError("provider adapter construction is patched in this test")
+
+
+class DesktopWorkerRuntimeTests(unittest.TestCase):
+    def test_worker_supervisor_uses_the_existing_desktop_task_runtime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            database = str(Path(temporary) / "tasks.sqlite3")
+            runtime = TaskRuntime(
+                WorkflowRunStore(database),
+                authorize=lambda actor, action, resource: actor == "desktop-user",
+            )
+            family_handlers = {
+                name: (lambda request, _name=name: f"{_name}: {request}")
+                for name in ("research", "coding", "testing", "reporting")
+            }
+            with patch(
+                "automation.desktop_worker_runtime.build_handlers_from_provider_manager",
+                return_value=family_handlers,
+            ) as build_handlers:
+                workers = build_desktop_worker_runtime(
+                    runtime, FakeProviderManager(), temporary,
+                )
+
+            self.assertIs(workers.supervisor.runtime, runtime)
+            self.assertIs(workers.supervisor.worker.runtime, runtime)
+            self.assertEqual(workers.supervisor.max_tasks_per_cycle, 3)
+            self.assertEqual(workers.supervisor.max_workers, 1)
+            self.assertEqual(
+                workers.supervisor.worker.handlers.keys(),
+                set(family_handlers) | {
+                    agent.agent_id
+                    for agent in __import__(
+                        "automation.specialist_catalog",
+                        fromlist=["build_specialist_agents"],
+                    ).build_specialist_agents()
+                },
+            )
+            build_handlers.assert_called_once()
+            self.assertTrue(Path(workers.provider_health_store.database_path).exists())
+
+    def test_worker_service_identity_is_limited_to_internal_lifecycle_actions(self):
+        user_authorizer = lambda actor, action, resource: (
+            actor == "desktop-user" and action == "task:list"
+        )
+        self.assertTrue(authorize_desktop_task_action(
+            DESKTOP_WORKER_ACTOR, "task:complete", "task-1",
+            user_authorizer=user_authorizer,
+        ))
+        self.assertTrue(authorize_desktop_task_action(
+            DESKTOP_WORKER_ACTOR, "task:lease:renew", "task-1",
+            user_authorizer=user_authorizer,
+        ))
+        self.assertFalse(authorize_desktop_task_action(
+            DESKTOP_WORKER_ACTOR, "task:approve", "task-1",
+            user_authorizer=user_authorizer,
+        ))
+        self.assertFalse(authorize_desktop_task_action(
+            "forged-worker", "task:complete", "task-1",
+            user_authorizer=user_authorizer,
+        ))
+        self.assertTrue(authorize_desktop_task_action(
+            "desktop-user", "task:list", "",
+            user_authorizer=user_authorizer,
+        ))
+        self.assertFalse(authorize_desktop_task_action(
+            "desktop-user", "task:complete", "task-1",
+            user_authorizer=user_authorizer,
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()
