@@ -299,7 +299,29 @@ class SpecialistWorkerTests(unittest.TestCase):
                 with active_lock:
                     active -= 1
 
-        results = self.worker({"code-review": handler}).run_concurrently(max_workers=2, max_tasks=2)
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "parallel-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        approved = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        activations = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "parallel-activations.sqlite"), catalog,
+            {"code-review": TrustedHandlerBinding(
+                handler, frozenset({"coding"}), frozenset(),
+            )},
+        )
+        activations.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=approved["digest"],
+        )
+        results = self.worker(
+            {"code-review": lambda _: "untrusted fallback"},
+            activation_registry=activations,
+        ).run_concurrently(max_workers=2, max_tasks=2)
         self.assertEqual(len(results), 2)
         self.assertTrue(all(result.state == "succeeded" for result in results))
         self.assertEqual(peak_active, 2)
