@@ -156,6 +156,14 @@ def test_fails_closed_when_workspace_resolver_or_repository_fails():
     assert repository.calls == []
 
 
+def test_rejects_excessively_nested_json_without_raising():
+    tool, auth, repository = build()
+    argument = "[" * 1200 + "]" * 1200
+    assert tool.invoke_with_context(argument, context()) == "Knowledge search denied."
+    assert auth.calls == 0
+    assert repository.calls == []
+
+
 def test_rejects_non_finite_repository_results():
     repository = Repository(results=[{"score": float("nan")}])
     tool, auth, _ = build(repository=repository)
