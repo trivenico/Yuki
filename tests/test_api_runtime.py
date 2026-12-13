@@ -82,6 +82,8 @@ class ConversationRuntimeTests(unittest.TestCase):
                 memory_consent_store=consent,
             )
             self.assertIs(runtime.app.memory_consent_store, consent)
+            self.assertIsInstance(runtime.app.memory_service, __import__("core.owner_memory_service", fromlist=["OwnerMemoryService"]).OwnerMemoryService)
+            self.assertIsNotNone(runtime.app.conversations.memory_for_owner)
             runtime.close()
 
     def test_runtime_rejects_invalid_memory_factory(self):
