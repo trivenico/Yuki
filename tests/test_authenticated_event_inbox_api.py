@@ -80,6 +80,19 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         invalid = dict(body, event_type="arbitrary.shell.command")
         self.assertEqual(self.request("POST", "/v1/events", "owner-one", invalid)[0], 400)
 
+    def test_every_server_allowlisted_event_type_has_a_fixed_definition(self):
+        for index, event_type in enumerate((
+            "task.created", "task.completed",
+            "calendar.event.created", "email.received",
+        )):
+            status, response = self.request("POST", "/v1/events", "owner-one", {
+                "event_type": event_type,
+                "idempotency_key": "allowed-" + str(index),
+                "payload": {"source_ref": str(index)},
+            })
+            self.assertEqual(status, 202)
+            self.assertEqual(response["event"]["event_type"], event_type)
+
     def test_clients_cannot_submit_workflow_definitions_or_ambiguous_json(self):
         body = {
             "event_type": "task.created", "idempotency_key": "task-2",
