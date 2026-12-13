@@ -56,8 +56,17 @@ class ProviderRuntimeManager:
         without rebuilding the worker runtime.
         """
         manager = self
+        from threading import local
+        generation_context = local()
 
         class SelectedProviderTextAdapter:
+            def begin_generation_observation(self) -> None:
+                """Clear per-thread attribution before a specialist invocation."""
+                generation_context.provider_id = None
+
+            def generation_provider_id(self) -> str | None:
+                """Return the provider that passed the locked probe for this thread's generation."""
+                return getattr(generation_context, "provider_id", None)
             def _provider(self):
                 with manager._lock:
                     if manager._closed:
@@ -108,6 +117,13 @@ class ProviderRuntimeManager:
                     probe = getattr(provider, "probe", None)
                     if not callable(probe) or probe() is not True:
                         raise RuntimeError("selected_provider_live_probe_failed")
+                    # Capture identity only after the selected provider passes its
+                    # live probe, while the same manager lock still protects the
+                    # provider object and selection from replacement.
+                    name = manager.config.get("provider")
+                    if not isinstance(name, str) or not name.strip():
+                        raise RuntimeError("selected_provider_unavailable")
+                    generation_context.provider_id = name.strip().lower()
                     generate = getattr(provider, "generate", None)
                     if not callable(generate):
                         raise RuntimeError("selected_provider_text_generation_unsupported")
