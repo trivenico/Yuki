@@ -982,6 +982,39 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(report["status"], "installed_authentication_unverified")
         self.assertEqual(report["availability_scope"], "executable_installed_only")
 
+    def test_knowledge_status_reports_uninitialized_without_creating_database(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                code = run_cli(["knowledge", "status"], output_fn=output.append)
+                self.assertEqual(code, 0)
+                report = json.loads(output[0])
+                self.assertEqual(report["status"], "not_initialized")
+                self.assertFalse(report["search_enabled"])
+                self.assertFalse((Path(directory) / "knowledge" / "knowledge.sqlite3").exists())
+
+    def test_knowledge_init_creates_private_schema_and_status_verifies_it(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            with patch("yuki_cli.desktop_data_root", return_value=Path(directory)):
+                output = []
+                code = run_cli(["knowledge", "init"], output_fn=output.append)
+                self.assertEqual(code, 0)
+                initialized = json.loads(output[-1])
+                self.assertEqual(initialized["status"], "schema_ready")
+                self.assertFalse(initialized["search_enabled"])
+                database = Path(initialized["database"])
+                self.assertTrue(database.is_file())
+                output.clear()
+                code = run_cli(["knowledge", "status"], output_fn=output.append)
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(output[0])["status"], "schema_ready")
+
     def test_doctor_is_json_and_does_not_initialize_provider(self):
         output = []
         def forbidden_provider_factory(config):
