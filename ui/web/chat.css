@@ -42,3 +42,20 @@
 .specialist-audit-event strong{font-size:10px;overflow-wrap:anywhere}
 .specialist-audit-event span,.specialist-audit-event code{font-size:9px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere;white-space:normal}
 .specialist-audit-event .quiet-button{justify-self:start;padding:3px 0}
+
+
+.specialist-governance-panel{margin-top:12px;border-top:1px solid var(--line);padding:12px 4px 4px}
+.specialist-governance-summary{cursor:pointer;list-style:none;font-size:9px;letter-spacing:1.3px;color:#9298a4;font-weight:700;padding:5px}
+.specialist-governance-summary::-webkit-details-marker{display:none}
+.specialist-governance-summary::after{content:"＋";float:right;color:var(--accent)}
+.specialist-governance-panel[open] .specialist-governance-summary::after{content:"−"}
+.specialist-governance-controls{display:grid;gap:7px;padding:8px 3px}
+.specialist-governance-controls label{font-size:9px;color:var(--muted)}
+.specialist-governance-controls input,.specialist-governance-controls select{width:100%;min-width:0;padding:8px;background:#101216;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:10px}
+.specialist-governance-actions{display:flex;justify-content:flex-end}
+.specialist-governance-list{display:grid;gap:6px;max-height:34vh;overflow:auto}
+.specialist-governance-item{display:grid;gap:5px;padding:8px;background:#1a1c22;border:1px solid var(--line);border-radius:8px;min-width:0}
+.specialist-governance-item strong{font-size:10px;overflow-wrap:anywhere}
+.specialist-governance-item span{font-size:9px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.specialist-governance-row-actions{display:flex;flex-wrap:wrap;gap:8px}
+.specialist-governance-controls button:disabled{opacity:.5;cursor:wait}
