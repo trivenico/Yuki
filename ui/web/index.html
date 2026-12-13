@@ -40,6 +40,26 @@
             <p class="integration-empty">Loading connected services…</p>
           </div>
         </section>
+        <details class="specialist-audit-panel">
+          <summary class="section-label">SPECIALIST TOOL AUDIT</summary>
+          <div class="specialist-audit-status" id="specialist-audit-status" aria-live="polite">
+            <p class="integration-empty">Audit status loads after sign-in.</p>
+          </div>
+          <div class="specialist-audit-filters">
+            <label for="specialist-audit-agent">Specialist ID</label>
+            <input id="specialist-audit-agent" type="text" maxlength="80" autocomplete="off" placeholder="research">
+            <label for="specialist-audit-correlation">Correlation UUID</label>
+            <input id="specialist-audit-correlation" type="text" maxlength="36" autocomplete="off" placeholder="Optional invocation trace">
+            <div class="specialist-audit-actions">
+              <button id="search-specialist-audit" class="quiet-button" type="button">Search history</button>
+              <button id="refresh-specialist-audit" class="quiet-button" type="button">Refresh status</button>
+              <button id="verify-specialist-audit" class="quiet-button" type="button">Verify chain</button>
+            </div>
+          </div>
+          <div id="specialist-audit-results" class="specialist-audit-results" aria-live="polite">
+            <p class="integration-empty">Audit history loads on request.</p>
+          </div>
+        </details>
         <p class="section-label">RECENT</p>
         <nav id="conversation-list" aria-label="Conversations"></nav>
         <div class="sidebar-bottom">
