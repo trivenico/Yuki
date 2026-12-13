@@ -44,6 +44,21 @@ class SpecialistToolAuditStoreTests(unittest.TestCase):
         self.assertEqual(len(tiny.list_events(limit=10)),1)
         self.assertTrue(tiny.verify_integrity()["valid"])
 
+    def test_exact_agent_and_correlation_filters_and_capacity_status(self):
+        correlation = str(uuid.uuid4())
+        self.append(correlation)
+        self.append()
+        filtered = self.store.list_events(limit=10, agent_id="research", correlation_id=correlation)
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered[0]["correlation_id"], correlation)
+        status = self.store.get_status()
+        self.assertEqual(status["entries"], 2)
+        self.assertEqual(status["remaining"], 99_998)
+        self.assertFalse(status["capacity_reached"])
+        tiny = SpecialistToolAuditStore(str(Path(self.tmp.name) / "capacity.sqlite"), max_entries=1)
+        self.append(store=tiny)
+        self.assertTrue(tiny.get_status()["capacity_reached"])
+
     def test_tampered_payload_is_detected(self):
         self.append()
         from contextlib import closing
