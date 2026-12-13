@@ -24,6 +24,9 @@ class FakeProvider:
     def is_available(self):
         return self.available
 
+    def probe(self):
+        return self.available
+
     def generate(self, prompt):
         self.prompts.append(prompt)
         return self.output
