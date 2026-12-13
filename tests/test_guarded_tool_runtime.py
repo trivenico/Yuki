@@ -133,6 +133,20 @@ class GuardedToolRuntimeTests(unittest.TestCase):
         runtime = GuardedToolRuntime({"bad": lambda _: 1 / 0}, Policy())
         self.assertEqual(runtime.invoke("bad"), "The tool failed. Check the input and try again.")
 
+    def test_policy_must_return_literal_true_to_authorize(self):
+        for decision in (1, "true", ["allow"], object(), None, False):
+            with self.subTest(decision=type(decision).__name__):
+                calls = []
+                class NonBooleanPolicy:
+                    def authorize_tool(self, name):
+                        return decision
+                runtime = GuardedToolRuntime(
+                    {"echo": lambda _: calls.append("ran") or "result"},
+                    NonBooleanPolicy(),
+                )
+                self.assertIn("blocked", runtime.invoke("echo"))
+                self.assertEqual(calls, [])
+
     def test_policy_exception_denies_execution(self):
         class BrokenPolicy:
             def authorize_tool(self, name):
