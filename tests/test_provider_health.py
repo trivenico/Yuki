@@ -95,10 +95,6 @@ class ProviderHealthStoreTests(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(Path(self.store.database_path).stat().st_mode & 0o777, 0o600)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_database_connections_are_closed_after_each_operation(self):
         import unittest.mock
         real_connect = sqlite3.connect
