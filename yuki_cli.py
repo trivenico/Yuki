@@ -60,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     skills = sub.add_parser("skills", help="Inspect local skill candidates safely")
     skill_commands = skills.add_subparsers(dest="skill_command", required=True)
     skill_commands.add_parser("scan", help="Statically scan skills without importing or executing them")
+    skill_commands.add_parser("audit", help="Compare skill modules with static registry wiring")
 
     agents = sub.add_parser("agents", help="Inspect registered Yuki specialist profiles")
     agent_commands = agents.add_subparsers(dest="agent_command", required=True)
@@ -264,6 +265,15 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki specialist catalog failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "skills" and args.skill_command == "audit":
+        try:
+            from core.skill_registry_audit import audit_skill_registry
+            _write_json(audit_skill_registry(Path(__file__).resolve().parent), output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki skill registry audit failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "skills" and args.skill_command == "scan":
