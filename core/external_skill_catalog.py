@@ -41,6 +41,8 @@ def _unique_pairs(pairs):
 
 def _read_json(path: Path) -> dict[str, Any]:
     try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 96 * 1024:
+            raise ValueError("catalog_record_unsafe_or_oversized")
         value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise ValueError("catalog_record_invalid") from exc
@@ -75,6 +77,10 @@ class ExternalSkillCatalog:
             data_root() / "external_skill_catalog"
         ).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
+        if self.directory.is_symlink() or not self.directory.is_dir():
+            raise ValueError("external_skill_catalog_directory_unsafe")
+        if os.name == "posix":
+            self.directory.chmod(0o700)
 
     def _path(self, skill_id: str) -> Path:
         if not isinstance(skill_id, str) or not _ID_RE.fullmatch(skill_id):
