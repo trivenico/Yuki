@@ -71,7 +71,7 @@ class AgentManifestStore:
 
     @classmethod
     def _validate_manifest(cls, manifest: Any) -> dict:
-        if not isinstance(manifest, dict) or set(manifest) != {
+        if type(manifest) is not dict or set(manifest) != {
             "agent_id", "name", "version", "capabilities", "action", "permissions"
         }:
             raise ValueError("manifest_fields_invalid")
@@ -87,15 +87,15 @@ class AgentManifestStore:
             raise ValueError("agent_name_invalid")
         if not isinstance(version, str) or not _VERSION.fullmatch(version):
             raise ValueError("semantic_version_invalid")
-        if action != "emit" or action not in WorkflowEngine.ALLOWED_ACTIONS:
+        if not isinstance(action, str) or action != "emit" or action not in WorkflowEngine.ALLOWED_ACTIONS:
             raise ValueError("agent_action_not_allowed")
         if (not isinstance(capabilities, list) or not 1 <= len(capabilities) <= 32
-                or len(set(capabilities)) != len(capabilities)
-                or any(not isinstance(item, str) or not _AGENT_ID.fullmatch(item) for item in capabilities)):
+                or any(not isinstance(item, str) or not _AGENT_ID.fullmatch(item) for item in capabilities)
+                or len(set(capabilities)) != len(capabilities)):
             raise ValueError("capabilities_invalid")
         if (not isinstance(permissions, list) or len(permissions) > 32
-                or len(set(permissions)) != len(permissions)
-                or any(not isinstance(item, str) or not _PERMISSION.fullmatch(item) for item in permissions)):
+                or any(not isinstance(item, str) or not _PERMISSION.fullmatch(item) for item in permissions)
+                or len(set(permissions)) != len(permissions)):
             raise ValueError("permissions_invalid")
         normalized = {
             "agent_id": agent_id,
