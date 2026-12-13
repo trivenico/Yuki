@@ -117,12 +117,13 @@ class ControllerTests(unittest.TestCase):
     def test_desktop_brain_routes_clear_intent_to_catalog_specialist(self):
         self.provider.generate_chat = lambda *_args: (
             '{"tasks":[{"task_id":"market","description":"Estimate the market size",'
-            '"required_capabilities":["research"],"depends_on":[]}]}''
+            '"required_capabilities":["research"],"depends_on":[]}]}'
         )
         plan = self.controller.propose_agent_plan("Estimate the market size")
         self.assertEqual(len(plan.subtasks), 1)
         self.assertEqual(plan.subtasks[0].agent_id, "yuki_market_research")
         self.assertEqual(plan.subtasks[0].required_capabilities, ("market_research",))
+
     def test_task_listing_uses_authenticated_actor(self):
         plan = self.controller.propose_agent_plan("Research this topic")
         dispatched = self.controller.dispatch_agent_plan(plan.plan_id)
