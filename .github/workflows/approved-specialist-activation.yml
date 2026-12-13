@@ -15,6 +15,7 @@ on:
   push:
     branches: [main, integration/approved-specialist-activation]
     paths:
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
       - 'automation/agent_activation.py'
       - 'automation/specialist_worker.py'
       - 'api/agents.py'
