@@ -42,6 +42,7 @@ class _Worker:
         self.event = event
         self.results = list(results)
         self.calls = 0
+        self.worker_id = "test-worker"
 
     def run_once(self, *, lease_seconds):
         assert lease_seconds == 180
@@ -86,6 +87,8 @@ def test_worker_process_recovers_expired_leases_and_polls_until_stop():
     assert engine.recovery_calls == 1
     assert engine.unknown_outcome_task_types == ("sandbox.execution.v1",)
     assert worker.calls == 1
+    assert engine.lock_acquired
+    assert engine.lock_released
 
 
 def test_worker_cleans_orphaned_container_before_recovering_expired_lease():
@@ -102,6 +105,7 @@ def test_worker_cleans_orphaned_container_before_recovering_expired_lease():
         ("recover", ("sandbox.execution.v1",))
     )
     assert engine.lock_released
+    assert engine.lock_acquired
 
 
 def test_worker_process_finishes_current_task_before_stopping():
@@ -111,6 +115,8 @@ def test_worker_process_finishes_current_task_before_stopping():
     run_worker(_runtime(engine, worker), stop_event=event, poll_interval=0.1)
     assert worker.calls == 1
     assert engine.recovery_calls == 1
+    assert engine.lock_acquired
+    assert engine.lock_released
 
 
 def test_worker_poll_interval_rejects_invalid_values():
