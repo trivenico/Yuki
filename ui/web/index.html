@@ -40,6 +40,26 @@
             <p class="integration-empty">Loading connected services…</p>
           </div>
         </section>
+        <section class="specialist-audit-panel" aria-labelledby="specialist-audit-heading">
+          <div class="integration-heading">
+            <span id="specialist-audit-heading" class="section-label">SPECIALIST TOOL AUDIT</span>
+            <button id="refresh-specialist-audit" class="quiet-button" type="button">Verify status</button>
+          </div>
+          <div id="specialist-audit-status" class="specialist-audit-status" aria-live="polite">
+            <p class="integration-empty">Audit status loads after sign-in.</p>
+          </div>
+          <div class="specialist-audit-filters">
+            <label for="specialist-audit-agent">Specialist ID</label>
+            <input id="specialist-audit-agent" type="text" maxlength="80" autocomplete="off" placeholder="e.g. research">
+            <label for="specialist-audit-correlation">Correlation UUID</label>
+            <input id="specialist-audit-correlation" type="text" maxlength="36" autocomplete="off" placeholder="Optional invocation trace">
+            <button id="search-specialist-audit" class="integration-action" type="button">Search audit history</button>
+          </div>
+          <div id="specialist-audit-results" class="integration-list" aria-live="polite">
+            <p class="integration-empty">Audit history loads on request.</p>
+          </div>
+          <p class="provider-health-note">Read-only operational evidence. Full integrity verification scans the ledger and runs only when requested.</p>
+        </section>
         <p class="section-label">RECENT</p>
         <nav id="conversation-list" aria-label="Conversations"></nav>
         <div class="sidebar-bottom">

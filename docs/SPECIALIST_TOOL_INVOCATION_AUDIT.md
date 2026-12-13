@@ -57,3 +57,16 @@ All routes require an authenticated session with `agents:read` or
 expose capacity mutation, row deletion, export or archival. The runtime does
 not create an audit database automatically: the host provisions and injects
 the same store instance used by the invocation gateway.
+
+
+## Specialist audit console
+
+The authenticated web sidebar includes a Specialist Tool Audit panel. It loads
+capacity metadata after sign-in, supports manual capacity/integrity refresh,
+and lets an operator filter the latest 100 events by specialist ID or
+correlation UUID. Each event can open its invocation correlation trace. The
+console renders all event fields with text nodes, never HTML, and exposes no
+write, delete, reset or archive controls. Full chain verification is explicit
+because it scans the complete ledger and can be expensive for large histories.
+If the host has not injected an audit store, the panel reports the API as
+unavailable without blocking the rest of the application.
