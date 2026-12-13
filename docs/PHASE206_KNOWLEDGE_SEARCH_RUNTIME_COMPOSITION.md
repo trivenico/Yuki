@@ -38,6 +38,24 @@ agent_loop = AgentExecutionLoop(agent_model, tool_protocol)
 
 The application passes this `agent_loop` to `build_conversation_runtime`. The caller's `tools_for_user(user)` function adds `knowledge_search_schema` only for users whose host-side capability policy permits Knowledge Search. The agent loop independently rejects calls for tools not exposed in the current request, and the guarded runtime independently requires the trusted `ToolExecutionContext`.
 
+## Unified capability binding
+
+For Knowledge Search, prefer build_knowledge_search_capability(...) over
+wiring the protocol builder and schema callback independently. The returned
+KnowledgeSearchCapability owns both surfaces:
+
+- Pass capability.protocol to AgentExecutionLoop (or the host conversation runtime).
+- Pass capability.tools_for_user directly as YukiConversationAPI(tools_for_user=...).
+- Supply enabled_for_user(user) from the host's authoritative per-user
+  capability policy. It must return the literal boolean True; exceptions and
+  all other values deny schema exposure.
+- The same policy object authorizes runtime dispatch and schema exposure.
+  The handler independently validates the live session, actor and workspace.
+
+The method returns a deep copy of the schema so request code cannot mutate
+future advertisements. This binding covers Knowledge Search only; it does not
+automatically authorize or advertise unrelated handlers.
+
 ## Security invariants
 
 - Actor and bearer session are sourced only from `ToolExecutionContext`; never from model arguments.
