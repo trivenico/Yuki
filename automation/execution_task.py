@@ -94,6 +94,7 @@ def execute_approved_task(
     verify_approval: ApprovalVerifier,
     audit: AuditWriter,
     consume_approval: Callable[[ExecutionApproval, SandboxExecutionTask], bool],
+    execution_id: str | None = None,
 ) -> Mapping[str, object]:
     """Verify exact-task approval, audit, then invoke the guarded sandbox once.
 
@@ -102,6 +103,10 @@ def execute_approved_task(
     sufficient. Audit-start failure prevents execution.
     """
     task.validate()
+    if execution_id is not None and (
+        not isinstance(execution_id, str) or not _TASK_ID.fullmatch(execution_id)
+    ):
+        raise ValueError("execution_id must be a bounded durable task identifier")
     if not isinstance(approval, ExecutionApproval):
         raise TypeError("approval must be an ExecutionApproval")
     if not _APPROVAL_ID.fullmatch(approval.approval_id or ""):
@@ -140,7 +145,7 @@ def execute_approved_task(
             timeout=task.timeout_seconds,
             write_workspace=task.write_workspace,
             max_output_bytes=task.max_output_bytes,
-            task_id=task.task_id,
+            task_id=execution_id or task.task_id,
         )
     except Exception as execution_error:
         # Docker timeout/termination errors do not prove that the process had
@@ -320,6 +325,7 @@ class DurableSandboxExecutionWorker:
                 task, approval, sandbox=self.sandbox,
                 verify_approval=self.verify_approval, audit=self.audit,
                 consume_approval=self.consume_approval,
+                execution_id=claimed["id"],
             )
             try:
                 return self.engine.complete(
