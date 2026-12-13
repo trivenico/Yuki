@@ -95,10 +95,14 @@ class DesktopCompanionController:
         )
 
     def run_worker_cycle(self):
-        """Run one bounded worker cycle after an explicit authenticated action."""
-        self._require_live_session()
+        """Run one bounded worker cycle after explicit authenticated approval."""
+        actor_id = self._require_live_session()
         if self.worker_supervisor is None:
             raise RuntimeError("The supervised desktop worker is not configured.")
+        if self.application.task_runtime is None or not self.application.task_runtime.is_authorized(
+            actor_id=actor_id, action="task:approve", resource_id="",
+        ):
+            raise PermissionError("The current session cannot run approved specialist work.")
         return self.worker_supervisor.run_cycle()
 
     def list_tasks(self, *, state: str | None = None, limit: int = 50):
