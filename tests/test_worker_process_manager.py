@@ -77,6 +77,7 @@ class FakeProcessAdapter:
         handle = FakeHandle()
         handle.target = target
         handle.stop_event = stop_event
+        handle.ready_event = ready_event
         handle.worker_id = worker_id
         if self.exit_immediately:
             handle.alive = False
