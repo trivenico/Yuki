@@ -109,6 +109,48 @@ class CompanionSkillAgentTests(unittest.TestCase):
         agent = YukiCoreAgent([TimeSkill()], PermissionGate(lambda _: True))
         self.assertEqual(agent.run_skill("shell").stage, "blocked")
 
+    def test_skill_invocation_audit_records_only_metadata(self):
+        events = []
+        agent = YukiCoreAgent(
+            [TimeSkill()], PermissionGate(lambda _: True),
+            audit=lambda action, status: events.append((action, status)),
+        )
+        result = agent.run_skill("time", "private argument")
+        self.assertTrue(result.ok)
+        self.assertEqual(events, [("skill:time:invoke", "completed")])
+        self.assertNotIn("private argument", repr(events))
+
+    def test_denied_invalid_and_unknown_skill_invocations_are_audited(self):
+        events = []
+        agent = YukiCoreAgent(
+            [TimeSkill()], PermissionGate(),
+            audit=lambda action, status: events.append((action, status)),
+        )
+        denied = agent.run_skill("time", "secret")
+        invalid = agent.run_skill("time", object())
+        missing = agent.run_skill("unknown")
+        self.assertEqual(denied.stage, "permission_denied")
+        self.assertEqual(invalid.stage, "invalid_argument")
+        self.assertEqual(missing.stage, "blocked")
+        self.assertEqual(events, [
+            ("skill:time:invoke", "denied"),
+            ("skill:time:invoke", "invalid"),
+            ("skill:unknown:invoke", "blocked"),
+        ])
+        self.assertNotIn("secret", repr(events))
+
+    def test_audit_sink_failure_does_not_grant_or_change_skill_execution(self):
+        denied = YukiCoreAgent(
+            [TimeSkill()], PermissionGate(),
+            audit=lambda *_: (_ for _ in ()).throw(OSError("audit unavailable")),
+        )
+        self.assertEqual(denied.run_skill("time").stage, "permission_denied")
+        allowed = YukiCoreAgent(
+            [TimeSkill()], PermissionGate(lambda _: True),
+            audit=lambda *_: (_ for _ in ()).throw(OSError("audit unavailable")),
+        )
+        self.assertTrue(allowed.run_skill("time").ok)
+
     def test_file_skill_lists_only_inside_workspace(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -105,6 +105,13 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIs(
                 kwargs["approved_skill_runtime"].registry, registry
             )
+            self.assertTrue(callable(kwargs["audit"]))
+            kwargs["audit"]("skill:time:invoke", "completed")
+            self.assertTrue(runtime.skill_approval_audit.verify_chain())
+            self.assertEqual(
+                runtime.skill_approval_audit.list_events()[0]["skill_id"],
+                "skill:time:invoke",
+            )
             gate = kwargs["permission_gate"]
             self.assertTrue(gate.request("skill:test", "test approval", "low"))
 

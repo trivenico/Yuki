@@ -171,15 +171,16 @@ def build_yuki_application_runtime(
                 str(workspace / "skill-approval-audit.sqlite3")
             )
 
-            def audit_skill_invocation(_action: str, status: str) -> None:
-                event_type = "executed" if status == "completed" else (
-                    "execution_failed" if status in {"execution_failed", "skill_failed"} else "denied"
+            def audit_skill_invocation(action: str, status: str) -> None:
+                event_type = "executed" if status in {"completed", "executed"} else (
+                    "execution_failed" if status in {"failed", "execution_failed", "skill_failed"} else "denied"
                 )
+                safe_action = action if isinstance(action, str) and action.strip() else "skill:invoke"
                 skill_approval_audit.append(
                     event_type=event_type,
                     pending_id=uuid.uuid4().hex,
                     actor=owner_id,
-                    skill_id="skill:invoke",
+                    skill_id=safe_action[:120],
                 )
 
             approved_skill_runtime = ApprovedSkillRuntime(
@@ -192,6 +193,7 @@ def build_yuki_application_runtime(
                 registry=registry,
                 permission_gate=PermissionGate(skill_approver),
                 approved_skill_runtime=approved_skill_runtime,
+                audit=audit_skill_invocation,
             )
         consent_store = MemoryConsentStore(workspace / "memory-consent.json")
         memory_for_owner = OwnerMemoryContextFactory(
