@@ -852,6 +852,35 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(provider.prompts, ["hello"])
         self.assertTrue(provider.closed)
 
+    def test_provider_test_reports_health_store_failure_without_crashing(self):
+        provider = FakeProvider(answer="YUKI_CONNECTION_OK")
+
+        class Runtime:
+            def __init__(self):
+                self.adapter = SimpleNamespace(provider=provider)
+                self.closed = False
+            def record_provider_probe(self, *, available):
+                raise OSError("health database unavailable")
+            def provider_health(self):
+                raise OSError("health database unavailable")
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime):
+            code = run_cli(
+                ["provider-test"],
+                config_loader=lambda: {"workspace": "/tmp/yuki-provider-health-test"},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertTrue(report["verified"])
+        self.assertTrue(report["health_store_error"])
+        self.assertIsNone(report["health"])
+        self.assertTrue(runtime.closed)
+
     def test_default_provider_test_persists_live_probe_in_shared_runtime(self):
         provider = FakeProvider(answer="YUKI_CONNECTION_OK")
 
