@@ -1,0 +1,42 @@
+name: Linux host sandbox policy diagnostics
+on:
+  pull_request:
+    paths:
+      - 'core/linux_host_verifier.py'
+      - 'core/linux_host_evidence.py'
+      - 'core/cgroup_evidence.py'
+      - 'core/sandbox_policy.py'
+      - 'core/sandbox_runtime.py'
+      - 'tests/test_linux_host_verifier.py'
+      - 'docs/ISOLATED_EXECUTION_THREAT_MODEL.md'
+      - '.github/workflows/linux-host-sandbox-diagnostics.yml'
+  push:
+    branches: [main, diagnostics/linux-host-sandbox-policy-verifier]
+    paths:
+      - 'core/linux_host_verifier.py'
+      - 'core/linux_host_evidence.py'
+      - 'core/cgroup_evidence.py'
+      - 'core/sandbox_policy.py'
+      - 'core/sandbox_runtime.py'
+      - 'tests/test_linux_host_verifier.py'
+      - 'docs/ISOLATED_EXECUTION_THREAT_MODEL.md'
+      - '.github/workflows/linux-host-sandbox-diagnostics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-host-sandbox-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile Linux host diagnostics
+        run: python -m compileall -q core/linux_host_verifier.py core/linux_host_evidence.py core/cgroup_evidence.py tests/test_linux_host_verifier.py
+      - name: Run Linux host verifier tests
+        run: python -m unittest discover -s tests -p 'test_linux_host_verifier.py' -v
