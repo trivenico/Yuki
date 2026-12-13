@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from automation.execution_task import EXECUTION_TASK_TYPE
 from automation.sandbox_execution_runtime import (
     SandboxExecutionRuntime,
     build_sandbox_execution_runtime,
@@ -49,7 +50,7 @@ def run_worker(
     if not 0.1 <= poll_interval <= 30:
         raise ValueError("poll_interval must be between 0.1 and 30 seconds")
 
-    recovered = runtime.engine.recover_expired_leases()
+    recovered = runtime.engine.recover_expired_leases(\n        unknown_outcome_task_types=(EXECUTION_TASK_TYPE,),\n    )
     if recovered:
         _LOG.warning("Marked %d expired sandbox task lease(s) for reconciliation", recovered)
     _LOG.info("Sandbox worker started")
