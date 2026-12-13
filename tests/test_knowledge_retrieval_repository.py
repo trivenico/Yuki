@@ -51,8 +51,20 @@ class KnowledgeRetrievalRepositoryTests(unittest.TestCase):
         def verify(token, workspace, source, path, identity, digest):
             return (token == "live-session" and identity == self.identity
                     and digest == hashlib.sha256(self.source_bytes).hexdigest())
+        # Retrieval tests use predeclared fixture chunks; parser provenance
+        # is exercised by the dedicated generation-repository test suite.
+        # Keep the required trust-boundary callback explicit rather than
+        # weakening the production constructor contract.
         self.generation_repo = KnowledgeGenerationRepository(
-            self.db, authorize=authorize, verify_source=verify,
+            self.db,
+            authorize=authorize,
+            verify_source=verify,
+            verify_parsed_chunks=lambda source_bytes, parser_id, parser_version, chunks: (
+                source_bytes == self.source_bytes
+                and parser_id == "plain"
+                and parser_version == "1"
+                and len(chunks) == 2
+            ),
         )
         self.authorize_calls = []
         def read_authorize(token, workspace, source, action, revision):
