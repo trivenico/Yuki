@@ -344,6 +344,44 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(snapshot[0]["provider_id"], "ollama")
         self.assertEqual(snapshot[0]["outcome_count"], 1)
 
+    def test_observed_handler_fails_closed_when_provider_identity_is_invalid(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "invalid-provider-id.sqlite3"))
+        calls = []
+        probes = []
+        observed = observe_provider_handler(
+            lambda request: calls.append(request) or "must not run",
+            health_store=health,
+            provider_id="provider-a",
+            provider_id_resolver=lambda: "invalid provider id",
+            probe=lambda: probes.append(True) or True,
+            agent_id="research-agent",
+        )
+        with self.assertRaisesRegex(RuntimeError, "provider identity unavailable"):
+            observed("ordinary request")
+        self.assertEqual(calls, [])
+        self.assertEqual(probes, [])
+        self.assertEqual(health.snapshot(), [])
+
+    def test_observed_handler_tracks_provider_identity_across_selection_changes(self):
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-switch-health.sqlite3"))
+        active = {"id": "openai"}
+        health.record_probe(provider_id="openai", available=True)
+        health.record_probe(provider_id="ollama", available=True)
+        observed = observe_provider_handler(
+            lambda request: "handled:" + request,
+            health_store=health,
+            provider_id="selected-provider",
+            provider_id_resolver=lambda: active["id"],
+            agent_id="research-agent",
+        )
+        self.assertEqual(observed("first"), "handled:first")
+        active["id"] = "ollama"
+        self.assertEqual(observed("second"), "handled:second")
+        by_provider = {item["provider_id"]: item for item in health.snapshot()}
+        self.assertEqual(set(by_provider), {"openai", "ollama"})
+        self.assertEqual(by_provider["openai"]["outcome_count"], 1)
+        self.assertEqual(by_provider["ollama"]["outcome_count"], 1)
+
     def test_observed_provider_handler_accepts_ordinary_text(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "ordinary-health.sqlite3"))
         health.record_probe(provider_id="provider-a", available=True)
