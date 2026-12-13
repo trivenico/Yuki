@@ -7,7 +7,17 @@ This is a review of the currently visible open-PR backlog and selected older PR 
 
 ## Latest integration progress — 2026-12-13
 
-- Current integration head at this documentation refresh: f69e4b0ba837cf906d586287e5121c43a4f67cf9 (PR #1498, 120 commits, 57 changed files; base cli/brain-command-surface).
+## Current recovery stack — 13 December 2026
+
+- PR #1572 is the current top-of-stack integration branch. It carries the canonical lightweight `main.py` dispatcher, the integrated terminal, the shared `YukiApplicationRuntime`, persistent CLI chat/Brain composition, authenticated web launcher, desktop dispatch, specialist governance/audit, and the accumulated worker/sandbox/security dependency chain.
+- `main.py` is intentionally a lazy dispatcher, not the place to import and initialize every subsystem. The interactive terminal and CLI use the shared application runtime; the web launcher owns its authenticated ASGI lifecycle. Keep service composition in `core/*_application_runtime.py` and `api/launcher.py`.
+- PR #1573 recovers the separate provider-health chain: manager-following adapters, bounded read-only live probes, exact provider attribution across switches, deterministic SQLite connection closure, and failed-probe outcome accounting. Its tests are committed, but exact-head CI was queued at the time of this update.
+- The earlier standalone PRs #1565, #1567, and #1571 overlap with capabilities already present in the larger #1572 branch. Do not merge them independently without comparing exact file contents and ancestry; keep them as review artifacts until their unique changes are reconciled.
+- Open PR metadata is not equivalent to tested functionality. The 500+ commit top-of-stack branch is a large integration candidate, not a release artifact. It must pass the complete quality matrix and security review before merge.
+- The 20 November 2026 completion estimate below is historical and must not be presented as the current completion percentage.
+
+
+- Historical integration head in the earlier review: f69e4b0ba837cf906d586287e5121c43a4f67cf9 (PR #1498, 120 commits, 57 changed files; base cli/brain-command-surface). The current top-of-stack recovery branch is `integration/web-audit-runtime-bootstrap` at a4f9d19f74072816c16fa26b8a372e5549ebfaae (PR #1572), with provider-health integration proposed separately in PR #1573.
 - main.py remains the stdlib-only canonical lazy launcher. Explicit commands dispatch through yuki_cli.py; no-argument startup enters integrated_terminal.py. Keep application composition and business logic outside the launcher.
 - The shared application runtime enforces the same 1–10 Brain step bound as the local Brain planner. The local worker runtime registers 100 specialist profiles across four bounded handler families; these are routing profiles, not 100 always-running processes.
 - Skill operations now include static AST scan, metadata-only JSON manifest discovery, exact-manifest-digest approval/revocation, persisted approval listing, and an approval-drift audit. The new skills approvals audit classifies current, stale, missing, and revoked manifests. Manifest approval remains metadata-only: it does not import, trust, register, or execute external Python.
