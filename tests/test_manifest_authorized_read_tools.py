@@ -76,6 +76,14 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         with self.assertRaises(PermissionError): self.handler(self.request())
         self.assertEqual(self.provider.prompts, [])
 
+    def test_rejects_duplicate_json_keys_and_non_finite_constants(self):
+        self.approve()
+        with self.assertRaisesRegex(ValueError, "JSON object"):
+            self.handler('{"task":"first","task":"second","tool_calls":[]}')
+        with self.assertRaisesRegex(ValueError, "JSON object"):
+            self.handler('{"task":"Review","tool_calls":[{"name":"workspace.read","arguments":{"path":NaN}}]}')
+        self.assertEqual(self.provider.prompts, [])
+
     def test_missing_activation_fails_closed(self):
         with self.assertRaises(PermissionError): self.handler(self.request())
         self.assertEqual(self.provider.prompts, [])
