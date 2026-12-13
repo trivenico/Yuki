@@ -1,10 +1,12 @@
 import os
 import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api import launcher
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 
 
 class ApiLauncherTests(unittest.TestCase):
@@ -71,6 +73,12 @@ class ApiLauncherTests(unittest.TestCase):
         ):
             launcher.create_app()
 
+        audit_store = captured["specialist_tool_audit_store"]
+        self.assertIsInstance(audit_store, SpecialistToolAuditStore)
+        self.assertEqual(
+            Path(audit_store.database_path),
+            Path(directory) / "specialist-tool-audit.sqlite3",
+        )
         consent = captured["memory_consent_store"]
         memory_factory = captured["memory_for_owner"]
         self.assertIsInstance(consent, MemoryConsentStore)
