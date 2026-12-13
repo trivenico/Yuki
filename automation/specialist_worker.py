@@ -82,6 +82,7 @@ def observe_provider_handler(
     health_store,
     provider_id: str,
     agent_id: str,
+    probe: Callable[[], bool] | None = None,
 ) -> Callable[[str], str]:
     """Gate specialist calls on fresh provider health and record bounded outcomes.
 
@@ -101,11 +102,23 @@ def observe_provider_handler(
         raise TypeError("health_store_invalid")
     validate_provider(provider_id)
     validate_agent(agent_id)
+    if probe is not None and not callable(probe):
+        raise TypeError("provider_probe_invalid")
 
     def observed(request: str) -> str:
         if (not isinstance(request, str) or not request.strip()
                 or len(request) > _MAX_INPUT_CHARS or "\x00" in request):
             raise ValueError("specialist input must be bounded non-empty text.")
+        if probe is not None:
+            try:
+                probe_available = probe() is True
+            except Exception:
+                probe_available = False
+            health_store.record_probe(
+                provider_id=provider_id, available=probe_available,
+            )
+            if not probe_available:
+                raise RuntimeError("specialist provider live probe failed.")
         if health_store.provider_available(provider_id) is not True:
             raise RuntimeError("specialist provider health gate is closed.")
         started = monotonic()
@@ -222,6 +235,7 @@ def build_handlers_from_provider_manager(
             handler = observe_provider_handler(
                 handler, health_store=provider_health_store,
                 provider_id=provider_ids[agent_id], agent_id=agent_id,
+                probe=getattr(cache[cache_key], "probe", None),
             )
         handlers[agent_id] = handler
     return handlers
