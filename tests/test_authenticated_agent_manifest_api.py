@@ -115,6 +115,29 @@ class AuthenticatedAgentManifestAPITests(unittest.TestCase):
         self.assertEqual([item["action"] for item in events["events"]],
                          ["submitted", "approved", "revoked"])
 
+    def test_governance_catalog_is_admin_only_and_includes_revoked_states(self):
+        submitted = self.catalog.submit(owner_id="owner-1", manifest=self.manifest)
+        self.catalog.review(
+            reviewer_id="admin-1", agent_id="research", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        self.catalog.revoke(
+            reviewer_id="admin-1", agent_id="research", version="1.0.0",
+            expected_digest=submitted["digest"],
+        )
+        status, result = self.request(
+            "GET", "/v1/agent-manifests/governance", "admin",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([item["state"] for item in result["manifests"]], ["revoked"])
+        self.assertEqual(result["manifests"][0]["reviewed_by"], "admin-1")
+        self.assertEqual(self.request(
+            "GET", "/v1/agent-manifests/governance", "owner",
+        )[0], 403)
+        self.assertEqual(self.request(
+            "POST", "/v1/agent-manifests/governance", "admin",
+        )[0], 405)
+
     def test_client_cannot_supply_owner_identity_or_read_without_permission(self):
         status, response = self.request(
             "POST", "/v1/agent-manifests", "owner",
