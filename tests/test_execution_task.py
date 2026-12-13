@@ -149,6 +149,7 @@ class ApprovedExecutionTaskTests(unittest.TestCase):
                 approval.task_fingerprint == task.fingerprint()
             ),
             audit=lambda _event: True,
+            consume_approval=lambda _approval, _task: True,
         )
         run = Mock(return_value={"returncode": 0, "stdout": "ok", "stderr": ""})
         self.sandbox.run = run
