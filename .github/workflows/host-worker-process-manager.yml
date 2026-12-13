@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'automation/worker_process_manager.py'
+      - 'automation/posix_multiprocessing_worker_adapter.py'
+      - 'automation/worker_host_bootstrap.py'
       - 'automation/specialist_worker_deployment.py'
       - 'automation/worker_supervisor.py'
       - 'automation/specialist_worker.py'
@@ -10,12 +12,13 @@ on:
       - 'automation/agent_catalog.py'
       - 'automation/agent_health.py'
       - 'tests/test_worker_process_manager.py'
+      - 'tests/test_posix_multiprocessing_worker_adapter.py'
       - 'tests/test_specialist_worker_deployment.py'
       - 'tests/test_worker_supervisor_service.py'
       - 'docs/AGENT_MANIFEST_CATALOG.md'
       - '.github/workflows/host-worker-process-manager.yml'
   push:
-    branches: [main, integration/host-worker-process-manager]
+    branches: [main, integration/posix-ready-worker-fleet]
     paths:
       - 'automation/worker_process_manager.py'
       - 'automation/worker_supervisor.py'
@@ -42,8 +45,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Compile process lifecycle modules and tests
+        run: python -m compileall -q automation/worker_process_manager.py automation/posix_multiprocessing_worker_adapter.py automation/worker_host_bootstrap.py automation/specialist_worker_deployment.py tests/test_worker_process_manager.py tests/test_posix_multiprocessing_worker_adapter.py tests/test_specialist_worker_deployment.py
       - name: Run process manager and supervisor lifecycle tests
         run: |
           python -m unittest discover -s tests -p 'test_worker_process_manager.py' -v
+          python -m unittest discover -s tests -p 'test_posix_multiprocessing_worker_adapter.py' -v
           python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v
           python -m unittest discover -s tests -p 'test_worker_supervisor_service.py' -v
