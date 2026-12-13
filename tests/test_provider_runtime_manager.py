@@ -45,6 +45,27 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(restored.config["provider"], "ollama")
             self.assertEqual(restored.catalog()[1]["selected"], True)
 
+    def test_selected_adapter_resolves_provider_after_explicit_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = {"provider": "openai"}
+            adapter = SimpleNamespace(provider=SimpleNamespace(name="initial"))
+            manager = ProviderRuntimeManager(
+                config, adapter, Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: SimpleNamespace(name=cfg["provider"]),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            first = selected.resolve_provider()
+            manager.select("ollama")
+            second = selected.resolve_provider()
+            self.assertIs(first, adapter.provider if first is second else first)
+            self.assertIs(second, adapter.provider)
+            self.assertEqual(second.name, "ollama")
+            manager.close()
+            with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
+                selected.resolve_provider()
+
     def test_unready_and_unimplemented_providers_are_rejected_without_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
             config = {"provider": "openai"}
