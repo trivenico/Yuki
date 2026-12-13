@@ -42,6 +42,25 @@ class AgentHealthStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.snapshot(stale_after_seconds=1)
 
+    def test_rejects_unhashable_ids_unbounded_iterables_and_invalid_status_types(self):
+        with self.assertRaises(ValueError):
+            self.store.heartbeat(worker_id="worker-a", agent_ids=({"bad": "id"},), status="running")
+        with self.assertRaises(ValueError):
+            self.store.heartbeat(worker_id="worker-a", agent_ids=(), status="running")
+        with self.assertRaises(ValueError):
+            self.store.heartbeat(worker_id="worker-a", agent_ids=(f"agent-{i}" for i in range(33)), status="running")
+        with self.assertRaises(ValueError):
+            self.store.heartbeat(worker_id="worker-a", agent_ids=("research",), status=["running"])
+
+    def test_future_heartbeat_is_not_treated_as_fresh(self):
+        self.store.heartbeat(worker_id="worker-a", agent_ids=("research",), status="running")
+        future = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE specialist_agent_heartbeats SET last_seen_at=?", (future,))
+        row = self.store.snapshot(stale_after_seconds=5)[0]
+        self.assertEqual(row["status"], "stale")
+        self.assertEqual(row["active_workers"], 0)
+
     def test_private_database_permissions_on_posix(self):
         import os
         if os.name == "posix":
