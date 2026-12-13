@@ -66,16 +66,12 @@ def build_manifest_authorized_read_handler(
         raise ValueError("allowed_tool_names_invalid")
     allow = frozenset(allowed_tool_names)
 
-    def effective_principal() -> ToolPrincipal:
+    def effective_principal(service: ToolPrincipal) -> ToolPrincipal:
+        # Pin authenticated service identity for the invocation, but re-resolve
+        # manifest grants before every privileged operation.
         binding = activation_registry.resolve(agent_id=agent_id)
         if binding is None:
             raise PermissionError("specialist_activation_unavailable")
-        service = principal_resolver()
-        if (not isinstance(service, ToolPrincipal)
-                or not isinstance(service.actor_id, str)
-                or not service.actor_id.strip()
-                or not isinstance(service.permissions, frozenset)):
-            raise ToolAuthorizationError("worker_service_principal_unavailable")
         return ToolPrincipal(
             actor_id=service.actor_id,
             permissions=frozenset(service.permissions.intersection(binding.permissions)),
@@ -125,8 +121,7 @@ def build_manifest_authorized_read_handler(
         try:
             if provider.is_available() is not True:
                 raise RuntimeError("specialist_provider_unavailable")
-            if effective_principal() is None:
-                raise ToolAuthorizationError("specialist_activation_unavailable")
+            effective_principal(service)
 
             evidence, evidence_bytes = [], 0
             for index, call in enumerate(calls):
@@ -143,7 +138,7 @@ def build_manifest_authorized_read_handler(
                     raise ToolInputError("specialist_tool_arguments_invalid")
 
                 # Re-resolve the activation and effective grants before each read.
-                effective = effective_principal()
+                effective = effective_principal(service)
                 required = _TOOL_PERMISSIONS[name]
                 if required not in effective.permissions:
                     audit(correlation_id, "tool_authorization", "denied", {
