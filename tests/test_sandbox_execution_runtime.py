@@ -1,5 +1,4 @@
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,8 +20,6 @@ class SandboxExecutionRuntimeTests(unittest.TestCase):
         self._write_docker_stub(rootless=True)
 
     def _write_docker_stub(self, *, rootless):
-        import json
-
         security = ["name=seccomp"]
         if rootless:
             security.insert(0, "name=rootless")
