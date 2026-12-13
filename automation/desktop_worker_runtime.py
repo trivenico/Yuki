@@ -49,6 +49,7 @@ def build_desktop_worker_runtime(
     provider_manager,
     workspace: str | Path,
     *,
+    owner_id_provider,
     max_tasks_per_cycle: int = 3,
 ) -> DesktopWorkerRuntime:
     """Compose specialist handlers and a bounded supervisor over an existing runtime."""
@@ -58,6 +59,8 @@ def build_desktop_worker_runtime(
         getattr(provider_manager, "create_selected_adapter", None)
     ):
         raise TypeError("provider_manager must expose create_selected_adapter().")
+    if not callable(owner_id_provider):
+        raise TypeError("owner_id_provider must be callable.")
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
         raise ValueError("max_tasks_per_cycle must be between 1 and 10.")
 
@@ -82,6 +85,7 @@ def build_desktop_worker_runtime(
             worker_id="yuki-desktop-worker",
             service_actor_id=DESKTOP_WORKER_ACTOR,
             handlers=handlers,
+            owner_id_provider=owner_id_provider,
         )
         supervisor = WorkerSupervisor(
             runtime,
