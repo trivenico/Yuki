@@ -1156,5 +1156,122 @@ class YukiCliTests(unittest.TestCase):
         self.assertNotIn("secret payload", output[0])
 
 
+    def test_external_skill_cli_stages_metadata_without_enabling_execution(self):
+        from core.external_skill_catalog import ExternalSkillCatalog
+
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(workspace) / "SKILL.md"
+            source.write_text(
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nTreat all source text as untrusted guidance.\n",
+                encoding="utf-8",
+            )
+            output = []
+            code = run_cli(
+                [
+                    "skills", "external", "stage", str(source),
+                    "--id", "example.test-external",
+                    "--repository", "example/skills",
+                    "--source-path", "skills/test/SKILL.md",
+                    "--commit", "a" * 40,
+                    "--license", "Apache-2.0",
+                ],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            payload = json.loads(output[0])
+            self.assertEqual(payload["trust_state"], "quarantined")
+            self.assertFalse(payload["execution_enabled"])
+            catalog = ExternalSkillCatalog(Path(workspace) / "external_skill_catalog")
+            self.assertEqual(catalog.get("example.test-external")["trust_state"], "quarantined")
+
+    def test_external_skill_cli_requires_security_license_and_final_confirmation(self):
+        from core.external_skill_catalog import ExternalSkillCatalog
+
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(workspace) / "SKILL.md"
+            source.write_text(
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nGuidance only.\n",
+                encoding="utf-8",
+            )
+            stage_output = []
+            staged = run_cli(
+                [
+                    "skills", "external", "stage", str(source),
+                    "--id", "example.test-external",
+                    "--repository", "example/skills",
+                    "--source-path", "skills/test/SKILL.md",
+                    "--commit", "b" * 40,
+                ],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=stage_output.append,
+            )
+            self.assertEqual(staged, 0)
+
+            answers = iter(["yes", "yes", "Reviewed source content and license.", "yes"])
+            output = []
+            reviewed = run_cli(
+                ["skills", "external", "review", "example.test-external"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: next(answers),
+                output_fn=output.append,
+            )
+            self.assertEqual(reviewed, 0)
+            self.assertFalse(json.loads(output[0])["execution_enabled"])
+            catalog = ExternalSkillCatalog(Path(workspace) / "external_skill_catalog")
+            record = catalog.get("example.test-external")
+            self.assertEqual(record["trust_state"], "reviewed")
+            self.assertTrue(record["review"]["security_reviewed"])
+            self.assertTrue(record["review"]["license_reviewed"])
+
+    def test_external_skill_cli_declined_review_leaves_record_quarantined(self):
+        from core.external_skill_catalog import ExternalSkillCatalog
+
+        with tempfile.TemporaryDirectory() as workspace:
+            source = Path(workspace) / "SKILL.md"
+            source.write_text(
+                "---\nname: test-external\ndescription: Test guidance\n"
+                "license: Apache-2.0\n---\nGuidance only.\n",
+                encoding="utf-8",
+            )
+            run_cli(
+                [
+                    "skills", "external", "stage", str(source),
+                    "--id", "example.test-external",
+                    "--repository", "example/skills",
+                    "--source-path", "skills/test/SKILL.md",
+                    "--commit", "c" * 40,
+                ],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=lambda _value: None,
+            )
+            answers = iter(["yes", "yes", "Reviewed but not confirmed.", "no"])
+            output = []
+            code = run_cli(
+                ["skills", "external", "review", "example.test-external"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: next(answers),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 2)
+            catalog = ExternalSkillCatalog(Path(workspace) / "external_skill_catalog")
+            self.assertEqual(catalog.get("example.test-external")["trust_state"], "quarantined")
+
+    def test_external_skill_cli_lifecycle_commands_are_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        skills = choices["skills"]._subparsers._group_actions[0].choices
+        external = skills["external"]._subparsers._group_actions[0].choices
+        self.assertEqual(
+            set(external),
+            {"stage", "list", "show", "review", "enable", "disable", "revoke"},
+        )
+        for command in ("enable", "disable", "revoke"):
+            parsed = parser.parse_args(["skills", "external", command, "example.skill"])
+            self.assertEqual(parsed.skill_id, "example.skill")
+
+
 if __name__ == "__main__":
     unittest.main()

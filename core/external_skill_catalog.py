@@ -18,7 +18,7 @@ from threading import RLock
 from typing import Any
 
 from core.portable_paths import data_root
-from core.skill_packs import read_skill_pack
+from core.skill_packs import read_skill_pack_bytes
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,95}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40,64}$")
@@ -159,7 +159,7 @@ class ExternalSkillCatalog:
             raise ValueError("source_commit_must_be_immutable_git_sha")
         if not isinstance(license_id, str) or not 1 <= len(license_id) <= 80:
             raise ValueError("invalid_license_identifier")
-        manifest = read_skill_pack(path)
+        manifest = read_skill_pack_bytes(raw, path.suffix)
         digest = hashlib.sha256(raw).hexdigest()
         now = _now()
         record = {
