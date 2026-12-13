@@ -102,7 +102,7 @@ class SkillRegistry:
         configured_github_roots = [root]
         if github_allowed_roots:
             configured_github_roots.extend(Path(item).expanduser().resolve() for item in github_allowed_roots)
-        registry = cls((
+        builtin_skills = (
             TimeSkill(), SystemSkill(), FileSkill(root), InterviewSkill(), CourseCoachSkill(), WebSkill(allowed_hosts=web_allowed_hosts),
             GmailReadSkill(enabled=gmail_enabled, credentials_path=gmail_credentials, token_path=gmail_token),
             DeepReadSkill(allowed_hosts=web_allowed_hosts),
@@ -117,7 +117,13 @@ class SkillRegistry:
             FinancialManagerSkill(root), HealthAgentSkill(root), HomeSecuritySkill(root),
             MessagingExpandedSkill(root), TieredAutonomySkill(root),
             RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
-        ))
+        )
+        registry = cls(builtin_skills)
+        # Trust is bound to the exact objects created by this first-party factory.
+        # Anything registered later (packs/plugins) is not implicitly trusted.
+        registry.trusted_builtin_instances = {
+            skill.name: skill for skill in builtin_skills
+        }
         # Only first-party defaults are exempt from persistent external-skill
         # review. Installed packs and dynamically loaded plugins are not.
         registry._trusted_builtin_instances = {
@@ -137,7 +143,12 @@ class SkillRegistry:
                     "error": f"skill pack could not be registered ({type(exc).__name__})",
                 })
         if plugin_discovery_enabled:
-            loader = PluginLoader(enabled=True, trusted_modules=trusted_plugin_modules)
+            # Importing a Python module executes it with Yuki's privileges. The
+            # legacy loader has no persistent manifest approval or isolation
+            # boundary, so production composition must not activate it.
+            raise ValueError(
+                "plugin_discovery_requires_persistent_approval_and_isolation"
+            )
             discovered = loader.discover()
             for skill in discovered["loaded"]:
                 if skill.name not in registry._skills:
