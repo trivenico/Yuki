@@ -6,6 +6,7 @@ on:
       - 'automation/specialist_worker.py'
       - 'api/agents.py'
       - 'api/runtime.py'
+      - 'docs/AGENT_MANIFEST_CATALOG.md'
       - 'tests/test_agent_activation.py'
       - 'tests/test_specialist_worker.py'
       - 'tests/test_authenticated_agent_activation_api.py'
