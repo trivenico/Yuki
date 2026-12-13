@@ -127,6 +127,7 @@ class AgentExecutionLoop:
         on_text_delta: Callable[[str], None] | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
         execution_context: ToolExecutionContext | None = None,
+        tool_protocol: StructuredToolProtocol | None = None,
     ) -> AgentExecutionResult:
         if cancellation_requested is not None and not callable(cancellation_requested):
             raise TypeError("cancellation_requested must be callable.")
@@ -141,8 +142,11 @@ class AgentExecutionLoop:
             raise ValueError("system_text must be text of at most 10000 characters.")
         if not isinstance(tools, (list, tuple)) or len(tools) > 32:
             raise ValueError("tools must contain at most 32 definitions.")
+        protocol = self.tool_protocol if tool_protocol is None else tool_protocol
+        if not isinstance(protocol, StructuredToolProtocol):
+            raise TypeError("tool_protocol must be a StructuredToolProtocol.")
         advertised_tool_names = self._advertised_tool_names(tools)
-        registered_tool_names = self.tool_protocol.registered_tool_names
+        registered_tool_names = protocol.registered_tool_names
         if not advertised_tool_names.issubset(registered_tool_names):
             raise ValueError("advertised tools must have registered guarded handlers.")
         if not isinstance(history, (list, tuple)) or len(history) > 126:
@@ -296,8 +300,8 @@ class AgentExecutionLoop:
 
             messages.append({"role": "assistant", "content": text or encoded_envelope})
             try:
-                results = self.tool_protocol.dispatch(encoded_envelope, execution_context=execution_context)
-                formatted = self.tool_protocol.format_results(results)
+                results = protocol.dispatch(encoded_envelope, execution_context=execution_context)
+                formatted = protocol.format_results(results)
             except Exception as exc:
                 self._event("agent.tool_dispatch_failed", error_type=type(exc).__name__)
                 raise AgentExecutionError("guarded tool dispatch failed.") from exc
