@@ -9,7 +9,7 @@ import unittest
 from core.approved_skill_runtime import ApprovedSkillRuntime
 from core.approved_skill_wiring import SkillApprovalStore
 from core.guarded_skill_runtime import OneShotSkillApprovals
-from skills.metadata_discovery import discover_skill_manifests
+from dataclasses import replace
 
 
 class Registry:
@@ -48,7 +48,6 @@ class PersistentReviewBoundaryTests(unittest.TestCase):
             "permissions": [],
             "entrypoint": "weather.py",
         }), encoding="utf-8")
-        self.candidate = discover_skill_manifests(self.root)[0]
         self.registry = Registry()
         self.skill = UnreviewedSkill()
         self.registry.register(self.skill)
@@ -57,6 +56,7 @@ class PersistentReviewBoundaryTests(unittest.TestCase):
         self.runtime = ApprovedSkillRuntime(
             self.registry, self.store, invocation_approvals=self.approvals,
         )
+        self.candidate = self.runtime.discover(self.root)[0]
 
     def test_one_shot_approval_cannot_replace_persistent_review(self):
         with self.assertRaises(ValueError):
@@ -86,6 +86,24 @@ class PersistentReviewBoundaryTests(unittest.TestCase):
         self.registry.items["weather"] = UnreviewedSkill()
         with self.assertRaises(ValueError):
             self.runtime.approve_invocation("weather", "run")
+
+    def test_manifest_change_after_discovery_blocks_wiring(self):
+        self.store.approve(self.candidate, approved_by="operator")
+        (self.root / "weather.skill.json").write_text(json.dumps({
+            "name": "weather", "description": "Changed after review",
+            "risk": "low", "permissions": [], "entrypoint": "weather.py",
+        }), encoding="utf-8")
+        wired = self.runtime.wire_approved((self.candidate,), {"weather": self.skill})
+        self.assertEqual(wired, ())
+        self.assertIsNone(self.registry.get("weather"))
+        self.assertEqual(self.skill.calls, 0)
+
+    def test_fabricated_candidate_is_not_accepted_as_discovery_evidence(self):
+        self.store.approve(self.candidate, approved_by="operator")
+        forged = replace(self.candidate, description="caller-supplied candidate")
+        wired = self.runtime.wire_approved((forged,), {"weather": self.skill})
+        self.assertEqual(wired, ())
+        self.assertIsNone(self.registry.get("weather"))
 
     def test_only_persistently_reviewed_candidate_can_be_wired(self):
         self.store.approve(self.candidate, approved_by="operator")
