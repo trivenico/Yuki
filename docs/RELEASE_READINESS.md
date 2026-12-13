@@ -3,6 +3,14 @@
 **Snapshot:** 20 November 2026  
 **Overall estimate:** approximately **40% of the intended personal-assistant MVP**. This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
 
+**Current status update: 13 December 2026**
+
+The 40% estimate and workstream percentages below are a historical 20 November snapshot, not a current measurement. The latest integration candidate is PR #1572, with provider-health hardening proposed in stacked PR #1573. These branches are still drafts; their GitHub Actions runs were queued at the latest inspection. No release gate is complete on the basis of commits or queued workflows.
+
+Current implementation evidence on the integration branch includes a lightweight canonical `main.py` dispatcher, shared local Brain/conversation runtime, persistent CLI chat, authenticated web startup, desktop dispatch, a 100-profile specialist catalog, and durable approval-gated worker foundations. Provider live-probe attribution and failed-probe telemetry are being integrated separately. This is not yet proof of a usable production release.
+
+**Current release decision: NOT READY.** Do not merge the integration stack or distribute a production build until the exact candidate passes the complete CI matrix, fresh-install acceptance, provider setup and inference tests, data backup/restore drills, security review, and the Gate A requirements below. Gate B and Gate C remain separate milestones.
+
 ## What the percentage means
 
 | Workstream | Estimated completion | Evidence / remaining gap |
