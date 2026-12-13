@@ -95,7 +95,7 @@ def test_worker_cleans_orphaned_container_before_recovering_expired_lease():
     event = _StopAfterWait()
     engine = _Engine(recovered=1)
     engine.expired_tasks = [{
-        "payload": {"task": {"task_id": "expired-task-1"}},
+        "id": "expired-task-1",
     }]
     worker = _Worker(event, [])
     runtime = _runtime(engine, worker)
