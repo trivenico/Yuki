@@ -51,7 +51,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         build_provider.assert_called_once()
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")
-        build_workers.assert_called_once_with(directory, provider=provider)
+        build_workers.assert_called_once_with(Path(directory), provider=provider)
 
     def test_factory_rejects_step_limit_above_planner_bound(self):
         with tempfile.TemporaryDirectory() as directory, patch(

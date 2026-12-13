@@ -35,6 +35,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("web", help="Start the authenticated local browser interface")
     sub.add_parser("desktop", help="Start the native Yuki desktop application")
 
+    agents = sub.add_parser("agents", help="Inspect registered Yuki specialist profiles")
+    agent_commands = agents.add_subparsers(dest="agent_command", required=True)
+    catalog = agent_commands.add_parser("catalog", help="Inspect the built-in specialist catalog")
+    catalog_commands = catalog.add_subparsers(dest="catalog_command", required=True)
+    catalog_commands.add_parser("list", help="List all bounded specialist profiles")
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -163,6 +169,26 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "agents" and args.agent_command == "catalog":
+        try:
+            from automation.specialist_catalog import specialist_catalog
+            profiles = [
+                {
+                    "agent_id": item.agent_id,
+                    "name": item.name,
+                    "capability": item.capability,
+                    "family": item.family,
+                    "focus": item.focus,
+                }
+                for item in specialist_catalog()
+            ]
+            _write_json(profiles, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki specialist catalog failed ({type(exc).__name__}).")
+            return 4
+
 
     if args.command == "auth" and args.auth_command == "bootstrap-admin":
         try:

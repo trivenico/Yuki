@@ -307,3 +307,13 @@ yuki chat
 ```
 
 The installed CLI creates a user-owned configuration from packaged safe defaults on first use. See [installation and provider setup](docs/INSTALLATION.md). This packaging milestone provides the stable CLI entry point; it does not make the broader agent runtime, desktop application, or product production-ready.
+
+## Inspect the specialist catalog
+
+The built-in catalog contains 100 bounded specialist profiles across research, coding, testing, and reporting. These are routing profiles, not 100 permanently running model processes. List the catalog without loading a provider or executing tasks:
+
+```sh
+python main.py agents catalog list
+```
+
+The canonical `main.py` launcher dispatches this read-only command through the CLI. Specialist task execution remains supervised and requires explicit operator approval; listing profiles does not start workers or grant permissions.

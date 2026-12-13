@@ -5,6 +5,7 @@ from pathlib import Path
 from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 
+from automation.specialist_catalog import specialist_catalog
 from automation.local_worker_runtime import (
     LOCAL_OPERATOR_ACTOR,
     WORKER_SERVICE_ACTOR,
@@ -28,7 +29,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(built.operator_actor_id, LOCAL_OPERATOR_ACTOR)
             self.assertEqual(
                 set(built.supervisor.worker.handlers),
-                {"research", "coding", "testing", "reporting"},
+                {"research", "coding", "testing", "reporting"}
+                | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
 
@@ -56,7 +58,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertEqual(
                 set(built.supervisor.worker.handlers),
-                {"research", "coding", "testing", "reporting"},
+                {"research", "coding", "testing", "reporting"}
+                | {item.agent_id for item in specialist_catalog()},
             )
             self.assertEqual(manager.calls, [
                 (("text",), ("ollama",), True),
@@ -64,8 +67,23 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             ])
 
     def test_local_runtime_requires_cloud_opt_in_for_selected_cloud_provider(self):
-        from yuki_providers import ProviderManager
-        manager = ProviderManager(environ={"OPENAI_API_KEY": "test-only-key"})
+        class CloudManager:
+            def __init__(self):
+                self.calls = []
+
+            def current(self):
+                return type("ProviderSelection", (), {"name": "openai"})()
+
+            def create_selected_adapter(self):
+                return FakeProvider()
+
+            def create_routed_adapter(self, *, required, preference, allow_cloud):
+                self.calls.append((required, preference, allow_cloud))
+                if "openai" in preference and not allow_cloud:
+                    raise LookupError("cloud provider requires explicit opt-in")
+                return FakeProvider()
+
+        manager = CloudManager()
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(LookupError):
                 build_local_worker_runtime(directory, provider_manager=manager)
@@ -74,8 +92,10 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertEqual(
                 set(built.supervisor.worker.handlers),
-                {"research", "coding", "testing", "reporting"},
+                {"research", "coding", "testing", "reporting"}
+                | {item.agent_id for item in specialist_catalog()},
             )
+            self.assertTrue(all(call[2] is True for call in manager.calls[-4:]))
 
     def test_local_runtime_rejects_ambiguous_provider_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
