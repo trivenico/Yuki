@@ -23,6 +23,32 @@ class WorkflowRunStoreTests(unittest.TestCase):
             idempotency_key=key, workflow_name="release-check", definition=self.definition
         )
 
+    def test_definitions_and_event_payloads_require_strict_bounded_json(self):
+        invalid_values = [
+            float("nan"), float("inf"), 2**80, ("tuple",), object(),
+            [None] * 1_001,
+        ]
+        nested = "leaf"
+        for _ in range(10):
+            nested = [nested]
+        invalid_values.append(nested)
+        for index, value in enumerate(invalid_values):
+            definition = [{
+                "name": "review", "action": "emit", "argument": value,
+                "requires_approval": True,
+            }]
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.store.create(
+                    idempotency_key=f"invalid-definition-{index}",
+                    workflow_name="release-check", definition=definition,
+                )
+        queued = self.create(key="strict-event-payload")
+        with self.assertRaises(ValueError):
+            self.store.append_task_event(
+                queued.run_id, kind="task.progress", actor_id="worker",
+                payload={"non_finite": float("nan")}, expected_version=queued.version,
+            )
+
     def test_create_and_idempotent_retry(self):
         first = self.create()
         second = self.create()
