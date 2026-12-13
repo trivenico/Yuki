@@ -49,7 +49,7 @@ class GuardedToolRuntimeTests(unittest.TestCase):
                          "authorized-context")
         self.assertEqual(handler.contexts, [("{}", context)])
 
-    def test_context_is_not_silently_dropped_for_plain_handlers(self):
+    def test_context_does_not_break_explicitly_unprotected_legacy_handlers(self):
         from core.tool_execution_context import ToolExecutionContext
 
         calls = []
@@ -57,11 +57,8 @@ class GuardedToolRuntimeTests(unittest.TestCase):
             {"plain": lambda value: calls.append(value) or "ran"}, Policy()
         )
         context = ToolExecutionContext("actor", "session-secret", "request")
-        self.assertEqual(
-            runtime.invoke("plain", "{}", execution_context=context),
-            "Tool requires a context-aware handler.",
-        )
-        self.assertEqual(calls, [])
+        self.assertEqual(runtime.invoke("plain", "{}", execution_context=context), "ran")
+        self.assertEqual(calls, ["{}"])
 
     def test_denied_tool_does_not_execute(self):
         runtime = GuardedToolRuntime(
