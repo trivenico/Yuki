@@ -235,7 +235,7 @@ class TaskRuntime:
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
                                      expected_version=expected_version)
-        return self._record(self.store.get(task_id))
+        return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
@@ -268,7 +268,7 @@ class TaskRuntime:
             metadata = {}
         if not isinstance(metadata, dict):
             raise ValueError("metadata must be an object.")
-        run = self.store.get(task_id)
+        run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
         if run.state != "running":
@@ -277,7 +277,7 @@ class TaskRuntime:
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
                                               "metadata": metadata},
                                      expected_version=expected_version)
-        return self._record(self.store.get(task_id))
+        return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def complete(self, *, actor_id: str, task_id: str, expected_version: int,
                  worker_id: str, result: dict[str, Any] | list[Any]) -> TaskRecord:
