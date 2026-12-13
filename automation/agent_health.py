@@ -6,7 +6,7 @@ heartbeat; stale records are retained for diagnosis and never imply availability
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 import sqlite3
 from typing import Iterable
@@ -47,7 +47,7 @@ class AgentHealthStore:
                   status: str, last_error_code: str | None = None) -> None:
         if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
             raise ValueError("worker_id_invalid")
-        if status not in _STATES:
+        if not isinstance(status, str) or status not in _STATES:
             raise ValueError("worker_status_invalid")
         if last_error_code is not None and (
             not isinstance(last_error_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", last_error_code)
@@ -55,11 +55,22 @@ class AgentHealthStore:
             raise ValueError("error_code_invalid")
         if status == "running" and last_error_code is not None:
             raise ValueError("running_worker_cannot_have_error")
-        if isinstance(agent_ids, (str, bytes)):
+        if isinstance(agent_ids, (str, bytes, dict)):
             raise ValueError("agent_ids_invalid")
-        ids = tuple(sorted(set(agent_ids)))
-        if not 1 <= len(ids) <= 32 or any(not isinstance(value, str) or not _AGENT_ID.fullmatch(value) for value in ids):
+        try:
+            iterator = iter(agent_ids)
+        except TypeError as exc:
+            raise ValueError("agent_ids_invalid") from exc
+        unique = set()
+        for value in iterator:
+            if not isinstance(value, str) or not _AGENT_ID.fullmatch(value):
+                raise ValueError("agent_ids_invalid")
+            unique.add(value)
+            if len(unique) > 32:
+                raise ValueError("agent_ids_invalid")
+        if not unique:
             raise ValueError("agent_ids_invalid")
+        ids = tuple(sorted(unique))
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -72,27 +83,32 @@ class AgentHealthStore:
                     last_error_code=excluded.last_error_code
             """, [(agent_id, worker_id, status, now, last_error_code) for agent_id in ids])
 
-    def snapshot(self, *, stale_after_seconds: int = 90) -> tuple[dict, ...]:
+    def snapshot(
+        self, *, stale_after_seconds: int = 90, now: datetime | None = None,
+    ) -> tuple[dict, ...]:
         if type(stale_after_seconds) is not int or not 5 <= stale_after_seconds <= 3600:
             raise ValueError("stale_after_seconds_out_of_range")
+        current_time = now or datetime.now(timezone.utc)
+        if not isinstance(current_time, datetime) or current_time.tzinfo is None:
+            raise ValueError("snapshot_time_must_be_timezone_aware")
+        current_time = current_time.astimezone(timezone.utc)
         with self._connect() as db:
             rows = db.execute("""
                 SELECT agent_id, worker_id, status, last_seen_at, last_error_code
                 FROM specialist_agent_heartbeats
                 ORDER BY agent_id, last_seen_at DESC
             """).fetchall()
-        now = datetime.now(timezone.utc)
         by_agent: dict[str, list[sqlite3.Row]] = {}
         for row in rows:
             by_agent.setdefault(row["agent_id"], []).append(row)
         result = []
-        from datetime import timedelta
         for agent_id, records in sorted(by_agent.items()):
             fresh = []
             for row in records:
                 try:
                     seen = datetime.fromisoformat(row["last_seen_at"])
-                    if seen.tzinfo is not None and now - seen <= timedelta(seconds=stale_after_seconds):
+                    age = current_time - seen.astimezone(timezone.utc) if seen.tzinfo is not None else None
+                    if age is not None and timedelta(0) <= age <= timedelta(seconds=stale_after_seconds):
                         fresh.append(row)
                 except (TypeError, ValueError):
                     continue
