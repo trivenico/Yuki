@@ -222,6 +222,92 @@ class YukiCliTests(unittest.TestCase):
         skill_choices = choices["skills"]._subparsers._group_actions[0].choices
         self.assertIn("manifests", skill_choices)
 
+    def test_skill_approval_commands_are_exposed_in_cli_parser(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        skill_choices = choices["skills"]._subparsers._group_actions[0].choices
+        self.assertIn("approvals", skill_choices)
+        self.assertIn("approve", skill_choices)
+        self.assertIn("revoke", skill_choices)
+
+    def test_skill_approval_requires_confirmation_and_records_exact_manifest_digest(self):
+        candidate = SimpleNamespace(
+            name="weather",
+            manifest_path="weather.skill.json",
+            content_sha256="b" * 64,
+        )
+        store = Mock()
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("skills.metadata_discovery.discover_skill_manifests", return_value=(candidate,)), \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store), \
+             patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-test-owner"):
+            code = run_cli(
+                ["skills", "approve", "weather"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "yes",
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        store.approve.assert_called_once_with(candidate, approved_by="local-test-owner")
+        payload = json.loads(output[-1])
+        self.assertEqual(payload["manifest_sha256"], "b" * 64)
+        self.assertFalse(payload["execution_enabled"])
+        self.assertEqual(payload["status"], "approved_manifest_only")
+
+    def test_skill_approval_decline_does_not_write_approval(self):
+        candidate = SimpleNamespace(
+            name="weather",
+            manifest_path="weather.skill.json",
+            content_sha256="c" * 64,
+        )
+        store = Mock()
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("skills.metadata_discovery.discover_skill_manifests", return_value=(candidate,)), \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store):
+            code = run_cli(
+                ["skills", "approve", "weather"],
+                config_loader=lambda: {"workspace": workspace},
+                input_fn=lambda _prompt: "no",
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 2)
+        store.approve.assert_not_called()
+        self.assertIn("cancelled", output[-1].lower())
+
+    def test_skill_revoke_targets_exact_digest_without_provider_startup(self):
+        store = Mock()
+        store.revoke.return_value = True
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store):
+            code = run_cli(
+                ["skills", "revoke", "weather", "--sha256", "d" * 64],
+                config_loader=lambda: {"workspace": workspace},
+                provider_factory=lambda _config: (_ for _ in ()).throw(
+                    AssertionError("skill approval operations must not initialize providers")
+                ),
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        store.revoke.assert_called_once_with("weather", "d" * 64)
+        self.assertTrue(json.loads(output[0])["revoked"])
+
+    def test_skill_approvals_list_returns_persistent_inventory(self):
+        store = Mock()
+        store.list_approvals.return_value = ({"name": "weather", "revoked": False},)
+        output = []
+        with tempfile.TemporaryDirectory() as workspace, \
+             patch("core.approved_skill_wiring.SkillApprovalStore", return_value=store):
+            code = run_cli(
+                ["skills", "approvals", "list"],
+                config_loader=lambda: {"workspace": workspace},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output[0]), [{"name": "weather", "revoked": False}])
+
     def test_skills_scan_command_is_exposed_in_cli_parser(self):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
