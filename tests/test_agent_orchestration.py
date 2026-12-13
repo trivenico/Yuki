@@ -27,7 +27,9 @@ class AgentOrchestrationTests(unittest.TestCase):
         result = AgentOrchestrator(registry, PermissionGate(approve)).execute(tasks)
         self.assertTrue(result.completed)
         self.assertEqual([item.task_id for item in result.executions], ["research", "summary"])
-        self.assertEqual(approvals, ["agent:researcher", "agent:reporter"])
+        self.assertEqual(len(approvals), 2)
+        self.assertIn("agent:researcher:task:research:sha256:", approvals[0])
+        self.assertIn("agent:reporter:task:summary:sha256:", approvals[1])
         self.assertEqual(result.executions[1].result, {"based_on": "checked"})
 
     def test_denial_stops_before_handler_execution(self):
@@ -107,6 +109,29 @@ class AgentOrchestrationTests(unittest.TestCase):
         ))
         self.assertEqual(result.executions[0].status, "blocked")
         self.assertIsNone(result.executions[0].agent)
+
+    def test_approval_is_bound_to_exact_task_without_leaking_description(self):
+        approvals = []
+        registry = AgentRegistry((
+            Agent("researcher", ("research",), lambda task, deps: "done"),
+        ))
+        result = AgentOrchestrator(
+            registry, PermissionGate(lambda request: approvals.append(request) or True)
+        ).execute((
+            PlanTask("task_a", "Private customer record A", ("research",)),
+            PlanTask("task_b", "Private customer record B", ("research",)),
+        ))
+        self.assertTrue(result.completed)
+        self.assertEqual(len(approvals), 2)
+        self.assertNotEqual(approvals[0].action, approvals[1].action)
+        self.assertIn(":task:task_a:sha256:", approvals[0].action)
+        self.assertIn(":task:task_b:sha256:", approvals[1].action)
+        self.assertNotIn("Private customer record", approvals[0].reason)
+        self.assertNotIn("Private customer record", approvals[1].reason)
+        self.assertNotEqual(
+            approvals[0].reason.rsplit(" ", 1)[-1],
+            approvals[1].reason.rsplit(" ", 1)[-1],
+        )
 
     def test_unapproved_summary_task_does_not_request_approval(self):
         approvals = []
