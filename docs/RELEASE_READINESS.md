@@ -1,7 +1,7 @@
 # Yuki release readiness and progress
 
 **Snapshot:** 13 December 2026  
-**Latest integration update:** PR #1498 head includes specialist task lease renewal during long-running handlers, compare-and-swap fencing, latest-version completion, configurable lease policy, and regression coverage for renewal and lease-loss cases. It also includes provider-health gating and request-scoped guarded capability binding. The new worker lifecycle contract is documented in `docs/WORKER_LEASE_LIFECYCLE.md`. Tests remain committed but unexecuted/unverified in this environment. Production release remains NOT READY.
+**Latest integration update:** PR #1498 selectively includes descriptor-relative no-follow workspace read hardening from #1574 and strict bounded JSON validation/persisted-record parsing from #1557, with filesystem-race, hardlink and workflow-tampering regression coverage. The raw workspace reader remains unregistered until the manifest-authorized gateway and host identity/audit lifecycle are composed. PR #1577 was not ported wholesale because its patch removes existing CLI commands/tests. Specialist lease renewal and provider-health gates are also included. All newly added tests remain unexecuted/unverified here; exact-head CI must pass before release. Production release remains NOT READY.
 
 **Overall estimate:** approximately **40% of the intended personal-assistant MVP** (last substantive estimate; not recalculated in this update). This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
 
