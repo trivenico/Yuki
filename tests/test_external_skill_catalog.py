@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from core.external_skill_catalog import ExternalSkillCatalog
@@ -28,6 +29,17 @@ class ExternalSkillCatalogTests(unittest.TestCase):
             source_path="skills/research/test-research/SKILL.md",
             commit="a" * 40, license_id="Apache-2.0",
         )
+
+    def test_stage_parses_the_exact_bytes_read_from_the_open_source_descriptor(self):
+        from core.skill_packs import read_skill_pack_bytes
+
+        original = self.source.read_bytes()
+        with patch(
+            "core.external_skill_catalog.read_skill_pack_bytes",
+            wraps=read_skill_pack_bytes,
+        ) as parser:
+            self.stage()
+        parser.assert_called_once_with(original, ".md")
 
     def test_stage_quarantines_and_preserves_metadata_and_provenance(self):
         record = self.stage()
