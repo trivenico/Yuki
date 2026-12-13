@@ -121,11 +121,6 @@ class SkillRegistry:
             RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
         )
         registry = cls(builtin_skills)
-        # Trust is bound to the exact objects created by this first-party factory.
-        # Anything registered later (packs/plugins) is not implicitly trusted.
-        registry.trusted_builtin_instances = {
-            skill.name: skill for skill in builtin_skills
-        }
         # Only first-party defaults are exempt from persistent external-skill
         # review. Installed packs and dynamically loaded plugins are not.
         registry._trusted_builtin_instances = {
