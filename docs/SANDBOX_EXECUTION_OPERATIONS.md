@@ -19,7 +19,7 @@ Keep `sandbox_execution_enabled: false` unless an operator has reviewed the host
 4. An absolute, operator-selected Docker executable path in `sandbox_execution_docker_binary` and a controlled process environment. The runtime resolves the path and checks that it is executable. Do not expose host credentials or secrets in the sandbox workspace.
 5. TLS, authenticated API access, backups for auth/task/audit databases, monitoring, and an operator process for manual reconciliation of unknown outcomes.
 
-The container runner enforces digest-pinned images, no network, read-only root, non-root container identity, dropped capabilities, no-new-privileges, resource bounds, workspace read-only by default, bounded output, timeouts and container cleanup. These are defense-in-depth controls, not proof that the host or Docker daemon is isolated. A trusted host-side runtime attestation/collector and independent security review are not implemented.
+The current container runner is POSIX-only and enforces digest-pinned images, no network, read-only root, non-root container identity, dropped capabilities, no-new-privileges, resource bounds, workspace read-only by default, bounded output, timeouts and container cleanup. The dedicated workspace is required to be owned by the worker account and is restricted to mode `0700` on POSIX hosts. These are defense-in-depth controls, not proof that the host or Docker daemon is isolated. A trusted host-side runtime attestation/collector and independent security review are not implemented.
 
 ## API flow
 
