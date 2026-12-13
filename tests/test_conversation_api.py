@@ -40,7 +40,7 @@ class ConversationAPITests(unittest.TestCase):
 
     def request(self, method, path, payload=None, token=None, query=b""):
         async def run():
-            body = json.dumps(payload).encode() if payload is not None else b""
+            body = payload if isinstance(payload, bytes) else (json.dumps(payload).encode() if payload is not None else b"")
             sent = False
             messages = []
             async def receive():
@@ -275,6 +275,28 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
+
+    def test_request_json_rejects_duplicate_keys_before_authentication(self):
+        raw = b'{"username":"admin-user","username":"attacker","password":"a-secure-test-password"}'
+        status, data, _ = self.request("POST", "/v1/auth/login", raw)
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_request"})
+
+    def test_request_json_rejects_nonstandard_and_overflow_numbers(self):
+        for raw in (
+            b'{"username":"admin-user","password":"x","extra":NaN}',
+            b'{"username":"admin-user","password":"x","extra":Infinity}',
+            b'{"username":"admin-user","password":"x","extra":1e999}',
+        ):
+            status, data, _ = self.request("POST", "/v1/auth/login", raw)
+            self.assertEqual(status, 400)
+            self.assertEqual(data, {"error": "invalid_request"})
+
+    def test_request_json_rejects_excessive_nesting_without_traceback(self):
+        raw = b'{"value":' + (b"[" * 1200) + b"0" + (b"]" * 1200) + b"}"
+        status, data, _ = self.request("POST", "/v1/auth/login", raw)
+        self.assertEqual(status, 400)
+        self.assertEqual(data, {"error": "invalid_request"})
 
     def test_oversized_body_is_rejected(self):
         async def run():
