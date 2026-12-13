@@ -59,6 +59,8 @@ def validate_agent_result(
                 raise ValueError("Agent result contains a non-finite number.")
             continue
         if current_type is str:
+            if len(current) > max_bytes:
+                raise ValueError("Agent result exceeds the size limit.")
             try:
                 string_bytes += len(current.encode("utf-8"))
             except UnicodeEncodeError as exc:
@@ -82,6 +84,8 @@ def validate_agent_result(
             for key, child in current.items():
                 if type(key) is not str:
                     raise ValueError("Agent result object keys must be strings.")
+                if len(key) > max_bytes:
+                    raise ValueError("Agent result exceeds the size limit.")
                 try:
                     string_bytes += len(key.encode("utf-8"))
                 except UnicodeEncodeError as exc:
