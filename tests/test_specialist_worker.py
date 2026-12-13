@@ -166,6 +166,22 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(set(handlers), {"code-review", "qa-check"})
         self.assertEqual(handlers["code-review"]("Review this patch"), "provider result")
 
+    def test_selected_provider_adapter_pins_one_provider_for_each_task(self):
+        class Switchable:
+            def __init__(self):
+                self.active = FakeProvider(output="first")
+            def resolve_provider(self):
+                return self.active
+
+        switchable = Switchable()
+        handler = build_provider_specialist_handlers(switchable)["research"]
+        self.assertEqual(handler("first request"), "first")
+        first = switchable.active
+        switchable.active = FakeProvider(output="second")
+        self.assertEqual(handler("second request"), "second")
+        self.assertEqual(first.prompts.__len__(), 1)
+        self.assertEqual(switchable.active.prompts.__len__(), 1)
+
     def test_provider_preferences_route_each_specialist_independently(self):
         class RoutedManager:
             def __init__(self):
