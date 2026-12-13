@@ -82,10 +82,12 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 agent = Mock()
                 agent_type.return_value = agent
                 approver = lambda _request: True
+                audit = Mock()
                 runtime = build_yuki_application_runtime(
                     {"workspace": directory, "max_agent_steps": 4},
                     include_skills=True,
                     skill_approver=approver,
+                    skill_audit=audit,
                 )
 
             self.assertIs(runtime.agent, agent)
@@ -93,6 +95,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             agent_type.assert_called_once()
             kwargs = agent_type.call_args.kwargs
             self.assertIs(kwargs["registry"], registry)
+            self.assertIs(kwargs["audit"], audit)
             gate = kwargs["permission_gate"]
             self.assertTrue(gate.request("skill:test", "test approval", "low"))
 
