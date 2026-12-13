@@ -171,6 +171,33 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(set(handlers), {"code-review", "qa-check"})
         self.assertEqual(handlers["code-review"]("Review this patch"), "provider result")
 
+    def test_default_specialist_handler_follows_live_selection_not_startup_name(self):
+        first = FakeProvider(output="initial")
+        selected = FakeProvider(output="after-switch")
+        class SwitchingManager:
+            def __init__(self):
+                self.current_name = "openai"
+                self.adapter = selected
+                self.selected_calls = 0
+                self.routed_calls = 0
+            def current(self):
+                return type("Selection", (), {"name": self.current_name})()
+            def create_selected_adapter(self):
+                self.selected_calls += 1
+                return self.adapter
+            def create_routed_adapter(self, **_kwargs):
+                self.routed_calls += 1
+                raise AssertionError("default route must not pin startup provider")
+        manager = SwitchingManager()
+        handlers = build_handlers_from_provider_manager(
+            manager, {"research-agent": "research"},
+        )
+        manager.current_name = "ollama"
+        manager.adapter = selected
+        self.assertEqual(handlers["research-agent"]("new selection"), "after-switch")
+        self.assertEqual(manager.selected_calls, 1)
+        self.assertEqual(manager.routed_calls, 0)
+
     def test_provider_preferences_route_each_specialist_independently(self):
         class RoutedManager:
             def __init__(self):
