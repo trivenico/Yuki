@@ -62,6 +62,7 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 - `python main.py brain tasks list` shows bounded, redacted durable task summaries; add `--state STATE` or `--limit N` to filter the list.
 - `python main.py capabilities list` prints the read-only capability manifest and evidence status without starting a provider or executing skills.
 - `python main.py skills scan` statically inspects skill candidates with Python AST; it never imports or executes candidate modules.
+- `python main.py skills audit` compares skill modules with static imports in the built-in registry; it is a heuristic and does not import or execute skills.
 - `python main.py agents catalog list` lists the 100 bounded specialist profiles without starting workers or initializing a provider.
 - `python main.py web` starts the authenticated local web/API surface.
 - `python main.py desktop` starts the optional desktop surface when its dependencies are installed.
