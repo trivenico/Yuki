@@ -86,7 +86,9 @@ class GuardedToolRuntime:
             self._record(name, "not_found")
             return "Unknown tool."
         try:
-            authorized = self._policy.authorize_tool(name)
+            # Authorization is a strict boolean contract. Truthy strings,
+            # integers, and custom objects must never grant tool execution.
+            authorized = self._policy.authorize_tool(name) is True
         except Exception:
             authorized = False
         if not authorized:
