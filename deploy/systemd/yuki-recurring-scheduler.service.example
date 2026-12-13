@@ -1,0 +1,37 @@
+[Unit]
+Description=Yuki recurring workflow scheduler
+After=local-fs.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=yuki
+Group=yuki
+UMask=0077
+WorkingDirectory=/opt/yuki
+EnvironmentFile=/etc/yuki/recurring-scheduler.env
+ExecStart=/usr/bin/python3 -m automation.recurring_scheduler_service
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+StateDirectory=yuki
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,42 @@
+name: Recurring automation tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recurring-automation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check recurring automation web UI JavaScript syntax
+        run: node --check ui/web/chat.js
+      - name: Test recurrence rules
+        run: python -m unittest discover -s tests -p "test_recurrence.py" -v
+      - name: Test recurring job store
+        run: python -m unittest discover -s tests -p "test_recurring_job_store.py" -v
+      - name: Test recurring workflow dispatcher
+        run: python -m unittest discover -s tests -p "test_recurring_dispatcher.py" -v
+      - name: Test supervised recurring scheduler
+        run: python -m unittest discover -s tests -p "test_recurring_scheduler.py" -v
+      - name: Test recurring scheduler service
+        run: python -m unittest discover -s tests -p "test_recurring_scheduler_service.py" -v
+      - name: Test recurring scheduler health snapshots
+        run: python -m unittest discover -s tests -p "test_recurring_scheduler_health.py" -v
+      - name: Test authenticated recurring automation API
+        run: python -m unittest discover -s tests -p "test_recurring_api.py" -v
