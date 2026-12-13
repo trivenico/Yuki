@@ -261,6 +261,49 @@ class _Connection:
         return False
 
 
+def task_permission_authorizer(auth_service, *, session_token_provider):
+    """Build a fail-closed task/agent authorizer bound to a live auth session.
+
+    The actor ID is never trusted by itself: every decision resolves the current
+    opaque session token and requires its authenticated user ID to match actor_id.
+    Internal worker lifecycle actions are deliberately absent from this allowlist.
+    """
+    if not isinstance(auth_service, BuiltInAuthService):
+        raise TypeError("auth_service must be a BuiltInAuthService")
+    if not callable(session_token_provider):
+        raise TypeError("session_token_provider must be callable")
+    required_permission = {
+        "task:create": "workflow:read",
+        "task:list": "workflow:read",
+        "task:read": "workflow:read",
+        "task:progress": "workflow:read",
+        "task:approve": "workflow:approve",
+        "task:cancel": "workflow:approve",
+        "agent:read": "agents:read",
+        "agent:plan": "agents:read",
+        "agent:dispatch": "workflow:approve",
+        "agent:cancel": "workflow:approve",
+        "agent:manage": "agents:manage",
+        "agent:register": "agents:manage",
+    }
+
+    def authorize(actor_id, action, _resource_id):
+        permission = required_permission.get(action) if isinstance(action, str) else None
+        if permission is None or not isinstance(actor_id, str) or not actor_id:
+            return False
+        try:
+            token = session_token_provider()
+            user = auth_service.resolve_session(token)
+        except Exception:
+            return False
+        return (
+            user is not None
+            and user.user_id == actor_id
+            and permission in user.permissions
+        )
+
+    return authorize
+
 def workflow_principal_resolver(auth_service):
     """Resolve workflow approval identity from a trusted, transport-extracted session token."""
     from automation.workflow_approval import AuthenticatedPrincipal
