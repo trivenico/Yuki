@@ -5,7 +5,9 @@ history and silently breaking the verification chain. SQLite is single-host.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
+import math
 import hashlib
 import json
 import re
@@ -35,7 +37,7 @@ class SpecialistToolAuditStore:
             raise ValueError("specialist_tool_audit_capacity_invalid")
         self.max_entries = max_entries
         self.database_path = prepare_private_sqlite_path(database_path)
-        with self._connect() as db:
+        with closing(self._connect()) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS specialist_tool_audit (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,7 +61,43 @@ class SpecialistToolAuditStore:
 
     @staticmethod
     def _canonical(value: Any) -> str:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+    @staticmethod
+    def _validate_payload(value: Any, *, depth: int = 0, active: set[int] | None = None,
+                          budget: list[int] | None = None) -> None:
+        active = set() if active is None else active
+        budget = [512] if budget is None else budget
+        budget[0] -= 1
+        if budget[0] < 0 or depth > 8:
+            raise ValueError("specialist_tool_audit_payload_too_complex")
+        if value is None or type(value) in (bool, int, str):
+            return
+        if type(value) is float:
+            if not math.isfinite(value):
+                raise ValueError("specialist_tool_audit_payload_invalid")
+            return
+        if type(value) not in (dict, list):
+            raise ValueError("specialist_tool_audit_payload_invalid")
+        identity = id(value)
+        if identity in active:
+            raise ValueError("specialist_tool_audit_payload_invalid")
+        active.add(identity)
+        try:
+            if type(value) is dict:
+                for key, item in value.items():
+                    if not isinstance(key, str):
+                        raise ValueError("specialist_tool_audit_payload_invalid")
+                    SpecialistToolAuditStore._validate_payload(
+                        item, depth=depth + 1, active=active, budget=budget,
+                    )
+            else:
+                for item in value:
+                    SpecialistToolAuditStore._validate_payload(
+                        item, depth=depth + 1, active=active, budget=budget,
+                    )
+        finally:
+            active.remove(identity)
 
     @classmethod
     def _entry_hash(cls, *, sequence: int, event_id: str, correlation_id: str,
@@ -79,18 +117,31 @@ class SpecialistToolAuditStore:
             parsed_id = uuid.UUID(correlation_id)
         except (TypeError, ValueError, AttributeError) as exc:
             raise ValueError("specialist_tool_audit_correlation_id_invalid") from exc
-        if str(parsed_id) != correlation_id or event_type not in _EVENTS or outcome not in _OUTCOMES:
+        if (str(parsed_id) != correlation_id or not isinstance(event_type, str)
+                or event_type not in _EVENTS or not isinstance(outcome, str)
+                or outcome not in _OUTCOMES):
             raise ValueError("specialist_tool_audit_event_invalid")
         if not isinstance(payload, dict):
             raise ValueError("specialist_tool_audit_payload_invalid")
-        payload_json = self._canonical(payload)
-        if len(payload_json.encode("utf-8")) > _MAX_PAYLOAD_BYTES:
-            raise ValueError("specialist_tool_audit_payload_too_large")
+        self._validate_payload(payload)
+        try:
+            payload_json = self._canonical(payload)
+            if len(payload_json.encode("utf-8")) > _MAX_PAYLOAD_BYTES:
+                raise ValueError("specialist_tool_audit_payload_too_large")
+        except (TypeError, RecursionError, UnicodeError) as exc:
+            raise ValueError("specialist_tool_audit_payload_invalid") from exc
         timestamp = occurred_at or datetime.now(timezone.utc).isoformat()
         if not isinstance(timestamp, str) or not timestamp or len(timestamp) > 64:
             raise ValueError("specialist_tool_audit_timestamp_invalid")
+        try:
+            parsed_timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("specialist_tool_audit_timestamp_invalid") from exc
+        if parsed_timestamp.tzinfo is None:
+            raise ValueError("specialist_tool_audit_timestamp_invalid")
+        timestamp = parsed_timestamp.astimezone(timezone.utc).isoformat()
         event_id = str(uuid.uuid4())
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             last = db.execute(
                 "SELECT sequence, entry_hash FROM specialist_tool_audit ORDER BY sequence DESC LIMIT 1"
@@ -135,14 +186,15 @@ class SpecialistToolAuditStore:
         } for row in rows)
 
     def verify_integrity(self) -> dict:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute("""
                 SELECT sequence,event_id,correlation_id,event_type,outcome,occurred_at,
                        payload_json,previous_hash,entry_hash
                 FROM specialist_tool_audit ORDER BY sequence ASC
-            """).fetchall()
-        previous = "0" * 64
-        for expected, row in enumerate(rows, start=1):
+            """)
+            previous = "0" * 64
+            verified = 0
+            for expected, row in enumerate(rows, start=1):
             if row["sequence"] != expected or row["previous_hash"] != previous:
                 return {"valid":False,"verified_entries":expected-1,
                         "failed_sequence":row["sequence"],"reason":"chain_link_invalid"}
@@ -162,6 +214,7 @@ class SpecialistToolAuditStore:
             if not _HASH.fullmatch(row["entry_hash"]) or row["entry_hash"] != digest:
                 return {"valid":False,"verified_entries":expected-1,
                         "failed_sequence":row["sequence"],"reason":"entry_hash_invalid"}
-            previous = row["entry_hash"]
-        return {"valid":True,"verified_entries":len(rows),"last_sequence":len(rows),
+                previous = row["entry_hash"]
+                verified = expected
+        return {"valid":True,"verified_entries":verified,"last_sequence":verified,
                 "last_hash":previous}
