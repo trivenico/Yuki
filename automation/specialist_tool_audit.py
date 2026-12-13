@@ -220,6 +220,7 @@ class SpecialistToolAuditStore:
             "entries": entries,
             "capacity": self.max_entries,
             "remaining": max(0, self.max_entries - entries),
+            "capacity_reached": entries >= self.max_entries,
             "last_sequence": int(row["last_sequence"]),
         }
 
