@@ -7,6 +7,7 @@ review approval for a skill registered outside this facade.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable
 
 from core.approved_skill_wiring import ApprovedSkillWiringService, SkillApprovalStore
@@ -29,14 +30,34 @@ class ApprovedSkillRuntime:
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         self._approved_candidates: dict[str, SkillCandidate] = {}
         self._approved_instances: dict[str, Any] = {}
+        # A candidate is eligible for wiring only if this runtime discovered it.
+        # Keep the root so its bytes can be re-read immediately before registration.
+        self._discovery_roots: dict[SkillCandidate, Path] = {}
 
     def discover(self, root):
-        return self.wiring.discover(root)
+        root_path = Path(root).expanduser().resolve()
+        candidates = self.wiring.discover(root_path)
+        for candidate in candidates:
+            self._discovery_roots[candidate] = root_path
+        return candidates
 
     def wire_approved(self, candidates: tuple[SkillCandidate, ...], trusted_instances: dict[str, Any]) -> tuple[str, ...]:
-        # Refuse an instance whose declared risk differs from reviewed metadata.
+        # Re-discover from disk: a caller-supplied/stale dataclass is not proof
+        # that the currently present manifest still matches the reviewed digest.
         eligible = []
         for candidate in candidates:
+            root = self._discovery_roots.get(candidate)
+            if root is None:
+                continue
+            try:
+                current = {
+                    item.name: item
+                    for item in self.wiring.discover(root)
+                }.get(candidate.name)
+            except (OSError, ValueError):
+                continue
+            if current != candidate:
+                continue
             instance = trusted_instances.get(candidate.name)
             if instance is None:
                 continue
@@ -77,8 +98,6 @@ class ApprovedSkillRuntime:
                     self.registry, skill_name, argument,
                     approvals=self.invocation_approvals, audit=self.audit,
                 )
-            # A pre-populated or manually registered object is not proof of
-            # metadata review. Burn stale one-shot consent and fail closed.
             self.invocation_approvals.consume(skill_name, argument)
             if self.audit is not None:
                 try:
@@ -96,11 +115,7 @@ class ApprovedSkillRuntime:
         except Exception:
             persistently_approved = False
         if not persistently_approved:
-            # Burn any pending one-shot consent as part of revocation; a later
-            # re-approval must not resurrect an authorization from before revoke.
             self.invocation_approvals.consume(skill_name, argument)
-            # Persistent revocation takes effect immediately, even when the
-            # skill object remains registered in this process.
             if self.audit is not None:
                 try:
                     self.audit("skill:invoke", "approval_revoked")
