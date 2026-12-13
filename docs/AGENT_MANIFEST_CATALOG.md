@@ -72,3 +72,41 @@ code. Built-in admin accounts receive `agents:read` and `agents:manage`;
 operators receive `agents:read`; ordinary users may submit but cannot browse
 or review the catalog. The API remains unavailable unless the caller
 explicitly injects the coordinator and catalog into the application runtime.
+
+
+## Explicit specialist activation
+
+Approval and activation are separate control-plane transitions. An approved
+manifest is still not executable and does not automatically register a worker.
+
+The host must construct an `AgentActivationRegistry` with an explicit mapping
+from agent IDs to `TrustedHandlerBinding` instances. Each binding contains a
+host-owned callable plus the maximum capabilities and permissions the host is
+willing to grant. Manifest declarations must be subsets of that ceiling.
+Manifest JSON never supplies import paths, source code, commands or handler
+implementations.
+
+The activation store pins an exact approved version and content digest. It
+supports explicit activate, compare-and-set rollback, guarded deactivation,
+active-state inspection and bounded audit history. Every worker invocation
+that is configured with this registry resolves the current pin against the
+catalog again; a revoked manifest, changed digest, missing host binding or
+authority escalation fails closed. When activation enforcement is enabled,
+the worker's fallback handler map is not used as an alternate execution path.
+
+Authenticated API routes (mounted only when the coordinator, catalog and
+activation registry are explicitly injected):
+
+- `POST /v1/agent-activations/{agent_id}`: administrator-only activation,
+  requiring the exact approved version and digest.
+- `GET /v1/agent-activations/{agent_id}`: read-only active pin inspection.
+- `GET /v1/agent-activations/{agent_id}/audit`: read-only activation audit.
+- `POST /v1/agent-activations/{agent_id}/rollback`: administrator-only
+  digest-bound rollback with expected active-version compare-and-set.
+- `DELETE /v1/agent-activations/{agent_id}`: administrator-only guarded
+  deactivation requiring the current version and digest.
+
+This is trusted in-process handler selection, not a process or container
+sandbox. Untrusted third-party skill or agent code must remain disabled until a
+separate isolated execution boundary, pinned artifact verification and
+revocable execution lease are implemented.
