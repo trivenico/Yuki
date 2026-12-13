@@ -8,6 +8,7 @@ from companion.memory import MemoryStore
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.config import load_config
+from core.permissions import ApprovalRequest
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
 from defense.ids import PortScanDetector, PacketSniffer, IDSError
