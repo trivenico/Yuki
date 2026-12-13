@@ -190,7 +190,7 @@ class WorkerProcessManager:
             result = tuple({
                 "worker_id": key,
                 "status": (
-                    "starting_failed_stopping" if key in self._startup_failed
+                    "starting_failed_stopping" if self._alive(handle) and key in self._startup_failed
                     else "running" if self._alive(handle) else "exited"
                 ),
             } for key, (handle, _stop_event) in items)
