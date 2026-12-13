@@ -55,6 +55,26 @@ class AuthenticatedSpecialistToolAuditAPI:
                 return await self._respond(send, 200, {
                     "events": list(events), "capacity": status,
                 })
+            if path == _PREFIX + "/metrics":
+                query = self._query(scope, {"window_seconds", "sample_limit"})
+                if query is None:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                metrics = await asyncio.to_thread(
+                    self.audit_store.get_reliability_metrics,
+                    window_seconds=int(query.get("window_seconds", ["86400"])[0]),
+                    sample_limit=int(query.get("sample_limit", ["5000"])[0]),
+                )
+                return await self._respond(send, 200, {"metrics": metrics})
+            if path == _PREFIX + "/trends":
+                query = self._query(scope, {"days", "minimum_terminal_events"})
+                if query is None:
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                trends = await asyncio.to_thread(
+                    self.audit_store.get_reliability_trends,
+                    days=int(query.get("days", ["7"])[0]),
+                    minimum_terminal_events=int(query.get("minimum_terminal_events", ["5"])[0]),
+                )
+                return await self._respond(send, 200, {"trends": trends})
             if path == _PREFIX + "/status":
                 status = await asyncio.to_thread(self.audit_store.get_status)
                 return await self._respond(send, 200, {"capacity": status})
