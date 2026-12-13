@@ -287,6 +287,30 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.worker({"not valid": lambda _: "no"})
 
 
+    def test_provider_health_store_closes_sqlite_connections(self):
+        import sqlite3
+        from unittest.mock import patch
+        from automation import provider_health
+
+        original_connect = sqlite3.connect
+        opened = []
+
+        def tracking_connect(*args, **kwargs):
+            connection = original_connect(*args, **kwargs)
+            opened.append(connection)
+            return connection
+
+        health = ProviderHealthStore(str(Path(self.tmp.name) / "connection-close.sqlite3"))
+        with patch.object(provider_health.sqlite3, "connect", side_effect=tracking_connect):
+            health.record_probe(provider_id="provider-a", available=True)
+            health.snapshot()
+            health.agent_metrics("research-agent")
+
+        self.assertGreaterEqual(len(opened), 4)
+        for connection in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute("SELECT 1")
+
     def test_observed_provider_handler_rejects_actual_nul_byte_before_call(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "nul-health.sqlite3"))
         health.record_probe(provider_id="provider-a", available=True)
