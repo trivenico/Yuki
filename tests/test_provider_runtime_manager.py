@@ -164,6 +164,8 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                 self.name = name
             def is_available(self):
                 return True
+            def probe(self):
+                return True
             def generate(self, prompt):
                 return f"{self.name}:{prompt}"
 
