@@ -78,6 +78,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 "core.agent.YukiCoreAgent"
             ) as agent_type:
                 registry = Mock()
+                registry.trusted_builtin_instances = {}
                 defaults.return_value = registry
                 agent = Mock()
                 agent_type.return_value = agent
