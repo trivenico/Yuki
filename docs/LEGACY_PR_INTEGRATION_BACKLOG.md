@@ -26,6 +26,16 @@ The most important dependency chains to preserve:
 - Knowledge Core (#1376) remains a separate host-dependency composition task; schema/retrieval code does not by itself authorize access to user/workspace data.
 
 
+## Specialist manifest catalog — selective integration (2026-12-13)
+
+- Integrated the metadata-only versioned manifest catalog from PR #1532: `automation/agent_catalog.py`, catalog tests, catalog contract documentation and a focused GitHub Actions workflow.
+- Hardened the recovered catalog beyond its source PR: persisted manifest JSON is parsed with duplicate-key/non-finite rejection, bounded exact-built-in JSON validation, canonical reserialization and SHA-256 digest verification on every read. Corrupt/tampered manifest records fail closed.
+- Review compare-and-set now checks the update cursor's rowcount rather than connection-wide total_changes. Caller-supplied timestamps must be timezone-aware, preventing machine-local interpretation of naive values.
+- Catalog approval remains metadata-only. It does not activate specialists, register handlers, grant tool permissions or authorize code execution.
+- PR #1533's authenticated API is not yet integrated. Its patch is stacked atop the catalog and also changes auth roles, API runtime composition and audit semantics. Reconcile those surfaces with the current auth/API middleware before adding endpoints; do not copy a cumulative stacked patch blindly.
+- PRs #1534 and #1539–#1541 remain dependent on the authenticated governance and activation chain. Worker activation and manifest-scoped read tools remain unavailable until those dependencies are composed and independently tested.
+- Catalog tests are committed but not executed in this environment; exact-head CI evidence is pending.
+
 ## Legacy PR reconciliation — workspace and durable-result security (2026-12-13)
 
 - Selectively recovered descriptor-relative no-follow workspace reads from PR #1574 into `automation/authorized_read_tools.py`: pinned root descriptors, component-relative opens, symlink/hardlink rejection, descriptor metadata checks, strict argument JSON, and bounded listing/search traversal.
