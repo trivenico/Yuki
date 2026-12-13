@@ -1,7 +1,7 @@
 # Yuki release readiness and progress
 
 **Snapshot:** 13 December 2026  
-**Latest integration update:** PR #1498 head `cef59c866932503c8826515fb4f4dc3c94024dec` adds fail-closed provider-health gating to local specialist execution, atomic provider selection snapshots, and bounded provider outcome telemetry, in addition to request-scoped guarded capability binding for streaming and non-streaming chat. GitHub reports the PR open/draft, 223 commits ahead and zero behind its base, mergeable=true. No workflow runs or commit status checks were returned for this exact head. Tests remain committed but unexecuted/unverified in this environment. Production release remains NOT READY.
+**Latest integration update:** PR #1498 head `f480da1c6edbc89d9b0979983809b6b04090785e` adds fail-closed provider-health gating to local specialist execution, atomic provider ID/provider instance snapshots, bounded outcome telemetry, and probe invalidation after provider selection changes. It also includes request-scoped guarded capability binding for streaming and non-streaming chat. GitHub reports the PR open/draft, 229 commits ahead and zero behind its base, mergeable=false. No workflow runs or commit status checks were returned for this exact head. Tests remain committed but unexecuted/unverified in this environment. Production release remains NOT READY.
 
 **Overall estimate:** approximately **40% of the intended personal-assistant MVP** (last substantive estimate; not recalculated in this update). This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
 
