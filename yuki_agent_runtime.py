@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from core.sqlite_file_security import prepare_private_sqlite_path
+
 
 STATUSES = frozenset({"queued", "running", "succeeded", "failed", "cancelled"})
 TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
@@ -45,9 +47,8 @@ class TaskStore:
             raise ValueError("database path must be non-empty")
         if raw_database == ":memory:":
             raise ValueError("TaskStore requires a persistent database path, not :memory:")
-        self.database = str(Path(raw_database).expanduser().resolve())
+        self.database = prepare_private_sqlite_path(raw_database)
         self.busy_timeout_ms = _positive_int(busy_timeout_ms, "busy_timeout_ms", maximum=120000)
-        Path(self.database).parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
     def _connect(self):
