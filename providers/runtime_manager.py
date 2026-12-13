@@ -66,8 +66,11 @@ class ProviderRuntimeManager:
                 generation_context.probed_provider_id = None
 
             def generation_provider_id(self) -> str | None:
-                """Return the provider that passed the locked probe for this thread's generation."""
-                return getattr(generation_context, "provider_id", None)
+                """Return the provider associated with the current generation attempt."""
+                return (
+                    getattr(generation_context, "provider_id", None)
+                    or getattr(generation_context, "probed_provider_id", None)
+                )
 
             def probed_provider_id(self) -> str | None:
                 """Return the provider identity captured atomically with the preflight probe."""
