@@ -56,11 +56,21 @@ def _now() -> str:
 
 
 def _bounded_json(value: Any, limit: int, field: str) -> str:
+    # Validate exact JSON-native types, finite numeric values, UTF-8 text,
+    # structural depth/node limits and cycles before serialization. This is
+    # shared with the bounded specialist-result contract.
+    from core.agent_results import validate_agent_result
+
     try:
-        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field} must be JSON-serializable.") from exc
-    if len(encoded.encode("utf-8")) > limit:
+        validated = validate_agent_result(value)
+        encoded = json.dumps(
+            validated, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+        encoded_bytes = encoded.encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError, RecursionError) as exc:
+        raise ValueError(f"{field} must be strict bounded JSON.") from exc
+    if len(encoded_bytes) > limit:
         raise ValueError(f"{field} exceeds the {limit}-byte limit.")
     return encoded
 

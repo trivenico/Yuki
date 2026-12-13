@@ -79,6 +79,7 @@ def create_app():
             agent_health_store=specialists.health_store,
             agent_deployment_supervisor=specialists.deployment_supervisor,
             specialist_tool_audit_store=specialists.tool_audit_store,
+            event_inbox_store=specialists.event_inbox_store,
             owned_resources=(provider_runtime,),
         )
     except Exception:
