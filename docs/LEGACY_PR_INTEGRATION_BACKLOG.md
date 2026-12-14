@@ -366,3 +366,26 @@ profiles, not 100 independent model instances or autonomous workers. Execution
 still shares the supervised task runtime, approval boundaries, provider
 configuration, and worker concurrency limits. Exact-head CI and end-to-end
 approval/execution validation remain required before release.
+
+## Follow-up: local Brain shutdown now drains worker cycles (2026-12-14)
+
+A lifecycle review of historical PR #1498 found that the active integration
+head had the shared Brain/conversation composition, but its local Brain
+runtime still closed the provider directly. That left a shutdown race: an
+explicit worker cycle could still be using the provider while the owner closed
+it.
+
+Recovered the missing lifecycle boundary:
+- `WorkerSupervisor.close()` acquires the cycle lock, waits for an active
+  bounded cycle to finish, and rejects later cycle attempts. It does not
+  force-kill provider calls.
+- `LocalBrainApplicationRuntime` now requires a closeable supervisor and uses
+  retryable `ResourceLifecycle` teardown, draining workers before closing the
+  provider runtime.
+- Regression coverage verifies post-close cycle rejection and that local
+  runtime shutdown invokes supervisor drain before provider close.
+
+This is cooperative shutdown for explicit local worker cycles. It is not a
+claim that a separately managed `run_forever()` process has been integrated
+into the local CLI; fleet startup remains opt-in and host-managed. Exact-head
+CI is required before considering the lifecycle recovery validated.
