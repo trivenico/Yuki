@@ -1,0 +1,76 @@
+name: Persistent skill approval and quarantine
+on:
+  pull_request:
+    paths:
+      - 'core/external_skill_catalog.py'
+      - 'core/approved_skill_runtime.py'
+      - 'core/approved_skill_wiring.py'
+      - 'core/skill_packs.py'
+      - 'core/agent.py'
+      - 'core/yuki_application_runtime.py'
+      - 'core/plugin_loader.py'
+      - 'skills/registry.py'
+      - 'skills/catalog.py'
+      - 'yuki_cli.py'
+      - 'tests/test_external_skill_catalog.py'
+      - 'tests/test_approved_skill_runtime.py'
+      - 'tests/test_agent_skill_catalog_integration.py'
+      - 'tests/test_role_plugin_loader.py'
+      - 'tests/test_skill_catalog.py'
+      - 'tests/test_yuki_application_runtime.py'
+      - 'tests/test_yuki_cli.py'
+      - '.github/workflows/skill-approval-lifecycle.yml'
+  push:
+    branches: [main, architecture/shared-yuki-application-runtime, security/compose-persistent-skill-runtime]
+    paths:
+      - 'core/external_skill_catalog.py'
+      - 'core/approved_skill_runtime.py'
+      - 'core/approved_skill_wiring.py'
+      - 'core/skill_packs.py'
+      - 'core/agent.py'
+      - 'core/yuki_application_runtime.py'
+      - 'core/plugin_loader.py'
+      - 'skills/registry.py'
+      - 'skills/catalog.py'
+      - 'yuki_cli.py'
+      - 'tests/test_external_skill_catalog.py'
+      - 'tests/test_approved_skill_runtime.py'
+      - 'tests/test_agent_skill_catalog_integration.py'
+      - 'tests/test_role_plugin_loader.py'
+      - 'tests/test_skill_catalog.py'
+      - 'tests/test_yuki_application_runtime.py'
+      - 'tests/test_yuki_cli.py'
+      - '.github/workflows/skill-approval-lifecycle.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: skill-approval-lifecycle-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Compile skill lifecycle
+        run: python -m compileall -q core/external_skill_catalog.py core/approved_skill_runtime.py core/approved_skill_wiring.py core/skill_packs.py core/agent.py core/yuki_application_runtime.py skills/registry.py skills/catalog.py
+      - name: Test quarantined external catalog
+        run: python -m unittest discover -s tests -p 'test_external_skill_catalog.py' -v
+      - name: Test persistent approval and invocation
+        run: python -m unittest discover -s tests -p 'test_approved_skill_runtime.py' -v
+      - name: Test agent enforcement
+        run: python -m unittest discover -s tests -p 'test_agent_skill_catalog_integration.py' -v
+      - name: Test plugin fail-closed boundary
+        run: python -m unittest discover -s tests -p 'test_role_plugin_loader.py' -v
+      - name: Test discovery-only skill catalog
+        run: python -m unittest discover -s tests -p 'test_skill_catalog.py' -v
+      - name: Test local runtime composition
+        run: python -m unittest discover -s tests -p 'test_yuki_application_runtime.py' -v
+      - name: Test external skill CLI
+        run: python -m unittest discover -s tests -p 'test_yuki_cli.py' -v
