@@ -75,3 +75,25 @@ The API is unavailable unless the caller explicitly composes both the
 specialist coordinator and catalog into the application runtime. Catalog
 approval remains non-executable metadata and does not activate a worker,
 register a handler, or grant runtime permissions.
+
+## Hosted web startup
+
+The explicit `yuki web` launcher composes the hosted specialist governance
+runtime and passes its coordinator, manifest store and activation registry into
+the shared authenticated API runtime. It registers the curated specialist
+profiles and four shared family roles with trusted provider-backed handlers.
+Provider-backed handlers use the provider runtime's atomic selection resolver
+and persisted provider-health probe gate.
+
+The hosted composition is deliberately control-plane only. It does not start
+workers, and its `TaskRuntime` denies all task operations until a separately
+designed owner-scoped execution service and supervised host process adapter
+are supplied. No specialist is activated automatically. The main `main.py`
+entry point remains a lightweight dispatcher; it does not import or start
+worker processes. Optional web startup belongs in `api/launcher.py`.
+
+The specialist tool audit ledger is provisioned as a private bounded store.
+The manifest-authorized read gateway is available as a separate component but
+is not automatically attached to hosted handlers until a trusted workspace
+tool principal and lifecycle owner are configured. Therefore an empty audit
+ledger does not indicate successful tool operations.
