@@ -55,7 +55,7 @@ def build_desktop_worker_runtime(
     """Build a serial, activation-gated worker over the desktop's exact task store."""
     if not isinstance(runtime, TaskRuntime):
         raise TypeError("runtime must be a TaskRuntime.")
-    if not callable(getattr(getattr(provider_runtime, "manager", None), "current_selection", None))):
+    if not callable(getattr(getattr(provider_runtime, "manager", None), "current_selection", None)):
         raise TypeError("provider runtime must expose atomic current_selection().")
     if getattr(provider_runtime, "health_store", None) is None or getattr(provider_runtime, "adapter", None) is None:
         raise ValueError("provider health and adapter dependencies are required.")
