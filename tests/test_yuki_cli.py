@@ -1412,7 +1412,7 @@ class YukiCliTests(unittest.TestCase):
         parser = build_parser()
         choices = parser._subparsers._group_actions[0].choices
         memory = choices["memory"]._subparsers._group_actions[0].choices
-        self.assertEqual(set(memory), {"add", "list", "delete"})
+        self.assertEqual(set(memory), {"add", "list", "delete", "context"})
         self.assertEqual(parser.parse_args(["memory", "add", "A", "note"]).text, ["A", "note"])
 
     def test_memory_add_list_and_delete_are_owner_scoped_and_provider_free(self):
