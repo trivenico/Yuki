@@ -174,8 +174,9 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.error_code, "specialist_handler_failed")
         self.assertNotIn("secret", str(result.result))
-        self.assertEqual(self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
-                         "task.failed")
+        # The worker service is deliberately not authorized to read the owner's
+        # event stream; inspect the durable store directly in this unit test.
+        self.assertEqual(self.store.list_task_events(task_id)[-1].kind, "task.failed")
 
     def test_provider_handlers_are_bounded_and_role_specific(self):
         provider = FakeProvider(output="x" * 20_000)
@@ -498,7 +499,7 @@ class SpecialistWorkerTests(unittest.TestCase):
             observed("ordinary request")
         self.assertEqual(calls, [])
         self.assertEqual(probes, [])
-        self.assertEqual(health.snapshot(), [])
+        self.assertEqual(health.snapshot(), ())
 
     def test_observed_handler_tracks_provider_identity_across_selection_changes(self):
         health = ProviderHealthStore(str(Path(self.tmp.name) / "provider-switch-health.sqlite3"))
