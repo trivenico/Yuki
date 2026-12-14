@@ -475,9 +475,7 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(deltas, ["partial"])
 
-if __name__ == "__main__":
-    unittest.main()
-
+    def test_invalid_advertised_tool_schemas_are_rejected(self):
         calls = []
         loop = AgentExecutionLoop(
             lambda **kwargs: calls.append(True) or {
@@ -631,6 +629,10 @@ if __name__ == "__main__":
         )
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(deltas, ["partial"])
+
+if __name__ == "__main__":
+    unittest.main()
+
 
 if __name__ == "__main__":
     unittest.main()
