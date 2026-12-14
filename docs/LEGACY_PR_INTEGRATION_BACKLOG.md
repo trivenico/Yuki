@@ -548,3 +548,13 @@ endpoints retain their existing per-owner authorization and bounded pagination.
 Route-policy tests pin representative concrete API paths. This is still a
 single-host IP-bucket throttle; production ingress should additionally apply
 authenticated principal quotas and edge-level abuse controls.
+
+
+## Follow-up: specialist worker leases and durable audit writes (2026-12-14)
+
+A cross-platform CI run exposed two integration defects and they have been addressed on the active branch:
+
+- SpecialistWorkerDeployment already supplied lease duration and heartbeat settings, but SpecialistTaskWorker did not accept them. The worker now validates bounded lease/heartbeat intervals, claims with the configured lease, renews the lease while a handler is running, and fails closed if renewal is lost. Parallel worker instances inherit the same lease policy.
+- The specialist audit append path now explicitly commits its transaction before releasing the SQLite connection. The API regressions exercise persisted event filtering, correlation traces, capacity accounting, and reliability metrics; the metrics assertion now accounts for both invocation-start events in the fixture (tool-execution records are intentionally excluded).
+
+The corresponding Windows/macOS/Linux CI rerun is pending. Do not treat these changes as validated until the exact latest commit completes the focused worker and audit workflows.
