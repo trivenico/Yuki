@@ -258,7 +258,7 @@ class WorkerSupervisor:
 
         status = "running"
         publish()
-        while not stop.is_set() and not self.closed:
+        while not stop.is_set() and not self.closing and not self.closed:
             try:
                 report = self.run_cycle(stop_event=stop)
                 cycles += 1
@@ -294,7 +294,7 @@ class WorkerSupervisor:
                 wait_fn(delay)
 
         if stopped_reason is None:
-            stopped_reason = "shutdown" if self.closed else "stop_requested"
+            stopped_reason = "shutdown" if self.closing or self.closed else "stop_requested"
         status = "stopped"
         publish()
         return snapshot()
