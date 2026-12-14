@@ -58,6 +58,29 @@ def _is_reparse_point(info: os.stat_result) -> bool:
     return bool(attributes & _WINDOWS_REPARSE_POINT)
 
 
+def _normalize_known_system_alias(path: Path) -> Path:
+    """Normalize macOS's documented /var alias without resolving user paths.
+
+    macOS exposes temporary and variable data under /var, which is a system
+    symlink to /private/var. Treat only this exact OS-managed alias as a
+    canonical mount path; arbitrary user-controlled symlinks remain rejected.
+    """
+    if sys.platform != "darwin":
+        return path
+    system_var = Path("/var")
+    try:
+        if (
+            os.path.islink(system_var)
+            and os.path.realpath(system_var) == "/private/var"
+            and (path == system_var or system_var in path.parents)
+        ):
+            return Path("/private/var") / path.relative_to(system_var)
+    except OSError:
+        # Leave the path unchanged; the component validator will fail closed.
+        return path
+    return path
+
+
 def ensure_private_directory(path: str | Path) -> Path:
     """Create and validate a directory without resolving away linked components.
 
@@ -67,7 +90,7 @@ def ensure_private_directory(path: str | Path) -> Path:
     exposed to a hostile concurrent filesystem actor must use a stronger
     platform-specific workspace adapter or fail closed.
     """
-    target = Path(path).expanduser().absolute()
+    target = _normalize_known_system_alias(Path(path).expanduser().absolute())
     anchor = Path(target.anchor)
     if not target.anchor:
         raise ValueError("Private directory path must be absolute.")
