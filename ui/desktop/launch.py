@@ -271,7 +271,12 @@ def _build_services():
             runtime, task_db, built_in_agents, authorize=permission_check,
         )
         startup_resources.append(coordinator)
-        lifecycle = DesktopServiceLifecycle((auth, sessions, provider_runtime, runtime, coordinator))
+        # Drain the supervised worker before closing its task store or borrowed provider.
+        # The supervisor is deliberately the final resource so reverse-order
+        # teardown fences claims and waits for active tasks first.
+        lifecycle = DesktopServiceLifecycle((
+            auth, sessions, provider_runtime, runtime, coordinator, worker_supervisor,
+        ))
         return auth, sessions, provider, coordinator, runtime, worker_supervisor, lifecycle
     except Exception as startup_error:
         # Release every successfully constructed resource in reverse order.
