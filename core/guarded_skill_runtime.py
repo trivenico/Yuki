@@ -224,7 +224,7 @@ def invoke_registered_skill(
         if audit is not None:
             try:
                 # Never include arguments, results, or memory content in audit data.
-                audit("skill:invoke", status)
+                audit(skill_name, status)
             except Exception:
                 # Audit sink failure must not change authorization semantics.
                 pass
