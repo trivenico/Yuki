@@ -1408,6 +1408,44 @@ class YukiCliTests(unittest.TestCase):
         choices = parser._subparsers._group_actions[0].choices
         self.assertIn("ollama-models", choices)
 
+    def test_memory_commands_are_exposed_without_provider_startup(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        memory = choices["memory"]._subparsers._group_actions[0].choices
+        self.assertEqual(set(memory), {"add", "list", "delete"})
+        self.assertEqual(parser.parse_args(["memory", "add", "A", "note"]).text, ["A", "note"])
+
+    def test_memory_add_list_and_delete_are_owner_scoped_and_provider_free(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            config = lambda: {"workspace": workspace}
+            forbidden = lambda _config: (_ for _ in ()).throw(AssertionError("memory must not initialize a provider"))
+            code = run_cli(["memory", "add", "--category", "preference", "Use", "dark", "mode"],
+                           config_loader=config, provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            saved = json.loads(output[-1])
+            self.assertEqual(saved["status"], "saved")
+            self.assertTrue(saved["context_consent_required"])
+            memory_id = saved["memory"]["id"]
+            code = run_cli(["memory", "list"], config_loader=config, provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertEqual(len(json.loads(output[-1])["memories"]), 1)
+            code = run_cli(["memory", "delete", memory_id], config_loader=config, provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 2)
+            self.assertEqual(json.loads(output[-1])["status"], "confirmation_required")
+            code = run_cli(["memory", "delete", memory_id, "--confirm"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(output[-1])["deleted"])
+
+    def test_memory_delete_confirmation_precedes_configuration_access(self):
+        output = []
+        code = run_cli(["memory", "delete", "memory-123"],
+                       config_loader=lambda: (_ for _ in ()).throw(AssertionError("must not load config")),
+                       output_fn=output.append)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["status"], "confirmation_required")
+
 
 if __name__ == "__main__":
     unittest.main()
