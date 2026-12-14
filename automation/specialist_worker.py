@@ -351,6 +351,7 @@ class SpecialistTaskWorker:
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
+        task_ids: tuple[str, ...] | None = None,
     ) -> tuple[TaskRecord, ...]:
         """Execute a bounded batch using independent leased worker identities.
 
@@ -382,7 +383,7 @@ class SpecialistTaskWorker:
                 heartbeat_interval_seconds=self.heartbeat_interval_seconds,
             )
             while permits.acquire(blocking=False):
-                result = worker.run_once()
+                result = worker.run_once(task_ids=task_ids)
                 if result is None:
                     permits.release()
                     return
@@ -395,8 +396,8 @@ class SpecialistTaskWorker:
                 future.result()
         return tuple(results)
 
-    def run_once(self) -> TaskRecord | None:
-        """Claim and execute at most one task; returns None if no approved task is ready."""
+    def run_once(self, *, task_ids: tuple[str, ...] | None = None) -> TaskRecord | None:
+        """Claim one eligible task, optionally restricted to a supervisor-owned task set."""
         owner_id = None
         if self.owner_id_provider is not None:
             owner_id = self.owner_id_provider()
@@ -407,7 +408,7 @@ class SpecialistTaskWorker:
                 raise ValueError("worker owner identity is invalid.")
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, owner_id=owner_id,
-            lease_seconds=self.lease_seconds,
+            lease_seconds=self.lease_seconds, allowed_run_ids=task_ids,
         )
         if claimed is None:
             return None
