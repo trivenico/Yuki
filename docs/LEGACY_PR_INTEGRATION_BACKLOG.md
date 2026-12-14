@@ -419,3 +419,13 @@ This section supersedes older status statements above where they conflict with t
 - Latest observed GitHub check-runs for head `65cc179b50a17c6dae1ec5dc42a223770a485afb`: 27 completed successfully and 3 Python 3.11 full-suite jobs remained in progress (Ubuntu, macOS, Windows) at the time of this update. No local test execution is claimed. Re-poll the exact head before changing release status.
 - PR #1498 remains open and draft even though GitHub reports it mergeable. Do not merge until the draft state is intentionally cleared and all required checks/reviews/base-branch requirements are satisfied.
 - Release readiness remains NOT READY. Do not enable sandbox execution, external Python skill execution, hosted worker processes, or Knowledge Core merely because their metadata, API, or policy layers exist.
+## Worker shutdown follow-up — 2026-12-14
+
+- The shared specialist supervisor now passes its stop signal into bounded sequential and parallel cycles. Workers stop claiming additional tasks after observing shutdown; already-claimed synchronous handlers are drained under their active lease and ownership checks.
+- Added a parallel shutdown regression test: two in-flight tasks complete after the stop request while a third queued task remains unclaimed.
+- The inference worker supervisor already drains its synchronous `run_once` call before checking the stop event again. Its constructor now preserves explicitly supplied stop-event and wait objects even if they are falsey.
+- Added inference lifecycle regressions for in-flight drain/no subsequent claim and falsey stop-event identity.
+- These changes do not forcibly interrupt provider calls. A process manager must enforce its termination deadline; forced termination can leave a lease to expire and be recovered as `interrupted`.
+- CI on commit `622e5af17fe15542045ffea2d79536cdc0b5a2f4` showed the Ubuntu full-suite runner receiving an external shutdown signal during the test step (not an observed assertion failure); other targeted checks passed. New lifecycle tests are being validated on the current head.
+- The 100-profile specialist catalog (#1492), deterministic intent routing (#1499), durable Brain CLI planning (#1495), and lightweight launcher (#1477) are reported by their PR descriptions as ported into the #1498 shared-runtime branch. Their original branches remain draft/divergent and should not be merged independently.
+- Current release readiness remains NOT READY; graceful shutdown tests do not establish hard-kill safety, distributed coordination, or production deployment acceptance.
