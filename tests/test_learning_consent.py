@@ -80,6 +80,16 @@ class LearningConsentTests(unittest.TestCase):
         ))
         self.assertEqual(service.summary()["training_eligible_signals"], 1)
 
+    def test_owner_services_use_isolated_ledgers_under_shared_root(self):
+        shared_root = self.root / "shared-learning"
+        owner_a = OwnerLearningService(shared_root, "owner-a")
+        owner_b = OwnerLearningService(shared_root, "owner-b")
+        owner_a.set_consent("local_learning", True)
+        owner_a.record(task_type="coding", outcome="success", strategy_id="plan_then_test")
+        self.assertEqual(owner_a.summary()["total"], 1)
+        self.assertEqual(owner_b.summary()["total"], 0)
+        self.assertFalse(owner_b.status()["local_learning"])
+
     def test_revoke_local_learning_stops_future_recording(self):
         service = OwnerLearningService(self.root / "owner-a", "owner-a")
         service.set_consent("local_learning", True)
