@@ -47,6 +47,20 @@ class SecureLocalFilesTests(unittest.TestCase):
             with self.assertRaises(UnsafeLocalFileError):
                 read_bounded_regular_file(link, max_bytes=64)
 
+
+    def test_rejects_final_component_symlink_or_reparse_point(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "real.json"
+            target.write_bytes(b"{}")
+            link = root / "linked.json"
+            try:
+                link.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("creating a symlink requires platform support or privilege")
+            with self.assertRaises(UnsafeLocalFileError):
+                read_bounded_regular_file(link, max_bytes=64)
+
     def test_rejects_hard_linked_file(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
