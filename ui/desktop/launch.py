@@ -179,6 +179,10 @@ def _build_services():
     from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
     from automation.task_runtime import TaskRuntime
     from automation.workflow_store import WorkflowRunStore
+    from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
+    from automation.desktop_worker_runtime import (
+        authorize_desktop_task_action, build_desktop_worker_runtime,
+    )
     from ui.desktop.auth import DesktopSessionManager, load_os_keyring
     from ui.desktop.lifecycle import DesktopServiceLifecycle
 
@@ -199,6 +203,7 @@ def _build_services():
         {
             "authentication": root / "auth.sqlite3",
             "task_workflow": root / "tasks.sqlite3",
+            "provider_health": root / "provider-health.sqlite3",
             "conversation_history": Path(config["workspace"]) / "conversations.sqlite3",
         },
         additional_checks=(inspect_encrypted_memory_store(
@@ -229,8 +234,25 @@ def _build_services():
         task_db = str(root / "tasks.sqlite3")
         workflow_store = WorkflowRunStore(task_db)
         startup_resources.append(workflow_store)
-        runtime = TaskRuntime(workflow_store, authorize=permission_check)
+        runtime = TaskRuntime(
+            workflow_store,
+            authorize=lambda actor_id, action, resource_id: authorize_desktop_task_action(
+                actor_id, action, resource_id, user_authorizer=permission_check,
+            ),
+        )
         startup_resources.append(runtime)
+        hosted_specialists = build_hosted_specialist_runtime(root, provider_runtime)
+
+        def current_worker_owner():
+            current_identity = sessions.current_identity()
+            return current_identity.actor_id if current_identity is not None else None
+
+        desktop_workers = build_desktop_worker_runtime(
+            runtime, provider_runtime, hosted_specialists, root,
+            owner_id_provider=current_worker_owner,
+            max_tasks_per_cycle=3,
+        )
+        worker_supervisor = desktop_workers.supervisor
         built_in_agents = (
             SpecialistAgent("research", "Research specialist", frozenset({"research"}), "emit"),
             SpecialistAgent("coding", "Software engineering specialist", frozenset({"coding"}), "emit"),
@@ -242,7 +264,7 @@ def _build_services():
         )
         startup_resources.append(coordinator)
         lifecycle = DesktopServiceLifecycle((auth, sessions, provider_runtime, runtime, coordinator))
-        return auth, sessions, provider, coordinator, runtime, lifecycle
+        return auth, sessions, provider, coordinator, runtime, worker_supervisor, lifecycle
     except Exception as startup_error:
         # Release every successfully constructed resource in reverse order.
         # Retain failed handles on the original exception for the window's
