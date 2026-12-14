@@ -101,6 +101,25 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertEqual(row["failed_logins"], 1)
         self.assertIsNone(row["locked_until"])
 
+    def test_authorization_version_advances_when_role_or_disabled_state_changes(self):
+        user = self.auth.create_account("version.user", "A sufficiently long password 5!")
+        self.assertEqual(user.authorization_version, 1)
+        session = self.auth.authenticate("version.user", "A sufficiently long password 5!")
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET role='operator' WHERE user_id=?", (user.user_id,))
+        refreshed = self.auth.resolve_session(session.token)
+        self.assertEqual(refreshed.role, "operator")
+        self.assertEqual(refreshed.authorization_version, 2)
+        listed = next(item for item in self.auth.list_users() if item.user_id == user.user_id)
+        self.assertEqual(listed.authorization_version, 2)
+        self.assertTrue(self.auth.disable_user(user.user_id))
+        with self.auth._connect() as db:
+            version = db.execute(
+                "SELECT authorization_version FROM auth_users WHERE user_id=?", (user.user_id,)
+            ).fetchone()["authorization_version"]
+        self.assertEqual(version, 3)
+        self.assertIsNone(self.auth.resolve_session(session.token))
+
     def test_disabled_account_sessions_are_rejected(self):
         user = self.auth.create_account("alice.user", "A sufficiently long password 3!")
         session = self.auth.authenticate("alice.user", "A sufficiently long password 3!")
