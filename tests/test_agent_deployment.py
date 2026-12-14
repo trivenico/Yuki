@@ -129,7 +129,7 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
 
     def test_desired_generation_is_bounded_before_sqlite_overflow(self):
         with self.assertRaisesRegex(ValueError, "expected_generation_invalid"):
-            self.controller.set_desired(
+            self.supervisor.set_desired(
                 actor_id="admin", agent_id="research", desired_state="stopped",
                 expected_generation=(2**63) - 1, now=self.now,
             )
