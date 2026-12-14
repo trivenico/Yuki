@@ -245,6 +245,7 @@ class SpecialistTaskWorker:
         lease_seconds: int = 60,
         lease_renewal_interval_seconds: float | None = None,
         activation_registry: AgentActivationRegistry | None = None,
+        claim_owner_id: str | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -266,6 +267,12 @@ class SpecialistTaskWorker:
         self.runtime = runtime
         self.worker_id = worker_id.strip()
         self.service_actor_id = service_actor_id.strip()
+        if claim_owner_id is not None and (
+            not isinstance(claim_owner_id, str) or not claim_owner_id.strip()
+            or len(claim_owner_id) > 200 or "\x00" in claim_owner_id
+        ):
+            raise ValueError("claim_owner_id must be bounded non-empty text.")
+        self.claim_owner_id = claim_owner_id.strip() if claim_owner_id is not None else None
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         if lease_renewal_interval_seconds is None:
@@ -330,6 +337,7 @@ class SpecialistTaskWorker:
         """Claim and execute at most one task; returns None if no approved task is ready."""
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, lease_seconds=self.lease_seconds,
+            owner_id=self.claim_owner_id,
         )
         if claimed is None:
             return None
