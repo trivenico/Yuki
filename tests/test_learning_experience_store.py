@@ -61,6 +61,25 @@ class ExperienceStoreTests(unittest.TestCase):
                 allow_local_learning=1,
             )
 
+    def test_store_rejects_symlink_and_hardlink_paths(self):
+        import os
+
+        outside = Path(self.temp.name) / "outside.json"
+        outside.write_text('{"private":"do not follow"}', encoding="utf-8")
+        try:
+            self.store.path.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises(ExperienceStoreError):
+            self.store.summary()
+        self.store.path.unlink()
+        try:
+            os.link(outside, self.store.path)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links unavailable")
+        with self.assertRaises(ExperienceStoreError):
+            self.store.summary()
+
     def test_delete_all_clears_records(self):
         self.store.record(
             task_type="writing", outcome="partial", strategy_id="draft_review",
