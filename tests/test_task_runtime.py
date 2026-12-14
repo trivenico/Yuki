@@ -29,6 +29,24 @@ class TaskRuntimeTests(unittest.TestCase):
     def claim(self, task):
         return self.store.claim_next(worker_id="worker-a")
 
+    def test_capability_probe_is_read_only_and_fails_closed(self):
+        self.assertTrue(self.runtime.is_authorized(
+            actor_id="alice", action="task:approve", resource_id="",
+        ))
+        self.assertFalse(self.runtime.is_authorized(
+            actor_id="mallory", action="task:approve", resource_id="",
+        ))
+        self.assertFalse(self.runtime.is_authorized(
+            actor_id="alice", action="task:approve\\x00", resource_id="",
+        ))
+        broken = TaskRuntime(self.store, authorize=lambda *_: (_ for _ in ()).throw(RuntimeError("secret")))
+        self.assertFalse(broken.is_authorized(
+            actor_id="alice", action="task:approve", resource_id="",
+        ))
+        self.assertFalse(TaskRuntime(self.store).is_authorized(
+            actor_id="alice", action="task:approve", resource_id="",
+        ))
+
     def test_enqueue_is_idempotent_and_event_is_persisted(self):
         first = self.create()
         second = self.create()
