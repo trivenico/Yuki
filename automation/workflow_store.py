@@ -673,6 +673,7 @@ class WorkflowRunStore:
 
     def approve_with_event(
         self, run_id: str, *, actor_id: str, session_id: str, expected_version: int,
+        owner_id: str | None = None,
     ) -> WorkflowRun:
         """Commit session approval and its audit event as one SQLite transaction."""
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or chr(0) in actor_id:
@@ -705,9 +706,16 @@ class WorkflowRunStore:
                 payload={"state_version": expected_version + 1},
                 expected_version=expected_version + 1, now=now,
             )
-            return self._row(db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
-            ).fetchone())
+            if owner_id is None:
+                approved_row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                ).fetchone()
+            else:
+                approved_row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (run_id, self.owner_digest(owner_id)),
+                ).fetchone()
+            return self._row(approved_row)
 
     def recover_expired_with_events(
         self, *, actor_id: str, limit: int = 50, owner_id: str | None = None,
