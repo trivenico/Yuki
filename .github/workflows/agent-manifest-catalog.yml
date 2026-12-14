@@ -14,6 +14,12 @@ on:
   push:
     branches: [main, architecture/shared-yuki-application-runtime, integration/authenticated-specialist-manifest-api]
     paths:
+      - 'api/agents.py'
+      - 'api/runtime.py'
+      - 'core/auth.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
+      - 'tests/test_api_runtime.py'
+      - 'tests/test_auth.py'
       - 'automation/agent_catalog.py'
       - 'tests/test_agent_catalog.py'
       - '.github/workflows/agent-manifest-catalog.yml'
