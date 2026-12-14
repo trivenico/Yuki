@@ -444,5 +444,29 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.worker({"not valid": lambda _: "no"})
 
 
+    def test_session_revocation_fences_desktop_worker_output(self):
+        task_id = self.create_task()
+        session_live = Event()
+
+        def owner_provider():
+            return "alice" if not session_live.is_set() else None
+
+        def handler(_):
+            session_live.set()
+            return "must not persist after logout"
+
+        worker = self.worker(
+            {"code-review": handler},
+            owner_id_provider=owner_provider,
+            lease_seconds=5,
+            lease_renewal_interval_seconds=0.1,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "running")
+        self.assertIsNone(result.result)
+        self.assertEqual(self.store.get(task_id).state, "running")
+
+
 if __name__ == "__main__":
     unittest.main()
