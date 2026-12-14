@@ -256,6 +256,22 @@ class DesktopCompanionController:
             model_id=model_id, device_id=device_id, input_text=input_text,
         )
 
+    def run_remote_worker_once(self, *, base_url: str, device_id: str, model_id: str):
+        """Run one explicitly requested lease-fenced job using the local Ollama provider."""
+        self._require_live_session()
+        token = self.remote_device_store.get(device_id)
+        if token is None:
+            raise PermissionError("This desktop has no securely stored credential for that device.")
+        from providers.ollama import OllamaProvider
+        provider = getattr(self.application, "provider", None)
+        if not isinstance(provider, OllamaProvider):
+            raise RuntimeError("Remote device execution currently requires a configured local Ollama provider.")
+        from automation.remote_inference_client import RemoteInferenceJobClient
+        from automation.local_inference_worker import LocalInferenceWorker
+        client = RemoteInferenceJobClient(base_url, token)
+        worker = LocalInferenceWorker(client, token, {model_id: provider})
+        return worker.run_once()
+
     def get_remote_inference(self, job_id: str) -> dict:
         self._require_live_session()
         if self.remote_owner_client is None:
