@@ -38,7 +38,10 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             hosted = build_hosted_specialist_runtime(root, provider_runtime)
             runtime = TaskRuntime(
                 WorkflowRunStore(str(root / "desktop-tasks.sqlite3")),
-                authorize=lambda actor, action, resource: actor == "desktop-user",
+                authorize=lambda actor, action, resource: authorize_desktop_task_action(
+                    actor, action, resource,
+                    user_authorizer=lambda user, _action, _resource: user == "desktop-user",
+                ),
             )
             workers = build_desktop_worker_runtime(
                 runtime, provider_runtime, hosted, root,
