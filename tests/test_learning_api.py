@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
-from companion.memory import MemoryConsentStore
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.conversation_service import ConversationService
