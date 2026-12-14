@@ -615,3 +615,17 @@ The new canonical-launcher regression workflow exposed two pre-existing test def
 - The Knowledge Core unsupported-schema test used SQLite connection context managers as if they closed handles. On Windows, the connection remained open and prevented temporary-directory cleanup. Both write and read handles now use `contextlib.closing`, and the write explicitly commits.
 
 The specialist audit query-string test correction passed its Ubuntu focused job; its Windows job was still running and its macOS job was cancelled by a newer commit. The canonical-launcher workflow on the pre-follow-up commit passed Ubuntu but failed Windows on the SQLite handle leak above. The follow-up fixes are now on the active branch and a new exact-head cross-platform workflow set is running. Do not reuse the older run as release evidence.
+
+
+## Owner-scoped memory integration recovery — 2026-12-14
+
+Historical PR #1524 was not present in the active #1585 branch: the local runtime had consent-gated model context and the hosted API exposed consent status only, but there was no authenticated memory CRUD service. Recovered its intended behavior selectively and composed it into the current API runtime:
+- Added `core/owner_memory_service.py`, deriving the owner exclusively from the authenticated principal and using SHA-256 owner namespaces rather than raw user IDs in paths.
+- Reused the existing atomic JSON memory store and cross-process lock; tightened POSIX owner-only directory/file modes and reject final-component symlink/hard-link memory files and symlinked owner namespaces.
+- Added authenticated GET/POST/DELETE `/v1/memory` routes. Writes require explicit opt-in consent; reads return empty while disabled; deletion remains available after consent withdrawal. Request bodies cannot choose an owner.
+- Hosted API CRUD and conversation model context now share the same service and consent store; missing workspace when memory is enabled fails startup closed.
+- Added owner isolation, consent, CRUD, path-defense, model-context and runtime composition tests, plus a three-OS CI workflow and API docs.
+
+This does not close the Windows private-storage release blocker. Windows DACL enforcement and race-resistant path identity pinning remain incomplete, and POSIX path checks are defense in depth rather than protection against a hostile same-UID process. Memory is not model training and remains disabled until the owner explicitly opts in.
+
+PR #1523's persistent skill authorization code is already present in the active runtime composition (`ApprovedSkillRuntime`, persistent approval store, and invocation audit). However, `build_yuki_application_runtime` defaults `include_skills=False`; the CLI/desktop surface must opt in explicitly and retain fail-closed approver behavior. Keep skill discovery metadata-only and do not enable unreviewed external plugins.
