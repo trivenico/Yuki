@@ -96,9 +96,9 @@ class TaskRuntime:
             return False
         if (
             not isinstance(action, str) or not action.strip()
-            or len(action) > 100 or "\\x00" in action
+            or len(action) > 100 or "\x00" in action
             or not isinstance(resource_id, str) or len(resource_id) > 200
-            or "\\x00" in resource_id
+            or "\x00" in resource_id
         ):
             return False
         return self._allowed(actor, action.strip(), resource_id)
