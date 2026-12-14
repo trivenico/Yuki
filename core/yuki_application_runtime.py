@@ -201,6 +201,7 @@ def build_yuki_application_runtime(
         consent_store = MemoryConsentStore(workspace / "memory-consent.json")
         memory_service = OwnerMemoryService(
             workspace / "owner-memory", consent_store,
+            legacy_path=workspace / "yuki_memory.json",
         )
         memory_for_owner = memory_service.context_for_owner
         conversation_runtime = build_conversation_application_runtime(
