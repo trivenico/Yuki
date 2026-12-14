@@ -201,7 +201,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(report.processed_count, 1)
         self.assertEqual(report.succeeded_count, 1)
         self.assertEqual(
-            len(self.runtime.list_tasks(actor_id="alice", state="queued")),
+            len(self.store.list_for_owner(owner_id="alice", state="queued")),
             1,
         )
 
