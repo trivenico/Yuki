@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from core.sqlite_file_security import prepare_private_sqlite_path
-from evaluation.execution_receipts import (
+from evaluation.candidate_execution_receipts import (
     CandidateExecutionManifest,
     CandidateExecutionReceipt,
 )
