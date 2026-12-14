@@ -57,7 +57,7 @@ def add_specialist_contract(target):
         "create_remote_pairing_challenge", "pair_remote_device",
         "list_remote_devices", "revoke_remote_device",
         "submit_remote_inference", "get_remote_inference",
-        "cancel_remote_inference",
+        "cancel_remote_inference", "run_remote_worker_once",
     )
     for name in names:
         setattr(target, name, lambda *args, _name=name, **kwargs: _name)
@@ -134,6 +134,12 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         )
         self.assertEqual(bridge.get_remote_inference("a" * 32), "get_remote_inference")
         self.assertEqual(bridge.cancel_remote_inference("a" * 32), "cancel_remote_inference")
+        self.assertEqual(
+            bridge.run_remote_worker_once(
+                base_url="https://yuki.example", device_id="dev_1", model_id="local",
+            ),
+            "run_remote_worker_once",
+        )
         self.assertEqual(bridge.disconnect_remote_cloud(), "disconnect_remote_cloud")
         bridge.logout()
 
