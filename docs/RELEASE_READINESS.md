@@ -320,3 +320,18 @@ Current integration head: `c9ad55142ea5c772aeaff551de9a707cc4ba63ec` (PR #1498, 
 - No local test execution is claimed. No merge or new PR was created.
 
 The release remains **NOT READY** until the complete quality matrix and Gate A end-to-end acceptance pass. Windows filesystem reparse-point protections, signed installation/update/rollback, provider and model acceptance, durable task recovery, backup/restore, and operational observability remain material gaps.
+
+
+## Installed-package regression and correction — 14 December 2026
+
+At integration head `c0177bccb4f41d70956d65d3f2107d5162050fc8`, the installed-CLI Python 3.10/3.11/3.12 matrix failed consistently on Linux and Windows after the learning service was composed into the local worker runtime. The wheel omitted the top-level `learning` package because `pyproject.toml`'s explicit setuptools package-discovery allowlist did not include it. Source-tree unit tests did not expose this installed-wheel defect.
+
+Correction committed to the same integration branch:
+- `729a48c`: include `learning*` in setuptools package discovery.
+- `4da2439`: add a packaging regression assertion that the allowlist includes `learning*`.
+
+This is a packaging fix, not yet a verified fix: the new exact-head installed-CLI matrix must pass after these commits. The earlier failure is a confirmed production-distribution blocker and demonstrates why wheel-installed smoke tests are release-critical.
+
+The same CI run also showed successful Qt offscreen smoke, approved workspace changes on Linux/macOS/Windows, authorized task retries on all three operating systems, and bounded-agent orchestration validation. The broad quality matrix still had failures and in-progress jobs at the last poll. Do not treat the full suite as green.
+
+Current release remains **NOT READY** pending rerun of the installed package matrix, full quality gates, Windows filesystem acceptance, provider/desktop end-to-end acceptance, backup/restore and deployment validation.
