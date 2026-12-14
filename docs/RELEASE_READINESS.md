@@ -245,3 +245,14 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 2. Compose Knowledge Core through host-owned authenticated dependencies and a request-scoped capability; add integration tests for revocation, owner/workspace isolation, source identity/digest changes and audit failure.
 3. Reconcile remaining PR deltas (#1574, #1376, #1583 and the event/desktop stack) by dependency order and exact changed-file review.
 4. Re-run full quality gates on the final integration head, then complete Windows installer/upgrade acceptance and OCI backup/restore/security drills.
+
+
+## Engineering batch — owner-scoped memory management CLI (14 December 2026)
+
+- Added `OwnerMemoryContextFactory.store_for_owner()` so explicit note-management surfaces can access the same stable owner-hashed store used by consent-gated conversation memory. The factory validates owner identity and keeps owner storage paths isolated.
+- Added provider-free CLI commands: `yuki memory add`, `yuki memory list`, and `yuki memory delete MEMORY_ID --confirm`. These commands do not initialize a model provider or worker runtime. Deletion without `--confirm` returns `confirmation_required` before configuration access.
+- Explicit note storage is intentionally separate from memory-context consent. A note can be saved while retrieval remains disabled; conversation retrieval still requires the existing explicit `/memory context enable` decision.
+- Added unit coverage for owner isolation, stable paths, consent independence, owner validation, parser exposure, provider-free command behavior, and delete confirmation.
+- Commits: `f157f1e` (memory store factory), `613f117` (CLI commands), `354a4af` (owner isolation tests), `d87cd8d` (CLI tests).
+- At commit `d87cd8dcadf47631d828adf96aea575a6f8f193b`, PR #1498 remained draft; branch comparison reported 815 commits ahead and 6 behind `main`. Focused and full quality workflows were queued/pending at the time of inspection; no test pass is claimed for this batch until CI completes.
+- Windows secure workspace access and Knowledge Core host composition remain blocked on audited Windows handle/reparse-point protections and host-owned trust-anchor wiring. Release readiness remains **NOT READY**.
