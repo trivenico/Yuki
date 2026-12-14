@@ -84,6 +84,29 @@ class SpecialistWorkerTests(unittest.TestCase):
         # durable compare-and-swap version.
         self.assertGreaterEqual(result.version, before + 3)
 
+    def test_worker_records_learning_for_verified_task_owner_not_service_actor(self):
+        from learning.service import OwnerLearningService
+
+        task_id = self.create_task()
+        learning = OwnerLearningService(Path(self.tmp.name) / "learning")
+        learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        runtime = TaskRuntime(
+            self.store, authorize=self.runtime.authorize,
+            learning_service=learning,
+        )
+        worker = SpecialistTaskWorker(
+            runtime, worker_id="worker-learning",
+            service_actor_id="worker-service",
+            handlers={"code-review": lambda text: "reviewed: " + text},
+            owner_id_provider=lambda: "alice",
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(learning.summary("alice")["total"], 1)
+
     def test_worker_rejects_unsafe_lease_and_heartbeat_settings(self):
         with self.assertRaises(ValueError):
             self.worker({"code-review": lambda text: text}, lease_seconds=4)
