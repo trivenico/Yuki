@@ -17,6 +17,7 @@ from core.inference_runtime import build_inference_job_service
 from core.provider_application_runtime import build_provider_application_runtime
 from companion.memory import MemoryConsentStore
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
+from learning.service import OwnerLearningService
 
 
 def create_app():
@@ -44,6 +45,7 @@ def create_app():
                     raise
 
         memory_consent_store = MemoryConsentStore(workspace / "memory-consent.json")
+        learning_service = OwnerLearningService(workspace / "learning")
         provider_runtime = build_provider_application_runtime(
             config, state_path=workspace / "provider-selection.json", environ=os.environ,
         )
@@ -56,6 +58,7 @@ def create_app():
         )
         specialists = build_hosted_specialist_runtime(
             workspace, provider_runtime.adapter,
+            learning_service=learning_service,
         )
         return build_conversation_runtime(
             config,
@@ -67,6 +70,7 @@ def create_app():
             inference_jobs=inference_jobs,
             income_opportunities=income_opportunities,
             memory_consent_store=memory_consent_store,
+            learning_service=learning_service,
             agent_coordinator=specialists.coordinator,
             agent_manifest_store=specialists.manifest_store,
             agent_activation_registry=specialists.activation_registry,
