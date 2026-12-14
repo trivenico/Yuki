@@ -138,7 +138,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
             bridge.run_remote_worker_once(
                 base_url="https://yuki.example", device_id="dev_1", model_id="local",
             ),
-            "run_remote_worker_once",
+            "run_remote_worker_once", "start_remote_worker", "stop_remote_worker", "remote_worker_health",
         )
         self.assertEqual(bridge.disconnect_remote_cloud(), "disconnect_remote_cloud")
         bridge.logout()
