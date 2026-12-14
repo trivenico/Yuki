@@ -12,7 +12,7 @@ The ledger never copies prompts, assistant responses, task definitions, results,
 
 ## Owner controls
 
-Authenticated web API:
+Authenticated web API and desktop Learning tab:
 - GET /v1/learning/consent
 - PUT /v1/learning/consent with exactly {"local_learning": true|false, "model_training": true|false, "confirm": true}
 - GET /v1/learning/summary returns aggregate counts only.
@@ -29,3 +29,6 @@ This is **not continuous model training**. The ledger does not create a training
 ## Storage and operations
 
 The ledger is privacy-minimizing structured JSON protected by Yuki's private directory helper, atomic replacement and cross-process file locks. It is not encrypted independently. Protect the containing workspace and backups; Windows DACL enforcement and race-resistant path pinning remain release blockers.
+
+
+Desktop now injects the same owner-learning service into its task runtime and exposes explicit controls in the Learning tab. The specialist worker passes its verified task owner separately from its service actor; TaskRuntime compares that owner to the persisted task owner hash before recording an outcome. This prevents worker service identities from collapsing multiple users into one learning ledger. The hosted TaskRuntime remains mutation-disabled by default.
