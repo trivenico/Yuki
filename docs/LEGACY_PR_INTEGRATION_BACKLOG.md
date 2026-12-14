@@ -671,3 +671,16 @@ The file-set audit was performed against the existing PR #1498 changed-file list
 - The event-inbox workflow's durable inbox, authenticated API, hosted composition and dispatcher-worker suites passed on commit `1857071`; the strict JSON suite failed only on those two diagnostic assertions. A corrective commit has now been pushed; exact-head CI must rerun before this regression is considered closed.
 
 - Corrected the event-inbox workflow's pull-request path filter as well: the recovered strict-JSON test had been included in the push filter but omitted from the pull-request filter, which would have left PR validation incomplete. Both triggers now select the regression test.
+
+
+## Current-head legacy delta audit — 2026-12-14
+
+Compared the changed-file sets of the active integration PR #1498 with the still-open legacy PRs (file presence only; semantic equivalence is reviewed separately):
+
+- PR #1581 bounded specialist results: 6/8 changed paths are already represented. Recovered its missing focused CI workflow as `.github/workflows/agent-result-validation.yml`, adapted to this integration branch and its current config paths. The old PR's root `config.yaml` change is not copied: this branch already uses its current configuration contract and the explicit allow-list must remain deny-by-default.
+- PR #1577 canonical launcher: 3/5 paths represented; its dedicated launcher workflow and packaging test file are absent from this PR's changed-file set. The launcher behavior is already covered by current dispatch/entrypoint tests and shared quality gates; do not copy the old branch's `yuki_cli.py` replacement, which removes existing commands. A focused launcher workflow can be reconsidered after the packaging contract is checked against current `pyproject.toml`.
+- PR #1584 sandbox evidence/governance: 4/15 paths represented. Missing host verifier, nonce store, manifest/evidence verifier, threat model, tests and workflows are material prerequisites. Keep all sandbox execution disabled; the existing evidence staging workflow is not equivalent to host attestation.
+- PR #1585 approval-bound sandbox execution: 8/28 paths represented. Its execution API, durable task engine, approval/submission/runtime services, worker, tests and operations guide remain absent. Do not port or enable execution until #1584's independent host evidence and isolation requirements are implemented and accepted.
+- PR #1497 release checklist: its old root `RELEASE_READINESS.md` path is absent because the maintained checklist is `docs/RELEASE_READINESS.md`; do not create a duplicate stale checklist.
+
+This audit is a bounded check of the five high-risk/high-value legacy PRs, not a claim that every open PR has been fully reconciled. All PRs remain subject to semantic review, exact-head CI and security acceptance; no legacy PR is merged by file-presence inference.
