@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from time import monotonic_ns
 from typing import Callable
 
 from automation.agent_activation import AgentActivationRegistry
@@ -86,6 +87,7 @@ def build_manifest_authorized_read_handler(
 
     def handle(request: str) -> str:
         correlation_id = str(uuid.uuid4())
+        started_ns = monotonic_ns()
         if (not isinstance(request, str) or not request.strip()
                 or len(request) > _MAX_REQUEST_CHARS or "\x00" in request):
             raise ToolInputError("specialist_request_invalid")
@@ -198,11 +200,19 @@ def build_manifest_authorized_read_handler(
                 raise RuntimeError("specialist_provider_returned_no_text")
             audit(correlation_id, "invocation_completed", "completed", {
                 **base_payload, "tool_count": len(calls),
+                "duration_ms": max(0, (monotonic_ns() - started_ns) // 1_000_000),
             })
             return output.strip()[:_MAX_PROVIDER_OUTPUT_CHARS]
         except Exception as exc:
-            audit(correlation_id, "invocation_failed", "failed", {
-                **base_payload, "error_code": type(exc).__name__,
-            })
+            denied = isinstance(exc, (PermissionError, ToolAuthorizationError))
+            audit(
+                correlation_id,
+                "invocation_denied" if denied else "invocation_failed",
+                "denied" if denied else "failed",
+                {
+                    **base_payload, "error_code": type(exc).__name__,
+                    "duration_ms": max(0, (monotonic_ns() - started_ns) // 1_000_000),
+                },
+            )
             raise
     return handle
