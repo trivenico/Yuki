@@ -48,6 +48,7 @@ class WorkerSupervisor:
         self, runtime: TaskRuntime, worker: SpecialistTaskWorker, *,
         max_tasks_per_cycle: int = 10, recovery_limit: int = 50, max_workers: int = 1,
         agent_health_store: AgentHealthStore | None = None,
+        recovery_owner_id: str | None = None,
     ) -> None:
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -63,6 +64,14 @@ class WorkerSupervisor:
             raise ValueError("max_workers must be an integer from 1 to 16.")
         if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
             raise TypeError("agent_health_store must be an AgentHealthStore.")
+        if recovery_owner_id is not None and (
+            not isinstance(recovery_owner_id, str) or not recovery_owner_id.strip()
+            or len(recovery_owner_id) > 200 or "\x00" in recovery_owner_id
+        ):
+            raise ValueError("recovery_owner_id must be bounded non-empty text.")
+        if worker.claim_owner_id is not None and recovery_owner_id != worker.claim_owner_id:
+            raise ValueError("worker claim owner and recovery owner must match.")
+        self.recovery_owner_id = recovery_owner_id.strip() if recovery_owner_id is not None else None
         self.runtime, self.worker = runtime, worker
         self.agent_health_store = agent_health_store
         self.max_tasks_per_cycle = max_tasks_per_cycle
@@ -73,6 +82,7 @@ class WorkerSupervisor:
         """Recover expired leases, then process at most the configured task batch."""
         recovered = self.runtime.recover_expired(
             actor_id=self.worker.service_actor_id, limit=self.recovery_limit,
+            owner_id=self.recovery_owner_id,
         )
         if self.max_workers == 1:
             results = []
