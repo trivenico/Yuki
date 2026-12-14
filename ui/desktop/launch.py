@@ -204,6 +204,13 @@ def _build_services():
             "authentication": root / "auth.sqlite3",
             "task_workflow": root / "tasks.sqlite3",
             "provider_health": root / "provider-health.sqlite3",
+            "specialist_manifests": root / "hosted-specialist-manifests.sqlite3",
+            "specialist_activations": root / "hosted-specialist-activations.sqlite3",
+            "specialist_health": root / "hosted-specialist-health.sqlite3",
+            "specialist_deployments": root / "hosted-specialist-deployments.sqlite3",
+            "specialist_tool_audit": root / "hosted-specialist-tool-audit.sqlite3",
+            "specialist_registry": root / "hosted-specialist-registry.sqlite3",
+            "specialist_tasks": root / "hosted-specialist-tasks.sqlite3",
             "conversation_history": Path(config["workspace"]) / "conversations.sqlite3",
         },
         additional_checks=(inspect_encrypted_memory_store(
