@@ -1,0 +1,58 @@
+# Yuki integration audit — 14 December 2026
+
+## Scope and method
+
+Repository: `trivenico/Yuki`  
+Integration branch: `architecture/shared-yuki-application-runtime`  
+Audited integration head: `7252b8173ca78ece36a279246aec75c6adcd204f`  
+Integration PR: [#1498](https://github.com/trivenico/Yuki/pull/1498)
+
+This is a current-head file-set and CI snapshot, not a semantic proof of equivalence. A path already present in the target branch may be inherited from its base rather than changed by PR #1498. Every recovered feature still needs behavior-level tests and runtime composition review.
+
+## Exact-head CI snapshot
+
+At the time of inspection:
+
+- Passed: durable workflow store, durable event inbox, specialist manifest catalog, desired-state deployment control, desktop wake-word UI integration, task owner isolation/desktop worker, approved specialist activation, manifest-authorized specialist read tools, provider worker integration, worker service tests, worker process manager/fleet operations, hosted specialist control plane, canonical launcher/CLI dispatch, persistent skill approval/quarantine, worker fleet lifecycle audit, workflow engine safety, dependency manifest audit, execution evidence staging, and local wake-word adapter.
+- In progress or queued: full Yuki quality gates (Ubuntu Qt offscreen smoke was running; cross-platform and installed-CLI matrix jobs were queued), Phase 91 specialist read-tool integration (Ubuntu passed; Windows running; macOS queued), and additional phase-specific checks.
+- No exact-head full quality-gate pass was available at this snapshot. Do not infer full-suite success from focused workflow passes.
+
+## Legacy PR reconciliation
+
+The following counts compare changed paths in each legacy PR with the 264 paths changed by PR #1498 at the audited head. Counts are only a navigation aid.
+
+| Legacy PR | Changed paths present in #1498 diff | Missing paths | Assessment |
+|---|---:|---|---|
+| #1581 bounded specialist results | 8/8 | None | File-set represented; retain regression and allowlist CI evidence. |
+| #1584 sandbox evidence and governance UI | 4/15 | 11 evidence/manifest/verifier files and tests | Not integrated as a complete capability. Keep sandbox disabled. |
+| #1585 approval-bound sandbox execution | 9/28 | 19 execution API/runtime/approval/worker files and tests | Incomplete foundation only. Do not enable generated-code execution. |
+| #1577 canonical launcher | 4/5 | `tests/test_cli_packaging.py` is not in the PR diff | The test file exists on the integration branch; verify behavior via quality gates, not diff membership. |
+| #1574 descriptor-relative workspace reader | 6/7 | `.github/workflows/phase88-authorized-read-tools.yml` is not in the PR diff | The workflow exists on the integration branch. Current reader fails closed without required descriptor-relative primitives. |
+| #1376 Knowledge Core | 33/33 | None | File-set represented; trusted host session/workspace/membership composition remains a hard prerequisite before enabling retrieval. |
+| #1523 persistent skill authorization | 14/14 | None | File-set represented; external skill execution remains quarantined/disabled by default. |
+| #1521 external skill quarantine lifecycle | 6/6 | None | File-set represented; catalog enablement is metadata and is not execution authority. |
+
+### Security gates that remain closed
+
+- **Windows filesystem traversal:** the bounded local JSON helper rejects final-component reparse points, but it does not provide race-resistant parent-directory junction/reparse traversal. The descriptor-relative workspace reader fails closed on platforms without the required OS primitives. Do not claim complete Windows workspace traversal protection.
+- **Knowledge Core:** retrieval and source verification code do not establish trusted host identity, workspace membership, or policy authority. Keep the default tool runtime deny-all until those dependencies are composed and verified.
+- **Sandbox:** manifests/evidence and partial execution-gate foundations are not independent host attestation or validated isolation. Keep Docker/sandbox execution disabled.
+- **Events:** durable intake and metadata inspection are not verified webhook intake or authorized execution dispatch. Keep event execution disabled.
+- **External skills:** persistent approval and quarantine do not make third-party in-process Python imports safe. Keep external code execution disabled.
+- **Cloud/desktop release:** no Oracle Cloud deployment/restore acceptance or Windows desktop packaging/upgrade acceptance is established by these focused CI workflows.
+
+## Entry-point architecture
+
+`main.py` remains a lazy dispatcher: explicit commands route through `yuki_cli.run_cli`; no-argument startup routes to the integrated terminal. API and desktop surfaces retain their own launchers. The shared application runtime remains the service composition root. Do not move service construction into a monolithic `main.py`.
+
+## Next engineering order
+
+1. Finish exact-head CI and resolve any failures before merging #1498.
+2. Complete Windows-specific filesystem security with a supported, testable handle-relative traversal design; otherwise retain explicit fail-closed behavior.
+3. Close owner-memory and SQLite parent-directory/WAL hardening gaps.
+4. Compose Knowledge Core only after host identity, membership, workspace, policy revision and source-verification contracts are concrete.
+5. Continue specialist runtime/desktop integration with explicit activation, approval, bounded results, audit and cancellation.
+6. Complete Windows desktop acceptance and private Oracle Cloud staging, including secrets, TLS, PostgreSQL, backup/restore, monitoring and recovery.
+7. Keep sandbox, event execution and third-party skill execution disabled until their independent security gates pass.
+
+**Release status: NOT READY.** No local test execution is claimed. PR #1498 remains open and must not be merged until exact-head CI, security review, cross-platform acceptance and deployment/recovery evidence are complete.
