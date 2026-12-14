@@ -662,3 +662,10 @@ A changed-file comparison against PR #1498 is useful for detecting omissions, bu
 - **PR #1497 — release gates:** the old root-level checklist path is absent, while the current maintained checklist is `docs/RELEASE_READINESS.md`. Use the maintained checklist as the source of release acceptance requirements; do not add a duplicate stale checklist.
 
 The file-set audit was performed against the existing PR #1498 changed-file list at head `0033892718ea7d3327665ce3c01c55ce1a9c5f9f`. It is not a semantic equivalence proof. Old PRs should remain open until their code is fully reconciled, superseded or explicitly retired.
+
+
+### Follow-up — strict workflow JSON regression (2026-12-14)
+
+- The recovered regression suite from PR #1582 exposed two contract mismatches in `WorkflowRunStore._bounded_json`: oversized values were reported as generic invalid JSON, and the stable strict-JSON diagnostic used a different word order than the established test contract.
+- Updated the validator boundary to preserve a specific encoded byte-limit error when the shared agent-result validator rejects early, while keeping malformed/cyclic/invalid-Unicode inputs fail-closed under a stable strict bounded-JSON message.
+- The event-inbox workflow's durable inbox, authenticated API, hosted composition and dispatcher-worker suites passed on commit `1857071`; the strict JSON suite failed only on those two diagnostic assertions. A corrective commit has now been pushed; exact-head CI must rerun before this regression is considered closed.
