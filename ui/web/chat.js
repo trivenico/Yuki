@@ -492,10 +492,11 @@
     const settled = await Promise.allSettled([
       api("/v1/agent-manifests"),
       api("/v1/worker-fleet"),
-      api("/v1/worker-fleet/audit?limit=1")
+      api("/v1/worker-fleet/audit?limit=1"),
+      api("/v1/agent-deployments")
     ]);
     summary.replaceChildren();
-    const [manifestResult, fleetResult, auditResult] = settled;
+    const [manifestResult, fleetResult, auditResult, deploymentResult] = settled;
     const approved = manifestResult.status === "fulfilled"
       ? manifestResult.value.manifests || [] : [];
     const agentIds = [...new Set(approved.map((record) =>
@@ -528,6 +529,21 @@
         activationFailures ? activationFailures + " activation reads unavailable" :
           "Approved-version activation pins",
       manifestResult.status === "fulfilled" && !activationFailures ? "good" : "warning");
+
+    if (deploymentResult.status === "fulfilled") {
+      const deployments = deploymentResult.value.deployments || [];
+      const desiredActive = deployments.filter((item) => item.desired_state === "active").length;
+      const drift = deployments.filter((item) => [
+        "activation_drift", "activation_invalid", "deactivation_required",
+        "active_without_heartbeat", "active_with_degraded_heartbeat",
+      ].includes(item.status)).length;
+      addMetric("DESIRED DEPLOYMENTS", desiredActive,
+        deployments.length + " managed · " + drift + " requiring attention",
+        drift ? "warning" : "good");
+    } else {
+      addMetric("DESIRED DEPLOYMENTS", "Unavailable",
+        "Deployment supervisor is not configured or not reachable", "warning");
+    }
 
     if (state.user.role === "admin") {
       const governance = await Promise.allSettled([
