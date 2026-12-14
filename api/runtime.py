@@ -33,6 +33,7 @@ from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
 from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
+from core.http_rate_limit import SensitiveEndpointRateLimitMiddleware
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
@@ -44,10 +45,15 @@ class ConversationRuntime:
 
     def __init__(
         self, app: Any, application: ConversationApplicationRuntime,
-        *, owned_resources: tuple[Any, ...] = (),
+        *, rate_limit_database_path: str,
+        rate_limit_bucket_hasher: Callable[[str, str], str],
+        owned_resources: tuple[Any, ...] = (),
     ):
         self.app = app
-        self.web = YukiWebApplication(app)
+        limited_app = SensitiveEndpointRateLimitMiddleware(
+            app, rate_limit_database_path, bucket_hasher=rate_limit_bucket_hasher,
+        )
+        self.web = YukiWebApplication(limited_app)
         self.application = application
         self.store = application.store
         # Close the application first, then API-owned dependencies in reverse
@@ -266,7 +272,12 @@ def build_conversation_runtime(
             )
         if event_inbox_store is not None:
             app = AuthenticatedEventInboxAPI(app, auth_service, event_inbox_store)
-        return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
+        return ConversationRuntime(
+            app, application,
+            rate_limit_database_path=auth_service.database_path,
+            rate_limit_bucket_hasher=auth_service.rate_limit_bucket_hash,
+            owned_resources=tuple(owned_resources),
+        )
     except Exception:
         if application is not None:
             try:
