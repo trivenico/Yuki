@@ -4,7 +4,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
+from core.owner_memory_service import OwnerMemoryService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.yuki_application_runtime import (
     YukiApplicationRuntime,
@@ -56,7 +57,13 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             kwargs = build_conversation.call_args.kwargs
             self.assertIsInstance(kwargs["agent_loop"], AgentExecutionLoop)
             self.assertEqual(kwargs["owner_id"], "local-test-owner")
-            self.assertIsInstance(kwargs["memory_for_owner"], OwnerMemoryContextFactory)
+            self.assertTrue(callable(kwargs["memory_for_owner"]))
+            self.assertIs(kwargs["memory_for_owner"].__self__, runtime.memory_service)
+            self.assertIsInstance(runtime.memory_service, OwnerMemoryService)
+            self.assertEqual(
+                runtime.memory_service.legacy_path,
+                Path(directory) / "yuki_memory.json",
+            )
             self.assertIsInstance(runtime.memory_consent_store, MemoryConsentStore)
 
     def test_skills_are_optional_and_owned_by_shared_application_runtime(self):
@@ -163,6 +170,10 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 brain,
                 conversation,
                 MemoryConsentStore(Path(directory) / "consent.json"),
+                OwnerMemoryService(
+                    Path(directory) / "owner-memory",
+                    MemoryConsentStore(Path(directory) / "consent.json"),
+                ),
             )
             runtime.close()
             runtime.close()
