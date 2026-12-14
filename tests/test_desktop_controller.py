@@ -1,7 +1,8 @@
 import importlib.util
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
 from pathlib import Path
 
 from companion.application import CompanionApplicationService
@@ -339,6 +340,37 @@ class ControllerTests(unittest.TestCase):
             "session_revoked",
         )
 
+
+
+    def test_worker_cycle_binds_claims_to_exact_authenticated_session(self):
+        worker = SimpleNamespace(claim_owner_id=None, owner_id_provider=None)
+        supervisor = SimpleNamespace(worker=worker, run_cycle=Mock(return_value="cycle-report"))
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, worker_supervisor=supervisor,
+        )
+        self.assertEqual(worker.owner_id_provider(), self.identity.actor_id)
+        self.assertEqual(controller.run_worker_cycle(), "cycle-report")
+        supervisor.run_cycle.assert_called_once_with()
+        self.assertEqual(worker.owner_id_provider(), self.identity.actor_id)
+
+    def test_worker_owner_provider_fails_closed_after_logout_or_account_switch(self):
+        worker = SimpleNamespace(claim_owner_id=None, owner_id_provider=None)
+        supervisor = SimpleNamespace(worker=worker, run_cycle=Mock())
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, worker_supervisor=supervisor,
+        )
+        self.assertTrue(self.sessions.logout())
+        self.assertIsNone(worker.owner_id_provider())
+        with self.assertRaises(PermissionError):
+            controller.run_worker_cycle()
+        supervisor.run_cycle.assert_not_called()
+
+    def test_desktop_controller_rejects_worker_without_owner_binding_contract(self):
+        with self.assertRaisesRegex(TypeError, "session-bound owner"):
+            DesktopCompanionController(
+                self.app, self.identity, self.sessions,
+                worker_supervisor=SimpleNamespace(run_cycle=Mock()),
+            )
 
 
 if __name__ == "__main__":
