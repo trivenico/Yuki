@@ -187,5 +187,36 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             self.auth.consume_login_rate_limit("alice", "192.0.2.1", limit=0)
         with self.assertRaises(ValueError):
             self.auth.consume_login_rate_limit("alice", "192.0.2.1", window_seconds=0)
+    def test_expired_lockout_starts_a_fresh_failed_login_window(self):
+        self.auth.create_account("alice.user", "A sufficiently long password 3!")
+        for _ in range(3):
+            with self.assertRaises(AuthenticationError):
+                self.auth.authenticate("alice.user", "wrong password")
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET locked_until=? WHERE username=?",
+                       ("2000-01-01T00:00:00+00:00", "alice.user"))
+        with self.assertRaises(AuthenticationError):
+            self.auth.authenticate("alice.user", "wrong password")
+        with self.auth._connect() as db:
+            row = db.execute("SELECT failed_logins, locked_until FROM auth_users WHERE username=?",
+                             ("alice.user",)).fetchone()
+        self.assertEqual(row["failed_logins"], 1)
+        self.assertIsNone(row["locked_until"])
+        session = self.auth.authenticate("alice.user", "A sufficiently long password 3!")
+        self.assertEqual(self.auth.resolve_session(session.token).username, "alice.user")
+
+    def test_expired_lockout_counter_can_reach_threshold_again(self):
+        self.auth.create_account("alice.user", "A sufficiently long password 3!")
+        with self.auth._connect() as db:
+            db.execute("UPDATE auth_users SET failed_logins=?, locked_until=? WHERE username=?",
+                       (3, "2000-01-01T00:00:00+00:00", "alice.user"))
+        for _ in range(3):
+            with self.assertRaises(AuthenticationError):
+                self.auth.authenticate("alice.user", "wrong password")
+        with self.auth._connect() as db:
+            row = db.execute("SELECT failed_logins, locked_until FROM auth_users WHERE username=?",
+                             ("alice.user",)).fetchone()
+        self.assertEqual(row["failed_logins"], 3)
+        self.assertIsNotNone(row["locked_until"])
 if __name__ == "__main__":
     unittest.main()
