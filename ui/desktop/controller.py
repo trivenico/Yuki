@@ -113,7 +113,11 @@ class DesktopCompanionController:
             actor_id=actor_id, action="task:approve", resource_id="",
         ):
             raise PermissionError("The current session cannot run approved specialist work.")
-        return self.worker_supervisor.run_cycle()
+        report = self.worker_supervisor.run_cycle()
+        # Detect expiry/account switching that happened while a synchronous
+        # provider call was in flight; the bridge will then revoke the session.
+        self._require_live_session()
+        return report
 
     def list_tasks(self, *, state: str | None = None, limit: int = 50):
         return self.application.list_tasks(
