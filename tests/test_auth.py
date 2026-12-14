@@ -175,5 +175,17 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             service.approve(run.run_id, request_context="forged-user-token", expected_version=approved.version)
 
 
+    def test_login_rate_limit_is_durable_shared_and_tracks_username_and_ip(self):
+        other = BuiltInAuthService(str(Path(self.tmp.name) / "auth.sqlite3"), password_iterations=100_000, session_ttl_seconds=3600, max_failed_logins=3, lockout_seconds=30)
+        self.assertEqual(self.auth.consume_login_rate_limit("Alice", "192.0.2.1", limit=2, window_seconds=60), 0)
+        self.assertEqual(other.consume_login_rate_limit("ALICE", "192.0.2.1", limit=2, window_seconds=60), 0)
+        self.assertGreater(self.auth.consume_login_rate_limit("alice", "192.0.2.1", limit=2, window_seconds=60), 0)
+        self.assertGreater(other.consume_login_rate_limit("another.user", "192.0.2.1", limit=2, window_seconds=60), 0)
+
+    def test_login_rate_limit_rejects_invalid_policy(self):
+        with self.assertRaises(ValueError):
+            self.auth.consume_login_rate_limit("alice", "192.0.2.1", limit=0)
+        with self.assertRaises(ValueError):
+            self.auth.consume_login_rate_limit("alice", "192.0.2.1", window_seconds=0)
 if __name__ == "__main__":
     unittest.main()
