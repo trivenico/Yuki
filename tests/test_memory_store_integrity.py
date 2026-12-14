@@ -42,6 +42,19 @@ class MemoryStoreIntegrityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "invalid note category"):
                 MemoryStore(path).list()
 
+    def test_rejects_duplicate_json_keys_and_nonstandard_constants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            path.write_text(
+                '[{"id":"note-1","id":"note-2","created_at":"now","text":"note"}]',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                MemoryStore(path).list()
+            path.write_text('[NaN]', encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                MemoryStore(path).list()
+
     def test_rejects_memory_file_over_size_limit_before_json_parsing(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.json"
