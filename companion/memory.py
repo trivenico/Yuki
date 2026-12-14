@@ -14,7 +14,7 @@ from typing import Callable
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
-from core.secure_local_files import read_bounded_regular_file
+from core.secure_local_files import LocalFileTooLargeError, read_bounded_regular_file
 
 
 class MemoryStore:
@@ -36,6 +36,8 @@ class MemoryStore:
             )
             if payload is None:
                 return []
+        except LocalFileTooLargeError as exc:
+            raise RuntimeError("Memory file exceeds the maximum supported size.") from exc
         except OSError as exc:
             raise RuntimeError("Memory file is unreadable; no data was overwritten.") from exc
         def reject_duplicate_keys(pairs):
@@ -184,6 +186,10 @@ class MemoryConsentStore:
             )
             if payload is None:
                 return {}
+        except LocalFileTooLargeError as exc:
+            raise RuntimeError(
+                "Memory consent state exceeds the maximum supported size."
+            ) from exc
         except OSError as exc:
             raise RuntimeError(
                 "Memory consent state is unreadable; no state was overwritten."
