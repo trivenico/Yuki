@@ -55,7 +55,7 @@ def _validate_event_payload(event_type: str, payload: dict) -> dict[str, str]:
     value = payload[field]
     if (
         not isinstance(value, str) or not value.strip()
-        or len(value) > 256 or "\\x00" in value
+        or len(value) > 256 or "\x00" in value
     ):
         raise ValueError("event_reference_invalid")
     return {field: value.strip()}
