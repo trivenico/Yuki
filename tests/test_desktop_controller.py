@@ -16,6 +16,7 @@ from core.auth import BuiltInAuthService
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 from ui.desktop.controller import DesktopCompanionController
+from ui.desktop.remote import RemoteDeviceCredentialStore, RemoteYukiOwnerClient
 
 
 class FakeKeyring:
@@ -79,6 +80,62 @@ class ControllerTests(unittest.TestCase):
                         "a sufficiently long passphrase",
                     )
                 restore.assert_not_called()
+
+    def test_remote_pairing_vaults_token_and_revokes_before_local_delete(self):
+        device_id = "dev_" + "a" * 32
+        device_token = "d" * 43
+        calls = []
+
+        def transport(method, url, headers, body, timeout):
+            calls.append((method, url, headers, body))
+            if url.endswith("/v1/devices/pair"):
+                return 201, (
+                    b'{"device_token":"' + device_token.encode()
+                    + b'","device":{"device_id":"' + device_id.encode()
+                    + b'","name":"Windows workstation"}}'
+                )
+            if method == "DELETE":
+                return 200, b'{"revoked":true}'
+            if url.endswith("/v1/inference/jobs"):
+                return 201, b'{"job":{"job_id":"' + b"a" * 32 + b'"}}'
+            return 200, b'{"devices":[]}'
+
+        remote = RemoteYukiOwnerClient(
+            "https://yuki.example", owner_token="o" * 32, transport=transport,
+        )
+        vault = RemoteDeviceCredentialStore(self.sessions.keyring)
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            event_inbox_store=self.event_inbox,
+            remote_device_store=vault,
+            remote_owner_client=remote,
+        )
+        paired = controller.pair_remote_device("p" * 32, "Windows workstation")
+        self.assertEqual(paired["device_id"], device_id)
+        self.assertEqual(vault.get(device_id), device_token)
+        job = controller.submit_remote_inference(
+            model_id="local.default", device_id=device_id, input_text="hello",
+        )
+        self.assertEqual(job["job_id"], "a" * 32)
+        self.assertTrue(controller.revoke_remote_device(device_id))
+        self.assertIsNone(vault.get(device_id))
+        self.assertEqual(calls[-1][0], "DELETE")
+
+    def test_remote_pairing_and_jobs_require_live_local_session(self):
+        calls = []
+        remote = RemoteYukiOwnerClient(
+            "https://yuki.example", owner_token="o" * 32,
+            transport=lambda *args: (calls.append(args) or (200, b'{"devices":[]}')),
+        )
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            event_inbox_store=self.event_inbox,
+            remote_owner_client=remote,
+        )
+        self.auth.revoke_session(self.identity.session_id)
+        with self.assertRaises(PermissionError):
+            controller.list_remote_devices()
+        self.assertEqual(calls, [])
 
     def test_chat_uses_shared_application_service(self):
         self.assertEqual(self.controller.respond("hello"), "Yuki reply")
