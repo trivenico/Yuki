@@ -92,7 +92,12 @@ def _bounded_json(value: Any, limit: int, field: str) -> str:
             separators=(",", ":"), allow_nan=False,
         )
     except (TypeError, ValueError, RecursionError) as exc:
-        raise ValueError(f"{field} must be bounded strict JSON.") from exc
+        # Preserve the public size-limit diagnostic when the shared validator
+        # rejects an oversized value before canonical encoding. Other invalid
+        # values use one stable strict-JSON contract for callers and tests.
+        if isinstance(exc, ValueError) and "exceeds the size limit" in str(exc):
+            raise ValueError(f"{field} exceeds the {limit}-byte limit.") from exc
+        raise ValueError(f"{field} must be strict bounded JSON.") from exc
     if len(encoded.encode("utf-8")) > limit:
         raise ValueError(f"{field} exceeds the {limit}-byte limit.")
     return encoded
