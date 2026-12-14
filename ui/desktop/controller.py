@@ -201,7 +201,8 @@ class DesktopCompanionController:
     def disconnect_remote_cloud(self) -> bool:
         """Revoke the cloud owner session before discarding its in-memory token."""
         self._require_live_session()
-        self.stop_remote_worker(timeout=120)
+        if not self.stop_remote_worker(timeout=120):
+            raise RuntimeError("Remote inference worker is still stopping; cloud session was not disconnected.")
         if self.remote_owner_client is None:
             return False
         client = self.remote_owner_client
@@ -248,8 +249,8 @@ class DesktopCompanionController:
     def revoke_remote_device(self, device_id: str) -> bool:
         """Revoke at the cloud before deleting the matching local vault entry."""
         self._require_live_session()
-        if self._remote_worker_device_id == device_id:
-            self.stop_remote_worker(timeout=120)
+        if self._remote_worker_device_id == device_id and not self.stop_remote_worker(timeout=120):
+            raise RuntimeError("Remote inference worker is still stopping; device was not revoked.")
         if self.remote_owner_client is None:
             raise PermissionError("Connect an authenticated Yuki cloud account first.")
         self.remote_owner_client.revoke_device(device_id)
@@ -408,11 +409,8 @@ class DesktopCompanionController:
         """Revoke the authenticated session before best-effort local cleanup."""
         errors: list[Exception] = []
         revoked = False
-        try:
-            if not self.stop_remote_worker(timeout=120):
-                errors.append(RuntimeError("Remote inference worker did not stop within the shutdown bound."))
-        except Exception as exc:
-            errors.append(exc)
+        if not self.stop_remote_worker(timeout=120):
+            raise RuntimeError("Remote inference worker did not stop; sign-out is paused to avoid leaving it authorized.")
         if self.remote_owner_client is not None:
             remote = self.remote_owner_client
             try:
