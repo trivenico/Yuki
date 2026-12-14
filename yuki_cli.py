@@ -35,6 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("setup", help="Choose OpenAI, Ollama, Gemini CLI, or explicit Hybrid routing")
     sub.add_parser("provider-status", help="Check the configured provider")
     sub.add_parser("provider-catalog", help="List provider implementations and readiness without switching providers")
+    provider_select = sub.add_parser("provider-select", help="Explicitly switch the active provider")
+    provider_select.add_argument("provider", help="Provider ID shown by provider-catalog")
+    provider_select.add_argument("--confirm", action="store_true", help="Confirm the provider switch and its data-routing implications")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
     sub.add_parser("ollama-models", help="List installed local Ollama models without pulling or selecting them")
 
@@ -776,6 +779,39 @@ def run_cli(
                 "models": models,
                 "selection_changed": False,
                 "pull_performed": False,
+            }, output_fn)
+            return 0
+
+        if args.command == "provider-select":
+            if not args.confirm:
+                _write_json({
+                    "status": "confirmation_required",
+                    "selection_changed": False,
+                    "detail": "Re-run with --confirm after reviewing provider-catalog and the provider's privacy implications.",
+                }, output_fn)
+                return 2
+            if provider_runtime is None:
+                _write_json({
+                    "status": "unavailable",
+                    "selection_changed": False,
+                    "detail": "Provider switching requires the shared provider runtime.",
+                }, output_fn)
+                return 3
+            try:
+                selected = provider_runtime.select(args.provider)
+            except (ValueError, RuntimeError) as exc:
+                _write_json({
+                    "status": "selection_rejected",
+                    "error_type": type(exc).__name__,
+                    "selection_changed": False,
+                }, output_fn)
+                return 4
+            _write_json({
+                "status": "selected",
+                "provider": selected.get("name"),
+                "privacy": selected.get("privacy"),
+                "selection_changed": True,
+                "note": "No model was downloaded. No conversation history was transferred.",
             }, output_fn)
             return 0
 
