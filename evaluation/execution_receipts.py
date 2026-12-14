@@ -1,252 +1,209 @@
-"""Canonical, bounded evidence contracts for candidate sandbox attempts.
+"""Canonical Ed25519-verified runner receipt contract.
 
-This module does not launch a sandbox or attest to its isolation. It hashes the
-exact byte strings supplied by the caller and creates tamper-evident records;
-without a separately protected signer/attestor, those records are not proof
-of who executed the artifact or what a remote runtime actually loaded.
+This verifier authenticates the exact signed payload against an operator-pinned
+public key and caller-supplied challenge identity. It does not attest that the
+runner's observations are truthful or that a sandbox was actually isolated.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass
 import hashlib
 import json
 import re
-import secrets
+import time
 from typing import Any
 
-from evaluation.evolution_candidates import EvolutionCandidate
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-_DIGEST_RE = re.compile(r"^[a-f0-9]{64}$")
-_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
-_MAX_INPUT_MANIFEST_BYTES = 256 * 1024
-_MAX_OUTPUT_BYTES = 1024 * 1024
-_MAX_RECORD_BYTES = 32 * 1024
-
-
-def _canonical(value: Any, *, limit: int = _MAX_RECORD_BYTES) -> bytes:
-    try:
-        encoded = json.dumps(
-            value, ensure_ascii=True, sort_keys=True,
-            separators=(",", ":"), allow_nan=False,
-        ).encode("utf-8")
-    except (TypeError, ValueError) as exc:
-        raise ValueError("execution evidence must contain finite JSON values") from exc
-    if len(encoded) > limit:
-        raise ValueError("execution evidence exceeds its size limit")
-    return encoded
-
-
-def _sha256(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
-
-
-def _text(value: str, field: str, limit: int = 256) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
-        raise ValueError(f"{field} must be bounded non-empty text")
-    return value.strip()
-
-
-def _digest(value: str, field: str) -> str:
-    if not isinstance(value, str) or not _DIGEST_RE.fullmatch(value):
-        raise ValueError(f"{field} must be a lowercase SHA-256 digest")
-    return value
-
-
-def _timestamp(value: str, field: str) -> str:
-    if not isinstance(value, str) or len(value) > 64:
-        raise ValueError(f"{field} must be an ISO-8601 timestamp")
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError(f"{field} must be an ISO-8601 timestamp") from exc
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError(f"{field} must include a timezone")
-    return parsed.astimezone(timezone.utc).isoformat()
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
+_DIGEST = re.compile(r"^[a-f0-9]{64}$")
+_NONCE = re.compile(r"^[a-f0-9]{64}$")
+_MAX_PAYLOAD_BYTES = 32 * 1024
+_MAX_CLOCK_SKEW_SECONDS = 300
+_ALLOWED_STATUSES = frozenset({"succeeded", "failed", "cancelled", "timed_out"})
+_SCHEMA = "yuki.verified-execution-receipt.v1"
+_FIELDS = frozenset({
+    "schema", "nonce", "owner_id", "experiment_id", "evaluation_run_id",
+    "candidate_id", "candidate_digest", "benchmark_id", "benchmark_version",
+    "benchmark_digest", "runner_id", "runner_version", "runtime_instance_id",
+    "started_at_unix", "key_id", "runner_config_digest", "manifest_digest",
+    "output_digest", "metrics_digest", "completed_at_unix", "status",
+})
 
 
 @dataclass(frozen=True, slots=True)
-class CandidateExecutionManifest:
-    schema: str
-    attempt_id: str
+class VerifiedExecutionReceipt:
+    nonce: str
     owner_id: str
+    experiment_id: str
+    evaluation_run_id: str
     candidate_id: str
     candidate_digest: str
-    artifact_digest: str
-    artifact_bytes: int
     benchmark_id: str
     benchmark_version: int
     benchmark_digest: str
-    input_manifest_digest: str
-    input_manifest_bytes: int
-    sandbox_image: str
-    runtime_identity: str
+    runner_id: str
     runner_version: str
-    created_at: str
+    runtime_instance_id: str
+    started_at_unix: int
+    key_id: str
+    runner_config_digest: str
     manifest_digest: str
-
-    def payload(self) -> dict[str, Any]:
-        fields = asdict(self)
-        fields.pop("manifest_digest")
-        return fields
-
-    def verify(self) -> bool:
-        try:
-            if self.schema != "yuki.candidate-execution-manifest.v1":
-                return False
-            if type(self.artifact_bytes) is not int or not 0 <= self.artifact_bytes <= _MAX_ARTIFACT_BYTES:
-                return False
-            if type(self.input_manifest_bytes) is not int or not 0 <= self.input_manifest_bytes <= _MAX_INPUT_MANIFEST_BYTES:
-                return False
-            if type(self.benchmark_version) is not int or self.benchmark_version < 1:
-                return False
-            _text(self.attempt_id, "attempt_id", 128)
-            _text(self.owner_id, "owner_id", 200)
-            _text(self.candidate_id, "candidate_id", 128)
-            _text(self.benchmark_id, "benchmark_id", 100)
-            _text(self.sandbox_image, "sandbox_image", 256)
-            _text(self.runtime_identity, "runtime_identity", 256)
-            _text(self.runner_version, "runner_version", 100)
-            if _timestamp(self.created_at, "created_at") != self.created_at:
-                return False
-            _digest(self.candidate_digest, "candidate_digest")
-            _digest(self.artifact_digest, "artifact_digest")
-            _digest(self.benchmark_digest, "benchmark_digest")
-            _digest(self.input_manifest_digest, "input_manifest_digest")
-            return hashlib.sha256(_canonical(self.payload())).hexdigest() == self.manifest_digest
-        except (TypeError, ValueError):
-            return False
+    output_digest: str
+    metrics_digest: str
+    completed_at_unix: int
+    status: str
+    payload_digest: str
+    signature_verified: bool
+    verification_status: str
 
 
-def create_execution_manifest(
-    *,
-    candidate: EvolutionCandidate,
-    artifact: bytes,
-    benchmark_id: str,
-    benchmark_version: int,
-    benchmark_digest: str,
-    input_manifest: bytes,
-    sandbox_image: str,
-    runtime_identity: str,
-    runner_version: str,
-    created_at: str | None = None,
-    attempt_id: str | None = None,
-) -> CandidateExecutionManifest:
-    """Hash staged artifact and input-manifest bytes, then bind them to candidate metadata."""
-    if not isinstance(candidate, EvolutionCandidate):
-        raise TypeError("candidate must be an EvolutionCandidate")
-    if not isinstance(artifact, bytes) or len(artifact) > _MAX_ARTIFACT_BYTES:
-        raise ValueError("artifact must be bytes within the 8 MiB limit")
-    if not isinstance(input_manifest, bytes) or len(input_manifest) > _MAX_INPUT_MANIFEST_BYTES:
-        raise ValueError("input_manifest must be bytes within the 256 KiB limit")
-    if type(benchmark_version) is not int or benchmark_version < 1:
-        raise ValueError("benchmark_version must be a positive integer")
-    _digest(benchmark_digest, "benchmark_digest")
-    fields = {
-        "schema": "yuki.candidate-execution-manifest.v1",
-        "attempt_id": _text(attempt_id or secrets.token_urlsafe(18), "attempt_id", 128),
-        "owner_id": _text(candidate.owner_id, "owner_id", 200),
-        "candidate_id": _text(candidate.candidate_id, "candidate_id", 128),
-        "candidate_digest": _digest(candidate.payload_digest, "candidate_digest"),
-        "artifact_digest": _sha256(artifact),
-        "artifact_bytes": len(artifact),
-        "benchmark_id": _text(benchmark_id, "benchmark_id", 100),
-        "benchmark_version": benchmark_version,
-        "benchmark_digest": benchmark_digest,
-        "input_manifest_digest": _sha256(input_manifest),
-        "input_manifest_bytes": len(input_manifest),
-        "sandbox_image": _text(sandbox_image, "sandbox_image", 256),
-        "runtime_identity": _text(runtime_identity, "runtime_identity", 256),
-        "runner_version": _text(runner_version, "runner_version", 100),
-        "created_at": _timestamp(created_at or datetime.now(timezone.utc).isoformat(), "created_at"),
-    }
-    manifest_digest = _sha256(_canonical(fields))
-    result = CandidateExecutionManifest(**fields, manifest_digest=manifest_digest)
-    if not result.verify():
-        raise ValueError("execution manifest failed self-verification")
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("execution receipt contains duplicate JSON keys")
+        result[key] = value
     return result
 
 
-@dataclass(frozen=True, slots=True)
-class CandidateExecutionReceipt:
-    schema: str
-    attempt_id: str
-    manifest_digest: str
-    artifact_digest: str
-    output_digest: str
-    output_bytes: int
-    exit_code: int
-    timed_out: bool
-    started_at: str
-    completed_at: str
-    receipt_digest: str
-
-    def payload(self) -> dict[str, Any]:
-        fields = asdict(self)
-        fields.pop("receipt_digest")
-        return fields
-
-    def verify(self, manifest: CandidateExecutionManifest) -> bool:
-        try:
-            if not isinstance(manifest, CandidateExecutionManifest) or not manifest.verify():
-                return False
-            if self.schema != "yuki.candidate-execution-receipt.v1":
-                return False
-            if self.attempt_id != manifest.attempt_id:
-                return False
-            if self.manifest_digest != manifest.manifest_digest or self.artifact_digest != manifest.artifact_digest:
-                return False
-            if type(self.output_bytes) is not int or not 0 <= self.output_bytes <= _MAX_OUTPUT_BYTES:
-                return False
-            if type(self.exit_code) is not int or not 0 <= self.exit_code <= 255:
-                return False
-            if type(self.timed_out) is not bool:
-                return False
-            started = _timestamp(self.started_at, "started_at")
-            completed = _timestamp(self.completed_at, "completed_at")
-            if datetime.fromisoformat(completed) < datetime.fromisoformat(started):
-                return False
-            _digest(self.output_digest, "output_digest")
-            return _sha256(_canonical(self.payload())) == self.receipt_digest
-        except (TypeError, ValueError):
-            return False
+def _reject_constant(value: str) -> None:
+    raise ValueError("execution receipt contains a non-standard JSON constant")
 
 
-def create_execution_receipt(
+def _identifier(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise ValueError(f"execution receipt {field} is invalid")
+    return value
+
+
+def _digest(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _DIGEST.fullmatch(value):
+        raise ValueError(f"execution receipt {field} is invalid")
+    return value
+
+
+def verify_execution_receipt(
     *,
-    manifest: CandidateExecutionManifest,
-    output: bytes,
-    exit_code: int,
-    timed_out: bool,
-    started_at: str,
-    completed_at: str,
-) -> CandidateExecutionReceipt:
-    """Create a bounded receipt from captured output bytes; raw output is never retained."""
-    if not isinstance(manifest, CandidateExecutionManifest) or not manifest.verify():
-        raise ValueError("manifest must pass integrity verification")
-    if not isinstance(output, bytes) or len(output) > _MAX_OUTPUT_BYTES:
-        raise ValueError("output must be bytes within the 1 MiB limit")
-    if type(exit_code) is not int or not 0 <= exit_code <= 255:
-        raise ValueError("exit_code must be an integer between 0 and 255")
-    if type(timed_out) is not bool:
-        raise TypeError("timed_out must be a boolean")
-    started = _timestamp(started_at, "started_at")
-    completed = _timestamp(completed_at, "completed_at")
-    if datetime.fromisoformat(completed) < datetime.fromisoformat(started):
-        raise ValueError("completed_at must not precede started_at")
-    fields = {
-        "schema": "yuki.candidate-execution-receipt.v1",
-        "attempt_id": manifest.attempt_id,
-        "manifest_digest": manifest.manifest_digest,
-        "artifact_digest": manifest.artifact_digest,
-        "output_digest": _sha256(output),
-        "output_bytes": len(output),
-        "exit_code": exit_code,
-        "timed_out": timed_out,
-        "started_at": started,
-        "completed_at": completed,
+    payload: bytes,
+    signature: bytes,
+    trusted_public_key: bytes,
+    expected_key_id: str,
+    expected_nonce: str,
+    expected_owner_id: str,
+    expected_experiment_id: str,
+    expected_evaluation_run_id: str,
+    expected_candidate_id: str,
+    expected_candidate_digest: str,
+    expected_benchmark_id: str,
+    expected_benchmark_version: int,
+    expected_benchmark_digest: str,
+    expected_runner_id: str,
+    expected_runner_config_digest: str,
+    expected_manifest_digest: str,
+    now_unix: int | None = None,
+) -> VerifiedExecutionReceipt:
+    """Verify canonical receipt bytes and bind every field to the issued challenge.
+
+    The signed JSON schema is intentionally exact and rejects unknown fields,
+    duplicate keys, non-finite numbers, non-canonical encodings and identity
+    mismatches. The caller must authenticate the runner transport separately.
+    """
+    if type(payload) is not bytes or not 1 <= len(payload) <= _MAX_PAYLOAD_BYTES:
+        raise ValueError("execution receipt payload must be bounded bytes")
+    if type(signature) is not bytes or len(signature) != 64:
+        raise ValueError("execution receipt signature must be 64-byte Ed25519 data")
+    if type(trusted_public_key) is not bytes or len(trusted_public_key) != 32:
+        raise ValueError("trusted Ed25519 public key must be exactly 32 bytes")
+    if not _NONCE.fullmatch(expected_nonce) if isinstance(expected_nonce, str) else True:
+        raise ValueError("expected execution receipt nonce is invalid")
+    expected = {
+        "key_id": _identifier(expected_key_id, "key_id"),
+        "owner_id": _identifier(expected_owner_id, "owner_id"),
+        "experiment_id": _identifier(expected_experiment_id, "experiment_id"),
+        "evaluation_run_id": _identifier(expected_evaluation_run_id, "evaluation_run_id"),
+        "candidate_id": _identifier(expected_candidate_id, "candidate_id"),
+        "candidate_digest": _digest(expected_candidate_digest, "candidate_digest"),
+        "benchmark_id": _identifier(expected_benchmark_id, "benchmark_id"),
+        "benchmark_version": expected_benchmark_version,
+        "benchmark_digest": _digest(expected_benchmark_digest, "benchmark_digest"),
+        "runner_id": _identifier(expected_runner_id, "runner_id"),
+        "runner_config_digest": _digest(expected_runner_config_digest, "runner_config_digest"),
+        "manifest_digest": _digest(expected_manifest_digest, "manifest_digest"),
     }
-    receipt = CandidateExecutionReceipt(**fields, receipt_digest=_sha256(_canonical(fields)))
-    if not receipt.verify(manifest):
-        raise ValueError("execution receipt failed self-verification")
-    return receipt
+    if type(expected_benchmark_version) is not int or expected_benchmark_version < 1:
+        raise ValueError("expected benchmark_version must be a positive integer")
+    now = int(time.time()) if now_unix is None else now_unix
+    if type(now) is not int or now < 0:
+        raise ValueError("receipt verification time is invalid")
+
+    def parse_payload() -> dict[str, Any]:
+        try:
+            value = json.loads(
+                payload.decode("utf-8"),
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
+            raise ValueError("execution receipt payload is invalid JSON") from exc
+        if not isinstance(value, dict) or set(value) != _FIELDS:
+            raise ValueError("execution receipt payload schema is invalid")
+        try:
+            canonical = json.dumps(
+                value, ensure_ascii=True, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("execution receipt payload is not canonical JSON") from exc
+        if canonical != payload:
+            raise ValueError("execution receipt payload is not canonical JSON")
+        return value
+
+    value = parse_payload()
+    if value.get("schema") != _SCHEMA:
+        raise ValueError("execution receipt schema version is unsupported")
+    if value.get("nonce") != expected_nonce:
+        raise ValueError("execution receipt nonce does not match the challenge")
+
+    for field, expected_value in expected.items():
+        actual = value.get(field)
+        if actual != expected_value or (field == "benchmark_version" and type(actual) is not int):
+            raise ValueError(f"execution receipt {field} does not match the challenge")
+
+    for field in ("output_digest", "metrics_digest"):
+        _digest(value.get(field), field)
+    for field in ("runner_version", "runtime_instance_id"):
+        _identifier(value.get(field), field)
+    for field in ("started_at_unix", "completed_at_unix"):
+        number = value.get(field)
+        if type(number) is not int or number < 0:
+            raise ValueError(f"execution receipt {field} is invalid")
+    if value["completed_at_unix"] < value["started_at_unix"]:
+        raise ValueError("execution receipt timestamps are out of order")
+    if value["started_at_unix"] > now + _MAX_CLOCK_SKEW_SECONDS:
+        raise ValueError("execution receipt start time is too far in the future")
+    if value["completed_at_unix"] > now + _MAX_CLOCK_SKEW_SECONDS:
+        raise ValueError("execution receipt completion time is too far in the future")
+    if value.get("status") not in _ALLOWED_STATUSES:
+        raise ValueError("execution receipt status is unsupported")
+
+    try:
+        Ed25519PublicKey.from_public_bytes(trusted_public_key).verify(signature, payload)
+    except (InvalidSignature, ValueError, TypeError) as exc:
+        raise ValueError("execution receipt signature verification failed") from exc
+
+    return VerifiedExecutionReceipt(
+        nonce=value["nonce"], owner_id=value["owner_id"],
+        experiment_id=value["experiment_id"], evaluation_run_id=value["evaluation_run_id"],
+        candidate_id=value["candidate_id"], candidate_digest=value["candidate_digest"],
+        benchmark_id=value["benchmark_id"], benchmark_version=value["benchmark_version"],
+        benchmark_digest=value["benchmark_digest"], runner_id=value["runner_id"],
+        runner_version=value["runner_version"], runtime_instance_id=value["runtime_instance_id"],
+        started_at_unix=value["started_at_unix"], key_id=value["key_id"],
+        runner_config_digest=value["runner_config_digest"], manifest_digest=value["manifest_digest"],
+        output_digest=value["output_digest"], metrics_digest=value["metrics_digest"],
+        completed_at_unix=value["completed_at_unix"], status=value["status"],
+        payload_digest=hashlib.sha256(payload).hexdigest(),
+        signature_verified=True, verification_status="signature_verified",
+    )
