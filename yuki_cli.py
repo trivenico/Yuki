@@ -390,6 +390,16 @@ def run_cli(
 ) -> int:
     args = build_parser().parse_args(argv)
 
+    # Do not initialize providers, read credentials, or touch runtime state for
+    # an unconfirmed switch request.
+    if args.command == "provider-select" and not args.confirm:
+        _write_json({
+            "status": "confirmation_required",
+            "selection_changed": False,
+            "detail": "Review provider-catalog and provider privacy implications, then re-run with --confirm.",
+        }, output_fn)
+        return 2
+
     if args.command == "agents" and args.agent_command == "catalog":
         try:
             from automation.specialist_catalog import specialist_catalog
@@ -783,13 +793,6 @@ def run_cli(
             return 0
 
         if args.command == "provider-select":
-            if not args.confirm:
-                _write_json({
-                    "status": "confirmation_required",
-                    "selection_changed": False,
-                    "detail": "Re-run with --confirm after reviewing provider-catalog and the provider's privacy implications.",
-                }, output_fn)
-                return 2
             if provider_runtime is None:
                 _write_json({
                     "status": "unavailable",
