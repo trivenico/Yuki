@@ -171,13 +171,13 @@ class AgentManifestStore:
                     (agent_id, version, owner_id, manifest_json, digest, state, submitted_at)
                     VALUES (?, ?, ?, ?, ?, 'pending', ?)
                 """, (normalized["agent_id"], normalized["version"], owner_id, encoded, digest, timestamp))
-                db.execute("""
-                    INSERT INTO agent_manifest_audit
-                    (actor_id, action, agent_id, version, digest, occurred_at)
-                    VALUES (?, 'submitted', ?, ?, ?, ?)
-                """, (owner_id, normalized["agent_id"], normalized["version"], digest, timestamp))
             except sqlite3.IntegrityError as exc:
                 raise AgentManifestConflict("manifest_version_already_exists") from exc
+            db.execute("""
+                INSERT INTO agent_manifest_audit
+                (actor_id, action, agent_id, version, digest, occurred_at)
+                VALUES (?, 'submitted', ?, ?, ?, ?)
+            """, (owner_id, normalized["agent_id"], normalized["version"], digest, timestamp))
         return self._public(normalized, owner_id, digest, "pending", timestamp, None, None)
 
     def review(self, *, reviewer_id: str, agent_id: str, version: str,
