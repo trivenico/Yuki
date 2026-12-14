@@ -205,6 +205,7 @@ class MemoryConsentApiTests(unittest.TestCase):
             namespace.symlink_to(outside, target_is_directory=True)
         except (OSError, NotImplementedError):
             self.skipTest("symlinks unavailable")
+        self.consent.set_enabled(self.user.user_id, True)
         with self.assertRaisesRegex(RuntimeError, "owner_memory_namespace_unsafe"):
             self.memory_service.remember(self.user, "must not cross owner namespace")
 
