@@ -44,3 +44,17 @@ distinct worker identities.
 Regression coverage has been added for a handler running beyond its initial lease,
 and for fencing a result after lease renewal fails. These tests are committed but
 must still run in CI before release.
+## Graceful shutdown
+
+`WorkerSupervisor.run_forever` observes its stop event between cycles and passes
+that signal into the active bounded cycle. Sequential and parallel workers check
+the signal before each new claim, so a shutdown request stops additional queued
+work while already-claimed handlers are drained. In-flight provider calls are
+not forcibly cancelled: their lease heartbeats remain active until the handlers
+return, and the worker then performs its normal ownership/state checks. This is
+a graceful drain, not a hard deadline; deployments that need bounded termination
+must configure their process manager's termination timeout and accept that a
+forced kill can leave a lease to expire and be recovered as `interrupted`.
+
+Regression coverage verifies that two in-flight parallel tasks finish after a
+shutdown signal while a third queued task remains unclaimed.
