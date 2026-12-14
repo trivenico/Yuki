@@ -686,3 +686,18 @@ Compared the changed-file sets of the active integration PR #1498 with the still
 This audit is a bounded check of the five high-risk/high-value legacy PRs, not a claim that every open PR has been fully reconciled. All PRs remain subject to semantic review, exact-head CI and security acceptance; no legacy PR is merged by file-presence inference.
 
 - Recovered PR #1577's missing focused CI as `.github/workflows/canonical-launcher.yml`, adapted to this branch and expanded to cover the current packaging, lazy-dispatch, entrypoint and API launcher contracts. Deliberately retained the current `api*` setuptools package assertion: the old PR's proposed deletion would weaken packaging coverage and is not compatible with the current package layout.
+
+
+### Audit correction — verify repository existence, not PR changed-file membership (2026-12-14)
+
+The earlier changed-file comparison is a delta indicator only: a path absent from PR #1498's changed-file list may already exist on its base branch. Directly fetched the candidate paths from the current integration branch and corrected the interpretation:
+
+- PR #1557's `.github/workflows/durable-workflow-store.yml` and `docs/PHASE77_DURABLE_WORKFLOW_STORE.md` both already exist. The durable-store workflow has run successfully on recent code heads; they are not missing implementation.
+- PR #1574's `.github/workflows/phase88-authorized-read-tools.yml` already exists. The current Phase 91 workflow adds secure local-file and memory-integrity coverage; no duplicate Phase 88 workflow was needed.
+- PR #1581's root `config.yaml` existed but lacked the explicit `agent_allowlist: []` setting present in `core/default_config.yaml`. Recovered that missing fail-closed setting. The focused result-validation workflow was added separately and passed on its initial run.
+- PR #1577's `tests/test_cli_packaging.py` already exists; the missing dedicated workflow was recovered. The current test intentionally retains the `api*` package assertion, so the legacy deletion was rejected.
+- PR #1584's directly checked paths show that the threat-model document already exists, while host verifier, sandbox evidence/manifest/nonce implementations, their focused tests and both sandbox workflows remain absent. This is still a material gap; evidence staging is not host attestation.
+- PR #1585's directly checked paths show that `core/durable_task_engine.py`, `core/sandbox_runtime.py`, `tests/test_durable_task_engine.py`, `tests/test_sandbox_runtime.py`, and `hackback/sandbox.py` already exist. Its execution API, approval/submission/runtime services, worker script, Docker execution tests, execution task tests and operations guide remain absent. These partial foundations do not constitute an enabled or independently validated sandbox.
+- The old root `RELEASE_READINESS.md` was directly confirmed absent; `docs/RELEASE_READINESS.md` is the maintained release checklist.
+
+File presence remains a coarse delta check, not semantic equivalence. All claims above are based on direct current-branch file fetches; security and runtime behavior still require code review and exact-head CI.
