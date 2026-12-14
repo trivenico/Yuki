@@ -1,4 +1,4 @@
-name: Task owner isolation
+name: Task owner isolation and desktop worker
 
 on:
   push:
@@ -13,18 +13,11 @@ on:
       - "ui/desktop/controller.py"
       - "ui/desktop/shared_desktop_controller.py"
       - "ui/desktop/launch.py"
-      - "tests/test_desktop_worker_runtime.py"
-      - "tests/test_desktop_controller.py"
+      - "tests/test_task_runtime.py"
       - "tests/test_worker_supervisor.py"
       - "tests/test_local_worker_runtime.py"
-      - "automation/desktop_worker_runtime.py"
-      - "automation/hosted_specialist_runtime.py"
-      - "ui/desktop/controller.py"
-      - "ui/desktop/shared_desktop_controller.py"
-      - "ui/desktop/launch.py"
       - "tests/test_desktop_worker_runtime.py"
       - "tests/test_desktop_controller.py"
-      - "tests/test_task_runtime.py"
       - ".github/workflows/task-owner-isolation.yml"
   pull_request:
     paths:
@@ -33,9 +26,16 @@ on:
       - "automation/specialist_worker.py"
       - "automation/worker_supervisor.py"
       - "automation/local_worker_runtime.py"
+      - "automation/desktop_worker_runtime.py"
+      - "automation/hosted_specialist_runtime.py"
+      - "ui/desktop/controller.py"
+      - "ui/desktop/shared_desktop_controller.py"
+      - "ui/desktop/launch.py"
       - "tests/test_task_runtime.py"
       - "tests/test_worker_supervisor.py"
       - "tests/test_local_worker_runtime.py"
+      - "tests/test_desktop_worker_runtime.py"
+      - "tests/test_desktop_controller.py"
       - ".github/workflows/task-owner-isolation.yml"
 
 permissions:
@@ -48,14 +48,18 @@ concurrency:
 jobs:
   task-owner-isolation:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile task runtime
-        run: python -m py_compile automation/workflow_store.py automation/task_runtime.py automation/specialist_worker.py automation/worker_supervisor.py automation/local_worker_runtime.py automation/desktop_worker_runtime.py ui/desktop/controller.py ui/desktop/shared_desktop_controller.py ui/desktop/launch.py
+      - name: Compile task and desktop worker modules
+        run: |
+          python -m py_compile automation/workflow_store.py automation/task_runtime.py
+          python -m py_compile automation/specialist_worker.py automation/worker_supervisor.py
+          python -m py_compile automation/local_worker_runtime.py automation/desktop_worker_runtime.py
+          python -m py_compile ui/desktop/controller.py ui/desktop/shared_desktop_controller.py ui/desktop/launch.py
       - name: Run owner-scoped task and worker tests
         run: |
           python -m unittest discover -s tests -p "test_task_runtime.py" -v
