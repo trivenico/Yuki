@@ -56,8 +56,9 @@ class OAuthConnectionAPITests(unittest.TestCase):
             return {"type": "http.request", "body": b"", "more_body": False}
         async def send(message):
             sent.append(message)
+        tokens = token if isinstance(token, (list, tuple)) else ([token] if token else [])
         scope = {"type": "http", "method": method, "path": path, "headers":
-                 ([(b"authorization", f"Bearer {token}".encode())] if token else [])}
+                 [(b"authorization", f"Bearer {value}".encode()) for value in tokens]}
         asyncio.run(self.app(scope, receive, send))
         start = sent[0]
         body = json.loads(sent[1]["body"])
@@ -65,6 +66,13 @@ class OAuthConnectionAPITests(unittest.TestCase):
 
     def test_requires_authenticated_owner_session(self):
         status, body = self.request("GET", "/v1/integrations/oauth/connections")
+        self.assertEqual(status, 401)
+        self.assertEqual(body["error"], "authentication_required")
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, body = self.request(
+            "GET", "/v1/integrations/oauth/connections", ["valid-session", "valid-session"]
+        )
         self.assertEqual(status, 401)
         self.assertEqual(body["error"], "authentication_required")
 
