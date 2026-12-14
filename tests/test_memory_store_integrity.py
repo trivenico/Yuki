@@ -91,7 +91,7 @@ class MemoryConsentStoreIntegrityTests(unittest.TestCase):
     def test_rejects_oversized_and_invalid_utf8_consent_files_without_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "consent.json"
-            original = b"\\xff\\xfe"
+            original = bytes((0xff, 0xfe))
             path.write_bytes(original)
             with self.assertRaisesRegex(RuntimeError, "unreadable"):
                 MemoryConsentStore(path).is_enabled("owner")
