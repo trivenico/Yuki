@@ -348,11 +348,15 @@ class TaskRuntime:
         if original.state not in {"failed", "interrupted"}:
             raise WorkflowTransitionError("only failed or interrupted tasks can be retried.")
         # A stable key makes duplicate submissions for the same observed version idempotent.
-        retry_key = f"retry:{original.run_id}:{expected_version}"
+        retry_key = self._owner_scoped_key(
+            self.store.owner_digest(actor),
+            f"retry:{original.run_id}:{expected_version}",
+        )
         retried = self.store.create(
             idempotency_key=retry_key,
             workflow_name=original.workflow_name,
             definition=original.definition,
+            owner_hash=self.store.owner_digest(actor),
         )
         existing_events = self.store.list_task_events(retried.run_id, limit=1)
         if not existing_events:
@@ -364,7 +368,7 @@ class TaskRuntime:
                          "approval_required": self.store._requires_approval(original.definition)},
                 expected_version=retried.version,
             )
-        return self._record(self.store.get(retried.run_id))
+        return self._record(self.store.get_for_owner(retried.run_id, owner_id=actor))
 
     def recover_expired(self, *, actor_id: str, limit: int = 50) -> list[TaskRecord]:
         """Mark expired worker leases interrupted and journal each recovery; never replay them."""
