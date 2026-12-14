@@ -40,38 +40,60 @@ class OllamaProvider:
         self.model = model.strip()
         self.timeout = timeout
 
-    def is_available(self):
-        """Return true only when the local server responds and the model is installed."""
+    def list_models(self) -> list[str]:
+        """Return a bounded, sorted list of installed model identifiers.
+
+        This is discovery only: it never pulls, loads, selects, or executes a
+        model. Redirects are rejected and the response body is strictly bounded.
+        """
         request = urllib.request.Request(
             self.base_url + "/api/tags",
             headers={"Accept": "application/json"},
             method="GET",
         )
+
         class RejectRedirects(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
+
         try:
             opener = urllib.request.build_opener(RejectRedirects())
             with opener.open(request, timeout=min(self.timeout, 5)) as response:
                 raw = response.read(500_001)
-        except (urllib.error.URLError, TimeoutError, OSError):
-            return False
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError("Ollama model discovery failed; redirects are not followed.") from exc
         if len(raw) > 500_000:
-            return False
+            raise RuntimeError("Ollama model listing exceeded the response limit.")
         try:
             body = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return False
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Ollama returned an invalid model listing.") from exc
         models = body.get("models") if isinstance(body, dict) else None
-        if not isinstance(models, list):
-            return False
+        if not isinstance(models, list) or len(models) > 256:
+            raise RuntimeError("Ollama returned an invalid or oversized model listing.")
+        names = []
         for item in models:
-            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-                continue
-            installed = item["name"]
-            if installed == self.model or installed.startswith(self.model + ":"):
-                return True
-        return False
+            if not isinstance(item, dict):
+                raise RuntimeError("Ollama returned an invalid model entry.")
+            name = item.get("name")
+            if (not isinstance(name, str) or not name or len(name) > 120
+                    or any(ord(char) < 32 for char in name)):
+                raise RuntimeError("Ollama returned an invalid model identifier.")
+            names.append(name)
+        if len(set(names)) != len(names):
+            raise RuntimeError("Ollama returned duplicate model identifiers.")
+        return sorted(names)
+
+    def is_available(self):
+        """Return true only when the server responds and the configured model is installed."""
+        try:
+            models = self.list_models()
+        except RuntimeError:
+            return False
+        return any(
+            installed == self.model or installed.startswith(self.model + ":")
+            for installed in models
+        )
 
 
     def generate_chat(self, *, messages, tools, tool_choice="auto"):
