@@ -48,9 +48,20 @@ class AgentHealthStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.heartbeat(worker_id="worker-a", agent_ids=(), status="running")
         with self.assertRaises(ValueError):
-            self.store.heartbeat(worker_id="worker-a", agent_ids=(f"agent-{i}" for i in range(33)), status="running")
+            self.store.heartbeat(worker_id="worker-a", agent_ids=(f"agent-{i}" for i in range(129)), status="running")
         with self.assertRaises(ValueError):
             self.store.heartbeat(worker_id="worker-a", agent_ids=("research",), status=["running"])
+
+    def test_one_worker_can_report_the_curated_104_specialists(self):
+        agent_ids = tuple(f"specialist-{index}" for index in range(100)) + (
+            "research", "coding", "testing", "reporting",
+        )
+        self.store.heartbeat(
+            worker_id="worker-fleet-a", agent_ids=agent_ids, status="running",
+        )
+        records = self.store.snapshot()
+        self.assertEqual(len(records), 104)
+        self.assertTrue(all(item["status"] == "healthy" for item in records))
 
     def test_future_heartbeat_is_not_treated_as_fresh(self):
         self.store.heartbeat(worker_id="worker-a", agent_ids=("research",), status="running")
