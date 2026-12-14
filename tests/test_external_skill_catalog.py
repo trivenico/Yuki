@@ -177,6 +177,17 @@ class ExternalSkillCatalogTests(unittest.TestCase):
                 commit="a" * 40, license_id="Apache-2.0",
             )
 
+    def test_catalog_rejects_non_finite_tampered_json(self):
+        self.stage()
+        path = self.catalog._path("google.test-research")
+        raw = path.read_text(encoding="utf-8")
+        path.write_text(
+            raw.replace('"schema_version": 1', '"schema_version": NaN'),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "catalog_record_invalid"):
+            self.catalog.get("google.test-research")
+
     def test_catalog_directory_is_private_on_posix(self):
         import os
         if os.name != "posix":
