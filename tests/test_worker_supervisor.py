@@ -133,6 +133,12 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertTrue(report.idle)
         self.assertEqual(report.processed_count, 0)
 
+    def test_close_rejects_future_cycles(self):
+        supervisor = WorkerSupervisor(self.runtime, self.worker)
+        supervisor.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            supervisor.run_cycle()
+
 
 if __name__ == "__main__":
     unittest.main()
