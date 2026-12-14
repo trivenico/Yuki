@@ -299,6 +299,10 @@ The following modules are registered as bounded foundations, not claims of full 
 The new tests cover registry wiring, input bounds, workspace path containment, and fail-closed provider behavior. CI status must be checked independently; a commit is not evidence that tests passed.
 
 
+## WSL2 support
+
+The shared Python core and CLI can run in WSL2. Desktop, audio, secure workspace access, and Windows-host provider networking have separate acceptance requirements; see [WSL2 setup and support boundaries](docs/WSL2_SETUP.md) before treating the full product as WSL-ready.
+
 ## Installable CLI (first release slice)
 
 Python 3.10+ is required. From a source checkout, install the declared package and run the stable console command:
