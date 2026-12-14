@@ -6,7 +6,7 @@ from pathlib import Path
 
 from evaluation.evolution_candidates import EvolutionCandidate
 from evaluation.execution_receipts import create_execution_manifest, create_execution_receipt
-from evaluation.execution_receipt_store import CandidateExecutionReceiptStore
+from evaluation.candidate_execution_receipt_store import CandidateExecutionReceiptStore
 
 
 class CandidateExecutionReceiptStoreTests(unittest.TestCase):
