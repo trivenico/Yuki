@@ -72,6 +72,7 @@ def create_app():
             agent_health_store=specialists.health_store,
             specialist_tool_audit_store=specialists.tool_audit_store,
             event_inbox_store=getattr(specialists, "event_inbox_store", None),
+            learning_root=workspace / "owner-learning",
             owned_resources=(provider_runtime,),
         )
     except Exception:
