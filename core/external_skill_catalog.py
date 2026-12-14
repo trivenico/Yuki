@@ -31,6 +31,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _reject_constant(_value: str):
+    raise ValueError("non_finite_catalog_json_number")
+
+
 def _unique_pairs(pairs):
     result = {}
     for key, value in pairs:
@@ -57,7 +61,7 @@ def _read_json(path: Path) -> dict[str, Any]:
             raw = handle.read(96 * 1024 + 1)
         if len(raw) > 96 * 1024:
             raise ValueError("catalog_record_unsafe_or_oversized")
-        value = json.loads(raw, object_pairs_hook=_unique_pairs)
+        value = json.loads(raw, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
         raise ValueError("catalog_record_invalid") from exc
     finally:
@@ -73,7 +77,7 @@ def _atomic_json(path: Path, value: dict[str, Any]) -> None:
     fd, temporary = tempfile.mkstemp(prefix=".skill-catalog-", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(value, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            json.dump(value, handle, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -200,7 +204,9 @@ class ExternalSkillCatalog:
         records = []
         if not self.directory.exists():
             return records
-        for path in sorted(self.directory.glob("*.json")):
+        for index, path in enumerate(sorted(self.directory.glob("*.json"))):
+            if index >= 1000:
+                break
             try:
                 record = _read_json(path)
                 skill_id = record.get("skill_id")
