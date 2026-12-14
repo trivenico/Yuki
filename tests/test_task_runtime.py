@@ -1,4 +1,5 @@
 import sqlite3
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -377,10 +378,10 @@ class TaskRuntimeTests(unittest.TestCase):
             actor_id="alice", idempotency_key="immutable-owner",
             name="owner-bound", steps=self.steps,
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.IntegrityError):
             with self.store._connect() as db:
                 db.execute(
-                    "UPDATE workflow_runs SET owner_hash=? WHERE run_id=?",
+                    "UPDATE workflow_runs SET owner_hash=? WHERE run_id=?,
                     (self.store.owner_digest("bob"), task.task_id),
                 )
         self.assertEqual(
