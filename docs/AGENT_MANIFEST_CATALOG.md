@@ -97,3 +97,26 @@ The manifest-authorized read gateway is available as a separate component but
 is not automatically attached to hosted handlers until a trusted workspace
 tool principal and lifecycle owner are configured. Therefore an empty audit
 ledger does not indicate successful tool operations.
+
+## Explicit supervised worker deployment
+
+The worker lifecycle modules now include a heartbeat registry, finite-cycle
+supervisor, host-injected process manager, explicit worker deployment object,
+and POSIX multiprocessing adapter. Constructing a deployment does not start
+a process. A host must explicitly invoke the bootstrap after validating the
+whole fleet. The POSIX adapter requires a single-threaded main-thread startup
+phase and uses fork because trusted runtime callables are not generally
+pickleable with spawn; this is a deployment constraint, not a sandbox.
+
+Process readiness is published only after the child supervisor initializes.
+Shutdown is cooperative and bounded; in-flight provider calls are not forcibly
+cancelled. Exited processes are not restarted, and interrupted tasks are not
+replayed automatically. Worker heartbeat status is separate from provider
+health and task outcomes.
+
+The current hosted web launcher does not start this fleet. It has no production
+deployment policy for when/where workers should run, and the process adapter
+must be explicitly supplied by a trusted host. Do not enable automatic worker
+startup until owner-scoped task authorization, process isolation, quotas,
+secret handling, crash recovery policy, and cross-platform startup semantics
+have passed acceptance review.
