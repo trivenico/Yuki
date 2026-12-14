@@ -138,7 +138,10 @@ def read_bounded_regular_file(
         invalid_handle = ctypes.c_void_p(-1).value
         if handle == invalid_handle:
             error = ctypes.get_last_error()
-            if missing_ok and error == 2:
+            # CreateFileW distinguishes a missing leaf (2) from a missing
+            # parent component (3). Both represent absence for optional
+            # stores; access-denied and all other failures remain unsafe.
+            if missing_ok and error in {2, 3}:
                 return None
             raise UnsafeLocalFileError("local_data_file_could_not_be_opened_safely")
 
