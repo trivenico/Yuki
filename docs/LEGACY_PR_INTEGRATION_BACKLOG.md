@@ -460,3 +460,31 @@ distributed rate limiter. Add external edge throttling for internet-facing
 deployments. Regression tests cover shared service instances, username
 normalization, IP rotation resistance, and policy validation; exact-head CI
 must pass before release.
+
+## Follow-up: inference payload encryption at rest (historical PR #1349, 2026-12-14)
+
+A patch-level review confirmed that the active branch still persisted inference
+prompts and results as plaintext. Recovered the authenticated encryption design
+without copying its toy test cipher:
+
+- InferenceJobService now accepts an injected authenticated cipher and stores
+  prompt/result AES-GCM ciphertext plus key IDs, with associated data bound to
+  schema version, job ID, owner ID and field name.
+- Existing plaintext rows migrate transactionally; plaintext columns are
+  cleared only after successful encryption. Missing keys or authentication
+  failures fail closed.
+- AESGCMCredentialCipher now supports a bounded 300 KB payload profile for
+  inference, reusing the existing OS credential-store key provider and retaining
+  historical key IDs for decryption.
+- core/inference_runtime.py composes the OS-keyring-backed cipher. The API
+  launcher now uses this factory and hosted API composition rejects unencrypted
+  inference stores.
+- Added an explicit operator bootstrap script and recovery/backup guidance in
+  docs/INFERENCE_PAYLOAD_ENCRYPTION.md.
+
+The implementation is committed but not yet CI-validated. Key bootstrap is
+deliberately explicit; the API will not auto-create replacement keys. This
+protects SQLite payloads at rest, not process memory, transport, logs or backups.
+Windows ACL/path-pinning and Linux Secret Service deployment acceptance remain
+separate release gates. The historical PR's test-only XOR/HMAC cipher was not
+ported; tests use the existing AES-GCM implementation.
