@@ -97,11 +97,20 @@ class LearningConsentAPITests(unittest.TestCase):
             owner_id, local_learning=True, model_training=False, confirm=True,
         )
         self.learning.record_task_outcome(owner_id, "success")
+        for _ in range(5):
+            self.learning.record_task_outcome(owner_id, "failure")
         status, summary = self.request(
             "GET", "/v1/learning/summary", self.alice.token,
         )
         self.assertEqual(status, 200)
         self.assertEqual(summary["by_task_type"]["workflow"]["success"], 1)
+        status, insight_payload = self.request(
+            "GET", "/v1/learning/insights", self.alice.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(insight_payload["insights"]), 1)
+        self.assertEqual(insight_payload["insights"][0]["task_type"], "workflow")
+        self.assertEqual(insight_payload["insights"][0]["sample_count"], 6)
 
         status, other = self.request(
             "GET", "/v1/learning/summary", self.bob.token,
