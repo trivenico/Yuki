@@ -381,7 +381,7 @@ class TaskRuntimeTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             with self.store._connect() as db:
                 db.execute(
-                    "UPDATE workflow_runs SET owner_hash=? WHERE run_id=?,
+                    "UPDATE workflow_runs SET owner_hash=? WHERE run_id=?",
                     (self.store.owner_digest("bob"), task.task_id),
                 )
         self.assertEqual(
