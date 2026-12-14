@@ -1,4 +1,5 @@
 import tempfile
+import hashlib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -97,6 +98,15 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(runtime.external_skill_catalog)
             self.assertEqual(runtime.external_skill_catalog.list(), [])
             self.assertTrue(runtime.skill_approval_audit.verify_chain())
+            # Invocation records identify the skill without storing its name or
+            # arguments in clear text; the owner is hashed by the audit store.
+            kwargs["approved_skill_runtime"].audit("weather.lookup", "completed")
+            event = runtime.skill_approval_audit.list_events(limit=1)[0]
+            self.assertEqual(event["event_type"], "executed")
+            self.assertEqual(
+                event["skill_id"],
+                "skill:" + hashlib.sha256(b"weather.lookup").hexdigest(),
+            )
             defaults.assert_called_once()
             agent_type.assert_called_once()
             kwargs = agent_type.call_args.kwargs
