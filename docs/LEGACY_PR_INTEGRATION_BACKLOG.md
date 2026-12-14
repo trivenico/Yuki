@@ -748,3 +748,13 @@ File presence remains a coarse delta check, not semantic equivalence. All claims
 - The hook is not configured by default. The host must map the authenticated actor to an owner-isolated `OwnerLearningService` and re-check consent at write time. Do not wire a shared cross-owner ledger. API/desktop composition remains a follow-up.
 
 These additions remain in the existing integration PR #1498. Exact-head CI must pass before acceptance. No local test execution is claimed.
+
+## Authenticated learning API and model artifact registry — selective recovery (2026-12-14)
+
+- Recovered the useful artifact-integrity contract from legacy PRs #794/#797 as `core.model_registry.ModelRegistry`, with strict manifest validation, duplicate-key rejection, bounded artifact reads, SHA-256 verification, traversal/link/hardlink/reparse-point rejection, and explicit third-party/fine-tune lineage.
+- Added focused model-registry tests and `docs/FIRST_PARTY_MODEL_PROGRAM.md`. Registry verification means schema/provenance metadata/hash checks only; it is not legal approval, tensor loading, inference, training or model activation.
+- Deliberately did not recover PR #797's toy byte-level Transformer training/inference prototype into the product runtime. It is not a production assistant and should not be enabled as one.
+- Added `api.learning.AuthenticatedLearningAPI` and composed it into `api.runtime` and `api.launcher`. Routes expose owner-authenticated consent, aggregate summaries, deterministic insights and confirmed history deletion. Owner identity comes from the authenticated session; clients cannot choose owner IDs.
+- Serialized ledger writes against consent changes with the same cross-process consent lock, so completed revocation prevents subsequent records. Added API and consent regression tests.
+- The API is wired, but task outcome callback is still not installed in a task execution host. The API does not create training jobs or change active models.
+- Recovered portable-bundle PR #820 remains under review: the old assembler is build-time file copying only and is not sufficient for a signed, installed, updateable Windows application. Do not label it production packaging without launcher, signing, installation, upgrade, rollback and clean-machine acceptance.
