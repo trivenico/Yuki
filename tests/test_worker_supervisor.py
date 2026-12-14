@@ -325,5 +325,55 @@ class WorkerSupervisorTests(unittest.TestCase):
             )
 
 
+    def test_shutdown_stops_parallel_claims_but_drains_inflight_tasks(self):
+        first = self.create_task("shutdown-inflight-a")
+        second = self.create_task("shutdown-inflight-b")
+        third = self.create_task("shutdown-not-claimed")
+        both_started = Event()
+        release = Event()
+        started_lock = Lock()
+        started_count = [0]
+
+        def handler(request):
+            with started_lock:
+                started_count[0] += 1
+                if started_count[0] == 2:
+                    both_started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test did not release in-flight handlers")
+            return "Report: " + request
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="shutdown-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": handler},
+        )
+        supervisor = WorkerSupervisor(
+            self.runtime, worker, max_tasks_per_cycle=3, max_workers=2,
+        )
+        stop = Event()
+        outcome = {}
+        thread = Thread(target=lambda: outcome.setdefault(
+            "health", supervisor.run_forever(stop_event=stop),
+        ))
+        thread.start()
+        try:
+            self.assertTrue(both_started.wait(timeout=5), "both workers did not start")
+            stop.set()
+        finally:
+            release.set()
+        thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive(), "supervisor did not stop after draining")
+        health = outcome["health"]
+        self.assertEqual(health.status, "stopped")
+        self.assertEqual(health.stopped_reason, "stop_requested")
+        self.assertEqual(health.processed_tasks, 2)
+        self.assertEqual(health.succeeded_tasks, 2)
+        self.assertEqual(self.store.get(first).state, "succeeded")
+        self.assertEqual(self.store.get(second).state, "succeeded")
+        self.assertEqual(self.store.get(third).state, "queued")
+
+
 if __name__ == "__main__":
     unittest.main()
