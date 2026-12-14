@@ -132,7 +132,6 @@ class VerifiedExecutionReceiptTests(unittest.TestCase):
             payload, signature = self.signed_payload(challenge.nonce)
             receipt = store.verify_and_record(
                 payload=payload, signature=signature,
-                expected_key_id=self.challenge_values["key_id"],
                 **self.expected_arguments(challenge.nonce),
             )
             self.assertEqual(receipt.status, "succeeded")
