@@ -488,3 +488,28 @@ protects SQLite payloads at rest, not process memory, transport, logs or backups
 Windows ACL/path-pinning and Linux Secret Service deployment acceptance remain
 separate release gates. The historical PR's test-only XOR/HMAC cipher was not
 ported; tests use the existing AES-GCM implementation.
+
+
+## Follow-up: sensitive endpoint rate limiting (historical PR #1349, 2026-12-14)
+
+Recovered the missing OAuth/device/inference/MCP mutation rate-limit layer with
+stronger identity handling than the historical patch:
+
+- Added shared SQLite sliding-window budgets for OAuth authorization/connection,
+  device pairing/challenges/revocation, inference submission/cancellation, and
+  MCP management mutations. Login remains on its separate username+peer-IP
+  limiter to avoid double-counting.
+- Identity comes only from the ASGI peer address; forwarding headers are ignored.
+  IPv4/IPv6 addresses are normalized and bucketed with the existing private,
+  stable HMAC secret from the auth database. Raw client addresses are not stored.
+- A global event cardinality ceiling triggers bounded expiry cleanup and fails
+  closed if the store remains full. SQLite BEGIN IMMEDIATE serializes shared-file
+  counters across API processes on one host.
+- The shared API runtime applies the middleware to all hosted surfaces. Storage
+  failures return 503 and exhausted budgets return 429 with Retry-After.
+- Added tests for window expiry, stable keyed digests, raw identity non-persistence,
+  cardinality fail-closed behavior, middleware route policy, and storage errors.
+
+This remains single-host SQLite coordination, not a distributed multi-host
+limiter. Public deployments still need edge-level throttling and a trusted proxy
+configuration. Exact-head cross-platform CI is pending.
