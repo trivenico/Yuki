@@ -38,3 +38,21 @@ stores metadata needed to reconstruct authorization decisions, not the data
 being read. At capacity, new specialist tool calls fail closed until an
 operator provisions a new audited store or performs a separately designed
 verified archival procedure. Do not delete rows manually.
+
+## Authenticated audit operations API
+
+The hosted web runtime injects the specialist audit store into the authenticated
+ASGI composition. Readers with `agents:read` or `agents:manage` can inspect
+bounded paginated events, filter by agent or correlation ID, inspect capacity,
+verify the hash chain, and query reliability metrics and daily trends. All
+routes are read-only and return no-store JSON.
+
+Terminal invocation events include bounded duration measurements. Authorization
+denials are counted separately from provider/tool failures. Reliability reports
+use exact event counts and bounded latency samples; daily trend signals are
+suppressed below a minimum terminal-event sample size. These metrics are
+operational signals, not model-quality scores or proof of task correctness.
+
+The web UI's specialist operations panel consumes these read-only endpoints.
+The audit ledger remains a local SQLite hash chain: tamper-evident, not
+immutable against an attacker who can rewrite the whole database.
