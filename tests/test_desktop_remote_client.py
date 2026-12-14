@@ -18,7 +18,7 @@ class RemoteYukiClientTests(unittest.TestCase):
     def test_requires_https_and_rejects_embedded_credentials(self):
         for url in (
             "http://yuki.example", "https://user:pass@yuki.example",
-            "https://yuki.example/path?token=x", "https://yuki.example/#fragment",
+            "https://yuki.example/path", "https://yuki.example/path?token=x", "https://yuki.example/#fragment",
         ):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 RemoteYukiClient(url, transport=self.transport)
