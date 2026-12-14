@@ -95,3 +95,16 @@ class AuthenticatedActionGateway(GuardedToolRuntime):
             self._record(name, "audit_finalization_failed")
             return "Action returned, but audit finalization failed; operator review is required."
         return result
+
+def build_authenticated_action_protocol(
+    tools: dict[str, Any],
+    *,
+    authorize: Callable[[ToolExecutionContext, str], bool],
+    audit: Callable[[dict[str, str]], None],
+):
+    """Build the protocol object accepted by Yuki's request-scoped API binding."""
+    from core.structured_tool_protocol import StructuredToolProtocol
+
+    return StructuredToolProtocol(AuthenticatedActionGateway(
+        tools, authorize=authorize, audit=audit,
+    ))
