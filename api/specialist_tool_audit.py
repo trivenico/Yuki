@@ -94,8 +94,8 @@ class AuthenticatedSpecialistToolAuditAPI:
                 query = self._query(scope, {"after_sequence", "limit"})
                 if query is None:
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                after = int(query.get("after_sequence", ["0"])[0])
-                limit = int(query.get("limit", ["200"])[0])
+                after = self._integer(query, "after_sequence", 0, 0, 2**63 - 1)
+                limit = self._integer(query, "limit", 200, 1, 200)
                 events = await asyncio.to_thread(
                     self.audit_store.list_events, after_sequence=after, limit=limit,
                     correlation_id=correlation_id,
