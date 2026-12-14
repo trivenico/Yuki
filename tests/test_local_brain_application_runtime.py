@@ -17,7 +17,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
     def _workers(self):
         return LocalWorkerRuntime(
             runtime=object(),
-            supervisor=object(),
+            supervisor=Mock(),
             coordinator=SimpleNamespace(
                 submit=Mock(), advance=Mock(), get_plan=Mock()
             ),
@@ -101,6 +101,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             ),
         )
         runtime.close()
+        runtime.workers.supervisor.close.assert_called_once_with()
         provider_runtime.close.assert_called_once_with()
 
     def test_provider_is_unavailable_after_runtime_closes(self):
