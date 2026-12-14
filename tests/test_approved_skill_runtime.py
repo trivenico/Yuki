@@ -192,7 +192,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         )
         self.assertTrue(result.ok)
         self.assertLessEqual(len(result.data["payload"]), 64)
-        self.assertIn(("weather", "result_data_truncated"), events)
+        self.assertIn(("large", "result_data_truncated"), events)
 
     def test_non_json_result_data_is_not_returned(self):
         from core.guarded_skill_runtime import OneShotSkillApprovals, invoke_registered_skill
