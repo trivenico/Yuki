@@ -155,7 +155,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             b'{"model_id":"first","model_id":"second"}',
             b'{"input_text":NaN}',
             b'{"input_text":Infinity}',
-            b'{"input_text":"\\xff"}',
+            b'{"input_text":"' + bytes([255]) + b'"}',
         ):
             with self.subTest(raw=raw), self.assertRaises((ValueError, UnicodeDecodeError)):
                 asyncio.run(parse(raw))
