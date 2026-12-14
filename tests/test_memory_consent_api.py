@@ -130,28 +130,28 @@ class MemoryConsentApiTests(unittest.TestCase):
                 self.assertEqual(response["error"], "explicit_confirmation_required")
         self.assertFalse(self.consent.is_enabled(self.user.user_id))
 
-    def test_memory_crud_requires_consent_and_is_owner_scoped(self):
+    def test_memory_crud_is_explicit_and_separate_from_context_consent(self):
         status, payload = self.request("GET", "/v1/memory", self.token)
         self.assertEqual((status, payload), (200, {"memories": []}))
-        status, payload = self.request("POST", "/v1/memory", self.token, {"text": "private preference"})
-        self.assertEqual((status, payload), (403, {"error": "memory_consent_required"}))
+        status, payload = self.request(
+            "POST", "/v1/memory", self.token, {"text": "private preference"}
+        )
+        self.assertEqual((status, payload), (400, {"error": "explicit_confirmation_required"}))
         status, payload = self.request(
             "POST", "/v1/memory", self.token,
-            {"text": "x", "owner_id": "other-user"},
+            {"text": "x", "owner_id": "other-user", "confirm": True},
         )
         self.assertEqual((status, payload), (400, {"error": "invalid_request"}))
 
-        self.request("PUT", "/v1/memory/consent", self.token, {"enabled": True, "confirm": True})
         status, created = self.request(
             "POST", "/v1/memory", self.token,
-            {"text": "Prefer local inference", "category": "preference"},
+            {"text": "Prefer local inference", "category": "preference", "confirm": True},
         )
         self.assertEqual(status, 201)
         memory_id = created["memory"]["id"]
-        context = build_memory_context_system_text(
+        self.assertIsNone(build_memory_context_system_text(
             self.memory_service.context_for_owner(self.user.user_id), "local inference"
-        )
-        self.assertIn("Prefer local inference", context)
+        ))
         import hashlib
         owner_key = hashlib.sha256(self.user.user_id.encode("utf-8")).hexdigest()
         encrypted_file = self.root / "owner-memory" / owner_key / "memory.enc.json"
@@ -159,6 +159,11 @@ class MemoryConsentApiTests(unittest.TestCase):
         self.assertNotIn(b"Prefer local inference", encrypted_file.read_bytes())
         self.assertFalse((encrypted_file.parent / "memory.json").exists())
 
+        self.request("PUT", "/v1/memory/consent", self.token, {"enabled": True, "confirm": True})
+        context = build_memory_context_system_text(
+            self.memory_service.context_for_owner(self.user.user_id), "local inference"
+        )
+        self.assertIn("Prefer local inference", context)
         status, owner_list = self.request("GET", "/v1/memory", self.token)
         self.assertEqual(status, 200)
         self.assertEqual(len(owner_list["memories"]), 1)
@@ -171,7 +176,8 @@ class MemoryConsentApiTests(unittest.TestCase):
 
         self.request("PUT", "/v1/memory/consent", self.token, {"enabled": False, "confirm": True})
         status, disabled_list = self.request("GET", "/v1/memory", self.token)
-        self.assertEqual((status, disabled_list), (200, {"memories": []}))
+        self.assertEqual(status, 200)
+        self.assertEqual(len(disabled_list["memories"]), 1)
         status, deleted = self.request("DELETE", "/v1/memory/" + memory_id, self.token)
         self.assertEqual((status, deleted), (200, {"deleted": True}))
 
