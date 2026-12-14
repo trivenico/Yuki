@@ -103,7 +103,7 @@ class AuthenticatedWorkerFleetAPI:
             }:
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             return await self._respond(send, 404, {"error": "not_found"})
-        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})
@@ -180,7 +180,7 @@ class AuthenticatedWorkerFleetAPI:
 
     @staticmethod
     async def _respond(send, status, payload):
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
         await send({
             "type": "http.response.start", "status": status,
             "headers": [
