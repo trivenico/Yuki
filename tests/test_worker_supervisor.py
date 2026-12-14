@@ -273,11 +273,16 @@ class WorkerSupervisorTests(unittest.TestCase):
         first = self.create_task("parallel-session-revoke-a")
         second = self.create_task("parallel-session-revoke-b")
         owner = ["alice"]
-        both_started = Barrier(2)
+        both_started = Event()
+        started_lock = Lock()
+        started_count = [0]
         release = Event()
 
         def handler(request):
-            both_started.wait(timeout=5)
+            with started_lock:
+                started_count[0] += 1
+                if started_count[0] == 2:
+                    both_started.set()
             if not release.wait(timeout=5):
                 raise TimeoutError("test did not release parallel handlers")
             return "must not persist after logout: " + request
@@ -299,7 +304,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         thread = Thread(target=run_cycle)
         thread.start()
         try:
-            both_started.wait(timeout=5)
+            self.assertTrue(both_started.wait(timeout=5), "both parallel handlers did not start")
             owner[0] = None
         finally:
             release.set()
