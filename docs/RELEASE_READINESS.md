@@ -104,3 +104,13 @@ For commit `161fa8d962f2415cfc0c88337162845bac589fc4`, the full Python 3.11 unit
 - Added the Windows desktop + Oracle Cloud target topology and deployment gates in `docs/WINDOWS_ORACLE_CLOUD_DEPLOYMENT.md`. This is an architecture plan, not proof of a deployed Oracle environment.
 - Exact-head CI for the Ollama model discovery change is queued/pending. The preceding quality-gate attempt completed all installed-CLI matrix jobs and the Qt smoke job successfully, but the three full Python 3.11 test jobs were cancelled before completion. Therefore the full quality gate remains unverified.
 - PR #1498 remains a draft integration PR. Do not merge or label the product production-ready until exact-head full-suite CI, security review, Windows installation/upgrade acceptance, and cloud deployment/restore tests pass.
+
+
+## Cross-branch security and integration audit — 14 December 2026
+
+- Reviewed open PR #1583 against the current local Brain/hosted specialist composition. The current branch already injects the shared provider manager, persistent provider-health store, activation registry and agent-health store into local workers. PR #1583 remains a delta-review source on a separate stacked base; do not merge it wholesale.
+- Reviewed PR #1574's descriptor-relative workspace reader. Its POSIX descriptor approach is useful against symlink/TOCTOU races, but its fail-closed capability gate has no Windows handle/reparse-point implementation. Since Windows is a primary target, this patch must not replace the current reader until a Windows-safe adapter and platform race tests exist.
+- Reviewed PR #1577's launcher consolidation. The lightweight dispatcher contract is already present; preserve the existing CLI regression coverage rather than copying a branch diff that rewrites the CLI test module.
+- Added these findings and explicit acceptance requirements to `docs/LEGACY_PR_INTEGRATION_BACKLOG.md` in commit `70f86e930ebd76fb495a9df3847863180b42bbfd`.
+- On that exact commit, Dependency manifest audit, Durable workflow store tests, Execution evidence staging tests, and Workflow engine safety tests completed successfully. The Yuki quality-gates workflow was queued at the latest poll. The prior head's three full Python 3.11 jobs eventually ended cancelled; the installed CLI matrix and Qt offscreen smoke test passed. The full suite is therefore still not green.
+- No local test execution, Windows installation acceptance, Oracle deployment, backup/restore drill, independent security review, or production sandbox attestation is claimed. Release readiness remains **NOT READY**.
