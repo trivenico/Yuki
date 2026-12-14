@@ -2,7 +2,8 @@
 import json
 import unittest
 
-from ui.desktop.remote import RemoteYukiOwnerClient, RemoteYukiError, RemoteDeviceCredentialStore
+from ui.desktop.remote import RemoteYukiOwnerClient, RemoteYukiError
+from ui.desktop.remote_credentials import RemoteDeviceCredentialStore
 
 
 class RemoteYukiOwnerClientTests(unittest.TestCase):
@@ -156,7 +157,7 @@ class RemoteDeviceCredentialStoreTests(unittest.TestCase):
 
     def test_round_trip_and_delete_device_token(self):
         vault = self.MemoryKeyring()
-        store = RemoteDeviceCredentialStore(vault)
+        store = RemoteDeviceCredentialStore("test-owner", vault)
         device_id = "dev_" + "a" * 32
         store.save(device_id, "d" * 43)
         self.assertEqual(store.get(device_id), "d" * 43)
@@ -176,8 +177,8 @@ class RemoteDeviceCredentialStoreTests(unittest.TestCase):
         class BrokenVault(self.MemoryKeyring):
             def get_password(self, service, account):
                 return None
-        store = RemoteDeviceCredentialStore(BrokenVault())
-        with self.assertRaisesRegex(RuntimeError, "verification failed"):
+        store = RemoteDeviceCredentialStore("test-owner", BrokenVault())
+        with self.assertRaisesRegex(RuntimeError, "device_credential_store_failed"):
             store.save("dev_" + "b" * 32, "d" * 43)
 
 
