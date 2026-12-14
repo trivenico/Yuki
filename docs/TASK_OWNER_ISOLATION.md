@@ -17,10 +17,16 @@ lists, and optional worker claims.
   resolve the task through the owner-scoped store API.
 - Explicit retries preserve the original owner's scope and receive a fresh
   task ID and approval state.
-- A worker that is operating for one desktop identity must pass that identity
-  as `owner_id` to `WorkflowRunStore.claim_next`. Omitting it retains the
-  legacy trusted-supervisor behavior that can claim across owners; it is not
-  appropriate for a per-user desktop worker.
+- A worker operating for one desktop identity must be constructed with
+  `claim_owner_id`; both serial and parallel worker paths pass that owner to
+  `WorkflowRunStore.claim_next`. Omitting it retains the legacy trusted
+  supervisor behavior that can claim across owners; it is not appropriate for
+  a per-user desktop worker.
+- A supervisor must use the same `recovery_owner_id` as the worker claim owner.
+  Expired-lease recovery filters by that owner digest, so one user's recovery
+  cycle cannot interrupt another user's running tasks.
+- The local single-user runtime binds both claim and recovery to
+  `LOCAL_OPERATOR_ACTOR` explicitly.
 - Rows created before owner scoping have a null owner digest. They remain
   inaccessible through owner-scoped TaskRuntime APIs. Do not bulk-assign
   historical rows to the currently logged-in user; migration requires a
