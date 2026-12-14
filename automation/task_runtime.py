@@ -172,7 +172,7 @@ class TaskRuntime:
             raise KeyError("task not found.")
         approved = self.store.approve_with_event(
             task_id, actor_id=actor, session_id=session_id,
-            expected_version=expected_version,
+            expected_version=expected_version, owner_id=actor,
         )
         return self._record(approved)
 
