@@ -1,0 +1,31 @@
+# Consent-aware learning
+
+Yuki separates local adaptation signals from model-training eligibility. Neither permission is inferred from ordinary use.
+
+## Separate permissions
+
+- **Local learning** permits recording a small structured task outcome signal (task category, success/failure, strategy identifier and timestamp).
+- **Model-training eligibility** is a separate opt-in and can be enabled only while local learning is enabled.
+- Missing, malformed or unavailable consent state means no record is written.
+
+The ledger never copies prompts, assistant responses, task definitions, results, file contents, artifacts or conversation transcripts. The first integration records only workflow outcome signals after a durable task completion/failure transition. Ledger failures do not roll back or misreport the committed task.
+
+## Owner controls
+
+Authenticated web API:
+- GET /v1/learning/consent
+- PUT /v1/learning/consent with exactly {"local_learning": true|false, "model_training": true|false, "confirm": true}
+- GET /v1/learning/summary returns aggregate counts only.
+- DELETE /v1/learning with {"confirm": true} deletes the current owner's experience ledger.
+
+The service hashes owner IDs before using them in storage paths and consent records. Each owner has a separate ledger. Mutation endpoints are rate-limited. Consent defaults off. Deletion remains available regardless of current consent.
+
+## Insights and limits
+
+learning.insight_engine.analyze_experience_summary creates deterministic recommendations from aggregate counts only. It has minimum-sample and failure-rate gates. Recommendations are advisory data, never instructions or authorization. It cannot modify models, permissions, skills or code.
+
+This is **not continuous model training**. The ledger does not create a training dataset, schedule LoRA/QLoRA jobs, alter active model weights or promote a candidate model. A future training pipeline requires separate dataset provenance, license/privacy review, held-out evaluation, resource isolation, owner review and rollback.
+
+## Storage and operations
+
+The ledger is privacy-minimizing structured JSON protected by Yuki's private directory helper, atomic replacement and cross-process file locks. It is not encrypted independently. Protect the containing workspace and backups; Windows DACL enforcement and race-resistant path pinning remain release blockers.
