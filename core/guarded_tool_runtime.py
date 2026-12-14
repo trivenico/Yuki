@@ -20,11 +20,9 @@ class GuardedToolRuntime:
     ):
         if not isinstance(tools, dict):
             raise TypeError("tools must be a dictionary")
-        for name, handler in tools.items():
+        for name in tools:
             if not isinstance(name, str) or not name or len(name) > 128:
                 raise ValueError("tool names must be non-empty strings of at most 128 characters")
-            if not callable(handler):
-                raise TypeError("every registered tool must be callable")
         for value, label in (
             (max_argument_chars, "max_argument_chars"),
             (max_result_chars, "max_result_chars"),
@@ -53,9 +51,12 @@ class GuardedToolRuntime:
                 raise ValueError("every registered tool must be classified")
         else:
             legacy |= set(tools) - protected
-        for name in protected:
-            if not callable(getattr(tools[name], "invoke_with_context", None)):
-                raise TypeError("context-required tools must implement invoke_with_context")
+        for name, handler in tools.items():
+            if name in protected:
+                if not callable(getattr(handler, "invoke_with_context", None)):
+                    raise TypeError("context-required tools must implement invoke_with_context")
+            elif not callable(handler):
+                raise TypeError("every registered legacy tool must be callable")
         self._tools = dict(tools)
         self._context_required_tools = frozenset(protected)
         self._legacy_tools = frozenset(legacy)
