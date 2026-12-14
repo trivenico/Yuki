@@ -701,3 +701,11 @@ The earlier changed-file comparison is a delta indicator only: a path absent fro
 - The old root `RELEASE_READINESS.md` was directly confirmed absent; `docs/RELEASE_READINESS.md` is the maintained release checklist.
 
 File presence remains a coarse delta check, not semantic equivalence. All claims above are based on direct current-branch file fetches; security and runtime behavior still require code review and exact-head CI.
+
+## SQLite storage hardening — selective recovery from PR #1530 (2026-12-14)
+
+- Recovered the security-relevant parent-directory portion: SQLite database paths now require a validated private parent directory, reject linked/reparse-point path components through the shared path helper, and on POSIX require current-user ownership with no group/world permissions.
+- Deliberately fail closed for permissive existing directories rather than silently chmod an arbitrary working directory; this avoids changing permissions on a source checkout or another caller-owned directory as a side effect. Operators must place persistent databases under a private Yuki data directory.
+- Wired TaskStore to prepare its persistent SQLite path before SQLite opens it. Added tests for owner-only database mode and symlink/hard-link rejection.
+- PR #1530's additional Knowledge Core CLI initialization changes were not copied: this branch's current CLI does not expose that initialization path. Knowledge Core stays disabled until host trust dependencies are composed.
+- Exact-head CI is required; no local execution is claimed.
