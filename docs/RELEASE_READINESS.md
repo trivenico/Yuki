@@ -77,3 +77,13 @@ For commit `161fa8d962f2415cfc0c88337162845bac589fc4`, the full Python 3.11 unit
 - The manager exposes a lazy selected-provider adapter; each specialist task resolves and pins one concrete provider for the entire invocation. An explicit provider switch affects subsequent tasks without splitting an in-flight task across two provider clients.
 - Added regression tests for selected-provider resolution and per-task provider pinning.
 - This is selection consistency, not health-aware automatic routing. Circuit-breaker enforcement, outcome telemetry, scheduled probes, and retry policy remain separate work.
+
+## Exact-head validation — 14 December 2026 (shared runtime PR #1498)
+
+- Commit: `10c90e59f13384b2586566cb30f90b1328cba222`.
+- GitHub Actions reported 68 completed checks with success and 3 quality-matrix jobs still in progress at the latest poll; no failed checks were observed in that snapshot.
+- Completed coverage included specialist activation, manifest catalog, durable workflow storage, supervised worker recovery, authorized read tools, hosted specialist control plane, desktop task-owner isolation, provider-worker integration, wake-word adapter/UI, persistent skill approval, dependency manifest audit, and installed CLI matrices on Python 3.10, 3.11, and 3.12 across Windows, macOS, and Ubuntu.
+- The remaining quality-matrix jobs were the full Python 3.11 suite on Ubuntu, Windows, and macOS. Until those jobs complete successfully, the full quality workflow is not green.
+- The exact-task-approval end-to-end specialist test fixture was corrected to include the explicit `task:approve` capability. This changes test authorization setup only; production authorization requirements remain intact.
+- This is CI evidence for the named commit, not a release sign-off. The PR remains draft and open. No local test execution, target-machine installation test, backup/restore acceptance, or independent security review is claimed.
+
