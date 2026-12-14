@@ -19,6 +19,8 @@ from core.json_file_store import atomic_write_json, file_lock
 class MemoryStore:
     MAX_ENTRIES = 2000
     MAX_TEXT = 4000
+    # 2,000 maximum-size notes plus bounded JSON metadata and encoding overhead.
+    MAX_FILE_BYTES = 12 * 1024 * 1024
 
     def __init__(self, path: str | Path = "yuki_memory.json"):
         self.path = Path(path).expanduser().resolve()
@@ -26,16 +28,45 @@ class MemoryStore:
 
     def _load(self) -> list[dict]:
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            # Bound bytes before decoding/parsing so a corrupt or replaced local
+            # file cannot cause an unbounded allocation during a memory command.
+            with self.path.open("rb") as handle:
+                payload = handle.read(self.MAX_FILE_BYTES + 1)
         except FileNotFoundError:
             return []
-        except (OSError, json.JSONDecodeError) as exc:
+        except OSError as exc:
+            raise RuntimeError("Memory file is unreadable; no data was overwritten.") from exc
+        if len(payload) > self.MAX_FILE_BYTES:
+            raise RuntimeError("Memory file exceeds the maximum supported size.")
+        try:
+            raw = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise RuntimeError("Memory file is unreadable; no data was overwritten.") from exc
         if not isinstance(raw, list) or len(raw) > self.MAX_ENTRIES:
             raise RuntimeError("Memory file has an invalid structure or exceeds limits.")
+        seen_ids: set[str] = set()
         for item in raw:
             if not isinstance(item, dict) or not all(k in item for k in ("id", "created_at", "text")):
                 raise RuntimeError("Memory file contains an invalid entry.")
+            memory_id = item["id"]
+            created_at = item["created_at"]
+            note_text = item["text"]
+            if (not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128
+                    or memory_id in seen_ids):
+                raise RuntimeError("Memory file contains an invalid or duplicate entry ID.")
+            if not isinstance(created_at, str) or not created_at or len(created_at) > 64:
+                raise RuntimeError("Memory file contains an invalid creation timestamp.")
+            if not isinstance(note_text, str) or not note_text.strip() or len(note_text) > self.MAX_TEXT:
+                raise RuntimeError("Memory file contains invalid note text.")
+            category = item.get("category")
+            if category is not None and category not in {"note", "preference", "lesson"}:
+                raise RuntimeError("Memory file contains an invalid note category.")
+            provenance = item.get("provenance")
+            if provenance is not None and (
+                not isinstance(provenance, str) or not provenance or len(provenance) > 64
+            ):
+                raise RuntimeError("Memory file contains invalid provenance metadata.")
+            seen_ids.add(memory_id)
         return raw
 
     def _save(self, entries: list[dict]) -> None:
