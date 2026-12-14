@@ -173,10 +173,12 @@ class MemoryContextAdapter:
 
 
 class OwnerMemoryContextFactory:
-    """Create isolated memory context adapters for authenticated owners.
+    """Create isolated memory stores and consent-gated context adapters.
 
-    The consent callback must read an explicit, authoritative owner preference.
-    This factory deliberately does not create, infer, or persist consent itself.
+    ``store_for_owner`` is for explicit owner-directed note management and does
+    not grant model-context access. ``__call__`` creates the conversation adapter
+    and reads the authoritative consent callback on every construction. This
+    factory never creates, infers, or persists consent itself.
     """
 
     def __init__(
