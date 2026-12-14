@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
@@ -180,6 +180,53 @@ class WorkerSupervisorTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "must match"):
             WorkerSupervisor(self.runtime, worker, recovery_owner_id="bob")
+
+
+    def test_dynamic_owner_revocation_stops_claiming_between_tasks(self):
+        self.create_task("dynamic-owner-a")
+        self.create_task("dynamic-owner-b")
+        owner = ["alice"]
+        def handler(request):
+            owner[0] = None
+            return "Report: " + request
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="session-bound-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": handler},
+            owner_id_provider=lambda: owner[0],
+        )
+        report = WorkerSupervisor(
+            self.runtime, worker, max_tasks_per_cycle=3,
+        ).run_cycle()
+        self.assertEqual(report.processed_count, 1)
+        self.assertEqual(report.succeeded_count, 1)
+        self.assertEqual(
+            len(self.runtime.list_tasks(actor_id="alice", state="queued")),
+            1,
+        )
+
+    def test_supervisor_rejects_overlapping_worker_cycles(self):
+        self.create_task("overlap")
+        entered, release = Event(), Event()
+        def handler(request):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return "Report: " + request
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="overlap-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": handler},
+        )
+        supervisor = WorkerSupervisor(self.runtime, worker)
+        errors = []
+        thread = Thread(target=lambda: supervisor.run_cycle())
+        thread.start()
+        self.assertTrue(entered.wait(5))
+        with self.assertRaisesRegex(RuntimeError, "already running"):
+            supervisor.run_cycle()
+        release.set()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
 
 
 if __name__ == "__main__":
