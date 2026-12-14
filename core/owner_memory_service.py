@@ -1,8 +1,4 @@
-"""Authenticated owner-scoped memory operations for the conversation API.
-
-The API must pass a verified AuthenticatedUser. Consent is separate from
-conversation storage, and all saved memory remains untrusted reference data.
-"""
+"""Authenticated owner-scoped memory operations for the conversation API."""
 from __future__ import annotations
 
 import hashlib
@@ -11,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from companion.memory import MemoryConsentStore, MemoryStore
+from core.portable_paths import ensure_private_directory
 
 
 class OwnerMemoryService:
@@ -19,11 +16,7 @@ class OwnerMemoryService:
     def __init__(self, root: str | Path, consent_store: MemoryConsentStore):
         if not isinstance(consent_store, MemoryConsentStore):
             raise TypeError("consent_store must be a MemoryConsentStore.")
-        requested = Path(root).expanduser()
-        if requested.is_symlink():
-            raise ValueError("owner_memory_root_must_not_be_symlink")
-        self.root = requested.resolve()
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.root = ensure_private_directory(Path(root).expanduser())
         if os.name == "posix":
             self.root.chmod(0o700)
         self.consent = consent_store
@@ -40,20 +33,18 @@ class OwnerMemoryService:
     def _store(self, user: Any) -> MemoryStore:
         user_id = self._user_id(user)
         key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
-        namespace = self.root / key
-        if namespace.is_symlink():
-            raise RuntimeError("owner_memory_namespace_unsafe")
-        namespace.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if not namespace.is_dir():
-            raise RuntimeError("owner_memory_namespace_unsafe")
+        namespace = ensure_private_directory(self.root / key)
         if os.name == "posix":
             namespace.chmod(0o700)
         database = namespace / "memory.json"
-        if database.is_symlink():
-            raise RuntimeError("owner_memory_file_unsafe")
-        if database.exists():
-            info = database.stat()
-            if not database.is_file() or info.st_nlink != 1:
+        try:
+            info = database.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if (not database.is_file() or database.is_symlink()
+                    or getattr(info, "st_nlink", 1) != 1
+                    or getattr(info, "st_file_attributes", 0) & 0x400):
                 raise RuntimeError("owner_memory_file_unsafe")
             if os.name == "posix":
                 database.chmod(0o600)
@@ -83,7 +74,6 @@ class OwnerMemoryService:
         return self._store(user).list(limit=limit)
 
     def forget(self, user: Any, memory_id: str) -> bool:
-        # Explicit deletion remains available after consent is withdrawn.
         return self._store(user).delete(memory_id)
 
     def context_for_owner(self, owner_id: str):
