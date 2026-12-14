@@ -343,3 +343,26 @@ Legacy ciphertext rows remain readable for backward compatibility until they exp
 Commits: `c21f460` (bound envelopes), `97197c1` (swap tests), `1ea1082` (private SQLite path), `a24da08` (authorization version migration), `67e2f18` (authorization-version regression), `b04d0c1` (deterministic swap test).
 
 Still open: operational scheduling and monitoring of `purge_expired`, HTTP-edge login rate limiting, encryption-at-rest policy for inference job payloads/results, and full audit of PR #1376 integration. Authorization-version exposure is restored, but each protected consumer must explicitly compare/revalidate versions; presence of the field alone does not prove every consumer is fenced.
+
+## Follow-up: specialist catalog and CLI integration audit (2026-12-14)
+
+A targeted patch comparison of historical PR #1492 against the active integration
+head confirms that the 100-profile catalog work is already present in this
+lineage, rather than needing a blind re-port:
+
+- `automation/specialist_catalog.py` defines 100 unique bounded profiles across
+  research, coding, testing, and reporting families.
+- `automation/local_worker_runtime.py` composes the 100 profiles with the four
+  generalist handlers and delegates each profile to its bounded family handler.
+- `yuki_cli.py` exposes a read-only `agents catalog list` command that does not
+  initialize provider configuration.
+- `main.py` remains the canonical lightweight dispatcher into `yuki_cli.run_cli`
+  for explicit commands; no-argument startup remains delegated to the integrated
+  terminal. Keeping it thin is intentional and avoids importing optional runtime
+  dependencies during packaging or command discovery.
+
+This is source-level integration evidence only. The 100 entries are routing
+profiles, not 100 independent model instances or autonomous workers. Execution
+still shares the supervised task runtime, approval boundaries, provider
+configuration, and worker concurrency limits. Exact-head CI and end-to-end
+approval/execution validation remain required before release.
