@@ -6,6 +6,7 @@ from typing import Any, Callable
 from api.conversations import YukiConversationAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
+from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -20,6 +21,7 @@ from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
+from automation.specialist_tool_audit import SpecialistToolAuditStore
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -106,6 +108,7 @@ def build_conversation_runtime(
     agent_activation_registry: AgentActivationRegistry | None = None,
     worker_fleet: SpecialistWorkerFleet | None = None,
     worker_fleet_audit_store: WorkerFleetAuditStore | None = None,
+    specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -163,6 +166,8 @@ def build_conversation_runtime(
         raise TypeError("worker_fleet must be a SpecialistWorkerFleet")
     if worker_fleet_audit_store is not None and not isinstance(worker_fleet_audit_store, WorkerFleetAuditStore):
         raise TypeError("worker_fleet_audit_store must be a WorkerFleetAuditStore")
+    if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
+        raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
     if (worker_fleet is None) != (worker_fleet_audit_store is None):
         raise ValueError("worker fleet and audit store must be configured together")
     if agent_manifest_store is not None and agent_coordinator is None:
@@ -229,6 +234,10 @@ def build_conversation_runtime(
         if worker_fleet is not None:
             app = AuthenticatedWorkerFleetAPI(
                 app, auth_service, worker_fleet, worker_fleet_audit_store,
+            )
+        if specialist_tool_audit_store is not None:
+            app = AuthenticatedSpecialistToolAuditAPI(
+                app, auth_service, specialist_tool_audit_store,
             )
         return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
     except Exception:
