@@ -68,3 +68,16 @@ Legacy PR #1530 was selectively reconciled after this snapshot: the SQLite paren
 The existing PR #1498 changed-file count is now 279. Selective recovery from legacy PR #1380 adds the consent-separated, privacy-minimizing experience ledger and focused tests; selective recovery from #1377 adds fail-closed training JSONL validation, leakage-group splits, manifest hashing, tests and operator guidance. The implementation remains intentionally disconnected from live task completion and background training because a durable user-controlled consent authority and reviewed training execution lifecycle are not yet composed. See `docs/LEGACY_PR_INTEGRATION_BACKLOG.md` for limits and exact recovered scope.
 
 The latest code head at the time of this audit refresh is `4d33249943db4be83be261442dbe5dc45b83af70`. Exact-head CI has been triggered and is pending. Do not treat queued or pending jobs as passing; no local tests were executed in this environment.
+
+## Revalidation after second legacy recovery batch — 14 December 2026
+
+The active PR #1498 now contains 292 changed paths at head `8659642b0b9b7e7397ccf0bbd3f79620047c5154`. Additional selective recovery from older PRs:
+- #1389: per-task-type aggregate outcomes, deterministic minimum-sample learning insights, tests and `yuki learning insights` CLI route.
+- #1381: immutable human-gated evolution lifecycle and architecture documentation. It remains an in-memory gate, not a durable candidate scheduler or deployment engine.
+- #1385: opt-in desktop wake-word bridge and lifecycle tests. It is not wired into the desktop UI; microphone consent, OS permissions, global mute, licensed model assets and hardware acceptance remain outstanding.
+- #1379: local Windows/Linux and OCI deployment/self-hosted-model strategy documentation. It is not infrastructure-as-code or a deployment acceptance record.
+- #1388: optional metadata-only `TaskRuntime.experience_recorder` callback and tests. It is not enabled by default; API/desktop hosts must resolve authenticated actors to owner-isolated learning services and re-check consent.
+
+The new learning CLI provides status, separate local-learning/model-training consent controls, aggregate summary/insights and confirmed ledger deletion. The optional task hook does not receive task results or conversation content. Main.py remains a lightweight canonical dispatcher; no service composition was moved into it.
+
+At this refresh the PR remains open/draft and mergeable. The branch is 6 commits behind main and 1,016 commits ahead at the preceding comparison; synchronize/reconcile main before merge. Exact-head CI has been triggered and is pending/queued; the full quality matrix has not passed. No local tests were executed in this environment. Release remains NOT READY.
