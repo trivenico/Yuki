@@ -111,3 +111,33 @@ class MemoryConsentStoreIntegrityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MemoryStoreLinkSafetyTests(unittest.TestCase):
+    def test_memory_store_rejects_final_symlink_without_reading_target(self):
+        import os
+        if os.name != "posix":
+            self.skipTest("POSIX symlink test")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.json"
+            target.write_text("[]", encoding="utf-8")
+            link = root / "memory.json"
+            link.symlink_to(target)
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                MemoryStore(link).list()
+            self.assertEqual(target.read_text(encoding="utf-8"), "[]")
+
+    def test_consent_store_rejects_final_symlink_without_reading_target(self):
+        import os
+        if os.name != "posix":
+            self.skipTest("POSIX symlink test")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.json"
+            target.write_text("{}", encoding="utf-8")
+            link = root / "consent.json"
+            link.symlink_to(target)
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                MemoryConsentStore(link).is_enabled("owner")
+            self.assertEqual(target.read_text(encoding="utf-8"), "{}")
