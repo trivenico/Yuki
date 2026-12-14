@@ -367,6 +367,24 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(calls, ["conversation", "memory"])
         self.assertFalse(self.memory.context_enabled)
 
+    def test_logout_revokes_remote_cloud_session_and_clears_client(self):
+        calls = []
+        def transport(method, url, headers, body, timeout):
+            calls.append((method, url, headers))
+            return 200, b'{"logged_out":true}'
+        remote = RemoteYukiOwnerClient(
+            "https://yuki.example", owner_token="o" * 32, transport=transport,
+        )
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            event_inbox_store=self.event_inbox,
+            remote_owner_client=remote,
+        )
+        self.assertTrue(controller.logout())
+        self.assertIsNone(controller.remote_owner_client)
+        self.assertIsNone(remote.owner_token)
+        self.assertEqual(calls[0][1], "https://yuki.example/v1/auth/logout")
+
     def test_logout_clears_session_conversation_and_memory_context(self):
         self.controller.set_memory_context(True)
         self.controller.respond("hello")
