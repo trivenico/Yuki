@@ -240,7 +240,7 @@ class ProviderHealthStore:
         self._validate_agent(agent_id)
         with self._connect() as db:
             rows = db.execute("""
-                SELECT succeeded, latency_ms FROM provider_task_outcomes
+                SELECT succeeded, latency_ms, error_code FROM provider_task_outcomes
                 WHERE agent_id=? ORDER BY outcome_id DESC LIMIT ?
             """, (agent_id, self.outcome_window)).fetchall()
         count = len(rows)
@@ -255,6 +255,7 @@ class ProviderHealthStore:
             "outcome_count": count,
             "success_rate": None if not count else successes / count,
             "median_latency_ms": median,
+            "last_error_code": rows[0]["error_code"] if rows else None,
         }
 
     def provider_available(self, provider_id: str) -> bool:
