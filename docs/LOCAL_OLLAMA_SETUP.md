@@ -28,6 +28,9 @@ Inkling 2 Mini is a substantially larger model (roughly 19–20 GB of model file
 
 ```sh
 ollama list
+
+# From the Yuki repository, list installed models without changing selection:
+yuki ollama-models
 ollama run qwen3:8b
 ```
 
