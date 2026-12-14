@@ -415,5 +415,22 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.audit_store, audit)
             runtime.close()
 
+    def test_runtime_composes_authenticated_specialist_tool_audit_api(self):
+        from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+        from automation.specialist_tool_audit import SpecialistToolAuditStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            audit = SpecialistToolAuditStore(str(root / "specialist-audit.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                specialist_tool_audit_store=audit,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedSpecialistToolAuditAPI)
+            self.assertIs(runtime.app.audit_store, audit)
+            runtime.close()
+
 if __name__ == "__main__":
     unittest.main()
