@@ -109,7 +109,7 @@
       ],
       "skills": [
         "content_marketer",
-        "seo_optimizer",
+        "seo_audit",
         "seo_geo_optimizer"
       ]
     },
@@ -126,10 +126,10 @@
         "generate an image"
       ],
       "skills": [
-        "youtube",
+        "youtube_transcript",
         "youtube_shorts",
-        "video_generate",
-        "long_video_generate",
+        "video_generator",
+        "long_video_generator",
         "image_generate"
       ]
     },
@@ -159,7 +159,7 @@
         "health summary"
       ],
       "skills": [
-        "health",
+        "health_log",
         "health_agent"
       ]
     },
@@ -174,7 +174,7 @@
         "browser"
       ],
       "skills": [
-        "browser",
+        "browser_read",
         "web_fetch",
         "web_deep_read"
       ]
@@ -191,7 +191,7 @@
         "draft a reply"
       ],
       "skills": [
-        "gmail_read",
+        "gmail_search",
         "messaging_expanded",
         "content_marketer"
       ]
