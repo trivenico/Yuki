@@ -26,6 +26,17 @@ The most important dependency chains to preserve:
 - Knowledge Core (#1376) remains a separate host-dependency composition task; schema/retrieval code does not by itself authorize access to user/workspace data.
 
 
+## Approved activation, manifest-scoped tools and hosted composition (2026-12-14)
+
+- Selectively integrated PR #1534 activation lifecycle: explicit active-version pins, exact digest checks, host-trusted handler bindings, activate/rollback/deactivate audit records, and authenticated activation API routes. Activation does not import manifest code.
+- Incorporated PR #1539's authority-narrowing change: the host binding is only an upper bound; every activation resolution returns a fresh binding narrowed to the exact approved manifest capabilities and permissions. Added regression coverage for grant narrowing.
+- Integrated PR #1540/#1541 manifest-authorized read gateway and correlated durable audit ledger. Tool authorization re-resolves activation before each read, intersects worker-service permissions with current manifest grants, bounds calls/evidence, treats workspace content as untrusted, and records hash-chained metadata events. Audit capacity or persistence failure blocks subsequent privileged operations.
+- Integrated a hosted specialist control-plane composer and wired it into explicit `yuki web` startup. It registers the curated specialist profiles and four shared roles, creates catalog/activation/audit stores, and uses the provider runtime's atomic provider-selection resolver plus fresh provider-health gating.
+- The hosted composition intentionally starts no worker and its TaskRuntime denies task operations. There is no process adapter, no owner-scoped task execution API, and no automatic activation. The read-tool gateway is present but is not attached to hosted handlers until trusted workspace-principal and lifecycle composition is completed.
+- `main.py` remains the canonical lightweight CLI/terminal dispatcher; optional web composition belongs in `api/launcher.py`. Worker processes must remain outside main.py and be started only by an explicit supervised host deployment.
+- Added focused activation, worker-gating, read-tool, durable-audit, hosted-runtime, API-launcher and runtime-composition tests/workflows. CI is running for the current head; results must be inspected before treating these changes as validated.
+- PR #1555 is only selectively recovered: the hosted composer and launcher integration are adapted to dependencies present on this branch. Agent deployment supervisor and agent-health control-plane modules from its stacked base are not copied because their worker-process dependency chain is not present. A production worker deployment remains blocked on that chain and a real process isolation adapter.
+
 ## Authenticated specialist manifest governance — selective integration (2026-12-14)
 
 - Integrated PR #1533's authenticated manifest API into the current API adapter and shared runtime composition: owner submission, approved-only catalog listing, admin pending queue, digest-bound review and revocation, and bounded audit reads.
