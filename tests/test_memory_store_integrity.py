@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from companion.memory import MemoryStore
+from companion.memory import MemoryConsentStore, MemoryStore
 
 
 class MemoryStoreIntegrityTests(unittest.TestCase):
@@ -70,6 +70,43 @@ class MemoryStoreIntegrityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unreadable"):
                 MemoryStore(path).list()
             self.assertEqual(path.read_bytes(), original)
+
+
+
+class MemoryConsentStoreIntegrityTests(unittest.TestCase):
+    def test_rejects_duplicate_keys_nonstandard_constants_and_invalid_owner_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "consent.json"
+            key = "a" * 64
+            path.write_text('{"' + key + '":false,"' + key + '":true}', encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                MemoryConsentStore(path).is_enabled("owner")
+            path.write_text('{"' + key + '":NaN}', encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                MemoryConsentStore(path).is_enabled("owner")
+            path.write_text('{"not-a-hash":true}', encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "invalid structure"):
+                MemoryConsentStore(path).is_enabled("owner")
+
+    def test_rejects_oversized_and_invalid_utf8_consent_files_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "consent.json"
+            original = b"\\xff\\xfe"
+            path.write_bytes(original)
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                MemoryConsentStore(path).is_enabled("owner")
+            self.assertEqual(path.read_bytes(), original)
+            path.write_bytes(b" " * (MemoryConsentStore.MAX_FILE_BYTES + 1))
+            with self.assertRaisesRegex(RuntimeError, "maximum supported size"):
+                MemoryConsentStore(path).is_enabled("owner")
+
+    def test_valid_consent_round_trips_and_defaults_to_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryConsentStore(Path(directory) / "consent.json")
+            self.assertFalse(store.is_enabled("owner"))
+            store.set_enabled("owner", True)
+            self.assertTrue(store.is_enabled("owner"))
+            self.assertFalse(store.is_enabled("another-owner"))
 
 
 if __name__ == "__main__":
