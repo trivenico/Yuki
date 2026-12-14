@@ -68,3 +68,9 @@ The web launcher now composes `AuthenticatedLearningAPI` at `/v1/learning`. All 
 - `DELETE /v1/learning/history` — delete the owner's ledger with `{"confirm": true}`.
 
 The API is owner-isolated under the configured workspace. Each request constructs an owner-bound service; no global mutable owner context is shared. Consent reads and ledger writes are serialized against consent changes using the consent store's cross-process file lock, so a revocation that commits first prevents subsequent records. These endpoints do not create or execute training jobs.
+
+## Local specialist task integration
+
+The local worker factory now composes an `OwnerLearningService` using the stable local owner identity already used by the CLI. Its `TaskRuntime` callback is installed at construction. After a durable success/failure transition, the callback supplies only the fixed task category (`workflow`), outcome and strategy identifier; it discards the worker actor and resolves ownership from the local owner identity captured by the factory. The service re-checks the current consent state under the cross-process consent lock before writing.
+
+With local-learning consent disabled (the default), successful and failed tasks create no learning records. Enabling local learning makes subsequent outcomes eligible for local aggregate learning. Model-training eligibility remains separately disabled unless the owner also enables model-training consent. Task results, step arguments, prompts and artifacts are never passed to the ledger.
