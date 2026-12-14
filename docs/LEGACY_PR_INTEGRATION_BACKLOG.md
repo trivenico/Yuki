@@ -266,3 +266,26 @@ treat #1348 as wholly recovered. PR #1376's Knowledge Core and request-scoped
 tool implementation is present on the active lineage (the inspected generation
 repository has the same content SHA on both branches). Continue auditing old PRs
 by comparing actual files and behavior, not by assuming a closed PR was merged.
+
+
+## Follow-up recovery: OAuth disconnect and connection fencing
+
+Compared the active integration branch against historical PR #1348 branch
+`security/harden-auth-device-lifecycle` and recovered two additional protections:
+
+- OAuth credential disconnect now captures the observed credential version and
+  supplies it as `expected_version` to the vault's conditional delete. If the
+  credential is already absent, it returns without issuing an unfenced delete.
+  This prevents a stale disconnect from deleting a credential created by a
+  concurrent reauthorization.
+- OAuth connection metadata now uses a monotonically increasing generation.
+  Re-registration increments the generation, and callers can conditionally
+  remove only the generation they observed. Existing SQLite databases are
+  migrated by adding the generation column with a default of 1.
+- The connection registry now uses the existing private SQLite path preparation
+  helper, matching the historical security hardening for metadata at rest.
+
+Regression tests were extended for stale credential deletion and stale
+connection-registry removal. These changes are committed on the active stacked
+integration branch. Exact-head workflow results must be checked before treating
+them as validated; no local test execution is claimed.
