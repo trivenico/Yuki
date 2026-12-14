@@ -1,4 +1,4 @@
-"""Authenticated, consent-gated and encrypted memory operations per owner.
+"""Authenticated encrypted owner CRUD with consent-gated model context.
 
 Owner identifiers are hashed before becoming path or keyring account names.
 Memory uses AES-GCM with keys held in a supported OS credential store; there
