@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +16,17 @@ class OwnerLearningService:
     """Keep consent and structured task signals isolated by authenticated owner."""
 
     def __init__(self, root: str | Path, consent_store: LearningConsentStore | None = None):
-        self.root = ensure_private_directory(Path(root).expanduser())
+        requested = Path(root).expanduser()
+        if requested.is_symlink():
+            raise ValueError("learning_root_must_not_be_symlink")
+        self.root = ensure_private_directory(requested)
+        if self.root.is_symlink() or not self.root.is_dir():
+            raise ValueError("learning_root_unsafe")
+        if os.name == "posix":
+            self.root.chmod(0o700)
+            info = self.root.stat()
+            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                raise ValueError("learning_root_permissions_unsafe")
         self.consent_store = consent_store or LearningConsentStore(self.root / "consent.json")
 
     @staticmethod
@@ -44,7 +56,14 @@ class OwnerLearningService:
 
     def experience_store_for_owner(self, owner_id: str) -> ExperienceStore:
         key = hashlib.sha256(self._owner_id(owner_id).encode("utf-8")).hexdigest()
-        namespace = ensure_private_directory(self.root / "owners" / key)
+        requested = self.root / "owners" / key
+        if requested.is_symlink():
+            raise RuntimeError("learning_owner_namespace_unsafe")
+        namespace = ensure_private_directory(requested)
+        if namespace.is_symlink() or not namespace.is_dir():
+            raise RuntimeError("learning_owner_namespace_unsafe")
+        if os.name == "posix":
+            namespace.chmod(0o700)
         return ExperienceStore(namespace / "experiences.json")
 
     def record_task_outcome(self, owner_id: str, outcome: str) -> bool:
