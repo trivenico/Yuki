@@ -775,3 +775,12 @@ These additions remain in the existing integration PR #1498. Exact-head CI must 
 - Recovered package wiring by adding `learning*` to `[tool.setuptools.packages.find].include` in `pyproject.toml` (commit `729a48c`), and added a packaging contract assertion in `tests/test_cli_packaging.py` (commit `4da2439`).
 - The broad installed-CLI matrix has been retriggered. The fix is not considered validated until the installed-wheel jobs pass on supported Python/OS combinations.
 - This demonstrates that source-tree tests alone are insufficient: release validation must install the built wheel into a clean environment and exercise the real console script.
+
+
+## Learning stack reconciliation — hosted task execution gap (2026-12-14)
+
+- Rechecked open PRs #1377, #1380, #1381, #1385, #1388 and #1389. These remain open draft PRs; their presence is not evidence that they have been merged or fully recovered.
+- The content-free outcome callback from #1388 is already represented in the shared `TaskRuntime`; the local worker composition supplies an owner-bound `OwnerLearningService` callback that rechecks consent and stores only task category/outcome/strategy metadata.
+- Hosted `api.runtime` and `api.launcher` still do not compose a shared `TaskRuntime` or an authenticated task API. Do not claim hosted task outcomes are being learned. A correct follow-up needs an authenticated user-to-owner binding, a permission resolver sourced from current auth state, exact session-bound approvals/revocation, and owner-scoped workflow storage. Do not add an API adapter that accepts caller-supplied owner IDs or trusts client-provided consent flags.
+- #1389's deterministic insight engine is selectively recovered and remains advisory. #1381's evolution lifecycle is an in-memory governance contract only; durable evidence and an authorized deployment worker remain outstanding. #1385's wake-word bridge exists, but OS microphone UX/hardware acceptance remains open.
+- #1377's dataset validator does not execute model training. Model training, evaluation gates, artifact promotion and rollback must remain separate, consent-gated workflows.
