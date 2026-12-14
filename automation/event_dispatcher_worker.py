@@ -59,7 +59,7 @@ class EventDispatcherWorker:
             raise ValueError("batch_limit must be an integer from 1 to 100.")
         if owner_id is not None and (
             not isinstance(owner_id, str) or not owner_id.strip()
-            or len(owner_id) > 200 or "\\x00" in owner_id
+            or len(owner_id) > 200 or "\x00" in owner_id
         ):
             raise ValueError("owner_id must be non-empty bounded text.")
         self.inbox = inbox
