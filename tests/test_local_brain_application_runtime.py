@@ -31,6 +31,9 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         provider_runtime.adapter.provider = provider
         provider_runtime.closed = False
         workers = self._workers()
+        hosted_specialists = SimpleNamespace(
+            activation_registry=object(), health_store=object(),
+        )
         planner = Mock()
         with tempfile.TemporaryDirectory() as directory, patch(
             "core.local_brain_application_runtime.build_provider_application_runtime",
@@ -39,6 +42,9 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             "core.local_brain_application_runtime.build_local_worker_runtime",
             return_value=workers,
         ) as build_workers, patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=hosted_specialists,
+        ) as build_hosted, patch(
             "core.local_brain_application_runtime.Planner",
             return_value=planner,
         ):
@@ -53,7 +59,14 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         build_provider.assert_called_once()
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")
-        build_workers.assert_called_once_with(Path(directory), provider_manager=provider_runtime.manager)
+        build_hosted.assert_called_once_with(Path(directory), provider_runtime)
+        build_workers.assert_called_once_with(
+            Path(directory),
+            provider_manager=provider_runtime.manager,
+            health_store=provider_runtime.health_store,
+            activation_registry=hosted_specialists.activation_registry,
+            agent_health_store=hosted_specialists.health_store,
+        )
 
     def test_brain_planner_is_wrapped_with_specialist_capability_routing(self):
         from core.planner import Planner
