@@ -375,5 +375,38 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(self.store.get(third).state, "queued")
 
 
+    def test_close_waits_for_active_cycle_and_rejects_new_work(self):
+        self.create_task("shutdown-drain")
+        entered, release, closed = Event(), Event(), Event()
+
+        def handler(request):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return "Report: " + request
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="shutdown-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": handler},
+        )
+        supervisor = WorkerSupervisor(self.runtime, worker)
+        cycle_thread = Thread(target=supervisor.run_cycle)
+        cycle_thread.start()
+        self.assertTrue(entered.wait(2))
+
+        close_thread = Thread(target=lambda: (supervisor.close(), closed.set()))
+        close_thread.start()
+        self.assertFalse(closed.wait(0.1))
+        release.set()
+        cycle_thread.join(5)
+        close_thread.join(5)
+        self.assertFalse(cycle_thread.is_alive())
+        self.assertFalse(close_thread.is_alive())
+        self.assertTrue(supervisor.closed)
+        self.assertTrue(closed.is_set())
+        with self.assertRaisesRegex(RuntimeError, "supervisor is closed"):
+            supervisor.run_cycle()
+
+
 if __name__ == "__main__":
     unittest.main()
