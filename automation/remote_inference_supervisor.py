@@ -38,6 +38,7 @@ class RemoteInferenceSupervisor:
         error_backoff_max_seconds: float = 30.0,
         max_consecutive_errors: int = 8,
         on_health: Callable[[RemoteWorkerHealth], object] | None = None,
+        authorization_check: Callable[[], bool] | None = None,
     ) -> None:
         if not isinstance(worker, LocalInferenceWorker):
             raise TypeError("worker must be a LocalInferenceWorker")
@@ -54,6 +55,8 @@ class RemoteInferenceSupervisor:
             raise ValueError("max_consecutive_errors_out_of_range")
         if on_health is not None and not callable(on_health):
             raise TypeError("on_health_must_be_callable")
+        if authorization_check is not None and not callable(authorization_check):
+            raise TypeError("authorization_check_must_be_callable")
 
         self.worker = worker
         self.idle_interval_seconds = float(idle_interval_seconds)
@@ -61,6 +64,7 @@ class RemoteInferenceSupervisor:
         self.error_backoff_max_seconds = float(error_backoff_max_seconds)
         self.max_consecutive_errors = max_consecutive_errors
         self.on_health = on_health
+        self.authorization_check = authorization_check
         self._stop = threading.Event()
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
@@ -129,6 +133,11 @@ class RemoteInferenceSupervisor:
         try:
             while not self._stop.is_set():
                 try:
+                    if self.authorization_check is not None and not self.authorization_check():
+                        status = "session_expired"
+                        last_error_code = "desktop_session_not_authorized"
+                        self._publish(RemoteWorkerHealth(status, cycles, completed, failed, consecutive, last_job_id, last_error_code))
+                        return
                     result = self.worker.run_once()
                     cycles += 1
                     if result.claimed:
