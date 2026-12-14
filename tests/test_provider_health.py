@@ -80,6 +80,22 @@ class ProviderHealthStoreTests(unittest.TestCase):
         self.assertEqual(metrics["success_rate"], 1.0)
         self.assertEqual(metrics["median_latency_ms"], 30)
 
+    def test_probe_and_outcomes_persist_across_store_reopen(self):
+        self.store.record_probe(provider_id="persistent", available=True)
+        self.store.record_outcome(
+            provider_id="persistent", agent_id="research",
+            succeeded=True, latency_ms=12.5,
+        )
+        reopened = ProviderHealthStore(self.store.database_path)
+        snapshot = next(
+            item for item in reopened.snapshot()
+            if item["provider_id"] == "persistent"
+        )
+        self.assertTrue(snapshot["available"])
+        self.assertEqual(snapshot["outcome_count"], 1)
+        self.assertEqual(snapshot["success_rate"], 1.0)
+        self.assertTrue(reopened.provider_available("persistent"))
+
     def test_rejects_invalid_metrics_and_provider_ids(self):
         with self.assertRaises(ValueError):
             self.store.record_probe(provider_id="../bad", available=True)
