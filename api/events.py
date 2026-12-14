@@ -39,6 +39,27 @@ _DEFINITIONS = {
 if frozenset(_DEFINITIONS) != ALLOWED_EVENT_TYPES:
     raise RuntimeError("event_type_definition_catalog_mismatch")
 
+_EVENT_REFERENCE_FIELDS = {
+    "task.created": "task_ref",
+    "task.completed": "task_ref",
+    "calendar.event.created": "event_ref",
+    "email.received": "message_ref",
+}
+
+
+def _validate_event_payload(event_type: str, payload: dict) -> dict[str, str]:
+    """Accept only one opaque external reference; never persist message bodies or free text."""
+    field = _EVENT_REFERENCE_FIELDS[event_type]
+    if set(payload) != {field}:
+        raise ValueError("event_payload_must_contain_only_the_external_reference")
+    value = payload[field]
+    if (
+        not isinstance(value, str) or not value.strip()
+        or len(value) > 256 or "\\x00" in value
+    ):
+        raise ValueError("event_reference_invalid")
+    return {field: value.strip()}
+
 
 def _unique_object(pairs):
     result = {}
@@ -89,11 +110,12 @@ class AuthenticatedEventInboxAPI:
                         return await self._respond(send, 400, {"error": "idempotency_key_invalid"})
                     if not isinstance(body["payload"], dict):
                         return await self._respond(send, 400, {"error": "payload_invalid"})
+                    payload = _validate_event_payload(event_type, body["payload"])
                     workflow_name, definition = _DEFINITIONS[event_type]
                     event = self.store.accept(
                         owner_id=user.user_id, event_type=event_type,
                         idempotency_key=body["idempotency_key"],
-                        payload=body["payload"], workflow_name=workflow_name,
+                        payload=payload, workflow_name=workflow_name,
                         definition=definition,
                     )
                     return await self._respond(send, 202, {"event": event})
