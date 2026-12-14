@@ -11,7 +11,8 @@ from pathlib import Path
 import uuid
 from typing import Any, Callable
 
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
+from core.owner_memory_service import OwnerMemoryService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.approved_skill_runtime import ApprovedSkillRuntime
 from core.approved_skill_wiring import SkillApprovalStore
@@ -46,6 +47,7 @@ class YukiApplicationRuntime:
         brain_runtime: LocalBrainApplicationRuntime,
         conversation_runtime: ConversationApplicationRuntime,
         memory_consent_store: MemoryConsentStore,
+        memory_service: OwnerMemoryService,
         agent: Any | None = None,
         approved_skill_runtime: ApprovedSkillRuntime | None = None,
         skill_approval_audit: SQLiteApprovalAuditLog | None = None,
@@ -57,9 +59,12 @@ class YukiApplicationRuntime:
             raise TypeError("conversation_runtime must expose close().")
         if not isinstance(memory_consent_store, MemoryConsentStore):
             raise TypeError("memory_consent_store must be a MemoryConsentStore.")
+        if not isinstance(memory_service, OwnerMemoryService):
+            raise TypeError("memory_service must be an OwnerMemoryService.")
         self.brain_runtime = brain_runtime
         self.conversation_runtime = conversation_runtime
         self.memory_consent_store = memory_consent_store
+        self.memory_service = memory_service
         self.agent = agent
         self.approved_skill_runtime = approved_skill_runtime
         self.skill_approval_audit = skill_approval_audit
@@ -194,10 +199,10 @@ def build_yuki_application_runtime(
                 approved_skill_runtime=approved_skill_runtime,
             )
         consent_store = MemoryConsentStore(workspace / "memory-consent.json")
-        memory_for_owner = OwnerMemoryContextFactory(
-            workspace / "owner-memory",
-            consent_for_owner=consent_store.is_enabled,
+        memory_service = OwnerMemoryService(
+            workspace / "owner-memory", consent_store,
         )
+        memory_for_owner = memory_service.context_for_owner
         conversation_runtime = build_conversation_application_runtime(
             resolved,
             agent_loop=agent_loop,
@@ -205,7 +210,7 @@ def build_yuki_application_runtime(
             memory_for_owner=memory_for_owner,
         )
         return YukiApplicationRuntime(
-            brain_runtime, conversation_runtime, consent_store, agent=agent,
+            brain_runtime, conversation_runtime, consent_store, memory_service, agent=agent,
             approved_skill_runtime=approved_skill_runtime,
             skill_approval_audit=skill_approval_audit,
             external_skill_catalog=external_skill_catalog,
