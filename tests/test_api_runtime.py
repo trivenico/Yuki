@@ -303,7 +303,6 @@ class ConversationRuntimeTests(unittest.TestCase):
                     auth_service=auth, agent_loop=_loop(),
                     device_pairing=pairing, inference_jobs=jobs,
                 )
-            auth.close()
 
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
