@@ -51,6 +51,7 @@ class OwnerMemoryService:
     def __init__(
         self, root: str | Path, consent_store: Any, *,
         keyring_module: Any | None = None, aesgcm_class: Any | None = None,
+        legacy_path: str | Path | None = None,
     ):
         if not all(callable(getattr(consent_store, name, None))
                    for name in ("is_enabled", "set_enabled")):
@@ -67,6 +68,7 @@ class OwnerMemoryService:
             if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
                 raise ValueError("owner_memory_root_permissions_unsafe")
         self.consent = consent_store
+        self.legacy_path = Path(legacy_path).expanduser() if legacy_path is not None else None
         self._keyring_module = keyring_module
         self._aesgcm_class = aesgcm_class
 
@@ -100,6 +102,34 @@ class OwnerMemoryService:
             return keyring
         except Exception as exc:
             raise RuntimeError("owner_memory_os_keyring_unavailable") from exc
+
+    def _migrate_global_legacy_file(
+        self, owner_id: str, store: EncryptedMemoryStore,
+    ) -> None:
+        path = self.legacy_path
+        if path is None or not path.exists():
+            return
+        if path.is_symlink():
+            raise RuntimeError("owner_memory_global_legacy_file_unsafe")
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise RuntimeError("owner_memory_global_legacy_file_unsafe")
+        if os.name == "posix":
+            path.chmod(0o600)
+        # A single-owner CLI profile may have a pre-owner-namespace memory file.
+        # Migrate it only when its encrypted replacement is verified; otherwise
+        # preserve the original file and fail closed on conflicting histories.
+        with file_lock(path):
+            legacy_entries = MemoryStore(path)._load()
+            encrypted_entries = store.list()
+            if encrypted_entries:
+                if encrypted_entries != legacy_entries:
+                    raise RuntimeError("owner_memory_global_legacy_encrypted_conflict")
+            else:
+                store._save(legacy_entries)
+                if store.list() != legacy_entries:
+                    raise RuntimeError("owner_memory_global_legacy_migration_verification_failed")
+        path.unlink()
 
     def _store(self, owner_id: str) -> EncryptedMemoryStore:
         if (not isinstance(owner_id, str) or not owner_id.strip()
@@ -156,7 +186,8 @@ class OwnerMemoryService:
                     store._save(legacy_entries)
                     if store.list() != legacy_entries:
                         raise RuntimeError("owner_memory_encryption_migration_verification_failed")
-                legacy_path.unlink()
+            legacy_path.unlink()
+        self._migrate_global_legacy_file(owner_id, store)
         return store
 
     def store_for_owner(self, owner_id: str) -> OwnerMemoryStoreAdapter:
