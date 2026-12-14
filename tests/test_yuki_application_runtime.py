@@ -91,7 +91,8 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
 
             self.assertIs(runtime.agent, agent)
             self.assertIsNotNone(runtime.approved_skill_runtime)
-            self.assertIs(agent.approved_skill_runtime, runtime.approved_skill_runtime)
+            # The constructor mock does not execute YukiCoreAgent.__init__; verify
+            # the real injection contract through the captured constructor kwargs below.
             self.assertIsNotNone(runtime.skill_approval_audit)
             self.assertIsNotNone(runtime.external_skill_catalog)
             self.assertEqual(runtime.external_skill_catalog.list(), [])
