@@ -367,3 +367,42 @@ Regression coverage includes an unadvertised registered tool and a mixed batch c
 
 ### Provider switch consistency
 The local worker runtime previously received the initial provider object, which could become stale after an administrator selected another provider. The integration now passes the shared provider manager into worker composition. A lazy selected-provider adapter resolves the active provider once at the start of each specialist task and holds that object for the full request. This preserves one-provider-per-task semantics across provider switches; automatic health-aware routing is still not implemented.
+
+
+## Desktop worker integration update (2026-12-14)
+
+Selectively ported the execution path from PR #1580 into
+`architecture/shared-yuki-application-runtime`; the historical PR itself
+remains open/draft and was not merged wholesale.
+
+Integrated:
+- `automation/desktop_worker_runtime.py` composes a serial supervisor over
+  the same authenticated desktop `TaskRuntime` and reuses the hosted
+  manifest/activation registry.
+- The internal desktop worker principal is limited to completion, failure,
+  lease renewal and recovery; it cannot create, list, approve or cancel tasks.
+- The desktop controller binds the worker owner resolver to its exact
+  authenticated session. It stops further claims when that session is no
+  longer live and revalidates the session after the cycle.
+- Owner digests are enforced in worker claims, expired-lease recovery,
+  lease renewal, and terminal completion/failure SQL updates. Owner digests
+  are immutable; historical unowned rows remain quarantined.
+- The supervisor rejects overlapping cycles. The desktop UI exposes an
+  explicit off-thread **Run approved work** action, capped at three serial
+  tasks; no worker starts automatically.
+- Startup integrity checks now include the desktop provider-health and hosted
+  specialist control-plane SQLite stores.
+
+Validation still required:
+- Focused CI workflow authored for owner isolation, worker lifecycle,
+  desktop composition and controller tests. No exact-head workflow run or
+  combined status was returned at the latest check; do not mark this item CI
+  verified yet.
+- Manual desktop acceptance must verify sign-in, task creation, exact-version
+  approval, successful execution after explicit activation, account switching,
+  session expiry during a provider call, logout draining, and restart recovery.
+- Synchronous provider calls are not forcibly interrupted. An in-flight call
+  is allowed to unwind; the controller bridge drains it before logout finishes.
+- PR #1580 remains a source/reference PR, not a merge candidate until its
+  diverged base lineage is reconciled and the current consolidated branch is
+  reviewed.
