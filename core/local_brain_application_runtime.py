@@ -16,6 +16,7 @@ from automation.specialist_catalog import SpecialistIntentPlanner
 from core.brain_runtime import BrainRuntime
 from core.config import load_config
 from core.planner import Planner
+from core.resource_lifecycle import ResourceLifecycle
 from core.provider_application_runtime import (
     ProviderApplicationRuntime,
     build_provider_application_runtime,
@@ -37,9 +38,13 @@ class LocalBrainApplicationRuntime:
             raise TypeError("workers must be a LocalWorkerRuntime")
         if not isinstance(brain, BrainRuntime):
             raise TypeError("brain must be a BrainRuntime")
+        if not callable(getattr(workers.supervisor, "close", None)):
+            raise TypeError("worker supervisor must expose close()")
         self.provider_runtime = provider_runtime
         self.workers = workers
         self.brain = brain
+        # Drain active worker cycles before releasing their borrowed provider.
+        self._lifecycle = ResourceLifecycle((provider_runtime,))
 
     @property
     def provider(self) -> Any:
@@ -53,8 +58,8 @@ class LocalBrainApplicationRuntime:
         return self.provider_runtime.closed
 
     def close(self) -> None:
-        """Close the provider runtime after all borrowed worker use has stopped."""
-        self.provider_runtime.close()
+        """Drain worker execution before releasing the shared provider."""
+        self._lifecycle.close(before_close=self.workers.supervisor.close)
 
 
 def build_local_brain_application_runtime(
