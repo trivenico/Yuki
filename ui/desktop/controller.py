@@ -178,6 +178,8 @@ class DesktopCompanionController:
     def connect_remote_cloud(self, base_url: str, username: str, password: str):
         """Authenticate a separate cloud owner session over HTTPS; password is never retained."""
         self._require_live_session()
+        if self.remote_owner_client is not None:
+            raise RuntimeError("Disconnect the existing cloud session before connecting another account.")
         client = RemoteYukiOwnerClient(base_url)
         session = client.login(username, password)
         self.remote_owner_client = client
@@ -342,6 +344,19 @@ class DesktopCompanionController:
         """Revoke the authenticated session before best-effort local cleanup."""
         errors: list[Exception] = []
         revoked = False
+        if self.remote_owner_client is not None:
+            remote = self.remote_owner_client
+            try:
+                remote.logout()
+            except Exception as exc:
+                # Local sign-out must still proceed. Drop the in-memory token even
+                # when the cloud is unreachable; its server-side expiry remains
+                # the final revocation bound.
+                remote.owner_token = None
+                errors.append(exc)
+            finally:
+                self.remote_owner_client = None
+
         try:
             # Cancel work authorized by this exact session before revoking its
             # credentials. The store serializes this against worker claims.
