@@ -26,6 +26,7 @@ class SpecialistOperationsUITests(unittest.TestCase):
             "/v1/agent-manifests/pending",
             "/v1/agent-manifests/governance",
             "/v1/agent-activations/",
+            "/v1/agent-deployments",
             "/v1/worker-fleet",
             "/v1/worker-fleet/audit/verify",
             "/v1/worker-fleet/stop",
