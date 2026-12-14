@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ipaddress
 import re
 import queue
 import threading
@@ -73,6 +74,22 @@ class YukiConversationAPI:
                 payload = await self._body(receive)
                 if set(payload) != {"username", "password"}:
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                peer = scope.get("client")
+                raw_ip = peer[0] if isinstance(peer, (tuple, list)) and peer else "unknown"
+                try:
+                    client_ip = ipaddress.ip_address(raw_ip).compressed
+                except (ValueError, TypeError):
+                    client_ip = "unknown"
+                try:
+                    retry_after = await asyncio.to_thread(
+                        self.auth.consume_login_rate_limit, payload["username"], client_ip
+                    )
+                except Exception:
+                    return await self._respond(send, 503, {"error": "login_temporarily_unavailable"})
+                if retry_after:
+                    return await self._respond(send, 429, {
+                        "error": "too_many_login_attempts", "retry_after": retry_after,
+                    }, headers=[(b"retry-after", str(retry_after).encode("ascii"))])
                 try:
                     issued = await asyncio.to_thread(
                         self.auth.authenticate, payload["username"], payload["password"]
@@ -363,6 +380,7 @@ class YukiConversationAPI:
                 (b"content-type", b"text/event-stream; charset=utf-8"),
                 (b"cache-control", b"no-cache, no-store"),
                 (b"x-content-type-options", b"nosniff"),
+                *headers,
                 (b"x-accel-buffering", b"no"),
             ],
         })
@@ -438,7 +456,7 @@ class YukiConversationAPI:
         return {key: values[-1] for key, values in parsed.items() if values}
 
     @staticmethod
-    async def _respond(send, status, payload):
+    async def _respond(send, status, payload, *, headers=()):
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         await send({
             "type": "http.response.start",
