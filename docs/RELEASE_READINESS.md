@@ -95,3 +95,12 @@ For commit `161fa8d962f2415cfc0c88337162845bac589fc4`, the full Python 3.11 unit
 - Selectively integrated PR #1582's authenticated owner-scoped event inbox into hosted web composition. The **Durable event inbox** workflow passed on commit `55b16a743d558c3e0e70bf352f8d9189ba916d50` (run 49215993513): event store, authenticated API, runtime/launcher composition, dispatcher and workflow ownership/approval tests.
 - Event ingestion remains pending-only. It does not start workers or execute tasks. External webhook signatures/source authentication, a deployed dispatcher service, distributed coordination and multi-host storage remain absent.
 - These focused workflow results do not establish full-suite success on the current head. PR #1498 remains open and draft; its Yuki quality-gates workflow must complete successfully on the exact final commit before release review. Release readiness remains **NOT READY**.
+
+## Engineering progress update — 14 December 2026
+
+- Shared application runtime remains the composition root for local CLI/terminal Brain and persistent chat. `main.py` remains intentionally lightweight and lazily dispatches to `yuki_cli` or `integrated_terminal`; it does not own service lifecycles or business logic.
+- Restored the missing gate-first Docker command builder and aligned the guarded tool runtime with typed context-aware handlers. Fixed Windows SQLite test cleanup by explicitly closing test connections.
+- Added bounded, redirect-rejecting Ollama model discovery through `OllamaProvider.list_models()` and the read-only `yuki ollama-models` command. It lists installed model identifiers only; it does not pull, load, select, or execute models.
+- Added the Windows desktop + Oracle Cloud target topology and deployment gates in `docs/WINDOWS_ORACLE_CLOUD_DEPLOYMENT.md`. This is an architecture plan, not proof of a deployed Oracle environment.
+- Exact-head CI for the Ollama model discovery change is queued/pending. The preceding quality-gate attempt completed all installed-CLI matrix jobs and the Qt smoke job successfully, but the three full Python 3.11 test jobs were cancelled before completion. Therefore the full quality gate remains unverified.
+- PR #1498 remains a draft integration PR. Do not merge or label the product production-ready until exact-head full-suite CI, security review, Windows installation/upgrade acceptance, and cloud deployment/restore tests pass.
