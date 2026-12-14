@@ -98,3 +98,9 @@ Further audit of legacy PR #1464 found it is still an open draft based on `feat/
 PR #820's portable bundle assembler is not recovered. The old patch is a build-time copy operation only; it does not deliver signed Windows installation, upgrade, rollback, OS integration or clean-machine acceptance.
 
 At this refresh, the branch remains 6 commits behind main and 1,033 commits ahead. Reconcile the six base commits before final merge review. No local tests were run in this environment. Release remains NOT READY.
+
+## Exact-head validation refresh — 14 December 2026
+
+Latest integration head: `8fa29ed40479997bc25202de5662a4ba97559927`; PR #1498 reports 298 changed files, open/draft/mergeable. Its actual base is `cli/brain-command-surface`; comparison against that base is 933 commits ahead and 0 behind. A separate comparison against `main` reports 1,038 ahead and 6 behind, so do not confuse the PR's base-branch mergeability with synchronization against main.
+
+On this exact head, the durable workflow store tests and dependency manifest audit have completed successfully. Workflow engine safety tests completed successfully. Execution evidence staging was queued/pending, and the 13-job Yuki quality matrix was still running/queued (Ubuntu Python 3.11 had started). No conclusion is claimed for the full matrix or the new learning/model-registry tests until their exact jobs finish. No local tests were run in this environment.
