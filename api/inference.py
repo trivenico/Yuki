@@ -14,6 +14,19 @@ _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
+def _strict_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def _reject_constant(value):
+    raise ValueError("invalid_json_constant")
+
+
 class AuthenticatedInferenceAPI:
     """Route inference/device operations while delegating all other traffic.
 
@@ -176,7 +189,7 @@ class AuthenticatedInferenceAPI:
                 return await self._respond(send, 200 if cancelled else 404,
                                            {"cancelled": True} if cancelled else {"error": "not_found"})
             return await self._respond(send, 404, {"error": "not_found"})
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})
@@ -225,7 +238,11 @@ class AuthenticatedInferenceAPI:
                 raise ValueError("request body too large")
             if not event.get("more_body", False):
                 break
-        value = json.loads(chunks.decode("utf-8") or "{}")
+        value = json.loads(
+            chunks.decode("utf-8") or "{}",
+            object_pairs_hook=_strict_object,
+            parse_constant=_reject_constant,
+        )
         if not isinstance(value, dict):
             raise ValueError("request body must be an object")
         return value
