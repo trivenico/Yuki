@@ -196,7 +196,9 @@ class AuthenticatedInferenceAPI:
             return None
         raw = authorization[0].decode("latin-1")
         scheme, sep, token = raw.partition(" ")
-        if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
+        if (not sep or scheme.lower() != "bearer" or not token
+                or token != token.strip() or any(ch.isspace() for ch in token)
+                or not 20 <= len(token) <= 256):
             return None
         return token
 
