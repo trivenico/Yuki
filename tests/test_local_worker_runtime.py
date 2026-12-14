@@ -11,6 +11,8 @@ from automation.local_worker_runtime import (
     WORKER_SERVICE_ACTOR,
     build_local_worker_runtime,
 )
+from core.local_owner_identity import load_or_create_local_owner_id
+from learning.consent import OwnerLearningService
 
 
 class FakeProvider:
@@ -33,6 +35,67 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
+
+    def test_local_task_outcomes_are_recorded_only_after_owner_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            built = build_local_worker_runtime(root, FakeProvider())
+            owner_id = load_or_create_local_owner_id(root)
+            learning = OwnerLearningService(root / "owner-learning", owner_id)
+            self.assertFalse(learning.status()["local_learning"])
+
+            task = built.runtime.enqueue(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="learning-consent-off",
+                name="consent-off-task",
+                steps=[{"name": "step", "action": "emit", "argument": "safe"}],
+            )
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker")
+            built.runtime.complete(
+                actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
+                expected_version=claimed.version, worker_id="learning-worker",
+                result={"ignored_by_learning": True},
+            )
+            self.assertEqual(learning.summary()["total"], 0)
+
+            learning.set_consent("local_learning", True)
+            task = built.runtime.enqueue(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="learning-consent-on",
+                name="consent-on-task",
+                steps=[{"name": "step", "action": "emit", "argument": "safe"}],
+            )
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker")
+            built.runtime.complete(
+                actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
+                expected_version=claimed.version, worker_id="learning-worker",
+                result={"private_result": "never copied into ledger"},
+            )
+            summary = learning.summary()
+            self.assertEqual(summary["total"], 1)
+            self.assertEqual(summary["by_task_type"]["workflow"]["success"], 1)
+            self.assertFalse(summary["contains_conversation_content"])
+
+    def test_local_task_failure_is_recorded_after_owner_consent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            built = build_local_worker_runtime(root, FakeProvider())
+            owner_id = load_or_create_local_owner_id(root)
+            learning = OwnerLearningService(root / "owner-learning", owner_id)
+            learning.set_consent("local_learning", True)
+            task = built.runtime.enqueue(
+                actor_id=LOCAL_OPERATOR_ACTOR,
+                idempotency_key="learning-failure",
+                name="failure-task",
+                steps=[{"name": "step", "action": "emit", "argument": "safe"}],
+            )
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker")
+            built.runtime.fail(
+                actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
+                expected_version=claimed.version, worker_id="learning-worker",
+                error_code="worker_failed",
+            )
+            self.assertEqual(learning.summary()["by_task_type"]["workflow"]["failure"], 1)
 
     def test_local_worker_claim_and_recovery_are_owner_scoped(self):
         with tempfile.TemporaryDirectory() as directory:
