@@ -204,17 +204,15 @@ class OwnerMemoryService:
         return {"enabled": enabled}
 
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
-        owner_id = self._owner_id(user)
-        if not self.consent.is_enabled(owner_id):
-            raise PermissionError("memory_consent_required")
-        return self._store(owner_id).add(text, category=category)
+        # The caller must be an authenticated owner and the API requires an
+        # explicit confirmation field. Saving a note does not enable model context.
+        return self._store(self._owner_id(user)).add(text, category=category)
 
     def list(self, user: Any, *, limit: int = 50) -> list[dict]:
         owner_id = self._owner_id(user)
-        if not self.consent.is_enabled(owner_id):
-            return []
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("memory_list_limit_invalid")
+        # Listing is an explicit owner action, independent of model-context consent.
         return self._store(owner_id).list(limit=limit)
 
     def forget(self, user: Any, memory_id: str) -> bool:
