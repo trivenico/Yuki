@@ -56,3 +56,15 @@ The CLI also exposes `yuki learning insights`. It analyzes only the content-free
 ## Optional task outcome hook
 
 `automation.task_runtime.TaskRuntime` now accepts an optional `experience_recorder(actor_id, task_type, outcome, strategy_id)` callback. It is called only after the durable task completion/failure transition commits, and receives only fixed metadata. Callback exceptions are swallowed so optional learning telemetry cannot change the authoritative task result. The hook is not configured by default: the host must resolve the authenticated actor to the matching owner-scoped `OwnerLearningService`, which re-checks current consent before writing. Do not install a global/shared ledger callback that mixes owners. API/desktop task-runtime composition must be wired and tested before claiming automatic outcome capture is active.
+
+## Authenticated API
+
+The web launcher now composes `AuthenticatedLearningAPI` at `/v1/learning`. All routes require a valid Yuki bearer session and derive the owner solely from the authenticated user ID; clients cannot submit an owner ID.
+
+- `GET /v1/learning/consent` — read the two independent permissions.
+- `PUT /v1/learning/consent` — set one permission with `scope`, exact boolean `enabled`, and `confirm: true`.
+- `GET /v1/learning/summary` — read the owner's aggregate-only ledger summary.
+- `GET /v1/learning/insights` — receive deterministic advisory insights; execution is disabled.
+- `DELETE /v1/learning/history` — delete the owner's ledger with `{"confirm": true}`.
+
+The API is owner-isolated under the configured workspace. Each request constructs an owner-bound service; no global mutable owner context is shared. Consent reads and ledger writes are serialized against consent changes using the consent store's cross-process file lock, so a revocation that commits first prevents subsequent records. These endpoints do not create or execute training jobs.
