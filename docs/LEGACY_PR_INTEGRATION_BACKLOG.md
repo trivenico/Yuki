@@ -309,3 +309,15 @@ This port relies on device pairing and inference jobs sharing the same SQLite
 database, as they do in the current runtime composition. Verify that invariant
 in all launch modes and run the targeted tests on the exact PR head before
 release. No local test execution is claimed.
+
+
+## Follow-up recovery: OAuth registry race and duplicate bearer headers (2026-12-14)
+
+A further review of closed PR #1348 found two remaining API-boundary gaps:
+
+- The OAuth connection DELETE handler read a registry generation, performed a potentially slow disconnect, then removed the registry row without a generation condition. It now supplies the originally observed `record.generation` to conditional removal, so a concurrent reconnect is not erased by the stale request. A regression test simulates re-registration while disconnect is in flight.
+- Both the OAuth connections API and inference/device API previously collapsed duplicate Authorization headers into a dictionary, making the effective credential dependent on header ordering. Both now require exactly one byte-valued Authorization header; duplicate or missing headers fail authentication. Regression tests cover both surfaces.
+
+Commits: `bef7646` (generation-fenced API removal), `8773628` (stale disconnect regression), `5a00147` and `dfe8941` (strict header parsing), `99dacd7` and `fd56124` (duplicate-header regressions).
+
+Remaining #1348 follow-ups are still open: OAuth transaction verifier/nonce ciphertext associated-data binding, a verified production purge schedule for expired OAuth transactions, and request-level login rate limiting at the HTTP edge. Sensitive inference payload/result encryption at rest also remains a production data-protection decision. These are not claimed complete.
