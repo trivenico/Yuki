@@ -327,3 +327,16 @@ python main.py agents catalog list
 ```
 
 This read-only command lists profile metadata without initializing a provider, starting workers, or granting execution permissions. Specialist task execution remains operator-driven and approval-gated.
+
+
+### Manage saved local memory
+
+The CLI can save and manage notes for the current local owner without initializing an AI provider:
+
+```sh
+yuki memory add --category preference "Prefer concise technical answers"
+yuki memory list
+yuki memory delete MEMORY_ID --confirm
+```
+
+Saved notes are owner-isolated. Saving a note does not grant permission to include it in model context; memory context remains disabled until explicitly enabled in persistent chat with `/memory context enable`. Disabling context does not delete notes.
