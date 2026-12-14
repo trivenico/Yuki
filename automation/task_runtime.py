@@ -61,13 +61,35 @@ class TaskRecord:
 class TaskRuntime:
     """Task-oriented API with idempotent enqueue and versioned progress events."""
 
-    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None):
+    def __init__(
+        self, store: WorkflowRunStore, *,
+        authorize: Callable[[str, str, str], bool] | None = None,
+        experience_recorder: Callable[[str, str, str, str], None] | None = None,
+    ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if experience_recorder is not None and not callable(experience_recorder):
+            raise TypeError("experience_recorder must be callable or None.")
         self.store = store
         self.authorize = authorize
+        self.experience_recorder = experience_recorder
+
+    def _record_experience(self, actor: str, outcome: str) -> None:
+        """Best-effort metadata-only callback after an authoritative task transition.
+
+        The host callback must resolve the authenticated actor to an owner-scoped
+        learning service and re-check current consent. No task definition, result,
+        prompt, transcript, artifact or tool payload is supplied to this callback.
+        """
+        if self.experience_recorder is None:
+            return
+        try:
+            self.experience_recorder(actor, "workflow", outcome, "task_runtime_v1")
+        except Exception:
+            # Learning is optional telemetry and cannot reverse a committed task.
+            return
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -326,6 +348,7 @@ class TaskRuntime:
             event_payload={"state_version": expected_version + 1},
             owner_id=owner_id,
         )
+        self._record_experience(actor, "success")
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
@@ -346,6 +369,7 @@ class TaskRuntime:
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
             owner_id=owner_id,
         )
+        self._record_experience(actor, "failure")
         return self._record(failed)
 
 
