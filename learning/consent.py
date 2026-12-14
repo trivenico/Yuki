@@ -106,6 +106,25 @@ class LearningConsentStore:
             atomic_write_json(self.path, state)
             return dict(current)
 
+    def record_if_enabled(self, owner_id: str, recorder: Any) -> bool:
+        """Run one bounded ledger write while holding the cross-process consent lock.
+
+        This serializes recording with consent changes: if revocation commits first,
+        no new record is written; if the record commits first, it was authorized by
+        the consent state that preceded revocation.
+        """
+        if not callable(recorder):
+            raise LearningConsentError("recorder must be callable")
+        key = self._owner_key(owner_id)
+        with self._lock, file_lock(self.path):
+            permissions = self._load().get(key, {})
+            if permissions.get("local_learning", False) is not True:
+                return False
+            return recorder(
+                allow_local_learning=True,
+                allow_model_training=permissions.get("model_training", False) is True,
+            )
+
     def revoke_all(self, owner_id: str) -> dict[str, bool]:
         key = self._owner_key(owner_id)
         with self._lock, file_lock(self.path):
@@ -140,14 +159,16 @@ class OwnerLearningService:
 
     def record(self, *, task_type: str, outcome: str, strategy_id: str,
                user_rating: int | None = None) -> bool:
-        permission = self.status()
-        return self.experiences.record(
-            task_type=task_type,
-            outcome=outcome,
-            strategy_id=strategy_id,
-            user_rating=user_rating,
-            allow_local_learning=permission["local_learning"],
-            allow_model_training=permission["model_training"],
+        return self.consent.record_if_enabled(
+            self.owner_id,
+            lambda allow_local_learning, allow_model_training: self.experiences.record(
+                task_type=task_type,
+                outcome=outcome,
+                strategy_id=strategy_id,
+                user_rating=user_rating,
+                allow_local_learning=allow_local_learning,
+                allow_model_training=allow_model_training,
+            ),
         )
 
     def summary(self) -> dict[str, Any]:
