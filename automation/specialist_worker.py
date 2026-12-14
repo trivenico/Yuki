@@ -423,6 +423,7 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
+                learning_owner_id=owner_id,
             )
 
         heartbeat_stop = Event()
@@ -476,7 +477,7 @@ class SpecialistTaskWorker:
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
-                result=envelope,
+                result=envelope, learning_owner_id=owner_id,
             )
         except Exception:
             heartbeat_stop.set()
@@ -490,6 +491,7 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
                 error_code="specialist_handler_failed",
+                learning_owner_id=owner_id,
             )
 
     @staticmethod
