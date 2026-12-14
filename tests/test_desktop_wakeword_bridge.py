@@ -76,7 +76,7 @@ class DesktopWakeWordBridgeTests(unittest.TestCase):
         self.assertFalse(detector.closed.is_set())
         bridge.close()
         self.assertTrue(bridge.wait_closed(2))
-        self.assertTrue(source.closed.is_set())
+        self.assertFalse(source.started.is_set())
         self.assertEqual(wakes, [])
 
     def test_start_runs_listener_and_dispatches_wake_once(self):
