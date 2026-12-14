@@ -53,6 +53,9 @@ class ApiLauncherTests(unittest.TestCase):
         provider_runtime.agent_loop = object()
         provider_runtime.catalog = Mock(return_value=[])
         provider_runtime.select = Mock(return_value={"name": "openai"})
+        specialists = SimpleNamespace(
+            coordinator=object(), manifest_store=object(), activation_registry=object(),
+        )
         captured = {}
         def build_runtime(*args, **kwargs):
             captured.update(kwargs)
@@ -71,9 +74,7 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
-            launcher, "build_hosted_specialist_runtime", return_value=SimpleNamespace(
-                coordinator=object(), manifest_store=object(), activation_registry=object(),
-            )
+            launcher, "build_hosted_specialist_runtime", return_value=specialists
         ), patch.object(
             launcher, "build_conversation_runtime", side_effect=build_runtime
         ):
@@ -86,6 +87,9 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertFalse(consent.is_enabled("first-owner"))
         self.assertFalse(consent.is_enabled("second-owner"))
         self.assertFalse(memory_factory("first-owner").context_enabled)
+        self.assertIs(captured["agent_coordinator"], specialists.coordinator)
+        self.assertIs(captured["agent_manifest_store"], specialists.manifest_store)
+        self.assertIs(captured["agent_activation_registry"], specialists.activation_registry)
 
     def test_default_bind_is_loopback_and_uses_configured_port(self):
         app = object()
