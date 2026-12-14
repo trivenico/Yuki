@@ -123,7 +123,10 @@ class OwnerLearningService:
             raise LearningConsentError("valid owner identity is required")
         from core.portable_paths import ensure_private_directory
 
-        self.root = ensure_private_directory(Path(root).expanduser().absolute())
+        owner_namespace = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        self.root = ensure_private_directory(
+            Path(root).expanduser().absolute() / owner_namespace
+        )
         self.owner_id = owner_id
         self.consent = LearningConsentStore(self.root / "consent.json")
         from learning.experience_store import ExperienceStore
