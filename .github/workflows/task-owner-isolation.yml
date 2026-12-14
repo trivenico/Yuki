@@ -15,6 +15,7 @@ on:
       - "ui/desktop/launch.py"
       - "tests/test_task_runtime.py"
       - "tests/test_worker_supervisor.py"
+      - "tests/test_specialist_worker.py"
       - "tests/test_local_worker_runtime.py"
       - "tests/test_desktop_worker_runtime.py"
       - "tests/test_desktop_controller.py"
@@ -64,6 +65,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_task_runtime.py" -v
           python -m unittest discover -s tests -p "test_worker_supervisor.py" -v
+          python -m unittest discover -s tests -p "test_specialist_worker.py" -v
           python -m unittest discover -s tests -p "test_local_worker_runtime.py" -v
           python -m unittest discover -s tests -p "test_desktop_worker_runtime.py" -v
           python -m unittest discover -s tests -p "test_desktop_controller.py" -v
