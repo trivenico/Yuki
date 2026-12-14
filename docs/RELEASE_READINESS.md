@@ -306,3 +306,17 @@ Production release remains **NOT READY**. No merge, cloud exposure, sandbox acti
 - On the latest checked code head, durable workflow-store, workflow-engine-safety, dependency-manifest and bounded-agent-result workflows passed; the broad Yuki quality gate was cancelled on the preceding run and is pending again on the latest code commit. Do not describe the full suite as green.
 
 Production release remains **NOT READY**. Windows workspace traversal, full-suite completion, target-machine acceptance, Oracle deployment/restore evidence and independent security review remain open.
+
+
+## Exact-head verification update — 14 December 2026
+
+Current integration head: `c9ad55142ea5c772aeaff551de9a707cc4ba63ec` (PR #1498, branch `architecture/shared-yuki-application-runtime`, base `cli/brain-command-surface`).
+
+- The owner-isolation/desktop-worker workflow rerun completed successfully after the test tasks explicitly set `requires_approval=False`. The production approval default and owner-scoped claim filter were not weakened.
+- Exact-head jobs confirmed successful in the pull-request run include dependency manifest audit, desktop wake-word UI integration tests, durable workflow store, Yuki worker service, canonical launcher/CLI dispatch, supervised specialist worker fleet, manifest-authorized specialist read tools, desired-state specialist deployment, durable event inbox, workflow engine safety, bounded agent orchestration/results, host worker process manager, and durable agent runtime tests.
+- The exact-head quality matrix was still running/queued at the latest poll: Ubuntu, Windows, macOS, installed CLI Python 3.10/3.11/3.12 and Qt offscreen smoke are not yet all complete. No full-matrix pass is claimed.
+- PR #1498 remains open, draft and mergeable, with 298 changed files and 937 commits ahead of its base. The branch is 0 commits behind its current PR base. This does not mean it is ready to merge: the PR is unusually large and still requires review, complete CI and release-gate acceptance.
+- `main.py` remains the canonical lightweight dispatcher. New functionality should be exposed through `yuki_cli` and the shared application runtime; it should not become a monolithic service container.
+- No local test execution is claimed. No merge or new PR was created.
+
+The release remains **NOT READY** until the complete quality matrix and Gate A end-to-end acceptance pass. Windows filesystem reparse-point protections, signed installation/update/rollback, provider and model acceptance, durable task recovery, backup/restore, and operational observability remain material gaps.
