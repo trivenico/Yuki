@@ -43,6 +43,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
             actor_id="alice", task_id=task.task_id,
             expected_version=claimed.version, worker_id="worker-a",
             result={"secret_result": "must not enter learning ledger"},
+            learning_owner_id="alice",
         )
         self.assertEqual(completed.state, "succeeded")
         summary = self.learning.summary("alice")
@@ -57,7 +58,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         failed = self.runtime.fail(
             actor_id="alice", task_id=task.task_id,
             expected_version=claimed.version, worker_id="worker-a",
-            error_code="provider_failed",
+            error_code="provider_failed", learning_owner_id="alice",
         )
         self.assertEqual(failed.state, "failed")
         self.assertEqual(self.learning.summary("alice")["total"], 0)
@@ -80,7 +81,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         completed = runtime.complete(
             actor_id="alice", task_id=task.task_id,
             expected_version=claimed.version, worker_id="worker-b",
-            result={"ok": True},
+            result={"ok": True}, learning_owner_id="alice",
         )
         self.assertEqual(completed.state, "succeeded")
 
