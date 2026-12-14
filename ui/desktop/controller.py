@@ -21,7 +21,7 @@ class DesktopCompanionController:
         application: CompanionApplicationService,
         identity: AuthenticatedDesktopIdentity,
         sessions: DesktopSessionManager,
-        *, workspace_path: Path | None = None,
+        *, workspace_path: Path | None = None, worker_supervisor=None,
     ) -> None:
         if not isinstance(application, CompanionApplicationService):
             raise TypeError("application must be a CompanionApplicationService.")
@@ -35,6 +35,17 @@ class DesktopCompanionController:
         self.application = application
         self.identity = identity
         self.sessions = sessions
+        if worker_supervisor is not None and not callable(getattr(worker_supervisor, "run_cycle", None)):
+            raise TypeError("worker_supervisor must expose run_cycle().")
+        self.worker_supervisor = worker_supervisor
+        if worker_supervisor is not None:
+            worker = getattr(worker_supervisor, "worker", None)
+            if worker is None or not hasattr(worker, "owner_id_provider"):
+                raise TypeError("desktop worker must support session-bound owner resolution.")
+            if worker.claim_owner_id is not None and worker.claim_owner_id != identity.actor_id:
+                raise ValueError("desktop worker claim owner does not match the authenticated identity.")
+            worker.claim_owner_id = None
+            worker.owner_id_provider = self._worker_owner_id
         self.workspace_path = Path(workspace_path).expanduser().resolve() if workspace_path is not None else None
 
     def respond(self, message: str) -> str:
@@ -88,6 +99,21 @@ class DesktopCompanionController:
         return self.application.cancel_agent_plan(
             actor_id=self._require_live_session(), plan_id=plan_id
         )
+
+    def _worker_owner_id(self) -> str | None:
+        """Return only this controller's actor while its exact session remains live."""
+        return self.identity.actor_id if self.sessions.current_identity() == self.identity else None
+
+    def run_worker_cycle(self):
+        """Run one bounded batch of already-approved work after live-session authorization."""
+        actor_id = self._require_live_session()
+        if self.worker_supervisor is None:
+            raise RuntimeError("The supervised desktop worker is not configured.")
+        if self.application.task_runtime is None or not self.application.task_runtime.is_authorized(
+            actor_id=actor_id, action="task:approve", resource_id="",
+        ):
+            raise PermissionError("The current session cannot run approved specialist work.")
+        return self.worker_supervisor.run_cycle()
 
     def list_tasks(self, *, state: str | None = None, limit: int = 50):
         return self.application.list_tasks(
