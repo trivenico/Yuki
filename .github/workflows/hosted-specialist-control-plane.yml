@@ -23,6 +23,7 @@ on:
       - 'api/runtime.py'
       - 'tests/test_hosted_specialist_runtime.py'
       - 'tests/test_specialist_operations_ui.py'
+      - 'ui/web/chat.js'
       - 'tests/test_api_launcher.py'
       - 'tests/test_api_runtime.py'
       - 'tests/test_authenticated_agent_activation_api.py'
