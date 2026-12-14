@@ -27,6 +27,7 @@ from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
 from core.owner_memory_service import OwnerMemoryService
+from learning.service import OwnerLearningService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -140,6 +141,18 @@ class ConversationRuntimeTests(unittest.TestCase):
                 runtime.app.conversations.memory_for_owner.__self__,
                 runtime.app.memory_service,
             )
+            runtime.close()
+
+    def test_runtime_wires_owner_learning_service_to_authenticated_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            learning = OwnerLearningService(Path(directory) / "learning")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                learning_service=learning,
+            )
+            self.assertIs(runtime.app.learning_service, learning)
             runtime.close()
 
     def test_runtime_rejects_invalid_memory_factory(self):
