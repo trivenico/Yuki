@@ -71,12 +71,8 @@ class ConversationRuntimeTests(unittest.TestCase):
     def test_runtime_wires_memory_consent_store_to_authenticated_api(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
-            class Consent:
-                def is_enabled(self, owner_id):
-                    return False
-                def set_enabled(self, owner_id, enabled):
-                    return None
-            consent = Consent()
+            from companion.memory import MemoryConsentStore
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
