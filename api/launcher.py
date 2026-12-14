@@ -16,6 +16,7 @@ from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.provider_application_runtime import build_provider_application_runtime
 from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 
 
 def create_app():
@@ -58,6 +59,7 @@ def create_app():
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
+        specialists = build_hosted_specialist_runtime(workspace, provider_runtime)
         return build_conversation_runtime(
             config,
             auth_service=auth,
@@ -69,6 +71,9 @@ def create_app():
             income_opportunities=income_opportunities,
             memory_for_owner=memory_for_owner,
             memory_consent_store=memory_consent_store,
+            agent_coordinator=specialists.coordinator,
+            agent_manifest_store=specialists.manifest_store,
+            agent_activation_registry=specialists.activation_registry,
             owned_resources=(provider_runtime,),
         )
     except Exception:
