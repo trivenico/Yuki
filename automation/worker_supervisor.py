@@ -80,6 +80,21 @@ class WorkerSupervisor:
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
         self._cycle_lock = threading.Lock()
+        self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        """Whether shutdown has fenced this supervisor against new cycles."""
+        return self._closed
+
+    def close(self) -> None:
+        """Fence new cycles and wait for any active cycle to drain.
+
+        This does not cancel a provider call. It blocks until the current bounded
+        cycle returns, ensuring the provider can be released safely afterwards.
+        """
+        with self._cycle_lock:
+            self._closed = True
 
     def run_cycle(self, *, stop_event=None) -> WorkerCycleReport:
         """Run one bounded cycle; reject overlapping user-triggered executions.
@@ -90,6 +105,8 @@ class WorkerSupervisor:
         if not self._cycle_lock.acquire(blocking=False):
             raise RuntimeError("a worker cycle is already running.")
         try:
+            if self._closed:
+                raise RuntimeError("worker supervisor is closed.")
             return self._run_cycle(stop_event=stop_event)
         finally:
             self._cycle_lock.release()
@@ -199,7 +216,7 @@ class WorkerSupervisor:
 
         status = "running"
         publish()
-        while not stop.is_set():
+        while not stop.is_set() and not self.closed:
             try:
                 report = self.run_cycle(stop_event=stop)
                 cycles += 1
@@ -235,7 +252,7 @@ class WorkerSupervisor:
                 wait_fn(delay)
 
         if stopped_reason is None:
-            stopped_reason = "stop_requested"
+            stopped_reason = "shutdown" if self.closed else "stop_requested"
         status = "stopped"
         publish()
         return snapshot()
