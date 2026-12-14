@@ -126,7 +126,10 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             hosted = build_hosted_specialist_runtime(root, provider_runtime)
             task_runtime = TaskRuntime(
                 WorkflowRunStore(str(root / "desktop-tasks.sqlite3")),
-                authorize=lambda actor, action, resource: actor == "desktop-user",
+                authorize=lambda actor, action, resource: authorize_desktop_task_action(
+                    actor, action, resource,
+                    user_authorizer=lambda user, _action, _resource: user == "desktop-user",
+                ),
             )
             coordinator = SpecialistAgentCoordinator(
                 task_runtime,
@@ -165,7 +168,8 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(task_id)
 
             # An active manifest is not a substitute for the user's exact task approval.
-            self.assertIsNone(workers.supervisor.run_cycle())
+            idle_report = workers.supervisor.run_cycle()
+            self.assertEqual(idle_report.processed_count, 0)
             queued = task_runtime.get(actor_id="desktop-user", task_id=task_id)
             self.assertEqual(queued.state, "queued")
             self.assertNotIn("task.approved", [event.kind for event in task_runtime.events(actor_id="desktop-user", task_id=task_id)])
