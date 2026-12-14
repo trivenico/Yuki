@@ -1,11 +1,11 @@
-"""Security and contract tests for the HTTPS remote device client."""
+"""Security and contract tests for the HTTPS remote owner control-plane client."""
 import json
 import unittest
 
 from ui.desktop.remote import RemoteYukiOwnerClient, RemoteYukiError
 
 
-class RemoteYukiClientTests(unittest.TestCase):
+class RemoteYukiOwnerClientTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
 
@@ -35,7 +35,7 @@ class RemoteYukiClientTests(unittest.TestCase):
         def redirect(*args):
             self.calls.append(args)
             return 302, b'{"error":"redirect"}'
-        client = RemoteYukiClient(
+        client = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32, transport=redirect,
         )
         with self.assertRaises(RemoteYukiError):
@@ -44,7 +44,7 @@ class RemoteYukiClientTests(unittest.TestCase):
 
     def test_rejects_duplicate_and_non_finite_response_json(self):
         for payload in (b'{"devices":[],"devices":[]}', b'{"value":NaN}'):
-            client = RemoteYukiClient(
+            client = RemoteYukiOwnerClient(
                 "https://yuki.example", owner_token="o" * 32,
                 transport=lambda *args, payload=payload: (200, payload),
             )
@@ -52,7 +52,7 @@ class RemoteYukiClientTests(unittest.TestCase):
                 client.list_devices()
 
     def test_pairing_does_not_send_owner_token(self):
-        client = RemoteYukiClient(
+        client = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32,
             transport=self.transport,
         )
@@ -71,7 +71,7 @@ class RemoteYukiClientTests(unittest.TestCase):
                 return 200, b'{"jobs":[{"job_id":"' + job_id.encode() + b'"}]}'
             return 200, b'{"cancelled":true}'
 
-        client = RemoteYukiClient(
+        client = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32,
             transport=transport,
         )
@@ -84,7 +84,7 @@ class RemoteYukiClientTests(unittest.TestCase):
         self.assertTrue(all(call[2]["Authorization"] == "Bearer " + "o" * 32 for call in self.calls))
 
     def test_cancellation_rejects_invalid_job_id_without_network(self):
-        client = RemoteYukiClient(
+        client = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32,
             transport=self.transport,
         )
@@ -93,13 +93,13 @@ class RemoteYukiClientTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_requires_credentials_before_network_access(self):
-        client = RemoteYukiClient("https://yuki.example", transport=self.transport)
+        client = RemoteYukiOwnerClient("https://yuki.example", transport=self.transport)
         with self.assertRaises(PermissionError):
             client.list_devices()
         self.assertEqual(self.calls, [])
 
     def test_rejects_invalid_job_and_device_identifiers(self):
-        client = RemoteYukiClient(
+        client = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32,
             transport=self.transport,
         )
