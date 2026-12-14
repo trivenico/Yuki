@@ -48,7 +48,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 actor_id=LOCAL_OPERATOR_ACTOR,
                 idempotency_key="learning-consent-off",
                 name="consent-off-task",
-                steps=[{"name": "step", "action": "emit", "argument": "safe"}],
+                steps=[{"name": "step", "action": "emit", "argument": "safe", "requires_approval": False}],
             )
             claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
             built.runtime.complete(
@@ -63,7 +63,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 actor_id=LOCAL_OPERATOR_ACTOR,
                 idempotency_key="learning-consent-on",
                 name="consent-on-task",
-                steps=[{"name": "step", "action": "emit", "argument": "safe"}],
+                steps=[{"name": "step", "action": "emit", "argument": "safe", "requires_approval": False}],
             )
             claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
             built.runtime.complete(
@@ -87,7 +87,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 actor_id=LOCAL_OPERATOR_ACTOR,
                 idempotency_key="learning-failure",
                 name="failure-task",
-                steps=[{"name": "step", "action": "emit", "argument": "safe"}],
+                steps=[{"name": "step", "action": "emit", "argument": "safe", "requires_approval": False}],
             )
             claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
             built.runtime.fail(
