@@ -33,3 +33,21 @@ Consent must come from an explicit user-controlled setting or action. Never infe
 ## Implementation status
 
 The experience ledger is an isolated foundation. It is not yet wired into the conversation or task lifecycle, does not schedule training, does not create fine-tuning datasets and does not launch LoRA/QLoRA jobs. Do not describe Yuki as continuously self-training until those independently governed components and end-to-end tests exist.
+
+## Owner consent and local CLI
+
+The local CLI exposes explicit owner-scoped controls without starting an inference provider:
+
+```bash
+yuki learning status
+yuki learning consent enable local-learning --confirm
+yuki learning consent enable model-training --confirm
+yuki learning summary
+yuki learning consent disable model-training --confirm
+yuki learning consent disable local-learning --confirm
+yuki learning delete --confirm
+```
+
+The permissions are persisted separately from saved-memory consent. Both default to false. Model-training consent alone does not write records; recording requires local-learning consent, and a record is marked training-eligible only when both are enabled. The local ledger is namespaced by the stable local owner identity. CLI deletion clears the structured experience ledger; it does not delete separately saved memory notes or previously exported datasets.
+
+This is an owner-controlled storage/consent interface, not yet a task-completion integration. A task adapter must pass only an allowlisted task category, enumerated outcome and registered strategy ID. It must not pass prompt/response text, workspace paths, tool arguments, provider payloads or arbitrary model-generated metadata. The API and desktop must use their authenticated owner identity and the same service contract before offering equivalent controls.
