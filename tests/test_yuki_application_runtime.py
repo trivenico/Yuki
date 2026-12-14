@@ -59,6 +59,77 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIsInstance(kwargs["memory_for_owner"], OwnerMemoryContextFactory)
             self.assertIsInstance(runtime.memory_consent_store, MemoryConsentStore)
 
+    def test_skills_are_optional_and_owned_by_shared_application_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            brain = self._brain_runtime()
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner", conversations=Mock(), close=Mock(),
+            )
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ), patch("skills.registry.SkillRegistry.defaults") as defaults, patch(
+                "core.agent.YukiCoreAgent"
+            ) as agent_type:
+                registry = Mock()
+                registry.trusted_builtin_instances = {}
+                defaults.return_value = registry
+                agent = Mock()
+                agent_type.return_value = agent
+                approver = lambda _request: True
+                runtime = build_yuki_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 4},
+                    include_skills=True,
+                    skill_approver=approver,
+                )
+
+            self.assertIs(runtime.agent, agent)
+            self.assertIsNotNone(runtime.approved_skill_runtime)
+            self.assertIs(agent.approved_skill_runtime, runtime.approved_skill_runtime)
+            self.assertIsNotNone(runtime.skill_approval_audit)
+            self.assertIsNotNone(runtime.external_skill_catalog)
+            self.assertEqual(runtime.external_skill_catalog.list(), [])
+            self.assertTrue(runtime.skill_approval_audit.verify_chain())
+            defaults.assert_called_once()
+            agent_type.assert_called_once()
+            kwargs = agent_type.call_args.kwargs
+            self.assertIs(kwargs["registry"], registry)
+            from core.approved_skill_runtime import ApprovedSkillRuntime
+            self.assertIsInstance(kwargs["approved_skill_runtime"], ApprovedSkillRuntime)
+            self.assertIs(
+                kwargs["approved_skill_runtime"].registry, registry
+            )
+            gate = kwargs["permission_gate"]
+            self.assertTrue(gate.request("skill:test", "test approval", "low"))
+
+    def test_skills_are_not_loaded_for_non_interactive_runtime_by_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            brain = self._brain_runtime()
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner", conversations=Mock(), close=Mock(),
+            )
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ), patch("skills.registry.SkillRegistry.defaults") as defaults:
+                runtime = build_yuki_application_runtime({
+                    "workspace": directory, "max_agent_steps": 4,
+                })
+            self.assertIsNone(runtime.agent)
+            defaults.assert_not_called()
+
     def test_conversation_startup_failure_rolls_back_brain_provider_owner(self):
         with tempfile.TemporaryDirectory() as directory:
             brain = self._brain_runtime()
