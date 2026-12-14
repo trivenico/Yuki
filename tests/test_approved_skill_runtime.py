@@ -30,6 +30,14 @@ class Registry:
 
 
 class ApprovedSkillRuntimeTests(unittest.TestCase):
+    def test_approval_database_is_private_on_posix(self):
+        import os
+        import stat
+
+        if os.name == "posix":
+            mode = stat.S_IMODE(os.stat(self.store.database).st_mode)
+            self.assertEqual(mode, 0o600)
+
     def test_bounded_result_data_respects_serialized_json_budget(self):
         from core.guarded_skill_runtime import _bounded_result_data
 
