@@ -164,6 +164,9 @@ class MemoryStore:
 class MemoryConsentStore:
     """Persist explicit per-owner memory-context consent; missing means disabled."""
 
+    MAX_FILE_BYTES = 1024 * 1024
+    _OWNER_KEY = re.compile(r"^[0-9a-f]{64}$")
+
     def __init__(self, path: str | Path):
         self.path = Path(path).expanduser().resolve()
         self._lock = RLock()
@@ -176,13 +179,42 @@ class MemoryConsentStore:
 
     def _load(self) -> dict[str, bool]:
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            with self.path.open("rb") as handle:
+                payload = handle.read(self.MAX_FILE_BYTES + 1)
         except FileNotFoundError:
             return {}
-        except (OSError, json.JSONDecodeError) as exc:
-            raise RuntimeError("Memory consent state is unreadable; no state was overwritten.") from exc
+        except OSError as exc:
+            raise RuntimeError(
+                "Memory consent state is unreadable; no state was overwritten."
+            ) from exc
+        if len(payload) > self.MAX_FILE_BYTES:
+            raise RuntimeError("Memory consent state exceeds the maximum supported size.")
+
+        def reject_duplicate_keys(pairs):
+            parsed = {}
+            for key, value in pairs:
+                if key in parsed:
+                    raise ValueError("duplicate JSON object key")
+                parsed[key] = value
+            return parsed
+
+        def reject_nonstandard_constant(value):
+            raise ValueError("non-standard JSON constant")
+
+        try:
+            raw = json.loads(
+                payload.decode("utf-8"),
+                object_pairs_hook=reject_duplicate_keys,
+                parse_constant=reject_nonstandard_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+            raise RuntimeError(
+                "Memory consent state is unreadable; no state was overwritten."
+            ) from exc
         if not isinstance(raw, dict) or any(
-            not isinstance(key, str) or not isinstance(value, bool)
+            not isinstance(key, str)
+            or self._OWNER_KEY.fullmatch(key) is None
+            or type(value) is not bool
             for key, value in raw.items()
         ):
             raise RuntimeError("Memory consent state has an invalid structure.")
