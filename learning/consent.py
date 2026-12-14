@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -29,13 +32,28 @@ class LearningConsentStore:
             raise LearningConsentError("owner_id_invalid")
         return hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
 
+    def _validate_path(self) -> None:
+        if self.path.is_symlink():
+            raise LearningConsentError("learning_consent_path_unsafe")
+        try:
+            info = self.path.lstat()
+        except FileNotFoundError:
+            return
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise LearningConsentError("learning_consent_path_unsafe")
+        if os.name == "posix":
+            os.chmod(self.path, 0o600)
+
     def _load_unlocked(self) -> dict[str, Any]:
+        self._validate_path()
         try:
             raw = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return {"schema_version": _SCHEMA_VERSION, "owners": {}}
         except OSError as exc:
             raise LearningConsentError("learning_consent_unavailable") from exc
+        if len(raw.encode("utf-8")) > 1_000_000:
+            raise LearningConsentError("learning_consent_size_limit")
         try:
             data = json.loads(raw)
         except (json.JSONDecodeError, RecursionError) as exc:
@@ -43,9 +61,12 @@ class LearningConsentStore:
         if (not isinstance(data, dict) or data.get("schema_version") != _SCHEMA_VERSION
                 or not isinstance(data.get("owners"), dict)):
             raise LearningConsentError("learning_consent_invalid")
+        if len(data["owners"]) > 100_000:
+            raise LearningConsentError("learning_consent_size_limit")
         for key, value in data["owners"].items():
             if (not isinstance(key, str) or len(key) != 64
-                    or not isinstance(value, dict)
+                    or not re.fullmatch(r"[0-9a-f]{64}", key)
+                or not isinstance(value, dict)
                     or set(value) != {"local_learning", "model_training"}
                     or type(value["local_learning"]) is not bool
                     or type(value["model_training"]) is not bool
