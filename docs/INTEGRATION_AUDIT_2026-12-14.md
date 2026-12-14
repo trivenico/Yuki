@@ -4,7 +4,7 @@
 
 Repository: `trivenico/Yuki`  
 Integration branch: `architecture/shared-yuki-application-runtime`  
-Audited integration head: `7252b8173ca78ece36a279246aec75c6adcd204f`  
+Audited integration head: `cf12c99f1f518c0c0c39f18ae4414eb948559221`  
 Integration PR: [#1498](https://github.com/trivenico/Yuki/pull/1498)
 
 This is a current-head file-set and CI snapshot, not a semantic proof of equivalence. A path already present in the target branch may be inherited from its base rather than changed by PR #1498. Every recovered feature still needs behavior-level tests and runtime composition review.
@@ -19,7 +19,7 @@ At the time of inspection:
 
 ## Legacy PR reconciliation
 
-The following counts compare changed paths in each legacy PR with the 264 paths changed by PR #1498 at the audited head. Counts are only a navigation aid.
+The following counts compare changed paths in each legacy PR with the 272 paths changed by PR #1498 at the audited head. Counts are only a navigation aid.
 
 | Legacy PR | Changed paths present in #1498 diff | Missing paths | Assessment |
 |---|---:|---|---|
@@ -56,3 +56,9 @@ The following counts compare changed paths in each legacy PR with the 264 paths 
 7. Keep sandbox, event execution and third-party skill execution disabled until their independent security gates pass.
 
 **Release status: NOT READY.** No local test execution is claimed. PR #1498 remains open and must not be merged until exact-head CI, security review, cross-platform acceptance and deployment/recovery evidence are complete.
+
+## Revalidation at `cf12c99` — 14 December 2026
+
+The legacy file-set comparison was rerun against the current 272-path PR #1498 diff. Results remain: #1581 8/8; #1584 4/15 (11 missing); #1585 9/28 (19 missing); #1577 4/5 changed paths (the packaging test exists on the branch); #1574 6/7 changed paths (the authorized-read workflow exists on the branch); #1376 33/33; #1523 14/14; and #1521 6/6. These are path-presence counts, not proof that every behavior is complete or enabled.
+
+Legacy PR #1530 was selectively reconciled after this snapshot: the SQLite parent-directory hardening and durable TaskStore path preparation are now included. The Knowledge Core CLI initialization portion was not copied because its entry surface is not present in this branch. See `docs/LEGACY_PR_INTEGRATION_BACKLOG.md` for the exact scope and remaining gates.
