@@ -682,7 +682,7 @@ class WorkflowRunStore:
             ).fetchone())
 
     def recover_expired_with_events(
-        self, *, actor_id: str, limit: int = 50,
+        self, *, actor_id: str, limit: int = 50, owner_id: str | None = None,
     ) -> list[WorkflowRun]:
         """Atomically interrupt expired leases and append their audit events."""
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
@@ -694,12 +694,20 @@ class WorkflowRunStore:
         changed: list[WorkflowRun] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='running' "
-                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
-                "ORDER BY lease_expires_at LIMIT ?",
-                (now, limit),
-            ).fetchall()
+            if owner_id is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='running' "
+                    "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
+                    "ORDER BY lease_expires_at LIMIT ?",
+                    (now, limit),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='running' AND owner_hash=? "
+                    "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
+                    "ORDER BY lease_expires_at LIMIT ?",
+                    (self.owner_digest(owner_id), now, limit),
+                ).fetchall()
             for row in rows:
                 updated = db.execute(
                     "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
