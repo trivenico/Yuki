@@ -172,6 +172,39 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(result.state, "succeeded")
         self.assertEqual(self.store.get(bob.run_id).state, "queued")
 
+    def test_worker_cannot_renew_or_complete_another_owners_task(self):
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor == "worker-service" and action in {
+                "task:complete", "task:fail", "task:lease:renew",
+            },
+        )
+        bob_task = self.store.create(
+            idempotency_key="bob-private-running", workflow_name="report-agent",
+            definition=[{"name": "report", "action": "emit", "argument": "secret", "requires_approval": False}],
+            owner_hash=self.store.owner_digest("bob"),
+        )
+        claimed = self.store.claim_next(worker_id="bob-worker", owner_id="bob")
+        with self.assertRaises(KeyError):
+            runtime.renew_lease(
+                actor_id="worker-service", task_id=bob_task.run_id,
+                worker_id="bob-worker", expected_version=claimed.version,
+                owner_id="alice",
+            )
+        with self.assertRaises(KeyError):
+            runtime.complete(
+                actor_id="worker-service", task_id=bob_task.run_id,
+                worker_id="bob-worker", expected_version=claimed.version,
+                result={"output": "not authorized"}, owner_id="alice",
+            )
+        self.assertEqual(self.store.get(bob_task.run_id).state, "running")
+        completed = runtime.complete(
+            actor_id="worker-service", task_id=bob_task.run_id,
+            worker_id="bob-worker", expected_version=claimed.version,
+            result={"output": "authorized"}, owner_id="bob",
+        )
+        self.assertEqual(completed.state, "succeeded")
+
     def test_supervisor_rejects_mismatched_claim_and_recovery_owners(self):
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="alice-worker", service_actor_id="worker-service",
