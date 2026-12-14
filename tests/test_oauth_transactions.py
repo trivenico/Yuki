@@ -98,12 +98,15 @@ class OAuthTransactionStoreTests(unittest.TestCase):
         self._create(state="first-state")
         self._create(state="second-state")
         with closing(sqlite3.connect(self.path)) as db:
-            first, second = db.execute(
-                "SELECT state_digest, verifier_ciphertext FROM oauth_transactions ORDER BY created_at, state_digest"
-            ).fetchall()
+            first_digest = self.store._digest("state", "first-state")
+            second_digest = self.store._digest("state", "second-state")
+            first_ciphertext, = db.execute(
+                "SELECT verifier_ciphertext FROM oauth_transactions WHERE state_digest=?",
+                (first_digest,),
+            ).fetchone()
             db.execute(
                 "UPDATE oauth_transactions SET verifier_ciphertext=? WHERE state_digest=?",
-                (first[1], second[0]),
+                (first_ciphertext, second_digest),
             )
             db.commit()
         with self.assertRaisesRegex(OAuthTransactionError, "verifier_decryption_failed"):
