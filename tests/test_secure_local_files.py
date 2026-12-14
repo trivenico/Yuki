@@ -1,4 +1,5 @@
 import os
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +13,7 @@ from core.secure_local_files import (
 
 class SecureLocalFilesTests(unittest.TestCase):
     def test_normalizes_ctypes_invalid_handle_sentinels(self):
-        pointer_width_invalid = (1 << (8 * __import__("struct").calcsize("P"))) - 1
+        pointer_width_invalid = (1 << (8 * struct.calcsize("P"))) - 1
         self.assertTrue(_is_invalid_windows_handle(None, pointer_width_invalid))
         self.assertTrue(_is_invalid_windows_handle(-1, pointer_width_invalid))
         self.assertTrue(_is_invalid_windows_handle(pointer_width_invalid, pointer_width_invalid))
