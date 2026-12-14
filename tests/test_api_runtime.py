@@ -538,5 +538,37 @@ class ConversationRuntimeTests(unittest.TestCase):
                     auth_service=auth, agent_loop=_loop(), event_inbox_store=object(),
                 )
 
+    def test_runtime_requires_concrete_paired_device_services(self):
+        from core.device_pairing import DevicePairingService
+        from core.inference_jobs import InferenceJobService
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "device_pairing"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=object(), inference_jobs=object(),
+                )
+
+            pairing = DevicePairingService(root / "inference.sqlite")
+            with self.assertRaisesRegex(TypeError, "inference_jobs"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=object(),
+                )
+
+            other_pairing = DevicePairingService(root / "inference.sqlite")
+            jobs = InferenceJobService(root / "inference.sqlite", other_pairing)
+            with self.assertRaisesRegex(ValueError, "must use the configured device_pairing"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=jobs,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
