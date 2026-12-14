@@ -43,3 +43,35 @@ enforced by the API/application boundary before calling `review`.
 The store uses private SQLite storage and is intended for a single host with
 local filesystem semantics. Multi-host deployments need a shared transactional
 database and distributed coordination before using this store across workers.
+
+## Authenticated application API
+
+When a specialist coordinator and manifest store are explicitly injected
+into `build_conversation_runtime`, the shared ASGI runtime mounts the
+authenticated manifest endpoints:
+
+- `POST /v1/agent-manifests`: authenticated owner submits a manifest; owner
+  identity is taken from the resolved session, never from request JSON.
+- `GET /v1/agent-manifests`: requires `agents:read` and lists approved
+  manifests only.
+- `GET /v1/agent-manifests/pending`: requires `agents:manage`.
+- `GET /v1/agent-manifests/{agent_id}/{version}`: visible to the owner,
+  administrators, or authorized readers for approved versions.
+- `POST /v1/agent-manifests/{agent_id}/{version}/review`: requires
+  `agents:manage` and the exact digest plus a boolean decision.
+- `POST /v1/agent-manifests/{agent_id}/{version}/revoke`: requires
+  `agents:manage` and the exact approved digest.
+- `GET /v1/agent-manifests/{agent_id}/{version}/audit`: owner/admin or
+  authorized readers can inspect bounded governance history.
+
+Submission, review and revocation are committed atomically with their
+metadata-only audit events. Database writes use an explicit transaction
+manager; failed audit persistence rolls back the corresponding catalog
+transition. Built-in admin accounts receive `agents:read` and
+`agents:manage`; operators receive `agents:read`; ordinary users may
+submit but cannot browse or review the catalog.
+
+The API is unavailable unless the caller explicitly composes both the
+specialist coordinator and catalog into the application runtime. Catalog
+approval remains non-executable metadata and does not activate a worker,
+register a handler, or grant runtime permissions.
