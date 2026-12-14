@@ -157,5 +157,15 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.assertFalse((target / "private.sqlite3").exists())
 
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_missing_database_parent_is_created_with_private_permissions(self):
+        parent = self.root / "new-data" / "sqlite"
+        path = Path(prepare_private_sqlite_path(parent / "state.sqlite3"))
+        self.assertTrue(path.is_file())
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(parent.parent.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+
 if __name__ == "__main__":
     unittest.main()
