@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
 import threading
+from threading import get_ident
 from typing import Callable
 
 from automation.specialist_worker import SpecialistTaskWorker
@@ -80,6 +81,7 @@ class WorkerSupervisor:
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
         self._cycle_lock = threading.Lock()
+        self._cycle_thread_id: int | None = None
         self._closed = False
 
     @property
@@ -93,6 +95,10 @@ class WorkerSupervisor:
         This does not cancel a provider call. It blocks until the current bounded
         cycle returns, ensuring the provider can be released safely afterwards.
         """
+        # A handler must never synchronously close its own supervisor: that
+        # would wait forever for the cycle lock it currently owns.
+        if self._cycle_thread_id == get_ident():
+            raise RuntimeError("worker supervisor cannot be closed from its active cycle.")
         with self._cycle_lock:
             self._closed = True
 
@@ -104,11 +110,13 @@ class WorkerSupervisor:
         """
         if not self._cycle_lock.acquire(blocking=False):
             raise RuntimeError("a worker cycle is already running.")
+        self._cycle_thread_id = get_ident()
         try:
             if self._closed:
                 raise RuntimeError("worker supervisor is closed.")
             return self._run_cycle(stop_event=stop_event)
         finally:
+            self._cycle_thread_id = None
             self._cycle_lock.release()
 
     def _run_cycle(self, *, stop_event=None) -> WorkerCycleReport:
