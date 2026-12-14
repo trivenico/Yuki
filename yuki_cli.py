@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("setup", help="Choose OpenAI, Ollama, Gemini CLI, or explicit Hybrid routing")
     sub.add_parser("provider-status", help="Check the configured provider")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
+    sub.add_parser("ollama-models", help="List installed local Ollama models without pulling or selecting them")
 
     ask = sub.add_parser("ask", help="Send one prompt to the configured provider")
     ask.add_argument("prompt", help="Prompt text")
@@ -750,6 +751,33 @@ def run_cli(
         return 2
 
     try:
+        if args.command == "ollama-models":
+            list_models = getattr(provider, "list_models", None)
+            if not callable(list_models):
+                _write_json({
+                    "provider": type(provider).__name__,
+                    "status": "unsupported",
+                    "detail": "The selected provider does not expose local Ollama model discovery.",
+                }, output_fn)
+                return 2
+            try:
+                models = list_models()
+            except Exception as exc:
+                _write_json({
+                    "provider": type(provider).__name__,
+                    "status": "discovery_failed",
+                    "error_type": type(exc).__name__,
+                }, output_fn)
+                return 3
+            _write_json({
+                "provider": type(provider).__name__,
+                "status": "ok",
+                "models": models,
+                "selection_changed": False,
+                "pull_performed": False,
+            }, output_fn)
+            return 0
+
         if args.command == "provider-test":
             probe_store_error = False
             try:
