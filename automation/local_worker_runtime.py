@@ -136,6 +136,7 @@ def build_local_worker_runtime(
         lease_seconds=lease_seconds,
         lease_renewal_interval_seconds=lease_renewal_interval_seconds,
         activation_registry=activation_registry,
+        claim_owner_id=LOCAL_OPERATOR_ACTOR,
     )
     supervisor = WorkerSupervisor(
         runtime,
@@ -144,6 +145,7 @@ def build_local_worker_runtime(
         recovery_limit=10,
         max_workers=max_workers,
         agent_health_store=agent_health_store,
+        recovery_owner_id=LOCAL_OPERATOR_ACTOR,
     )
     return LocalWorkerRuntime(
         runtime=runtime,
