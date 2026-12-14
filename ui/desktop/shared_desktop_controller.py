@@ -26,6 +26,15 @@ class SharedDesktopControllerBridge:
         "approve_task",
         "cancel_task",
         "run_worker_cycle",
+        "connect_remote_cloud",
+        "disconnect_remote_cloud",
+        "create_remote_pairing_challenge",
+        "pair_remote_device",
+        "list_remote_devices",
+        "revoke_remote_device",
+        "submit_remote_inference",
+        "get_remote_inference",
+        "cancel_remote_inference",
         "preview_migration",
         "migrate_data",
         "create_backup",
@@ -170,6 +179,36 @@ class SharedDesktopControllerBridge:
 
     def run_worker_cycle(self) -> Any:
         return self._specialist_call("run_worker_cycle")
+
+    def connect_remote_cloud(self, base_url: str, username: str, password: str) -> Any:
+        return self._specialist_call("connect_remote_cloud", base_url, username, password)
+
+    def disconnect_remote_cloud(self) -> Any:
+        return self._specialist_call("disconnect_remote_cloud")
+
+    def create_remote_pairing_challenge(self) -> Any:
+        return self._specialist_call("create_remote_pairing_challenge")
+
+    def pair_remote_device(self, code: str, name: str) -> Any:
+        return self._specialist_call("pair_remote_device", code, name)
+
+    def list_remote_devices(self) -> Any:
+        return self._specialist_call("list_remote_devices")
+
+    def revoke_remote_device(self, device_id: str) -> Any:
+        return self._specialist_call("revoke_remote_device", device_id)
+
+    def submit_remote_inference(self, *, model_id: str, device_id: str, input_text: str) -> Any:
+        return self._specialist_call(
+            "submit_remote_inference", model_id=model_id,
+            device_id=device_id, input_text=input_text,
+        )
+
+    def get_remote_inference(self, job_id: str) -> Any:
+        return self._specialist_call("get_remote_inference", job_id)
+
+    def cancel_remote_inference(self, job_id: str) -> Any:
+        return self._specialist_call("cancel_remote_inference", job_id)
 
     def preview_migration(self, source: Path, destination: Path) -> Any:
         return self._specialist_call("preview_migration", source, destination)
