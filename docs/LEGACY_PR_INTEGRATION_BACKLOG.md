@@ -684,3 +684,5 @@ Compared the changed-file sets of the active integration PR #1498 with the still
 - PR #1497 release checklist: its old root `RELEASE_READINESS.md` path is absent because the maintained checklist is `docs/RELEASE_READINESS.md`; do not create a duplicate stale checklist.
 
 This audit is a bounded check of the five high-risk/high-value legacy PRs, not a claim that every open PR has been fully reconciled. All PRs remain subject to semantic review, exact-head CI and security acceptance; no legacy PR is merged by file-presence inference.
+
+- Recovered PR #1577's missing focused CI as `.github/workflows/canonical-launcher.yml`, adapted to this branch and expanded to cover the current packaging, lazy-dispatch, entrypoint and API launcher contracts. Deliberately retained the current `api*` setuptools package assertion: the old PR's proposed deletion would weaken packaging coverage and is not compatible with the current package layout.
