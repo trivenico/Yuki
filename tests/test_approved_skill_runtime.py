@@ -108,7 +108,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         result = self.runtime.invoke("weather", "sunny")
         self.assertTrue(result.ok)
         self.assertEqual(result.message, "done:sunny")
-        self.assertEqual(self.events[-1], ("skill:invoke", "completed"))
+        self.assertEqual(self.events[-1], ("weather", "completed"))
 
     def test_persistent_revocation_blocks_already_registered_skill(self):
         self.store.approve(self.candidate, approved_by="operator")
@@ -125,7 +125,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         result = self.runtime.invoke("weather", "sunny")
         self.assertFalse(result.ok)
         self.assertEqual(result.status, "approval_revoked")
-        self.assertEqual(self.events[-1], ("skill:invoke", "approval_revoked"))
+        self.assertEqual(self.events[-1], ("weather", "approval_revoked"))
 
     def test_unknown_skill_cannot_be_approved_or_invoked(self):
         with self.assertRaises(ValueError):
@@ -192,7 +192,7 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
         )
         self.assertTrue(result.ok)
         self.assertLessEqual(len(result.data["payload"]), 64)
-        self.assertIn(("skill:invoke", "result_data_truncated"), events)
+        self.assertIn(("weather", "result_data_truncated"), events)
 
     def test_non_json_result_data_is_not_returned(self):
         from core.guarded_skill_runtime import OneShotSkillApprovals, invoke_registered_skill
