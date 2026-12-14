@@ -307,13 +307,7 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            if owner_id is None:
-                row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
-            else:
-                row = db.execute(
-                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
-                    (run_id, self.owner_digest(owner_id)),
-                ).fetchone()
+            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             if row["version"] != expected_version:
@@ -686,7 +680,13 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            if owner_id is None:
+                row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (run_id, self.owner_digest(owner_id)),
+                ).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             if row["version"] != expected_version:
