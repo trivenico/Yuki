@@ -4,7 +4,6 @@ from pathlib import Path
 import shlex
 
 from companion import DEFAULT_PERSONA
-from companion.memory import MemoryStore
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.config import load_config
@@ -140,11 +139,10 @@ def main():
         task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
         local_workers = brain_application.workers
         planner = build_planner(config)
-        memory_path = workspace / "yuki_memory.json"
-        memory = MemoryStore(memory_path)
-        searchable_memory = VectorMemory(memory_path)
         memory_consent = brain_application.memory_consent_store
         memory_owner_id = brain_application.owner_id
+        memory = brain_application.memory_service.store_for_owner(memory_owner_id)
+        searchable_memory = VectorMemory(store=memory)
         indexer = KnowledgeIndexer(searchable_memory)
         brain = brain_application.brain
         recovery_audit = RecoveryAuditLog(workspace / "recovery_audit.sqlite3")
