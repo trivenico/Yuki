@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import math
 import threading
 from threading import get_ident
+import time
 from typing import Callable
 
 from automation.specialist_worker import SpecialistTaskWorker
@@ -82,6 +83,7 @@ class WorkerSupervisor:
         self.max_workers = max_workers
         self._cycle_lock = threading.Lock()
         self._state_lock = threading.Lock()
+        self._shutdown_event = threading.Event()
         self._cycle_thread_id: int | None = None
         self._closing = False
         self._closed = False
@@ -112,6 +114,7 @@ class WorkerSupervisor:
             if self._closed:
                 return
             self._closing = True
+            self._shutdown_event.set()
         with self._cycle_lock:
             with self._state_lock:
                 self._closed = True
@@ -207,9 +210,22 @@ class WorkerSupervisor:
         stop = stop_event if stop_event is not None else threading.Event()
         if not callable(getattr(stop, "is_set", None)):
             raise TypeError("stop_event must provide is_set().")
-        wait_fn = wait if wait is not None else getattr(stop, "wait", None)
+        if wait is None:
+            # Wake promptly for either the caller's stop event or close().
+            # Polling the caller event in short bounded intervals avoids a
+            # second thread/registration mechanism while the private event
+            # gives close() an immediate wake-up path.
+            def wait_fn(seconds: float) -> None:
+                deadline = time.monotonic() + max(0.0, seconds)
+                while not stop.is_set() and not self._shutdown_event.is_set():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return
+                    self._shutdown_event.wait(min(remaining, 0.1))
+        else:
+            wait_fn = wait
         if not callable(wait_fn):
-            raise TypeError("wait must be callable or stop_event must provide wait().")
+            raise TypeError("wait must be callable.")
         if on_health is not None and not callable(on_health):
             raise TypeError("on_health must be callable.")
 
