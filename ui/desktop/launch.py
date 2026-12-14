@@ -454,6 +454,24 @@ def run() -> int:
             except Exception as exc:
                 self.signals.finished.emit(None, exc)
 
+    class TaskCycleWorkerSignals(QObject):
+        finished = Signal(object, object)
+
+    class TaskCycleWorker(QRunnable):
+        """Run one explicitly requested bounded desktop worker cycle."""
+
+        def __init__(self, controller):
+            super().__init__()
+            self.controller = controller
+            self.signals = TaskCycleWorkerSignals()
+
+        @Slot()
+        def run(self):
+            try:
+                self.signals.finished.emit(self.controller.run_worker_cycle(), None)
+            except Exception as exc:
+                self.signals.finished.emit(None, exc)
+
     class BackupWorkerSignals(QObject):
         finished = Signal(object, object)
 
@@ -690,11 +708,17 @@ def run() -> int:
             self.task_cancel_button.clicked.connect(self._cancel_selected_task)
             self.task_approve_button = QPushButton("Review & approve")
             self.task_approve_button.clicked.connect(self._review_and_approve_task)
+            self.task_run_button = QPushButton("Run approved work")
+            self.task_run_button.setToolTip(
+                "Run one bounded batch of tasks that have already received explicit approval."
+            )
+            self.task_run_button.clicked.connect(self._run_approved_work)
             task_progress = QPushButton("View progress")
             task_progress.clicked.connect(self._show_selected_progress)
             task_actions.addWidget(task_refresh)
             task_actions.addWidget(task_progress)
             task_actions.addWidget(self.task_approve_button)
+            task_actions.addWidget(self.task_run_button)
             task_actions.addWidget(self.task_cancel_button)
             tasks_layout.addLayout(task_actions)
             tabs.addTab(tasks_page, "Tasks")
@@ -1098,7 +1122,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             try:
                 (
                     self.auth, self.sessions, self.provider,
-                    self.coordinator, self.runtime, self.lifecycle,
+                    self.coordinator, self.runtime, self.worker_supervisor, self.lifecycle,
                 ) = _build_services()
                 identity = self.sessions.current_identity()
                 if identity is not None:
@@ -1213,6 +1237,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             specialist_controller = DesktopCompanionController(
                 context.application, context.identity, self.sessions,
                 workspace_path=Path(config["workspace"]),
+                worker_supervisor=self.worker_supervisor,
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
             # The existing specialist controller remains the authority for task
@@ -1379,10 +1404,51 @@ Updated: {task.updated_at}"
             if item is None:
                 self.task_approve_button.setEnabled(False)
                 self.task_cancel_button.setEnabled(False)
+                self.task_run_button.setEnabled(self.controller is not None and not self.busy)
                 return
             _task_id, _name, state, _version = item.data(256)
             self.task_approve_button.setEnabled(state == "waiting_approval")
             self.task_cancel_button.setEnabled(state in {"queued", "waiting_approval", "running"})
+
+        def _run_approved_work(self):
+            if self.controller is None or self.busy:
+                return
+            answer = QMessageBox.question(
+                self, "Run approved work",
+                "Run up to three already-approved specialist tasks now? "
+                "Tasks that still require approval will not run. "
+                "Provider calls use the currently selected provider; cloud routing is disabled.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            worker = TaskCycleWorker(self.controller)
+            worker.signals.finished.connect(self._on_worker_cycle_finished)
+            self._task_cycle_worker = worker
+            self.busy = True
+            self.task_run_button.setEnabled(False)
+            self.chat_status.setText("Running approved work…")
+            self.pool.start(worker)
+
+        def _on_worker_cycle_finished(self, report, error):
+            self.busy = False
+            self._task_cycle_worker = None
+            if self.controller is None:
+                return
+            self.task_run_button.setEnabled(True)
+            if error is not None:
+                self.chat_status.setText(
+                    "Approved work could not run (" + type(error).__name__ + ")."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            self._refresh_tasks()
+            self.chat_status.setText(
+                f"Worker cycle finished: {report.processed_count} processed, "
+                f"{report.succeeded_count} succeeded, {report.failed_count} failed, "
+                f"{len(report.recovered_task_ids)} interrupted for recovery."
+            )
 
         def _show_selected_progress(self):
             if self.controller is None:
