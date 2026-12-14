@@ -174,6 +174,17 @@ class ControllerTests(unittest.TestCase):
             controller.list_remote_devices()
         self.assertEqual(calls, [])
 
+    def test_remote_worker_health_requires_live_session(self):
+        class Supervisor:
+            running = False
+            health = SimpleNamespace(status="stopped")
+            def stop(self, *, timeout=None): return True
+        controller = DesktopCompanionController(self.app, self.identity, self.sessions, remote_worker_supervisor=Supervisor())
+        self.assertEqual(controller.remote_worker_health().status, "stopped")
+        self.auth.revoke_session(self.identity.session_id)
+        with self.assertRaises(PermissionError):
+            controller.remote_worker_health()
+
     def test_chat_uses_shared_application_service(self):
         self.assertEqual(self.controller.respond("hello"), "Yuki reply")
         self.assertEqual(self.app.session.conversation_turns, 1)
