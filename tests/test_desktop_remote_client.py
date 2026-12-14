@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from ui.desktop.remote import RemoteYukiOwnerClient, RemoteYukiError
+from ui.desktop.remote import RemoteYukiOwnerClient, RemoteYukiError, RemoteDeviceCredentialStore
 
 
 class RemoteYukiOwnerClientTests(unittest.TestCase):
@@ -132,6 +132,44 @@ class RemoteYukiOwnerClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.revoke_device("device/other")
         self.assertEqual(self.calls, [])
+
+
+class RemoteDeviceCredentialStoreTests(unittest.TestCase):
+    class MemoryKeyring:
+        def __init__(self):
+            self.values = {}
+        def set_password(self, service, account, value):
+            self.values[(service, account)] = value
+        def get_password(self, service, account):
+            return self.values.get((service, account))
+        def delete_password(self, service, account):
+            del self.values[(service, account)]
+
+    def test_round_trip_and_delete_device_token(self):
+        vault = self.MemoryKeyring()
+        store = RemoteDeviceCredentialStore(vault)
+        device_id = "dev_" + "a" * 32
+        store.save(device_id, "d" * 43)
+        self.assertEqual(store.get(device_id), "d" * 43)
+        self.assertTrue(store.delete(device_id))
+        self.assertIsNone(store.get(device_id))
+        self.assertFalse(store.delete(device_id))
+
+    def test_rejects_invalid_identifiers_and_tokens_before_vault_access(self):
+        vault = self.MemoryKeyring()
+        store = RemoteDeviceCredentialStore(vault)
+        for device_id, token in (("../other", "d" * 43), ("dev_1", "short")):
+            with self.subTest(device_id=device_id), self.assertRaises(ValueError):
+                store.save(device_id, token)
+        self.assertEqual(vault.values, {})
+
+    def test_fails_closed_when_vault_write_cannot_be_verified(self):
+        class BrokenVault(self.MemoryKeyring):
+            def get_password(self, service, account):
+                return None
+        store = RemoteDeviceCredentialStore(BrokenVault())
+        with self.assertRaisesRegex(RuntimeError, "verification failed"):
+            store.save("dev_" + "b" * 32, "d" * 43)
 
 
 if __name__ == "__main__":
