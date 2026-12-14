@@ -48,11 +48,24 @@ class KnowledgeRetrievalRepositoryTests(unittest.TestCase):
                 actor_id="user-a", workspace_id=workspace, resource_id=source,
                 action=action, policy_revision=revision,
             )
-        def verify(token, workspace, source, path, identity, digest):
-            return (token == "live-session" and identity == self.identity
-                    and digest == hashlib.sha256(self.source_bytes).hexdigest())
+        def verify(token, workspace, source, path, identity, digest, *, action):
+            return (
+                token == "live-session"
+                and action == "knowledge:ingest"
+                and identity == self.identity
+                and digest == hashlib.sha256(self.source_bytes).hexdigest()
+            )
+        def verify_parsed_chunks(source_bytes, parser_id, parser_version, chunks):
+            return (
+                source_bytes == self.source_bytes
+                and parser_id == "plain"
+                and parser_version == "1"
+                and [(item["text"], item["byte_start"], item["byte_end"]) for item in chunks]
+                == [("alpha beta", 0, 10), ("beta gamma", 6, 16)]
+            )
         self.generation_repo = KnowledgeGenerationRepository(
             self.db, authorize=authorize, verify_source=verify,
+            verify_parsed_chunks=verify_parsed_chunks,
         )
         self.authorize_calls = []
         def read_authorize(token, workspace, source, action, revision):
