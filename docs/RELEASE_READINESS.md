@@ -155,3 +155,22 @@ The WSL2 guide describes the supported development path for the shared Python co
 
 
 The documentation-only follow-up commits after this tested code head do not alter the tested application code, but their commit-level workflows have not been represented as a new full code validation run. Re-run the broad quality gate on the final merge candidate after integration.
+
+
+## Worker shutdown safety — 14 December 2026
+
+The local Brain application previously released its provider runtime directly during shutdown, even though a user-triggered specialist worker cycle could still be executing a provider call. This created a lifecycle race: provider teardown could overlap an in-flight worker operation.
+
+The runtime now closes the specialist supervisor first. `WorkerSupervisor.close()` fences subsequent cycles and waits for an active bounded cycle to drain; the local Brain runtime then releases the provider through retryable resource lifecycle handling. Regression coverage was added for the drain/reject behavior and for worker-before-provider shutdown ordering.
+
+Changes:
+- `automation/worker_supervisor.py`
+- `core/local_brain_application_runtime.py`
+- `tests/test_worker_supervisor.py`
+- `tests/test_local_brain_application_runtime.py`
+
+Commits: `09e96de7995e4c570e0a52baca2ae1a546b04a6a`, `9c9d0cba40f74fe1d41881201ae5141ca0190b3f`, `372110487d4d475944d98650ac8ccdb75514f3ce`, and `93ce31cba00fe11f350d7ac9ab070f24d943d89c`.
+
+No CI runs or commit status checks were returned for the latest test commit at the time of this update. The new regression tests are therefore **committed but not yet CI-verified**. Do not claim this fix has passed CI until a workflow run on the exact commit completes.
+
+The branch compares as 787 commits ahead and 6 behind `main` (254 changed files). PR #1498 remains draft and targets `cli/brain-command-surface`. Controlled integration and a fresh broad quality-gate run remain mandatory. Production release remains NOT READY.
