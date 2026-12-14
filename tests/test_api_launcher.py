@@ -136,6 +136,8 @@ class ApiLauncherTests(unittest.TestCase):
                 launcher, "build_provider_application_runtime",
                 return_value=provider_runtime,
             ), patch.object(
+                launcher, "build_inference_job_service", return_value=object(),
+            ), patch.object(
                 launcher, "build_conversation_runtime", side_effect=capture_runtime,
             ):
                 launcher.create_app()
