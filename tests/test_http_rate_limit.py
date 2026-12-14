@@ -1,5 +1,6 @@
 import asyncio
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,7 +45,7 @@ class SQLiteSlidingWindowLimiterTests(unittest.TestCase):
         restarted = BuiltInAuthService(self.database, password_iterations=100_000)
         self.assertEqual(first, restarted.rate_limit_bucket_hash("203.0.113.8", "oauth"))
         self.limiter.consume("203.0.113.8", "oauth", limit=5, window_seconds=60)
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db:
             values = [row[0] for row in db.execute("SELECT bucket_hash FROM http_rate_limit_events")]
         self.assertEqual(len(values), 1)
         self.assertNotIn("203.0.113.8", values[0])
