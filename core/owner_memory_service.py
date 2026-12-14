@@ -18,6 +18,33 @@ from core.json_file_store import file_lock
 from core.portable_paths import ensure_private_directory
 
 
+class OwnerMemoryStoreAdapter:
+    """Lazy owner-bound memory facade for explicit CLI note operations."""
+
+    def __init__(self, service: "OwnerMemoryService", owner_id: str):
+        self._service = service
+        self._owner_id = service._owner_id(
+            type("VerifiedOwner", (), {"user_id": owner_id})()
+        )
+
+    def add(self, text: str, *, category: str = "note") -> dict:
+        return self._service._store(self._owner_id).add(text, category=category)
+
+    def list(self, limit: int = 50) -> list[dict]:
+        return self._service._store(self._owner_id).list(limit=limit)
+
+    def delete(self, memory_id: str) -> bool:
+        return self._service._store(self._owner_id).delete(memory_id)
+
+    def clear(self) -> int:
+        return self._service._store(self._owner_id).clear()
+
+    def context_entries(self, *, query: str, limit: int = 10) -> list[dict]:
+        if not self._service.consent.is_enabled(self._owner_id):
+            return []
+        return self._service._store(self._owner_id).context_entries(query=query, limit=limit)
+
+
 class OwnerMemoryService:
     """Expose CRUD and model context over isolated encrypted owner memory files."""
 
@@ -131,6 +158,11 @@ class OwnerMemoryService:
                         raise RuntimeError("owner_memory_encryption_migration_verification_failed")
                 legacy_path.unlink()
         return store
+
+    def store_for_owner(self, owner_id: str) -> OwnerMemoryStoreAdapter:
+        """Return a lazy encrypted store facade for explicit owner actions."""
+        owner = self._owner_id(type("VerifiedOwner", (), {"user_id": owner_id})())
+        return OwnerMemoryStoreAdapter(self, owner)
 
     def status(self, user: Any) -> dict[str, bool]:
         return {"enabled": bool(self.consent.is_enabled(self._owner_id(user)))}
