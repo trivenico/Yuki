@@ -75,6 +75,15 @@ class RemoteYukiOwnerClientTests(unittest.TestCase):
             with self.assertRaises(RemoteYukiError):
                 client.list_devices()
 
+    def test_rejects_excessively_nested_response_json(self):
+        payload = b'{"value":' + (b'[' * 3000) + b'0' + (b']' * 3000) + b'}'
+        client = RemoteYukiOwnerClient(
+            "https://yuki.example", owner_token="o" * 32,
+            transport=lambda *args: (200, payload),
+        )
+        with self.assertRaisesRegex(RemoteYukiError, "invalid_server_response"):
+            client.list_devices()
+
     def test_pairing_does_not_send_owner_token(self):
         client = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32,
