@@ -11,13 +11,13 @@ from collections.abc import Callable, Sequence
 
 from core.config import load_config
 from core.local_cli_runtime import build_local_conversation_runtime
-from core.portable_paths import desktop_data_root
+from core.portable_paths import config_path, desktop_data_root
 from core.auth import BuiltInAuthService
 from ui.desktop.storage import prepare_private_desktop_root
 from core.readiness import build_readiness_report
 from providers.factory import create_provider
 from core.provider_application_runtime import build_provider_application_runtime
-from core.provider_setup import run_provider_setup
+from core.provider_setup import run_provider_setup, save_provider_preferences
 from core.provider_readiness import build_provider_readiness
 from core.local_brain_application_runtime import build_local_brain_application_runtime
 from core.yuki_application_runtime import build_yuki_application_runtime
@@ -40,6 +40,9 @@ def build_parser() -> argparse.ArgumentParser:
     provider_select.add_argument("--confirm", action="store_true", help="Confirm the provider switch and its data-routing implications")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
     sub.add_parser("ollama-models", help="List installed local Ollama models without pulling or selecting them")
+    ollama_select = sub.add_parser("ollama-select-model", help="Select an already-installed Ollama model")
+    ollama_select.add_argument("model", help="Exact installed model identifier from ollama-models")
+    ollama_select.add_argument("--confirm", action="store_true", help="Confirm changing the persisted local Ollama model preference")
 
     ask = sub.add_parser("ask", help="Send one prompt to the configured provider")
     ask.add_argument("prompt", help="Prompt text")
@@ -392,6 +395,10 @@ def run_cli(
 
     # Do not initialize providers, read credentials, or touch runtime state for
     # an unconfirmed switch request.
+    if args.command == "ollama-select-model" and not args.confirm:
+        _write_json({"status": "confirmation_required", "selection_changed": False, "model_config_changed": False}, output_fn)
+        return 2
+
     if args.command == "provider-select" and not args.confirm:
         _write_json({
             "status": "confirmation_required",
@@ -788,6 +795,56 @@ def run_cli(
                 "status": "ok",
                 "models": models,
                 "selection_changed": False,
+                "pull_performed": False,
+            }, output_fn)
+            return 0
+
+        if args.command == "ollama-select-model":
+            if provider_runtime is None or provider_runtime.selected_provider_id != "ollama":
+                _write_json({
+                    "status": "wrong_provider",
+                    "selection_changed": False,
+                    "model_config_changed": False,
+                    "detail": "Select the Ollama provider first; model selection never switches providers.",
+                }, output_fn)
+                return 3
+            list_models = getattr(provider, "list_models", None)
+            if not callable(list_models):
+                _write_json({"status": "unsupported", "selection_changed": False,
+                             "model_config_changed": False}, output_fn)
+                return 3
+            try:
+                installed = list_models()
+            except Exception as exc:
+                _write_json({"status": "discovery_failed", "error_type": type(exc).__name__,
+                             "selection_changed": False, "model_config_changed": False}, output_fn)
+                return 3
+            if args.model not in installed:
+                _write_json({
+                    "status": "model_not_installed",
+                    "selection_changed": False,
+                    "model_config_changed": False,
+                    "detail": "Choose an exact identifier from ollama-models. No model was downloaded.",
+                }, output_fn)
+                return 2
+            try:
+                target = save_provider_preferences(config_path(), "ollama", args.model)
+            except Exception as exc:
+                _write_json({
+                    "status": "configuration_write_failed",
+                    "error_type": type(exc).__name__,
+                    "selection_changed": False,
+                    "model_config_changed": False,
+                }, output_fn)
+                return 4
+            _write_json({
+                "status": "selected",
+                "provider": "ollama",
+                "model": args.model,
+                "config_path": str(target),
+                "model_config_changed": True,
+                "selection_changed": False,
+                "restart_required": True,
                 "pull_performed": False,
             }, output_fn)
             return 0
