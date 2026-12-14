@@ -310,7 +310,7 @@ class WorkflowRunStore:
                 raise ValueError("allowed_run_ids must be a tuple of at most 100 task IDs.")
             if any(
                 not isinstance(item, str) or not item.strip()
-                or len(item) > 200 or "\\x00" in item
+                or len(item) > 200 or "\x00" in item
                 for item in allowed_run_ids
             ):
                 raise ValueError("allowed_run_ids contains an invalid task ID.")
