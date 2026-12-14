@@ -36,7 +36,7 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
             launcher, "build_hosted_specialist_runtime", return_value=SimpleNamespace(
-                coordinator=object(), manifest_store=object(), activation_registry=object(), health_store=object(), tool_audit_store=object(),
+                coordinator=object(), manifest_store=object(), activation_registry=object(), health_store=object(), deployment_supervisor=object(), tool_audit_store=object(),
             )
         ), patch.object(
             launcher, "build_conversation_runtime", side_effect=RuntimeError("API failed")
@@ -54,7 +54,7 @@ class ApiLauncherTests(unittest.TestCase):
         provider_runtime.catalog = Mock(return_value=[])
         provider_runtime.select = Mock(return_value={"name": "openai"})
         specialists = SimpleNamespace(
-            coordinator=object(), manifest_store=object(), activation_registry=object(), health_store=object(), tool_audit_store=object(),
+            coordinator=object(), manifest_store=object(), activation_registry=object(), health_store=object(), deployment_supervisor=object(), tool_audit_store=object(),
         )
         captured = {}
         def build_runtime(*args, **kwargs):
@@ -90,6 +90,7 @@ class ApiLauncherTests(unittest.TestCase):
         self.assertIs(captured["agent_coordinator"], specialists.coordinator)
         self.assertIs(captured["agent_manifest_store"], specialists.manifest_store)
         self.assertIs(captured["agent_activation_registry"], specialists.activation_registry)
+        self.assertIs(captured["agent_deployment_supervisor"], specialists.deployment_supervisor)
         self.assertIs(captured["agent_health_store"], specialists.health_store)
         self.assertIs(captured["specialist_tool_audit_store"], specialists.tool_audit_store)
 
