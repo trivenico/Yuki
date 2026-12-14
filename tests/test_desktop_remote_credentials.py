@@ -48,6 +48,23 @@ class RemoteDeviceCredentialStoreTests(unittest.TestCase):
         self.assertIsNone(other_owner.get("dev_123"))
         self.assertIsNone(other_device.get("dev_456"))
 
+    def test_owner_session_store_round_trip_and_delete(self):
+        from ui.desktop.remote_credentials import RemoteYukiSessionStore
+
+        sessions = RemoteYukiSessionStore("owner-a", self.backend)
+        token = "s" * 43
+        sessions.store(token)
+        self.assertEqual(sessions.get(), token)
+        self.assertTrue(sessions.delete())
+        self.assertIsNone(sessions.get())
+        self.assertFalse(sessions.delete())
+
+    def test_owner_session_isolated_by_identity(self):
+        from ui.desktop.remote_credentials import RemoteYukiSessionStore
+
+        RemoteYukiSessionStore("owner-a", self.backend).store("s" * 43)
+        self.assertIsNone(RemoteYukiSessionStore("owner-b", self.backend).get())
+
     def test_owner_identity_is_hashed_in_keyring_account(self):
         self.store.store("dev_123", "d" * 43)
         account = next(iter(self.backend.values))[1]
