@@ -35,6 +35,13 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
                           outcome="started", payload={"agent_id": "planner"})
 
     def request(self, method, path, *, token="operator", query=b"", duplicate_auth=False):
+        # Keep path and query separate in the ASGI scope. A URL-like path is
+        # accepted for concise tests, but ASGI's path field never includes '?'.
+        if "?" in path:
+            path, embedded_query = path.split("?", 1)
+            if query:
+                raise ValueError("query_must_be_supplied_once")
+            query = embedded_query.encode("ascii")
         messages = [{"type": "http.request", "body": b"", "more_body": False}]
         sent = []
 
