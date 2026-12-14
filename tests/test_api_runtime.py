@@ -432,5 +432,46 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.audit_store, audit)
             runtime.close()
 
+    def test_runtime_composes_desired_state_deployment_supervisor(self):
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+        from automation.agent_deployment import AgentDeploymentSupervisor
+        from automation.agent_health import AgentHealthStore
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            activations = AgentActivationRegistry(
+                str(root / "activation.sqlite"), catalog,
+                {"research": TrustedHandlerBinding(
+                    lambda value: value, frozenset({"research"}), frozenset(),
+                )},
+            )
+            health = AgentHealthStore(str(root / "health.sqlite"))
+            deployment = AgentDeploymentSupervisor(
+                str(root / "deployments.sqlite"), activations, health,
+            )
+            coordinator = SpecialistAgentCoordinator(
+                TaskRuntime(
+                    WorkflowRunStore(str(root / "tasks.sqlite")),
+                    authorize=lambda *_args: True,
+                ),
+                str(root / "agents.sqlite"), (),
+                authorize=lambda *_args: True,
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_coordinator=coordinator, agent_manifest_store=catalog,
+                agent_activation_registry=activations, agent_health_store=health,
+                agent_deployment_supervisor=deployment,
+            )
+            self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
+            runtime.close()
+
 if __name__ == "__main__":
     unittest.main()
