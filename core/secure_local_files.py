@@ -31,6 +31,11 @@ def _identity(info):
     )
 
 
+def _is_invalid_windows_handle(handle, invalid_handle: int) -> bool:
+    """Normalize ctypes representations of Win32 INVALID_HANDLE_VALUE."""
+    return handle is None or handle == invalid_handle or handle == -1
+
+
 def _read_descriptor(descriptor: int, path: Path, max_bytes: int) -> bytes:
     before_stat = os.fstat(descriptor)
     if not stat.S_ISREG(before_stat.st_mode) or before_stat.st_nlink != 1:
@@ -138,7 +143,7 @@ def read_bounded_regular_file(
         invalid_handle = ctypes.c_void_p(-1).value
         # ctypes HANDLE restypes may surface INVALID_HANDLE_VALUE as either
         # the unsigned pointer-width value or signed -1 across Python builds.
-        if handle is None or handle == invalid_handle or handle == -1:
+        if _is_invalid_windows_handle(handle, invalid_handle):
             error = ctypes.get_last_error()
             # CreateFileW distinguishes a missing leaf (2) from a missing
             # parent component (3). Both represent absence for optional
