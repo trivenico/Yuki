@@ -51,7 +51,6 @@ from skills.github_push import GitHubPushSkill
 from skills.mcp_plugin import MCPPluginSkill
 from skills.github_lifecycle import GitHubLifecycleSkill
 from skills.connector_management import ConnectorManagementSkill
-from core.skill_packs import load_installed_skill_packs
 
 
 class SkillRegistry:
@@ -60,8 +59,6 @@ class SkillRegistry:
         self.skill_pack_load_errors = []
         for skill in skills:
             self.register(skill)
-        # The constructor is the trusted bootstrap boundary. Later registrations
-        # are not trusted merely because they reuse a familiar skill name.
         self._trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):
@@ -108,28 +105,24 @@ class SkillRegistry:
             TimeSkill(), SystemSkill(), FileSkill(root), InterviewSkill(), CourseCoachSkill(), WebSkill(allowed_hosts=web_allowed_hosts),
             GmailReadSkill(enabled=gmail_enabled, credentials_path=gmail_credentials, token_path=gmail_token),
             DeepReadSkill(allowed_hosts=web_allowed_hosts),
-            KnowledgeSkill(root), HealthSkill(root), ExploitSuggesterSkill(),
-            BrowserSkill(allowed_hosts=web_allowed_hosts), YouTubeSkill(), ImageGenerationSkill(), WebcamSkill(),
-            WikiSkill(allowed_hosts=web_allowed_hosts), IdentitySkill(IdentityManager(root / "yuki_identities.json")), ProjectSkill(),
-            ContentMarketerSkill(), SEOOptimizerSkill(), MonetizationAdvisorSkill(),
-            PredictionEngineSkill(), MultiModelCritiqueSkill(), AIMentorSkill(root), AIHumanizerSkill(),
-            YouTubeShortsSkill(), SEOGEOOptimizerSkill(), ConversationAnalyzerSkill(root), VibeCoderSkill(), LongVideoGeneratorSkill(),
-            VideoGeneratorSkill(root), AutoPersonalizerSkill(root), ChatOrganizerSkill(root),
-            SmartHomeFullSkill(), DeviceScannerSkill(), CarIntegrationSkill(), CanvasWorkspaceSkill(root),
-            FinancialManagerSkill(root), HealthAgentSkill(root), HomeSecuritySkill(root),
-            MessagingExpandedSkill(root), TieredAutonomySkill(root),
-            RoleSkill(), GitHubPushSkill(allowed_roots=configured_github_roots), GitHubLifecycleSkill(allowed_roots=configured_github_roots), MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
+            KnowledgeSkill(root), HealthSkill(root), ExploitSuggesterSkill(), BrowserSkill(allowed_hosts=web_allowed_hosts),
+            YouTubeSkill(), ImageGenerationSkill(), WebcamSkill(), WikiSkill(allowed_hosts=web_allowed_hosts),
+            IdentitySkill(IdentityManager(root / "yuki_identities.json")), ProjectSkill(), ContentMarketerSkill(),
+            SEOOptimizerSkill(), MonetizationAdvisorSkill(), PredictionEngineSkill(), MultiModelCritiqueSkill(),
+            AIMentorSkill(root), AIHumanizerSkill(), YouTubeShortsSkill(), SEOGEOOptimizerSkill(),
+            ConversationAnalyzerSkill(root), VibeCoderSkill(), LongVideoGeneratorSkill(), VideoGeneratorSkill(root),
+            AutoPersonalizerSkill(root), ChatOrganizerSkill(root), SmartHomeFullSkill(), DeviceScannerSkill(),
+            CarIntegrationSkill(), CanvasWorkspaceSkill(root), FinancialManagerSkill(root), HealthAgentSkill(root),
+            HomeSecuritySkill(root), MessagingExpandedSkill(root), TieredAutonomySkill(root), RoleSkill(),
+            GitHubPushSkill(allowed_roots=configured_github_roots),
+            GitHubLifecycleSkill(allowed_roots=configured_github_roots),
+            MCPPluginSkill(servers=mcp_servers), ConnectorManagementSkill(servers=mcp_servers),
         )
         registry = cls(builtin_skills)
-        # Only first-party defaults are exempt from persistent external-skill
-        # review. Installed packs and dynamically loaded plugins are not.
-        registry._trusted_builtin_instances = {
-            name: registry.get(name) for name in registry.names()
-        }
-        # Installed packs contain bounded, data-only guidance. They may be listed
-        # for discovery, but are not in the trusted-instance snapshot above.
-        # The persistent runtime blocks their execution until a manifest-bound
-        # review and trusted wiring path is available.
+        registry._trusted_builtin_instances = {name: registry.get(name) for name in registry.names()}
+        # Import lazily: core.skill_packs imports skills.base, which initializes the
+        # skills package. A module-level import here creates a package-init cycle.
+        from core.skill_packs import load_installed_skill_packs
         installed_packs, load_errors = load_installed_skill_packs()
         registry.skill_pack_load_errors = load_errors
         for skill in installed_packs:
@@ -143,10 +136,5 @@ class SkillRegistry:
         if plugin_discovery_enabled and (
             trusted_plugin_modules is None or bool(trusted_plugin_modules)
         ):
-            # Importing a Python module executes it with Yuki's privileges. The
-            # legacy loader has no persistent manifest approval or isolation
-            # boundary, so production composition must not activate it.
-            raise ValueError(
-                "plugin_discovery_requires_persistent_approval_and_isolation"
-            )
+            raise ValueError("plugin_discovery_requires_persistent_approval_and_isolation")
         return registry
