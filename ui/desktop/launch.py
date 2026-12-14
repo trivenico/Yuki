@@ -1409,6 +1409,7 @@ Updated: {task.updated_at}"
             _task_id, _name, state, _version = item.data(256)
             self.task_approve_button.setEnabled(state == "waiting_approval")
             self.task_cancel_button.setEnabled(state in {"queued", "waiting_approval", "running"})
+            self.task_run_button.setEnabled(self.controller is not None and not self.busy)
 
         def _run_approved_work(self):
             if self.controller is None or self.busy:
