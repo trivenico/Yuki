@@ -202,8 +202,15 @@ class MemoryConsentApiTests(unittest.TestCase):
             self.root / "migrated-owner-memory", self.consent,
             keyring_module=self.keyring, legacy_path=legacy_path,
         )
-        items = service.store_for_owner(self.user.user_id).list()
+        from core.vector_memory import VectorMemory
+        owner_store = service.store_for_owner(self.user.user_id)
+        items = owner_store.list()
         self.assertEqual([item["text"] for item in items], ["legacy CLI note"])
+        vector_memory = VectorMemory(store=owner_store)
+        self.assertEqual(
+            vector_memory.search("legacy CLI note")[0]["text"],
+            "legacy CLI note",
+        )
         self.assertFalse(legacy_path.exists())
         owner_key = hashlib.sha256(self.user.user_id.encode("utf-8")).hexdigest()
         encrypted = self.root / "migrated-owner-memory" / owner_key / "memory.enc.json"
