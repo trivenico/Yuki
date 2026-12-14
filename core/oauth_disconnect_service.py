@@ -42,7 +42,6 @@ class OAuthDisconnectService:
         try:
             credential = self._vault.get(
                 owner_id=owner_id, provider_id=self._provider_id, account_id=account_id,
-                expected_version=expected_version,
             )
         except Exception:
             raise OAuthDisconnectError("credential_lookup_failed") from None
