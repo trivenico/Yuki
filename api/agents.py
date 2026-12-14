@@ -60,12 +60,16 @@ class AuthenticatedAgentRegistryAPI:
             raise ValueError("agent_activation_registry must use the configured agent_manifest_store")
         if agent_deployment_supervisor is not None and not isinstance(agent_deployment_supervisor, AgentDeploymentSupervisor):
             raise TypeError("agent_deployment_supervisor_invalid")
-        if agent_deployment_supervisor is not None and (
-            agent_activation_registry is None
-            or agent_deployment_supervisor.activation_registry is not agent_activation_registry
-            or agent_deployment_supervisor.health_store is not health_store
-        ):
-            raise ValueError("agent_deployment_supervisor_dependencies_mismatch")
+        if agent_deployment_supervisor is not None:
+            if agent_activation_registry is None or (
+                agent_deployment_supervisor.activation_registry is not agent_activation_registry
+            ):
+                raise ValueError("agent_deployment_supervisor_dependencies_mismatch")
+            if health_store is None:
+                health_store = agent_deployment_supervisor.health_store
+            elif agent_deployment_supervisor.health_store is not health_store:
+                raise ValueError("agent_deployment_supervisor_dependencies_mismatch")
+        self.health_store = health_store
         self.agent_deployment_supervisor = agent_deployment_supervisor
         self.agent_activation_registry = agent_activation_registry
         self.agent_manifest_store = (
