@@ -121,6 +121,34 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(vault.get(device_id))
         self.assertEqual(calls[-1][0], "DELETE")
 
+    def test_remote_worker_requires_vaulted_device_and_uses_local_ollama_provider(self):
+        device_id = "dev_" + "c" * 32
+        token = "d" * 43
+        self.controller.remote_device_store.save(device_id, token)
+        expected = SimpleNamespace(claimed=True, job_id="a" * 32, status="succeeded")
+        with patch("providers.ollama.OllamaProvider", FakeProvider), patch(
+            "automation.remote_inference_client.RemoteInferenceJobClient"
+        ) as client_type, patch(
+            "automation.local_inference_worker.LocalInferenceWorker"
+        ) as worker_type:
+            worker_type.return_value.run_once.return_value = expected
+            result = self.controller.run_remote_worker_once(
+                base_url="https://yuki.example", device_id=device_id,
+                model_id="local.default",
+            )
+        client_type.assert_called_once_with("https://yuki.example", token)
+        worker_type.assert_called_once_with(
+            client_type.return_value, token, {"local.default": self.provider},
+        )
+        self.assertIs(result, expected)
+
+    def test_remote_worker_rejects_device_without_vaulted_credential(self):
+        with self.assertRaisesRegex(PermissionError, "securely stored credential"):
+            self.controller.run_remote_worker_once(
+                base_url="https://yuki.example", device_id="dev_" + "d" * 32,
+                model_id="local.default",
+            )
+
     def test_remote_pairing_and_jobs_require_live_local_session(self):
         calls = []
         remote = RemoteYukiOwnerClient(
