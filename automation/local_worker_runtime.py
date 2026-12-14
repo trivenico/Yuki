@@ -11,6 +11,8 @@ from pathlib import Path
 from secrets import token_urlsafe
 
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
+from automation.agent_activation import AgentActivationRegistry
+from automation.agent_health import AgentHealthStore
 from automation.specialist_worker import (
     SpecialistTaskWorker,
     build_handlers_from_provider_manager,
@@ -35,6 +37,8 @@ class LocalWorkerRuntime:
     coordinator: SpecialistAgentCoordinator
     operator_actor_id: str
     approval_session_id: str
+    activation_registry: AgentActivationRegistry | None = None
+    agent_health_store: AgentHealthStore | None = None
 
 
 def build_local_worker_runtime(
@@ -45,6 +49,8 @@ def build_local_worker_runtime(
     provider_preferences=None,
     allow_cloud: bool = False,
     health_store=None,
+    activation_registry: AgentActivationRegistry | None = None,
+    agent_health_store: AgentHealthStore | None = None,
     lease_seconds: int = 60,
     lease_renewal_interval_seconds: float | None = None,
     max_tasks_per_cycle: int = 3,
@@ -63,6 +69,10 @@ def build_local_worker_runtime(
         raise ValueError("provider_preferences and allow_cloud require provider_manager.")
     if health_store is not None and provider_manager is None:
         raise ValueError("health-aware specialist execution requires provider_manager.")
+    if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
+        raise TypeError("activation_registry must be an AgentActivationRegistry.")
+    if agent_health_store is not None and not isinstance(agent_health_store, AgentHealthStore):
+        raise TypeError("agent_health_store must be an AgentHealthStore.")
     if type(allow_cloud) is not bool:
         raise ValueError("allow_cloud must be a boolean.")
     root = Path(workspace).expanduser()
@@ -125,6 +135,7 @@ def build_local_worker_runtime(
         handlers=handlers,
         lease_seconds=lease_seconds,
         lease_renewal_interval_seconds=lease_renewal_interval_seconds,
+        activation_registry=activation_registry,
     )
     supervisor = WorkerSupervisor(
         runtime,
@@ -132,6 +143,7 @@ def build_local_worker_runtime(
         max_tasks_per_cycle=max_tasks_per_cycle,
         recovery_limit=10,
         max_workers=max_workers,
+        agent_health_store=agent_health_store,
     )
     return LocalWorkerRuntime(
         runtime=runtime,
@@ -139,4 +151,6 @@ def build_local_worker_runtime(
         coordinator=coordinator,
         operator_actor_id=LOCAL_OPERATOR_ACTOR,
         approval_session_id=token_urlsafe(32),
+        activation_registry=activation_registry,
+        agent_health_store=agent_health_store,
     )
