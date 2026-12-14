@@ -184,6 +184,7 @@ class ControllerTests(unittest.TestCase):
         class Supervisor:
             running = True
             health = SimpleNamespace(status="running")
+            def start(self): return None
             def stop(self, *, timeout=None):
                 calls.append(("stop", timeout))
                 return False
