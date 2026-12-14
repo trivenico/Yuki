@@ -104,3 +104,14 @@ At this refresh, the branch remains 6 commits behind main and 1,033 commits ahea
 Latest integration head: `8fa29ed40479997bc25202de5662a4ba97559927`; PR #1498 reports 298 changed files, open/draft/mergeable. Its actual base is `cli/brain-command-surface`; comparison against that base is 933 commits ahead and 0 behind. A separate comparison against `main` reports 1,038 ahead and 6 behind, so do not confuse the PR's base-branch mergeability with synchronization against main.
 
 On this exact head, the durable workflow store tests and dependency manifest audit have completed successfully. Workflow engine safety tests completed successfully. Execution evidence staging was queued/pending, and the 13-job Yuki quality matrix was still running/queued (Ubuntu Python 3.11 had started). No conclusion is claimed for the full matrix or the new learning/model-registry tests until their exact jobs finish. No local tests were run in this environment.
+
+
+## Owner-scoped learning CI correction — 14 December 2026
+
+The exact PR #1498 head before this correction was `5e0cd08e365e3a7bd8ba2d3ec379a69d9baf79c5`. Its `task-owner-isolation` workflow failed in two local-worker learning tests: the tests directly claimed queued tasks without passing the owner filter, while the runtime correctly creates owner-scoped workflow rows. The claim returned `None`, and the tests dereferenced `claimed.version`.
+
+Corrected `tests/test_local_worker_runtime.py` to pass the configured local operator owner to all three learning-test claims. This is a test-fixture correction; production owner scoping is unchanged. The correction commit is `90851c8745cb364927cd2765db16f871acde696d`. Exact-head CI has not yet been returned for this new commit. The prior failed run is not considered cleared until the rerun passes.
+
+At the latest repository check, PR #1498 remains open/draft/mergeable with 298 changed files. Comparison against `main` reports 1,039 commits ahead and 6 behind. Several exact-head jobs from the preceding run passed (including workflow safety, durable workflow storage, dependency audit, worker fleet, specialist activation, launcher, and wake-word checks); quality gates and some integration jobs remained queued or in progress. The owner-isolation job failed as described above. No local tests were executed in this environment.
+
+Legacy PR #1388 was rechecked: it remains open/draft and stacked on #1380. Its optional task outcome callback has been selectively integrated into the consolidated branch, but the legacy PR itself is not merged. Keep reconciling legacy stacks by dependency and semantics; do not merge divergent branches wholesale.
