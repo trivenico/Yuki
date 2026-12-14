@@ -114,3 +114,12 @@ For commit `161fa8d962f2415cfc0c88337162845bac589fc4`, the full Python 3.11 unit
 - Added these findings and explicit acceptance requirements to `docs/LEGACY_PR_INTEGRATION_BACKLOG.md` in commit `70f86e930ebd76fb495a9df3847863180b42bbfd`.
 - On that exact commit, Dependency manifest audit, Durable workflow store tests, Execution evidence staging tests, and Workflow engine safety tests completed successfully. The Yuki quality-gates workflow was queued at the latest poll. The prior head's three full Python 3.11 jobs eventually ended cancelled; the installed CLI matrix and Qt offscreen smoke test passed. The full suite is therefore still not green.
 - No local test execution, Windows installation acceptance, Oracle deployment, backup/restore drill, independent security review, or production sandbox attestation is claimed. Release readiness remains **NOT READY**.
+
+## Exact-head CI and branch integration snapshot — 14 December 2026
+
+- Provider-selection CLI test head: `89876c961e8020a4e5e90985c25552549b1d0c71`.
+- The push-triggered focused workflows reported success for durable workflow-store tests, execution-evidence staging, dependency-manifest audit, workflow-engine safety, and persistent skill approval/quarantine.
+- The push-triggered `Yuki quality gates` run (`49226077960`) was still running when inspected. Its Windows and macOS Python 3.11 full-suite jobs were in progress; the Ubuntu Python 3.11 full-suite job was cancelled by the runner. Installed-CLI matrix jobs and the Ubuntu Qt offscreen desktop smoke test had succeeded.
+- The pull-request-triggered quality-gates run (`49226086625`) showed the same pattern at inspection: Windows/macOS full suites in progress, Ubuntu full suite cancelled, while installed-CLI matrix and Qt smoke jobs succeeded. Do not count either broad quality-gates run as green.
+- The latest compare against `main` reports a diverged history: 769 commits ahead and 6 behind. Do not merge or rebase blindly. Reconcile the six incoming commits on a dedicated integration step, then rerun the full cross-platform suite.
+- No local test execution is claimed. No production readiness gate is closed by this snapshot.
