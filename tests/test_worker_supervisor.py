@@ -415,6 +415,40 @@ class WorkerSupervisorTests(unittest.TestCase):
             supervisor.run_cycle()
 
 
+    def test_close_wakes_run_forever_waiting_on_external_stop_event(self):
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="shutdown-wakeup-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": lambda request: "Report: " + request},
+        )
+        supervisor = WorkerSupervisor(self.runtime, worker)
+        external_stop = Event()
+        health_published = Event()
+        outcome = {}
+
+        def publish(health):
+            if health.status == "running":
+                health_published.set()
+
+        thread = Thread(target=lambda: outcome.setdefault(
+            "health",
+            supervisor.run_forever(
+                stop_event=external_stop,
+                idle_interval_seconds=30,
+                on_health=publish,
+            ),
+        ))
+        thread.start()
+        self.assertTrue(health_published.wait(2), "worker did not start")
+        supervisor.close()
+        thread.join(2)
+
+        self.assertFalse(thread.is_alive(), "close did not wake the idle worker loop")
+        self.assertTrue(supervisor.closed)
+        self.assertEqual(outcome["health"].status, "stopped")
+        self.assertEqual(outcome["health"].stopped_reason, "shutdown")
+
+
     def test_close_from_active_cycle_fails_fast_instead_of_deadlocking(self):
         self.create_task("self-close-guard")
         supervisor_holder = {}
