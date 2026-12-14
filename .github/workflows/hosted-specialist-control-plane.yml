@@ -56,6 +56,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install declared runtime dependencies
+        run: python -m pip install -e .
       - name: Compile hosted specialist runtime and API
         run: python -m compileall -q automation/hosted_specialist_runtime.py api/agents.py api/launcher.py api/runtime.py
       - name: Test hosted specialist composition
