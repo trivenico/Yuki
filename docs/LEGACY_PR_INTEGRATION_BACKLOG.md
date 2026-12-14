@@ -321,3 +321,25 @@ A further review of closed PR #1348 found two remaining API-boundary gaps:
 Commits: `bef7646` (generation-fenced API removal), `8773628` (stale disconnect regression), `5a00147` and `dfe8941` (strict header parsing), `99dacd7` and `fd56124` (duplicate-header regressions).
 
 Remaining #1348 follow-ups are still open: OAuth transaction verifier/nonce ciphertext associated-data binding, a verified production purge schedule for expired OAuth transactions, and request-level login rate limiting at the HTTP edge. Sensitive inference payload/result encryption at rest also remains a production data-protection decision. These are not claimed complete.
+
+
+## Follow-up recovery: OAuth transaction binding and auth authorization versions (2026-12-14)
+
+A patch-level review of historical PR #1376 found a missing authorization-version migration in the current authentication service. Recovered:
+
+- `AuthenticatedUser` now carries `authorization_version`.
+- Existing `auth_users` databases are migrated with a default version of 1.
+- A SQLite trigger increments the version whenever role or disabled state changes; the version is returned by authentication, session resolution, and user listing.
+- Regression coverage verifies role-change and disable transitions increment the version and that disabled sessions are rejected.
+
+The same review recovered an OAuth transaction-storage hardening item previously tracked as outstanding:
+
+- New PKCE verifier and OIDC nonce ciphertexts now contain an encrypted, versioned envelope bound to the HMAC digests of state, owner and session, plus a distinct field purpose. Ciphertext copied across transactions or between verifier/nonce columns fails closed.
+- OAuth transaction SQLite storage now uses the private-file path preparation helper.
+- Regression tests cover verifier ciphertext swapping and cross-purpose nonce substitution.
+
+Legacy ciphertext rows remain readable for backward compatibility until they expire; they do not receive the new inner binding protection. The maximum transaction TTL bounds that compatibility window. The host-provided cipher must still provide authenticated encryption; the inner envelope is defense in depth, not a replacement for AEAD.
+
+Commits: `c21f460` (bound envelopes), `97197c1` (swap tests), `1ea1082` (private SQLite path), `a24da08` (authorization version migration), `67e2f18` (authorization-version regression), `b04d0c1` (deterministic swap test).
+
+Still open: operational scheduling and monitoring of `purge_expired`, HTTP-edge login rate limiting, encryption-at-rest policy for inference job payloads/results, and full audit of PR #1376 integration. Authorization-version exposure is restored, but each protected consumer must explicitly compare/revalidate versions; presence of the field alone does not prove every consumer is fenced.
