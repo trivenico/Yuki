@@ -27,6 +27,7 @@ _RULES = (
     (re.compile(r"^/v1/evaluations/runs(?:/|$)"), "evaluation-run", 10, 300),
     (re.compile(r"^/v1/events(?:/|$)"), "event-inbox", 60, 60),
     (re.compile(r"^/v1/memory(?:/|$)"), "owner-memory", 30, 60),
+    (re.compile(r"^/v1/learning(?:/|$)"), "owner-learning", 20, 60),
     (re.compile(r"^/v1/(?:agents|agent-manifests|agent-deployments|agent-activations)(?:/|$)"),
      "agent-management", 30, 60),
 )
