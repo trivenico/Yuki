@@ -767,3 +767,11 @@ These additions remain in the existing integration PR #1498. Exact-head CI must 
 - Added consent-write serialization tests. A revocation that acquires/commits the consent lock before a task signal prevents that signal from being persisted.
 - Recovered a hardened artifact verifier from the intent of #794/#797: `core.model_registry`, focused integrity/provenance tests, `yuki model-verify` and model-program docs. Verification does not load weights, train, infer or activate.
 - The local task integration is active only in the local worker composition; hosted API task execution still does not compose the unified TaskRuntime. The API learning endpoints expose controls and aggregates but are not a remote task executor.
+
+
+## Installed distribution regression — learning package (2026-12-14)
+
+- The installed-CLI matrix on integration commit `c0177bccb4f41d70956d65d3f2107d5162050fc8` exposed that the source-tree learning package was missing from the explicit setuptools package allowlist. `yuki doctor` failed during CLI import on Linux and Windows with `ModuleNotFoundError: learning`.
+- Recovered package wiring by adding `learning*` to `[tool.setuptools.packages.find].include` in `pyproject.toml` (commit `729a48c`), and added a packaging contract assertion in `tests/test_cli_packaging.py` (commit `4da2439`).
+- The broad installed-CLI matrix has been retriggered. The fix is not considered validated until the installed-wheel jobs pass on supported Python/OS combinations.
+- This demonstrates that source-tree tests alone are insufficient: release validation must install the built wheel into a clean environment and exercise the real console script.
