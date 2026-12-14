@@ -932,11 +932,12 @@ class YukiCliTests(unittest.TestCase):
             def generate(self, prompt):
                 raise RuntimeError("private API response and secret")
 
+        provider = FailingProvider()
         output = []
         code = run_cli(
             ["provider-test"],
             config_loader=lambda: {},
-            provider_factory=lambda config: FailingProvider(),
+            provider_factory=lambda config: provider,
             output_fn=output.append,
         )
         self.assertEqual(code, 4)
