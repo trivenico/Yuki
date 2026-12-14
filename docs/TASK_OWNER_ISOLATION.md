@@ -24,7 +24,9 @@ lists, and optional worker claims.
   a per-user desktop worker.
 - A supervisor must use the same `recovery_owner_id` as the worker claim owner.
   Expired-lease recovery filters by that owner digest, so one user's recovery
-  cycle cannot interrupt another user's running tasks.
+  cycle cannot interrupt another user's running tasks. The same owner digest
+  is required atomically by the storage-layer lease-renewal and terminal
+  completion/failure updates, not just by the initial task claim.
 - The local single-user runtime binds both claim and recovery to
   `LOCAL_OPERATOR_ACTOR` explicitly.
 - Rows created before owner scoping have a null owner digest. They remain
@@ -60,7 +62,9 @@ user tasks.
 The desktop controller replaces the startup-time owner resolver with a
 session-bound callback tied to its exact AuthenticatedDesktopIdentity. If that
 session expires, logs out, or another account signs in, the callback returns
-no owner and the worker stops claiming additional tasks. The supervisor
+no owner and the worker stops claiming additional tasks. The owner captured at
+claim time is also passed to lease heartbeats and terminal writes, and SQLite
+checks it in the same conditional update as the lease/version fence. The supervisor
 resolves the owner once for expired-lease recovery, and the worker resolves
 again before every claim. A supervisor cycle lock rejects overlapping
 user-triggered cycles.
