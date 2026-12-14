@@ -488,3 +488,17 @@ Continue using `architecture/shared-yuki-application-runtime` as the consolidati
 
 - On `fc9e0b3f44eb1475c2d114f4aa184779b2600f89`, the specialist read-tool integration, supervised recovery, provider worker, hosted control plane, desired-state deployment, durable event inbox, skill quarantine, workflow safety, and desktop wake-word UI workflows all completed successfully.
 - The full quality-gates run reached its platform matrix: installed CLI jobs for Python 3.10–3.12 across Windows/macOS/Linux passed, and the Qt offscreen smoke test passed. At the latest inspection, the full Python 3.11 suite jobs on Windows, macOS, and Linux were still running. Do not mark the full suite green until all three complete.
+
+
+## Branch integration risk — 2026-12-14
+
+A fresh comparison of `architecture/shared-yuki-application-runtime` against `main` reports **763 commits ahead and 6 commits behind**, with a diverged history. The comparison includes the expected shared-runtime, specialist-control-plane, worker-fleet, desktop, provider, security, and documentation work, but this branch must not be merged as a simple fast-forward.
+
+Before release integration:
+- Rebase or merge the six current `main` commits into a dedicated integration branch and resolve conflicts by preserving the shared-runtime boundaries.
+- Re-run the complete quality workflow after conflict resolution; focused workflow successes from the pre-integration head are not evidence for the rebased tree.
+- Review the six incoming `main` commits for changes to launcher, provider setup, migrations, dependency manifests, and security-sensitive APIs.
+- Keep `main.py` as a lazy surface dispatcher. Do not move provider, API, desktop, worker, or specialist composition into the launcher.
+- Do not mark PR #1498 ready or merge it while the history is diverged and the full quality workflow remains cancelled/incomplete.
+
+The comparison is a branch-level snapshot, not a claim that every historical PR has been recovered. The backlog remains selective: each capability must be reviewed with its dependency chain, platform behavior, tests, and activation defaults before porting.
