@@ -93,9 +93,9 @@ def read_bounded_regular_file(
         from ctypes import wintypes
 
         GENERIC_READ = 0x80000000
+        # Deny concurrent write/delete opens while this handle is pinned.
+        # If another process already holds an incompatible handle, fail closed.
         FILE_SHARE_READ = 0x00000001
-        FILE_SHARE_WRITE = 0x00000002
-        FILE_SHARE_DELETE = 0x00000004
         OPEN_EXISTING = 3
         FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
         FILE_FLAG_SEQUENTIAL_SCAN = 0x08000000
@@ -126,7 +126,7 @@ def read_bounded_regular_file(
 
         handle = create_file(
             str(target), GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_SHARE_READ,
             None, OPEN_EXISTING,
             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN,
             None,
