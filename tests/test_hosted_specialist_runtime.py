@@ -48,6 +48,7 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
             self.assertEqual(len(agents), 104)
             self.assertEqual(len(runtime.activation_registry.handler_bindings), 104)
             self.assertEqual(runtime.manifest_store.list(), ())
+            self.assertEqual(runtime.health_store.snapshot(), ())
             self.assertEqual(runtime.tool_audit_store.get_status()["entries"], 0)
             with self.assertRaises(PermissionError):
                 runtime.task_runtime.enqueue(
