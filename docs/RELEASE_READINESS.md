@@ -145,10 +145,13 @@ No local test execution is claimed. The 30 successful workflows are focused chec
 
 ## Current integration checkpoint — 2026-12-14
 
-The latest branch head is `67383913becc09ca7a42aa72c130330c2024bc4f`. Its focused pull-request workflow matrix has 32 runs: 28 completed successfully and 4 remain in progress at the time of this checkpoint. The in-progress checks are the broad quality gates and platform-specific Windows/Ubuntu/macOS jobs; do not describe this matrix as fully green until they complete. In particular, Windows specialist worker and specialist read-tool jobs are still running, so Linux/macOS success is not Windows acceptance.
+The latest code head checked is `67383913becc09ca7a42aa72c130330c2024bc4f`. Its focused pull-request workflow matrix had 32 runs: 31 completed successfully and the broad `Yuki quality gates` run was cancelled. The specialist worker and specialist read-tool jobs completed successfully on Ubuntu, macOS, and Windows. Installed CLI checks passed on Python 3.10, 3.11, and 3.12 across Ubuntu, Windows, and macOS; the Ubuntu Qt offscreen smoke test also passed. A cancelled broad quality gate is not a pass, and this is not evidence of full end-to-end product acceptance.
 
 The comparison with `main` is **780 commits ahead and 6 behind** across 254 changed files. PR #1498 currently targets `cli/brain-command-surface`, not `main`; this is a material integration constraint. Its base relationship must be reconciled deliberately before proposing a mainline release. Do not change the PR base or merge the six incoming commits without reviewing ancestry, migrations, workflows, and the full test matrix.
 
 The latest CI run confirms focused checks for the worker service, supervised fleet, specialist activation, durable task/workflow stores, bounded orchestration, provider integration, skill quarantine, specialist manifest, authorized read tools on Linux/macOS, desktop wake-word UI, and capability manifest. Windows variants and the broad quality gates remain in progress. No local execution or target-machine acceptance is claimed.
 
 The WSL2 guide describes the supported development path for the shared Python core; it is not evidence that Windows-host device/audio integration, Windows secure workspace access, or the complete desktop product has passed acceptance. Privileged workspace reads remain disabled where the platform-specific security implementation is not verified. Production release remains **NOT READY**.
+
+
+The documentation-only follow-up commits after this tested code head do not alter the tested application code, but their commit-level workflows have not been represented as a new full code validation run. Re-run the broad quality gate on the final merge candidate after integration.
