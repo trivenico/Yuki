@@ -448,6 +448,24 @@ def run() -> int:
             except Exception as exc:
                 self.signals.finished.emit(None, exc, self.session, self)
 
+    class CloudWorkerSignals(QObject):
+        finished = Signal(object, object)
+
+    class CloudWorker(QRunnable):
+        """Execute one explicitly requested cloud operation off the Qt event thread."""
+
+        def __init__(self, operation):
+            super().__init__()
+            self.operation = operation
+            self.signals = CloudWorkerSignals()
+
+        @Slot()
+        def run(self):
+            try:
+                self.signals.finished.emit(self.operation(), None)
+            except Exception as exc:
+                self.signals.finished.emit(None, exc)
+
     class PlanWorkerSignals(QObject):
         finished = Signal(object, object)
 
@@ -753,6 +771,85 @@ def run() -> int:
             event_refresh.clicked.connect(self._refresh_events)
             events_layout.addWidget(event_refresh)
             tabs.addTab(events_page, "Events")
+
+            cloud_page = QWidget()
+            cloud_layout = QVBoxLayout(cloud_page)
+            cloud_layout.addWidget(QLabel(
+                "Connect this desktop to a Yuki cloud account over HTTPS. "
+                "Pairing and remote inference are explicit owner actions."
+            ))
+            self.cloud_base_url = QLineEdit()
+            self.cloud_base_url.setPlaceholderText("https://yuki.example")
+            self.cloud_username = QLineEdit()
+            self.cloud_username.setPlaceholderText("Cloud account username")
+            self.cloud_password = QLineEdit()
+            self.cloud_password.setEchoMode(QLineEdit.Password)
+            self.cloud_password.setPlaceholderText("Cloud account password")
+            cloud_layout.addWidget(self.cloud_base_url)
+            cloud_layout.addWidget(self.cloud_username)
+            cloud_layout.addWidget(self.cloud_password)
+            cloud_connect_row = QHBoxLayout()
+            self.cloud_connect_button = QPushButton("Connect cloud account")
+            self.cloud_connect_button.clicked.connect(self._connect_cloud)
+            self.cloud_disconnect_button = QPushButton("Disconnect cloud account")
+            self.cloud_disconnect_button.clicked.connect(self._disconnect_cloud)
+            cloud_connect_row.addWidget(self.cloud_connect_button)
+            cloud_connect_row.addWidget(self.cloud_disconnect_button)
+            cloud_layout.addLayout(cloud_connect_row)
+            self.cloud_challenge_button = QPushButton("Create device-pairing challenge")
+            self.cloud_challenge_button.clicked.connect(self._create_cloud_challenge)
+            cloud_layout.addWidget(self.cloud_challenge_button)
+            self.cloud_pair_code = QLineEdit()
+            self.cloud_pair_code.setPlaceholderText("Pairing code from the device")
+            self.cloud_device_name = QLineEdit()
+            self.cloud_device_name.setPlaceholderText("Friendly device name")
+            self.cloud_pair_button = QPushButton("Pair this device")
+            self.cloud_pair_button.clicked.connect(self._pair_cloud_device)
+            cloud_layout.addWidget(self.cloud_pair_code)
+            cloud_layout.addWidget(self.cloud_device_name)
+            cloud_layout.addWidget(self.cloud_pair_button)
+            self.cloud_device_id = QLineEdit()
+            self.cloud_device_id.setPlaceholderText("Device ID (for list/revoke)")
+            cloud_device_row = QHBoxLayout()
+            self.cloud_list_devices_button = QPushButton("List paired devices")
+            self.cloud_list_devices_button.clicked.connect(self._list_cloud_devices)
+            self.cloud_revoke_device_button = QPushButton("Revoke device")
+            self.cloud_revoke_device_button.clicked.connect(self._revoke_cloud_device)
+            cloud_device_row.addWidget(self.cloud_list_devices_button)
+            cloud_device_row.addWidget(self.cloud_revoke_device_button)
+            cloud_layout.addWidget(self.cloud_device_id)
+            cloud_layout.addLayout(cloud_device_row)
+            self.cloud_model_id = QLineEdit()
+            self.cloud_model_id.setPlaceholderText("Model ID")
+            self.cloud_input_text = QLineEdit()
+            self.cloud_input_text.setMaxLength(64000)
+            self.cloud_input_text.setPlaceholderText("Remote inference input")
+            cloud_layout.addWidget(self.cloud_model_id)
+            cloud_layout.addWidget(self.cloud_input_text)
+            cloud_job_id = QHBoxLayout()
+            self.cloud_submit_button = QPushButton("Submit remote inference")
+            self.cloud_submit_button.clicked.connect(self._submit_cloud_inference)
+            self.cloud_job_id = QLineEdit()
+            self.cloud_job_id.setPlaceholderText("Inference job ID")
+            self.cloud_get_job_button = QPushButton("Check job")
+            self.cloud_get_job_button.clicked.connect(self._get_cloud_inference)
+            self.cloud_cancel_job_button = QPushButton("Cancel job")
+            self.cloud_cancel_job_button.clicked.connect(self._cancel_cloud_inference)
+            cloud_job_id.addWidget(self.cloud_submit_button)
+            cloud_layout.addWidget(self.cloud_job_id)
+            cloud_layout.addLayout(cloud_job_id)
+            cloud_actions = QHBoxLayout()
+            cloud_actions.addWidget(self.cloud_get_job_button)
+            cloud_actions.addWidget(self.cloud_cancel_job_button)
+            cloud_layout.addLayout(cloud_actions)
+            self.cloud_status = QLabel("Cloud is disconnected. No remote task runs without an explicit action.")
+            self.cloud_status.setWordWrap(True)
+            cloud_layout.addWidget(self.cloud_status)
+            self.cloud_result = QPlainTextEdit()
+            self.cloud_result.setReadOnly(True)
+            self.cloud_result.setPlaceholderText("Cloud operation results and pairing challenge appear here.")
+            cloud_layout.addWidget(self.cloud_result, 1)
+            tabs.addTab(cloud_page, "Cloud")
 
             backup_page = QWidget()
             backup_layout = QVBoxLayout(backup_page)
@@ -1432,6 +1529,162 @@ Updated: {task.updated_at}"
                 self.chat_status.setText("Task list unavailable (" + type(exc).__name__ + ").")
                 if isinstance(exc, PermissionError):
                     self._return_to_login()
+
+        def _run_cloud_action(self, operation, description: str):
+            if self.controller is None or self.busy:
+                return
+            self.busy = True
+            for control in (
+                self.cloud_connect_button, self.cloud_disconnect_button,
+                self.cloud_challenge_button, self.cloud_pair_button,
+                self.cloud_list_devices_button, self.cloud_revoke_device_button,
+                self.cloud_submit_button, self.cloud_get_job_button,
+                self.cloud_cancel_job_button,
+            ):
+                control.setEnabled(False)
+            self.cloud_status.setText(description)
+            worker = CloudWorker(operation)
+            worker.signals.finished.connect(self._cloud_action_finished)
+            self._cloud_worker = worker
+            self.pool.start(worker)
+
+        @Slot(object, object)
+        def _cloud_action_finished(self, result, error):
+            self.busy = False
+            self._cloud_worker = None
+            controls = (
+                self.cloud_connect_button, self.cloud_disconnect_button,
+                self.cloud_challenge_button, self.cloud_pair_button,
+                self.cloud_list_devices_button, self.cloud_revoke_device_button,
+                self.cloud_submit_button, self.cloud_get_job_button,
+                self.cloud_cancel_job_button,
+            )
+            for control in controls:
+                control.setEnabled(self.controller is not None)
+            if error is not None:
+                self.cloud_status.setText(
+                    "Cloud operation failed (" + type(error).__name__ + ")."
+                )
+                if isinstance(error, PermissionError):
+                    self._return_to_login()
+                return
+            import json
+            self.cloud_result.setPlainText(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+            self.cloud_status.setText("Cloud operation completed.")
+            if isinstance(result, dict):
+                job = result.get("job")
+                if isinstance(job, dict) and isinstance(job.get("job_id"), str):
+                    self.cloud_job_id.setText(job["job_id"])
+                device = result.get("device")
+                if isinstance(device, dict) and isinstance(device.get("device_id"), str):
+                    self.cloud_device_id.setText(device["device_id"])
+                if isinstance(result.get("device_id"), str):
+                    self.cloud_device_id.setText(result["device_id"])
+
+        def _connect_cloud(self):
+            base_url = self.cloud_base_url.text().strip()
+            username = self.cloud_username.text().strip()
+            password = self.cloud_password.text()
+            if not base_url or not username or not password:
+                self.cloud_status.setText("Enter the cloud HTTPS URL, username and password.")
+                return
+            self.cloud_password.clear()
+            self._run_cloud_action(
+                lambda: self.controller.connect_remote_cloud(base_url, username, password),
+                "Authenticating cloud account…",
+            )
+
+        def _disconnect_cloud(self):
+            self._run_cloud_action(
+                self.controller.disconnect_remote_cloud, "Disconnecting cloud account…"
+            )
+
+        def _create_cloud_challenge(self):
+            self._run_cloud_action(
+                self.controller.create_remote_pairing_challenge,
+                "Creating a one-time device-pairing challenge…",
+            )
+
+        def _pair_cloud_device(self):
+            code = self.cloud_pair_code.text().strip()
+            name = self.cloud_device_name.text().strip()
+            if not code or not name:
+                self.cloud_status.setText("Enter the pairing code and a friendly device name.")
+                return
+            self._run_cloud_action(
+                lambda: self.controller.pair_remote_device(code, name),
+                "Pairing device and storing its credential in the OS vault…",
+            )
+
+        def _list_cloud_devices(self):
+            self._run_cloud_action(
+                self.controller.list_remote_devices, "Loading paired devices…"
+            )
+
+        def _revoke_cloud_device(self):
+            device_id = self.cloud_device_id.text().strip()
+            if not device_id:
+                self.cloud_status.setText("Enter a device ID to revoke.")
+                return
+            answer = QMessageBox.question(
+                self, "Revoke cloud device",
+                "Revoke this device's cloud credential and remove its local vault entry?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.revoke_remote_device(device_id),
+                "Revoking device…",
+            )
+
+        def _submit_cloud_inference(self):
+            model_id = self.cloud_model_id.text().strip()
+            device_id = self.cloud_device_id.text().strip()
+            input_text = self.cloud_input_text.text()
+            if not model_id or not device_id or not input_text.strip():
+                self.cloud_status.setText("Enter a model ID, paired device ID and inference input.")
+                return
+            answer = QMessageBox.question(
+                self, "Submit remote inference",
+                "Send this input to the selected cloud device now?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.submit_remote_inference(
+                    model_id=model_id, device_id=device_id, input_text=input_text,
+                ),
+                "Submitting explicitly approved remote inference…",
+            )
+
+        def _get_cloud_inference(self):
+            job_id = self.cloud_job_id.text().strip()
+            if not job_id:
+                self.cloud_status.setText("Enter an inference job ID.")
+                return
+            self._run_cloud_action(
+                lambda: self.controller.get_remote_inference(job_id),
+                "Loading remote inference status…",
+            )
+
+        def _cancel_cloud_inference(self):
+            job_id = self.cloud_job_id.text().strip()
+            if not job_id:
+                self.cloud_status.setText("Enter an inference job ID.")
+                return
+            answer = QMessageBox.question(
+                self, "Cancel remote inference",
+                "Cancel this remote inference job?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.cancel_remote_inference(job_id),
+                "Cancelling remote inference…",
+            )
 
         def _refresh_events(self):
             if self.controller is None:
