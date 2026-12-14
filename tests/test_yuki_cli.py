@@ -1,5 +1,6 @@
 import json
 import unittest
+from contextlib import closing
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -1064,15 +1065,18 @@ class YukiCliTests(unittest.TestCase):
                 output = []
                 self.assertEqual(run_cli(["knowledge", "init"], output_fn=output.append), 0)
                 database = Path(json.loads(output[0])["database"])
-                with sqlite3.connect(database) as connection:
+                # sqlite3.Connection's context manager commits but does not close
+                # the Windows file handle; close explicitly before TemporaryDirectory cleanup.
+                with closing(sqlite3.connect(database)) as connection:
                     connection.execute("PRAGMA user_version=999")
+                    connection.commit()
                 output.clear()
                 code = run_cli(["knowledge", "verify"], output_fn=output.append)
                 self.assertEqual(code, 3)
                 report = json.loads(output[0])
                 self.assertEqual(report["status"], "needs_attention")
                 self.assertEqual(report["schema_version"], 999)
-                with sqlite3.connect(database) as connection:
+                with closing(sqlite3.connect(database)) as connection:
                     self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
 
     def test_knowledge_verify_reports_missing_database_without_creating_it(self):
