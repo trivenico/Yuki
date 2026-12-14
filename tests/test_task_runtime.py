@@ -372,6 +372,22 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.list_tasks(actor_id="alice"), [])
 
 
+    def test_task_owner_digest_is_immutable_in_storage(self):
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="immutable-owner",
+            name="owner-bound", steps=self.steps,
+        )
+        with self.assertRaises(Exception):
+            with self.store._connect() as db:
+                db.execute(
+                    "UPDATE workflow_runs SET owner_hash=? WHERE run_id=?",
+                    (self.store.owner_digest("bob"), task.task_id),
+                )
+        self.assertEqual(
+            self.store.get_for_owner(task.task_id, owner_id="alice").owner_hash,
+            self.store.owner_digest("alice"),
+        )
+
     def test_worker_claim_can_be_restricted_to_one_owner(self):
         runtime = TaskRuntime(
             self.store,
