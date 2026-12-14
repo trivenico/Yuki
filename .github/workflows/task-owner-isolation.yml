@@ -5,6 +5,11 @@ on:
     paths:
       - "automation/workflow_store.py"
       - "automation/task_runtime.py"
+      - "automation/specialist_worker.py"
+      - "automation/worker_supervisor.py"
+      - "automation/local_worker_runtime.py"
+      - "tests/test_worker_supervisor.py"
+      - "tests/test_local_worker_runtime.py"
       - "tests/test_task_runtime.py"
       - ".github/workflows/task-owner-isolation.yml"
   pull_request:
@@ -31,6 +36,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile task runtime
-        run: python -m py_compile automation/workflow_store.py automation/task_runtime.py
-      - name: Run durable task runtime tests
-        run: python -m unittest discover -s tests -p "test_task_runtime.py" -v
+        run: python -m py_compile automation/workflow_store.py automation/task_runtime.py automation/specialist_worker.py automation/worker_supervisor.py automation/local_worker_runtime.py
+      - name: Run owner-scoped task and worker tests
+        run: |
+          python -m unittest discover -s tests -p "test_task_runtime.py" -v
+          python -m unittest discover -s tests -p "test_worker_supervisor.py" -v
+          python -m unittest discover -s tests -p "test_local_worker_runtime.py" -v
