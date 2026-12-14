@@ -201,3 +201,12 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 - The preceding desktop lifecycle commit `7a0364adbfca9a5dd77ca3e253209bd9995deee6` had 20 focused workflows completed successfully, including desktop wake-word UI, durable event inbox, specialist activation, provider worker integration, authentication security, and worker fleet lifecycle. Twelve deeper workflows, including the broad quality gate, were still running at that snapshot.
 - `main.py` was re-inspected and remains the lazy canonical dispatcher: explicit arguments dispatch to `yuki_cli.run_cli`; no arguments dispatch to `integrated_terminal.main`. Desktop, API, voice, provider, and specialist composition remains in their respective runtime modules. No unnecessary entrypoint rewrite was made.
 - The current PR #1498 remains draft and targets `cli/brain-command-surface`. Latest branch comparison at this batch start was 793 commits ahead / 6 behind `main`, with 254 changed paths. Integration must remain controlled; do not merge this diverged branch directly.
+
+## Engineering batch — wake long-running workers during shutdown (14 December 2026)
+
+- Fixed `WorkerSupervisor.run_forever()` idle/backoff waits so normal supervisor shutdown wakes the loop promptly, even when the caller supplied a separate external stop event. A private shutdown event is signalled before close waits for active work to drain; the default wait observes both stop sources.
+- Added `test_close_wakes_run_forever_waiting_on_external_stop_event` to cover the previously hanging idle-worker shutdown case.
+- Commits: `6ee9d758aa4179161f6900bb9fc183fce7941468` (shutdown wake-up) and `7e9b02da9d1717b0a08134e8563d3daaee0ec213` (regression test).
+- Exact-head CI for the test commit was still queued/in progress when inspected. No local test run or CI pass is claimed for this batch.
+- Current PR #1498 head at inspection: `7e9b02da9d1717b0a08134e8563d3daaee0ec213`; base remains `cli/brain-command-surface`. Compare against `main`: 799 commits ahead, 6 behind, 254 changed paths. The branch remains too divergent for a blind merge.
+- `main.py` remains the lightweight lazy dispatcher; runtime service construction remains in the dedicated desktop/shared-runtime modules.
