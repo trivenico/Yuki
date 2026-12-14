@@ -81,13 +81,22 @@ class WorkerSupervisor:
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
         self._cycle_lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._cycle_thread_id: int | None = None
+        self._closing = False
         self._closed = False
 
     @property
     def closed(self) -> bool:
-        """Whether shutdown has fenced this supervisor against new cycles."""
-        return self._closed
+        """Whether all supervisor cycles have drained and shutdown completed."""
+        with self._state_lock:
+            return self._closed
+
+    @property
+    def closing(self) -> bool:
+        """Whether shutdown has fenced new cycles and is draining active work."""
+        with self._state_lock:
+            return self._closing
 
     def close(self) -> None:
         """Fence new cycles and wait for any active cycle to drain.
@@ -97,10 +106,15 @@ class WorkerSupervisor:
         """
         # A handler must never synchronously close its own supervisor: that
         # would wait forever for the cycle lock it currently owns.
-        if self._cycle_thread_id == get_ident():
-            raise RuntimeError("worker supervisor cannot be closed from its active cycle.")
+        with self._state_lock:
+            if self._cycle_thread_id == get_ident():
+                raise RuntimeError("worker supervisor cannot be closed from its active cycle.")
+            if self._closed:
+                return
+            self._closing = True
         with self._cycle_lock:
-            self._closed = True
+            with self._state_lock:
+                self._closed = True
 
     def run_cycle(self, *, stop_event=None) -> WorkerCycleReport:
         """Run one bounded cycle; reject overlapping user-triggered executions.
@@ -108,15 +122,19 @@ class WorkerSupervisor:
         An optional stop event prevents new claims during graceful shutdown. Work
         already claimed is allowed to finish under its lease and ownership checks.
         """
-        if not self._cycle_lock.acquire(blocking=False):
-            raise RuntimeError("a worker cycle is already running.")
-        self._cycle_thread_id = get_ident()
-        try:
-            if self._closed:
+        # Reserve the cycle atomically against close(): once shutdown marks
+        # _closing, no new cycle may slip in while close waits for the active one.
+        with self._state_lock:
+            if self._closing or self._closed:
                 raise RuntimeError("worker supervisor is closed.")
+            if not self._cycle_lock.acquire(blocking=False):
+                raise RuntimeError("a worker cycle is already running.")
+            self._cycle_thread_id = get_ident()
+        try:
             return self._run_cycle(stop_event=stop_event)
         finally:
-            self._cycle_thread_id = None
+            with self._state_lock:
+                self._cycle_thread_id = None
             self._cycle_lock.release()
 
     def _run_cycle(self, *, stop_event=None) -> WorkerCycleReport:
