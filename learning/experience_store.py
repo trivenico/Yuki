@@ -132,13 +132,25 @@ class ExperienceStore:
         by_outcome = {name: 0 for name in sorted(_OUTCOMES)}
         by_task_type: dict[str, dict[str, int]] = {}
         training_eligible = 0
+        expected_fields = {
+            "task_type", "outcome", "strategy_id", "user_rating",
+            "model_training_eligible", "created_at",
+        }
         for item in records:
-            if (not isinstance(item, dict)
+            if (not isinstance(item, dict) or set(item) != expected_fields
                     or item.get("outcome") not in by_outcome
                     or item.get("task_type") not in _TASK_TYPES
                     or not isinstance(item.get("strategy_id"), str)
-                    or not _STRATEGIES.fullmatch(item["strategy_id"])):
+                    or not _STRATEGIES.fullmatch(item["strategy_id"])
+                    or type(item.get("model_training_eligible")) is not bool
+                    or not isinstance(item.get("created_at"), str)
+                    or not item["created_at"] or len(item["created_at"]) > 64):
                 raise ExperienceStoreError("experience record is malformed")
+            rating = item.get("user_rating")
+            if rating is not None and (
+                type(rating) is not int or not 1 <= rating <= 5
+            ):
+                raise ExperienceStoreError("experience record rating is malformed")
             by_outcome[item["outcome"]] += 1
             task_counts = by_task_type.setdefault(
                 item["task_type"], {name: 0 for name in sorted(_OUTCOMES)}
