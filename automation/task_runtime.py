@@ -61,13 +61,32 @@ class TaskRecord:
 class TaskRuntime:
     """Task-oriented API with idempotent enqueue and versioned progress events."""
 
-    def __init__(self, store: WorkflowRunStore, *, authorize: Callable[[str, str, str], bool] | None = None):
+    def __init__(
+        self, store: WorkflowRunStore, *,
+        authorize: Callable[[str, str, str], bool] | None = None,
+        learning_service: Any | None = None,
+    ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
         if authorize is not None and not callable(authorize):
             raise TypeError("authorize must be callable.")
+        if (learning_service is not None
+                and not callable(getattr(learning_service, "record_task_outcome", None))):
+            raise TypeError("learning_service must provide record_task_outcome().")
         self.store = store
         self.authorize = authorize
+        self.learning_service = learning_service
+
+    def _record_experience(self, actor: str, outcome: str) -> None:
+        """Record only a minimal task outcome after the durable transition commits."""
+        if self.learning_service is None:
+            return
+        try:
+            self.learning_service.record_task_outcome(actor, outcome)
+        except Exception:
+            # Learning is an optional side effect; it must never reverse or
+            # misreport an already committed task state transition.
+            return
 
     @staticmethod
     def _actor(actor_id: str) -> str:
@@ -313,6 +332,7 @@ class TaskRuntime:
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
         )
+        self._record_experience(actor, "success")
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
@@ -332,6 +352,7 @@ class TaskRuntime:
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
         )
+        self._record_experience(actor, "failure")
         return self._record(failed)
 
 
