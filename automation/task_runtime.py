@@ -315,14 +315,22 @@ class TaskRuntime:
                                      expected_version=expected_version)
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
-    def complete(self, *, actor_id: str, task_id: str, expected_version: int,
-                 worker_id: str, result: dict[str, Any] | list[Any]) -> TaskRecord:
+    def complete(
+        self, *, actor_id: str, task_id: str, expected_version: int,
+        worker_id: str, result: dict[str, Any] | list[Any],
+        learning_owner_id: str | None = None,
+    ) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:complete", task_id):
             raise PermissionError("task completion is not authorized.")
         run = self.store.get(task_id)
         if run is None:
             raise KeyError("task not found.")
+        learning_owner = None
+        if learning_owner_id is not None:
+            learning_owner = self._actor(learning_owner_id)
+            if run.owner_hash != self.store.owner_digest(learning_owner):
+                raise PermissionError("learning owner does not own this task.")
         if not isinstance(worker_id, str) or run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may complete a running task.")
         if not run.lease_expires_at or datetime.fromisoformat(run.lease_expires_at) < datetime.now(timezone.utc):
@@ -332,17 +340,25 @@ class TaskRuntime:
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
         )
-        self._record_experience(actor, "success")
+        if learning_owner is not None:
+            self._record_experience(learning_owner, "success")
         return self._record(completed)
 
-    def fail(self, *, actor_id: str, task_id: str, expected_version: int,
-             worker_id: str, error_code: str) -> TaskRecord:
+    def fail(
+        self, *, actor_id: str, task_id: str, expected_version: int,
+        worker_id: str, error_code: str, learning_owner_id: str | None = None,
+    ) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:fail", task_id):
             raise PermissionError("task failure update is not authorized.")
         run = self.store.get(task_id)
         if run is None:
             raise KeyError("task not found.")
+        learning_owner = None
+        if learning_owner_id is not None:
+            learning_owner = self._actor(learning_owner_id)
+            if run.owner_hash != self.store.owner_digest(learning_owner):
+                raise PermissionError("learning owner does not own this task.")
         if run.state != "running" or run.lease_owner != worker_id:
             raise WorkflowTransitionError("only the current worker may fail a running task.")
         if not isinstance(error_code, str) or not _CODE.fullmatch(error_code):
@@ -352,7 +368,8 @@ class TaskRuntime:
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
         )
-        self._record_experience(actor, "failure")
+        if learning_owner is not None:
+            self._record_experience(learning_owner, "failure")
         return self._record(failed)
 
 
