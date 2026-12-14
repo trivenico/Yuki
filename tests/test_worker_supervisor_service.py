@@ -92,7 +92,7 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
     def test_repeated_cycle_errors_back_off_and_stop_at_limit(self):
         delays = []
         calls = []
-        self.supervisor.run_cycle = lambda: (
+        self.supervisor.run_cycle = lambda **_kwargs: (
             calls.append(True), (_ for _ in ()).throw(RuntimeError("private failure"))
         )[1]
         snapshots = []
@@ -110,7 +110,7 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
 
     def test_authorization_failure_is_not_retried_without_bound(self):
         delays = []
-        self.supervisor.run_cycle = lambda: (_ for _ in ()).throw(PermissionError("secret"))
+        self.supervisor.run_cycle = lambda **_kwargs: (_ for _ in ()).throw(PermissionError("secret"))
         result = self.supervisor.run_forever(
             wait=delays.append, max_consecutive_errors=1,
         )
@@ -121,7 +121,7 @@ class WorkerSupervisorServiceTests(unittest.TestCase):
     def test_stop_before_start_does_not_run_cycle(self):
         stop = Event()
         stop.set()
-        self.supervisor.run_cycle = lambda: self.fail("must not execute after stop")
+        self.supervisor.run_cycle = lambda **_kwargs: self.fail("must not execute after stop")
         result = self.supervisor.run_forever(stop_event=stop)
         self.assertEqual(result.cycles, 0)
         self.assertEqual(result.stopped_reason, "stop_requested")
