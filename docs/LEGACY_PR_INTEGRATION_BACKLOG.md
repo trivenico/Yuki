@@ -289,3 +289,23 @@ Regression tests were extended for stale credential deletion and stale
 connection-registry removal. These changes are committed on the active stacked
 integration branch. Exact-head workflow results must be checked before treating
 them as validated; no local test execution is claimed.
+
+
+## Follow-up recovery: device revocation invalidates inference work
+
+Historical PR #1348 also contained an important device lifecycle guarantee that
+was absent from the active integration branch. It is now selectively restored:
+
+- Device revocation and cancellation of queued/running inference jobs occur in
+  one `BEGIN IMMEDIATE` SQLite transaction against the shared database.
+- Cancellation clears lease expiry and lease-token hashes, and records the
+  non-secret `device_revoked` error code.
+- A stale worker can no longer complete a job using a lease invalidated by
+  device revocation; subsequent device authentication is rejected.
+- A regression test exercises revocation while a job is running and checks
+  cancellation, lease invalidation, and rejection of the revoked device.
+
+This port relies on device pairing and inference jobs sharing the same SQLite
+database, as they do in the current runtime composition. Verify that invariant
+in all launch modes and run the targeted tests on the exact PR head before
+release. No local test execution is claimed.
