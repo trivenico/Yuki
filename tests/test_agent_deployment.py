@@ -127,6 +127,13 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
                 expected_generation=None, version="1.0.0", digest=self.approved["digest"],
             )
 
+    def test_desired_generation_is_bounded_before_sqlite_overflow(self):
+        with self.assertRaisesRegex(ValueError, "expected_generation_invalid"):
+            self.controller.set_desired(
+                actor_id="admin", agent_id="research", desired_state="stopped",
+                expected_generation=(2**63) - 1, now=self.now,
+            )
+
     def test_unmanaged_agent_and_bounded_audit(self):
         self.assertEqual(
             self.supervisor.reconcile(agent_id="unknown")["status"], "unmanaged",
