@@ -196,7 +196,7 @@ class AgentActivationRegistry:
         record, _ = self._approved_binding(agent_id, target_version, expected_digest)
         if not isinstance(expected_active_version, str) or not _VERSION.fullmatch(expected_active_version):
             raise ValueError("expected_active_version_invalid")
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        timestamp = _utc_timestamp(now)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute(
@@ -228,7 +228,7 @@ class AgentActivationRegistry:
         actor_id = self._validate_identity(actor_id, "actor_id")
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        timestamp = _utc_timestamp(now)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute(
