@@ -464,6 +464,11 @@ class SpecialistTaskWorker:
     def _agent_id(workflow_name: str, registered_ids) -> str:
         # Agent IDs may themselves contain hyphens. Match only known registered
         # IDs against the coordinator's stable task-name prefix.
+        # Exact registered IDs are retained for legacy/operator-created tasks.
+        # Coordinator-created tasks use the namespaced agent-<id>-<task> form.
+        # Do not infer a specialist from a loose substring or arbitrary prefix.
+        if workflow_name in registered_ids:
+            return workflow_name
         for agent_id in sorted(registered_ids, key=len, reverse=True):
             if workflow_name.startswith("agent-" + agent_id + "-"):
                 return agent_id
