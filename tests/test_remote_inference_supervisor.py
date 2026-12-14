@@ -93,6 +93,30 @@ class RemoteInferenceSupervisorTests(unittest.TestCase):
         self.assertEqual(supervisor.health.last_job_id, "a" * 32)
         self.assertTrue(supervisor.stop(timeout=1))
 
+    def test_session_authorization_failure_is_terminal_and_prevents_claim(self):
+        worker = self.worker(lambda: SimpleNamespace(claimed=False, job_id=None, status="idle"))
+        supervisor = RemoteInferenceSupervisor(worker, authorization_check=lambda: False)
+        supervisor.start()
+        for _ in range(100):
+            if not supervisor.running:
+                break
+            time.sleep(0.01)
+        self.assertEqual(supervisor.health.status, "session_expired")
+        worker.run_once.assert_not_called()
+
+    def test_authorization_callback_exception_fails_closed(self):
+        worker = self.worker(lambda: SimpleNamespace(claimed=False, job_id=None, status="idle"))
+        def broken_authorization():
+            raise RuntimeError("session backend unavailable")
+        supervisor = RemoteInferenceSupervisor(worker, authorization_check=broken_authorization)
+        supervisor.start()
+        for _ in range(100):
+            if not supervisor.running:
+                break
+            time.sleep(0.01)
+        self.assertEqual(supervisor.health.status, "session_expired")
+        worker.run_once.assert_not_called()
+
     def test_validates_backoff_and_join_timeout(self):
         with self.assertRaises(ValueError):
             RemoteInferenceSupervisor(self.worker(Mock()), error_backoff_initial_seconds=2,
