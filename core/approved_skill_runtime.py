@@ -122,7 +122,7 @@ class ApprovedSkillRuntime:
             except Exception:
                 if self.audit is not None:
                     try:
-                        self.audit("skill:invoke", "registry_failed")
+                        self.audit(skill_name, "registry_failed")
                     except Exception:
                         pass
                 return SkillInvocationResult(False, "Skill registry is unavailable.", skill_name, "registry_failed")
@@ -134,7 +134,7 @@ class ApprovedSkillRuntime:
             self.invocation_approvals.consume(skill_name, argument)
             if self.audit is not None:
                 try:
-                    self.audit("skill:invoke", "persistent_approval_required")
+                    self.audit(skill_name, "persistent_approval_required")
                 except Exception:
                     pass
             return SkillInvocationResult(
@@ -151,7 +151,7 @@ class ApprovedSkillRuntime:
             self.invocation_approvals.consume(skill_name, argument)
             if self.audit is not None:
                 try:
-                    self.audit("skill:invoke", "approval_revoked")
+                    self.audit(skill_name, "approval_revoked")
                 except Exception:
                     pass
             return SkillInvocationResult(
@@ -165,7 +165,7 @@ class ApprovedSkillRuntime:
         if not self.invocation_approvals.consume(skill_name, argument):
             if self.audit is not None:
                 try:
-                    self.audit("skill:invoke", "invocation_approval_required")
+                    self.audit(skill_name, "invocation_approval_required")
                 except Exception:
                     pass
             return SkillInvocationResult(
