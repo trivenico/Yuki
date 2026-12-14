@@ -191,6 +191,26 @@ class RemoteYukiClient:
             raise RemoteYukiError(200, "invalid_server_response")
         return job
 
+    def list_inference_jobs(self) -> list[dict[str, Any]]:
+        """List bounded owner-scoped job summaries without fetching result bodies."""
+        value = self._request("GET", "/v1/inference/jobs", token=self._require_owner())
+        jobs = value.get("jobs")
+        if not isinstance(jobs, list) or len(jobs) > 100:
+            raise RemoteYukiError(200, "invalid_server_response")
+        if any(not isinstance(job, dict) for job in jobs):
+            raise RemoteYukiError(200, "invalid_server_response")
+        return jobs
+
+    def cancel_inference(self, job_id: str) -> bool:
+        """Cancel an active owner-scoped job; the server returns 404 for unknown jobs."""
+        if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
+            raise ValueError("invalid job id")
+        self._request(
+            "POST", "/v1/inference/jobs/" + job_id + "/cancel",
+            token=self._require_owner(), payload={},
+        )
+        return True
+
     def claim_inference(self) -> dict[str, Any] | None:
         value = self._request("POST", "/v1/inference/worker/jobs/claim",
                               token=self._require_device(), payload={})
