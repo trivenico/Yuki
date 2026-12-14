@@ -16,7 +16,7 @@ from companion.memory import MemoryConsentStore, MemoryStore
 class OwnerMemoryService:
     """Expose explicit CRUD operations over the existing per-owner memory store."""
 
-    def __init__(self, root: str | Path, consent_store: Any):
+    def __init__(self, root: str | Path, consent_store: MemoryConsentStore):
         if not isinstance(consent_store, MemoryConsentStore):
             raise TypeError("consent_store must be a MemoryConsentStore.")
         requested = Path(root).expanduser()
