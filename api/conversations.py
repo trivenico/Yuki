@@ -39,6 +39,7 @@ class YukiConversationAPI:
         provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
         memory_consent_store: Any | None = None,
+        memory_service: Any | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -61,6 +62,15 @@ class YukiConversationAPI:
         ):
             raise TypeError("memory_consent_store must expose is_enabled() and set_enabled().")
         self.memory_consent_store = memory_consent_store
+        if memory_service is not None and not all(
+            callable(getattr(memory_service, name, None))
+            for name in ("remember", "list", "forget")
+        ):
+            raise TypeError("memory_service must provide remember(), list() and forget().")
+        if (memory_service is not None and memory_consent_store is not None
+                and getattr(memory_service, "consent", None) is not memory_consent_store):
+            raise ValueError("memory_service_and_consent_store_must_share_state")
+        self.memory_service = memory_service
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
@@ -142,6 +152,46 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "memory_consent_unavailable"})
                 return await self._respond(send, 200, {"enabled": payload["enabled"]})
+
+            if path == "/v1/memory" and method in {"GET", "POST"}:
+                if self.memory_service is None:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                if method == "GET":
+                    try:
+                        items = await asyncio.to_thread(self.memory_service.list, user, limit=50)
+                    except Exception:
+                        return await self._respond(send, 503, {"error": "memory_unavailable"})
+                    return await self._respond(send, 200, {"memories": items})
+                payload = await self._body(receive)
+                if set(payload) - {"text", "category"} or not isinstance(payload.get("text"), str):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                category = payload.get("category", "note")
+                if not isinstance(category, str):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                try:
+                    item = await asyncio.to_thread(
+                        self.memory_service.remember, user, payload["text"], category=category
+                    )
+                except PermissionError:
+                    return await self._respond(send, 403, {"error": "memory_consent_required"})
+                except (ValueError, TypeError):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                return await self._respond(send, 201, {"memory": item})
+
+            memory_match = re.fullmatch(r"/v1/memory/([^/]+)", path)
+            if memory_match and method == "DELETE":
+                if self.memory_service is None:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                memory_id = memory_match.group(1)
+                if len(memory_id) > 128:
+                    return await self._respond(send, 404, {"error": "not_found"})
+                try:
+                    deleted = await asyncio.to_thread(self.memory_service.forget, user, memory_id)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "memory_unavailable"})
+                return await self._respond(send, 200, {"deleted": bool(deleted)})
 
             if method == "GET" and path == "/v1/auth/me":
                 return await self._respond(send, 200, {
