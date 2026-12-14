@@ -13,6 +13,7 @@ from pathlib import Path
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_health import AgentHealthStore
+from automation.agent_deployment import AgentDeploymentSupervisor
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
 from automation.specialist_tool_audit import SpecialistToolAuditStore
@@ -30,6 +31,7 @@ class HostedSpecialistRuntime:
     manifest_store: AgentManifestStore
     activation_registry: AgentActivationRegistry
     health_store: AgentHealthStore
+    deployment_supervisor: AgentDeploymentSupervisor
     tool_audit_store: SpecialistToolAuditStore
 
 
@@ -111,6 +113,10 @@ def build_hosted_specialist_runtime(workspace: str | Path, provider_runtime) -> 
     health_store = AgentHealthStore(
         str(root / "hosted-specialist-health.sqlite3"),
     )
+    deployment_supervisor = AgentDeploymentSupervisor(
+        str(root / "hosted-specialist-deployments.sqlite3"),
+        activation_registry, health_store,
+    )
     tool_audit_store = SpecialistToolAuditStore(
         str(root / "hosted-specialist-tool-audit.sqlite3"),
     )
@@ -120,5 +126,6 @@ def build_hosted_specialist_runtime(workspace: str | Path, provider_runtime) -> 
         manifest_store=manifest_store,
         activation_registry=activation_registry,
         health_store=health_store,
+        deployment_supervisor=deployment_supervisor,
         tool_audit_store=tool_audit_store,
     )
