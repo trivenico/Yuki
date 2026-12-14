@@ -513,3 +513,26 @@ stronger identity handling than the historical patch:
 This remains single-host SQLite coordination, not a distributed multi-host
 limiter. Public deployments still need edge-level throttling and a trusted proxy
 configuration. Exact-head cross-platform CI is pending.
+
+
+## Follow-up: Knowledge Core authorization-version fencing (historical PR #1376, 2026-12-14)
+
+The active branch already carried the monotonic account authorization version
+column and role/disabled trigger, but the protected tool dispatch path did not
+consume that version. Recovered the missing guard:
+
+- Context-required tool arguments must be JSON objects and cannot supply
+  actor/user/session/token/workspace/source/tenant/request/delegation identity
+  overrides. Trusted identity remains out-of-band in ToolExecutionContext.
+- Added SessionBoundToolHandler for protected readers. It resolves the live
+  session and actor before reading, captures the current authorization_version,
+  materializes the result, then resolves the session again before returning
+  content. A revoked/mismatched session or any intervening role/disabled version
+  change suppresses the result.
+- Added regressions for nested identity overrides, non-object arguments,
+  principal mismatch, and authorization-version changes during a read.
+
+This recovers the tool-boundary portion of PR #1376. The broader historical
+Knowledge Core source authorization, parser provenance, and retrieval runtime
+must still be compared file-by-file; the presence of auth versioning alone is
+not proof that every knowledge path enforces it.
