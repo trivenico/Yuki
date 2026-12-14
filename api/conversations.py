@@ -172,8 +172,10 @@ class YukiConversationAPI:
                         return await self._respond(send, 503, {"error": "memory_unavailable"})
                     return await self._respond(send, 200, {"memories": items})
                 payload = await self._body(receive)
-                if set(payload) - {"text", "category"} or not isinstance(payload.get("text"), str):
-                    return await self._respond(send, 400, {"error": "invalid_request"})
+                if (set(payload) - {"text", "category", "confirm"}
+                        or not isinstance(payload.get("text"), str)
+                        or payload.get("confirm") is not True):
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
                 category = payload.get("category", "note")
                 if not isinstance(category, str):
                     return await self._respond(send, 400, {"error": "invalid_request"})
@@ -181,8 +183,6 @@ class YukiConversationAPI:
                     item = await asyncio.to_thread(
                         self.memory_service.remember, user, payload["text"], category=category
                     )
-                except PermissionError:
-                    return await self._respond(send, 403, {"error": "memory_consent_required"})
                 except (ValueError, TypeError):
                     return await self._respond(send, 400, {"error": "invalid_request"})
                 except Exception:
