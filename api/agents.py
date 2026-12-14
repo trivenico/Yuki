@@ -107,7 +107,7 @@ class AuthenticatedAgentRegistryAPI:
                 if not self._has(user, "agents:read"):
                     return await self._respond(send, 403, {"error": "forbidden"})
                 states = await asyncio.to_thread(
-                    self.agent_deployment_supervisor.reconcile_all, limit=100,
+                    self.agent_deployment_supervisor.reconcile_all, limit=200,
                 )
                 return await self._respond(send, 200, {"deployments": list(states)})
             deployment_match = re.fullmatch(
