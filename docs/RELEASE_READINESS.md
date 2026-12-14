@@ -174,3 +174,13 @@ Commits: `09e96de7995e4c570e0a52baca2ae1a546b04a6a`, `9c9d0cba40f74fe1d41881201a
 No CI runs or commit status checks were returned for the latest test commit at the time of this update. The new regression tests are therefore **committed but not yet CI-verified**. Do not claim this fix has passed CI until a workflow run on the exact commit completes.
 
 The branch compares as 787 commits ahead and 6 behind `main` (254 changed files). PR #1498 remains draft and targets `cli/brain-command-surface`. Controlled integration and a fresh broad quality-gate run remain mandatory. Production release remains NOT READY.
+
+## Engineering batch — worker shutdown re-entrancy guard (14 December 2026)
+
+- Hardened `automation/worker_supervisor.py`: if a task handler attempts to close the supervisor from inside its own active cycle, shutdown now fails fast with a clear `RuntimeError` instead of deadlocking while waiting for the cycle lock.
+- Added `test_close_from_active_cycle_fails_fast_instead_of_deadlocking` in `tests/test_worker_supervisor.py`.
+- Commits: `c871f7c2249d4dbff14de98ee6b7781ce3baac9c` (guard) and `58d0666ec0b9fd901c22a5d83d9ca2960637da0a` (regression test).
+- Exact-head GitHub Actions for `58d0666ec0b9fd901c22a5d83d9ca2960637da0a` were queued/pending when checked. No test pass is claimed for this change.
+- On the preceding code head `93ce31cba00fe11f350d7ac9ab070f24d943d89c`, the Yuki worker service tests, provider-worker integration tests, bounded agent orchestration, and worker-fleet lifecycle audit reported success. Multiple other specialist, event-inbox, desktop, and broad quality-gate workflows were cancelled; cancelled is not a pass.
+- The current shared-runtime branch remains draft PR #1498, based on `cli/brain-command-surface`; its head is `f39fda75bb323810ee823c813f3a77762c251569`. Compared with `main`, it is 788 commits ahead and 6 behind, with 254 changed paths. The six incoming commits and migration/workflow interactions must be reconciled before integration.
+- `main.py` remains the canonical lightweight dispatcher. Application composition and lifecycle ownership stay in shared runtime modules; this avoids turning the entrypoint into an unsafe, tightly coupled service container.
