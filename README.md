@@ -340,3 +340,14 @@ yuki memory delete MEMORY_ID --confirm
 ```
 
 Saved notes are owner-isolated. Saving a note does not grant permission to include it in model context; memory context remains disabled until explicitly enabled in persistent chat with `/memory context enable`. Disabling context does not delete notes.
+
+
+Manage saved-memory context consent separately from saved notes:
+
+```sh
+yuki memory context status
+yuki memory context enable --confirm
+yuki memory context disable --confirm
+```
+
+Enabling or disabling context requires an explicit confirmation flag. These commands do not initialize a model provider. Saved notes remain stored when context is disabled.
