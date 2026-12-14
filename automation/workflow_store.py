@@ -298,12 +298,26 @@ class WorkflowRunStore:
     def claim_next(
         self, *, worker_id: str, lease_seconds: int = 60,
         owner_id: str | None = None,
+        allowed_run_ids: tuple[str, ...] | None = None,
     ) -> WorkflowRun | None:
         """Atomically claim the oldest queued run; never steals or replays running work."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
+        if allowed_run_ids is not None:
+            if not isinstance(allowed_run_ids, tuple) or len(allowed_run_ids) > 100:
+                raise ValueError("allowed_run_ids must be a tuple of at most 100 task IDs.")
+            if any(
+                not isinstance(item, str) or not item.strip()
+                or len(item) > 200 or "\\x00" in item
+                for item in allowed_run_ids
+            ):
+                raise ValueError("allowed_run_ids contains an invalid task ID.")
+            if len(set(allowed_run_ids)) != len(allowed_run_ids):
+                raise ValueError("allowed_run_ids must not contain duplicates.")
+            if not allowed_run_ids:
+                return None
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
@@ -311,18 +325,21 @@ class WorkflowRunStore:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
-            if owner_id is None:
-                rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' "
-                    "ORDER BY created_at, run_id LIMIT 100"
-                ).fetchall()
-            else:
-                owner_hash = self.owner_digest(owner_id)
-                rows = db.execute(
-                    "SELECT * FROM workflow_runs WHERE state='queued' AND owner_hash=? "
-                    "ORDER BY created_at, run_id LIMIT 100",
-                    (owner_hash,),
-                ).fetchall()
+            owner_clause = ""
+            parameters: list[str] = []
+            if owner_id is not None:
+                owner_clause = " AND owner_hash=?"
+                parameters.append(self.owner_digest(owner_id))
+            run_clause = ""
+            if allowed_run_ids is not None:
+                run_clause = " AND run_id IN (" + ",".join("?" for _ in allowed_run_ids) + ")"
+                parameters.extend(allowed_run_ids)
+            rows = db.execute(
+                "SELECT * FROM workflow_runs WHERE state='queued'"
+                + owner_clause + run_clause
+                + " ORDER BY created_at, run_id LIMIT 100",
+                tuple(parameters),
+            ).fetchall()
             row = next((
                 candidate for candidate in rows
                 if not self._requires_approval(json.loads(candidate["definition_json"]))
