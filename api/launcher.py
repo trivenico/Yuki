@@ -15,7 +15,7 @@ from core.device_pairing import DevicePairingService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_jobs import InferenceJobService
 from core.provider_application_runtime import build_provider_application_runtime
-from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+from companion.memory import MemoryConsentStore
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 
 
@@ -44,11 +44,6 @@ def create_app():
                     raise
 
         memory_consent_store = MemoryConsentStore(workspace / "memory-consent.json")
-        memory_for_owner = OwnerMemoryContextFactory(
-            workspace / "owner-memory",
-            consent_for_owner=memory_consent_store.is_enabled,
-        )
-
         provider_runtime = build_provider_application_runtime(
             config, state_path=workspace / "provider-selection.json", environ=os.environ,
         )
@@ -69,7 +64,6 @@ def create_app():
             device_pairing=device_pairing,
             inference_jobs=inference_jobs,
             income_opportunities=income_opportunities,
-            memory_for_owner=memory_for_owner,
             memory_consent_store=memory_consent_store,
             agent_coordinator=specialists.coordinator,
             agent_manifest_store=specialists.manifest_store,
