@@ -67,6 +67,43 @@ class YukiCliTests(unittest.TestCase):
         skill_choices = choices["skills"]._subparsers._group_actions[0].choices
         self.assertIn("audit", skill_choices)
 
+    def test_provider_catalog_is_read_only_and_reports_selection(self):
+        class Runtime:
+            selected_provider_id = "ollama"
+            adapter = SimpleNamespace(provider=FakeProvider())
+
+            def __init__(self):
+                self.closed = False
+                self.catalog_calls = 0
+
+            def catalog(self):
+                self.catalog_calls += 1
+                return [{"name": "ollama", "implemented": True, "ready": True}]
+
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime):
+            code = run_cli(
+                ["provider-catalog"],
+                config_loader=lambda: {"provider": "ollama", "workspace": "."},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        payload = json.loads(output[0])
+        self.assertEqual(payload["selected_provider"], "ollama")
+        self.assertFalse(payload["selection_changed"])
+        self.assertEqual(payload["providers"][0]["name"], "ollama")
+        self.assertEqual(runtime.catalog_calls, 1)
+        self.assertTrue(runtime.closed)
+
+    def test_provider_catalog_command_is_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("provider-catalog", choices)
+
     def test_doctor_includes_provider_setup_without_live_request(self):
         output = []
         code = run_cli(
