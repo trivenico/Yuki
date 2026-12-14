@@ -40,6 +40,7 @@ class YukiConversationAPI:
         provider_selector: Callable[[str], dict[str, Any]] | None = None,
         memory_consent_store: Any | None = None,
         memory_service: Any | None = None,
+        learning_service: Any | None = None,
     ):
         if not isinstance(auth_service, BuiltInAuthService):
             raise TypeError("auth_service must be a BuiltInAuthService.")
@@ -73,6 +74,12 @@ class YukiConversationAPI:
         if memory_service is not None and memory_consent_store is None:
             raise ValueError("memory_service_requires_consent_store")
         self.memory_service = memory_service
+        if learning_service is not None and not all(
+            callable(getattr(learning_service, name, None))
+            for name in ("get_consent", "set_consent", "summary", "delete_all")
+        ):
+            raise TypeError("learning_service must expose consent, summary and deletion operations.")
+        self.learning_service = learning_service
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
 
@@ -194,6 +201,61 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "memory_unavailable"})
                 return await self._respond(send, 200, {"deleted": bool(deleted)})
+
+            if path == "/v1/learning/consent" and method == "GET":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    consent = await asyncio.to_thread(self.learning_service.get_consent, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, consent)
+
+            if path == "/v1/learning/consent" and method == "PUT":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                if (set(payload) != {"local_learning", "model_training", "confirm"}
+                        or type(payload.get("local_learning")) is not bool
+                        or type(payload.get("model_training")) is not bool
+                        or payload.get("confirm") is not True):
+                    return await self._respond(send, 400, {"error": "explicit_learning_consent_required"})
+                try:
+                    consent = await asyncio.to_thread(
+                        self.learning_service.set_consent, user,
+                        local_learning=payload["local_learning"],
+                        model_training=payload["model_training"],
+                        confirm=True,
+                    )
+                except ValueError as exc:
+                    code = str(exc)
+                    if code not in {"model_training_requires_local_learning"}:
+                        code = "invalid_learning_consent"
+                    return await self._respond(send, 400, {"error": code})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, consent)
+
+            if path == "/v1/learning/summary" and method == "GET":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    summary = await asyncio.to_thread(self.learning_service.summary, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, summary)
+
+            if path == "/v1/learning" and method == "DELETE":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
+                try:
+                    await asyncio.to_thread(self.learning_service.delete_all, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {"deleted": True})
 
             if method == "GET" and path == "/v1/auth/me":
                 return await self._respond(send, 200, {
