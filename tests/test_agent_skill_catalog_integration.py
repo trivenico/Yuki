@@ -34,6 +34,23 @@ class AgentSkillCatalogIntegrationTests(unittest.TestCase):
         self.gate = Gate(True)
         self.agent = YukiCoreAgent(registry=SkillRegistry([self.skill]), permission_gate=self.gate)
 
+    def test_late_registered_skill_is_blocked_without_persistent_runtime(self):
+        class LateSkill(DemoSkill):
+            name = "late_skill"
+            calls = 0
+
+            def run(self, argument=""):
+                self.calls += 1
+                return SkillResult(True, "late:" + argument)
+
+        late = LateSkill()
+        self.agent.registry.register(late)
+        result = self.agent.run_skill("late_skill", "execute")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.stage, "persistent_approval_unavailable")
+        self.assertEqual(late.calls, 0)
+        self.assertEqual(self.gate.requests, [])
+
     def test_discovery_finds_skill_without_execution(self):
         cards = self.agent.discover_skills("search workspace files")
         self.assertEqual(cards[0].name, "workspace_search")
