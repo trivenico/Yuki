@@ -582,32 +582,3 @@ class ConversationAPITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-        conversation = self.app.conversations.create(owner_id=self.user.user_id)
-        cid = conversation["conversation_id"]
-        cancellation = threading.Event()
-        key = (self.user.user_id, cid, "cancel-me")
-        with self.app._active_lock:
-            self.app._active_generations[key] = cancellation
-        status, data, _ = self.request(
-            "POST", f"/v1/conversations/{cid}/messages/cancel",
-            {"request_id": "cancel-me"}, self.issued.token,
-        )
-        self.assertEqual(status, 200)
-        self.assertEqual(data, {"cancel_requested": True})
-        self.assertTrue(cancellation.is_set())
-        with self.app._active_lock:
-            self.app._active_generations.pop(key, None)
-
-    def test_cancel_endpoint_does_not_cancel_another_users_generation(self):
-        other = self.app.conversations.create(owner_id="another-owner")
-        cid = other["conversation_id"]
-        status, data, _ = self.request(
-            "POST", f"/v1/conversations/{cid}/messages/cancel",
-            {"request_id": "guess"}, self.issued.token,
-        )
-        self.assertEqual(status, 404)
-        self.assertEqual(data, {"error": "not_found"})
-
-if __name__ == "__main__":
-    unittest.main()
