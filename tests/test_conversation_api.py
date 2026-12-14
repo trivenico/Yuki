@@ -260,6 +260,16 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
 
+    def test_login_rate_limit_returns_429_and_retry_after(self):
+        for _ in range(10):
+            status, _, _ = self.request("POST", "/v1/auth/login",
+                {"username": "rate-limit-user", "password": "not-the-password"})
+            self.assertEqual(status, 401)
+        status, data, headers = self.request("POST", "/v1/auth/login",
+            {"username": "rate-limit-user", "password": "not-the-password"})
+        self.assertEqual(status, 429)
+        self.assertEqual(data["error"], "too_many_login_attempts")
+        self.assertGreater(int(headers[b"retry-after"]), 0)
     def test_invalid_login_has_generic_error(self):
         status, data, _ = self.request(
             "POST", "/v1/auth/login",
