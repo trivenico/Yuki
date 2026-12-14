@@ -64,6 +64,36 @@ class RemoteYukiClientTests(unittest.TestCase):
             "code": "p" * 32, "name": "Windows workstation",
         })
 
+    def test_owner_job_listing_and_cancellation_use_authenticated_routes(self):
+        job_id = "a" * 32
+
+        def transport(method, url, headers, body, timeout):
+            self.calls.append((method, url, headers, body, timeout))
+            if method == "GET":
+                return 200, b'{"jobs":[{"job_id":"' + job_id.encode() + b'"}]}'
+            return 200, b'{"cancelled":true}'
+
+        client = RemoteYukiClient(
+            "https://yuki.example", owner_token="o" * 32,
+            transport=transport,
+        )
+        self.assertEqual(client.list_inference_jobs(), [{"job_id": job_id}])
+        self.assertTrue(client.cancel_inference(job_id))
+        self.assertEqual(self.calls[0][0:2], ("GET", "https://yuki.example/v1/inference/jobs"))
+        self.assertEqual(self.calls[1][0:2], (
+            "POST", "https://yuki.example/v1/inference/jobs/" + job_id + "/cancel",
+        ))
+        self.assertTrue(all(call[2]["Authorization"] == "Bearer " + "o" * 32 for call in self.calls))
+
+    def test_cancellation_rejects_invalid_job_id_without_network(self):
+        client = RemoteYukiClient(
+            "https://yuki.example", owner_token="o" * 32,
+            transport=self.transport,
+        )
+        with self.assertRaises(ValueError):
+            client.cancel_inference("../not-a-job")
+        self.assertEqual(self.calls, [])
+
     def test_requires_credentials_before_network_access(self):
         client = RemoteYukiClient("https://yuki.example", transport=self.transport)
         with self.assertRaises(PermissionError):
