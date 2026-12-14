@@ -116,7 +116,7 @@ def verify_execution_receipt(
         raise ValueError("execution receipt signature must be 64-byte Ed25519 data")
     if type(trusted_public_key) is not bytes or len(trusted_public_key) != 32:
         raise ValueError("trusted Ed25519 public key must be exactly 32 bytes")
-    if not _NONCE.fullmatch(expected_nonce) if isinstance(expected_nonce, str) else True:
+    if not isinstance(expected_nonce, str) or not _NONCE.fullmatch(expected_nonce):
         raise ValueError("expected execution receipt nonce is invalid")
     expected = {
         "key_id": _identifier(expected_key_id, "key_id"),
