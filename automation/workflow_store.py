@@ -116,7 +116,7 @@ class WorkflowRun:
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
-    owner_hash: str | None
+    owner_hash: str | None = None
 
 
 class WorkflowRunStore:
