@@ -585,3 +585,16 @@ The current application branch already contains focused implementations and test
 - `OwnerMemoryService` and `MemoryConsentStore` still use path resolution/open operations that can follow parent symlinks or Windows reparse points and are not race-resistant. Do not describe owner-memory storage as hardened against local filesystem attackers on Windows; implement handle-based reparse-point-safe traversal and adversarial swap tests before claiming that boundary.
 - The current `main.py` remains intentionally minimal and lazy. API composition belongs in `api/launcher.py`, shared services in `core/yuki_application_runtime.py` and `api/runtime.py`, and supervised worker startup in an explicit host bootstrap. Do not move provider, desktop, API, or worker construction into the launcher.
 - No legacy PR was merged or closed during this review. The old PRs are stacked on divergent bases; compare their unique file-level changes and prerequisite chains before integrating or closing them.
+
+## Launcher PR delta review — PR #1577 (2026-12-14)
+
+A patch-level review of PR #1577 found that its proposed `yuki_cli.py` rewrite is not a safe wholesale port. Relative to the current consolidation branch, the patch removes or bypasses existing command families and behavior, including the Brain plan/task surface, Knowledge Core status/verification/initialization commands, capability inventory, strict provider-readiness reporting, provider selection/catalog runtime handling, and shared application-runtime construction/cleanup paths. Several command branches are reduced to legacy provider calls. This is a functional regression risk despite the PR's launcher-focused title.
+
+Decision:
+- Keep the current richer CLI and canonical lazy `main.py` dispatcher.
+- Port only independently verified packaging/quickstart improvements from #1577 after comparing the exact tests and command behavior.
+- Do not replace `yuki_cli.py` wholesale or close #1577 as integrated until its unique changes are reconciled.
+- Added `tests/test_main_dispatch.py` to explicitly cover CLI argument forwarding, terminal fallback, and explicit empty-argument behavior. This is additive to the existing CLI and packaging tests; the repository does not contain a separate `tests/test_main.py`.
+- Commit for launcher regression coverage: `0cd64f4c3fe57c03c05e4d4b7e0623cd15b8df18`.
+
+The quality-gates workflow for that commit is queued/in progress. The exact-head dependency manifest audit, workflow-engine safety tests, durable workflow-store tests, and execution-evidence staging tests have completed successfully; these focused passes do not substitute for the full platform matrix.
