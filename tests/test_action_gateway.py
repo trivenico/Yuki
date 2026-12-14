@@ -28,6 +28,16 @@ class AuthenticatedActionGatewayTests(unittest.TestCase):
         )
         self.protocol = StructuredToolProtocol(self.gateway)
 
+    def test_factory_returns_request_scoped_structured_protocol(self):
+        from core.action_gateway import build_authenticated_action_protocol
+        protocol = build_authenticated_action_protocol(
+            {"workspace.read": self.handler},
+            authorize=lambda context, _name: context.actor_id == "owner-1",
+            audit=self.events.append,
+        )
+        self.assertIsInstance(protocol, StructuredToolProtocol)
+        self.assertEqual(protocol.registered_tool_names, frozenset({"workspace.read"}))
+
     def test_is_compatible_with_structured_tool_protocol(self):
         result = self.protocol.dispatch(
             '{"tool_calls":[{"id":"call1","name":"workspace.read","arguments":{"path":"notes.txt"}}]}',
