@@ -55,12 +55,13 @@ include-package-data = true
 where = ["."]
 include = [
   "api*", "automation*", "companion*", "core*", "defense*", "evaluation*",
-  "hackback*", "knowledge*", "providers*", "skills*", "ui*", "voice*",
+  "hackback*", "knowledge*", "migrations*", "providers*", "skills*", "ui*", "voice*",
 ]
 exclude = ["tests*", "benchmarks*", "scripts*"]
 
 [tool.setuptools.package-data]
 core = ["default_config.yaml"]
+migrations = ["security/*.sql"]
 skills = ["routes.json"]
 
 [tool.pytest.ini_options]
