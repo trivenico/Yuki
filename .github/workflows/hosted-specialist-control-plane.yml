@@ -23,6 +23,8 @@ on:
   push:
     branches: [main, architecture/shared-yuki-application-runtime, integration/web-specialist-control-plane]
     paths:
+      - 'automation/provider_health.py'
+      - 'tests/test_provider_health.py'
       - 'automation/hosted_specialist_runtime.py'
       - 'automation/agent_activation.py'
       - 'automation/agent_catalog.py'
