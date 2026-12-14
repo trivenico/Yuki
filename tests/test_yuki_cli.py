@@ -67,6 +67,57 @@ class YukiCliTests(unittest.TestCase):
         skill_choices = choices["skills"]._subparsers._group_actions[0].choices
         self.assertIn("audit", skill_choices)
 
+    def test_provider_select_requires_confirmation_before_loading_configuration(self):
+        output = []
+        code = run_cli(
+            ["provider-select", "ollama"],
+            config_loader=lambda: (_ for _ in ()).throw(
+                AssertionError("unconfirmed selection must not load configuration")
+            ),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        payload = json.loads(output[0])
+        self.assertEqual(payload["status"], "confirmation_required")
+        self.assertFalse(payload["selection_changed"])
+
+    def test_provider_select_switches_only_after_explicit_confirmation(self):
+        class Runtime:
+            adapter = SimpleNamespace(provider=FakeProvider())
+            selected_provider_id = "ollama"
+
+            def __init__(self):
+                self.closed = False
+                self.selected = []
+
+            def select(self, name):
+                self.selected.append(name)
+                return {"name": name, "privacy": "local_runtime"}
+
+            def close(self):
+                self.closed = True
+
+        runtime = Runtime()
+        output = []
+        with patch("yuki_cli.build_provider_application_runtime", return_value=runtime):
+            code = run_cli(
+                ["provider-select", "ollama", "--confirm"],
+                config_loader=lambda: {"provider": "openai", "workspace": "."},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(runtime.selected, ["ollama"])
+        self.assertTrue(runtime.closed)
+        payload = json.loads(output[0])
+        self.assertEqual(payload["status"], "selected")
+        self.assertTrue(payload["selection_changed"])
+        self.assertEqual(payload["privacy"], "local_runtime")
+
+    def test_provider_select_command_is_exposed(self):
+        parsed = build_parser().parse_args(["provider-select", "ollama", "--confirm"])
+        self.assertEqual(parsed.provider, "ollama")
+        self.assertTrue(parsed.confirm)
+
     def test_provider_catalog_is_read_only_and_reports_selection(self):
         class Runtime:
             selected_provider_id = "ollama"
