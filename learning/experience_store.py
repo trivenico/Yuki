@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import re
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +39,20 @@ class ExperienceStore:
     def __init__(self, path: str | Path):
         self.path = Path(path).expanduser()
 
+    def _validate_store_path(self) -> None:
+        if self.path.is_symlink():
+            raise ExperienceStoreError("experience store must not be a symlink")
+        try:
+            info = self.path.lstat()
+        except FileNotFoundError:
+            return
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ExperienceStoreError("experience store must be a regular single-link file")
+        if os.name == "posix":
+            os.chmod(self.path, 0o600)
+
     def _load_unlocked(self) -> dict[str, Any]:
+        self._validate_store_path()
         try:
             raw = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -102,6 +117,7 @@ class ExperienceStore:
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
         with file_lock(self.path):
+            self._validate_store_path()
             data = self._load_unlocked()
             if len(data["records"]) >= _MAX_RECORDS:
                 raise ExperienceStoreError("experience record limit reached")
@@ -140,4 +156,5 @@ class ExperienceStore:
     def delete_all(self) -> None:
         """Delete the local ledger under the same cross-process lock."""
         with file_lock(self.path):
+            self._validate_store_path()
             atomic_write_json(self.path, {"schema_version": _SCHEMA_VERSION, "records": []})
