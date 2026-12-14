@@ -184,3 +184,10 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 - On the preceding code head `93ce31cba00fe11f350d7ac9ab070f24d943d89c`, the Yuki worker service tests, provider-worker integration tests, bounded agent orchestration, and worker-fleet lifecycle audit reported success. Multiple other specialist, event-inbox, desktop, and broad quality-gate workflows were cancelled; cancelled is not a pass.
 - The current shared-runtime branch remains draft PR #1498, based on `cli/brain-command-surface`; its head is `f39fda75bb323810ee823c813f3a77762c251569`. Compared with `main`, it is 788 commits ahead and 6 behind, with 254 changed paths. The six incoming commits and migration/workflow interactions must be reconciled before integration.
 - `main.py` remains the canonical lightweight dispatcher. Application composition and lifecycle ownership stay in shared runtime modules; this avoids turning the entrypoint into an unsafe, tightly coupled service container.
+
+## Engineering batch — desktop worker ownership during application shutdown (14 December 2026)
+
+- Fixed a lifecycle composition gap in `ui/desktop/launch.py`: the desktop already constructed an authenticated, bounded specialist worker supervisor, but did not include it in `DesktopServiceLifecycle`.
+- Added the supervisor as the final lifecycle resource. Reverse-order shutdown now fences/drains the worker before closing the task runtime and shared provider it borrows. No background worker was enabled; execution remains explicitly user-triggered and approval-gated.
+- Commit: `7a0364adbfca9a5dd77ca3e253209bd9995deee6`.
+- No workflow runs were returned for this exact commit at the time of inspection. This integration change is therefore unverified by CI; no local test run is claimed.
