@@ -2,6 +2,9 @@ import os
 import tempfile
 import sys
 import unittest
+from unittest.mock import patch
+import json
+import subprocess
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
@@ -67,13 +70,24 @@ class ConversationRuntimeTests(unittest.TestCase):
             root = Path(directory)
             auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
             image = "registry.example/yuki@sha256:" + "a" * 64
-            sandbox_runtime = build_sandbox_execution_runtime({
-                "workspace": directory,
-                "sandbox_execution_enabled": True,
-                "sandbox_execution_allowed_images": [image],
-                "sandbox_execution_docker_binary": sys.executable,
-                "sandbox_execution_workspace": "sandbox-workspace",
-            }, auth_service=auth)
+            docker_info = json.dumps({
+                "ServerVersion": "test-docker",
+                "SecurityOptions": ["name=rootless", "name=seccomp"],
+                "CgroupVersion": "2",
+            })
+            with patch(
+                "core.sandbox_runtime.subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    [sys.executable, "info"], 0, stdout=docker_info, stderr="",
+                ),
+            ):
+                sandbox_runtime = build_sandbox_execution_runtime({
+                    "workspace": directory,
+                    "sandbox_execution_enabled": True,
+                    "sandbox_execution_allowed_images": [image],
+                    "sandbox_execution_docker_binary": sys.executable,
+                    "sandbox_execution_workspace": "sandbox-workspace",
+                }, auth_service=auth)
             runtime = build_conversation_runtime(
                 {"storage_backend": "sqlite", "workspace": directory},
                 auth_service=auth, agent_loop=_loop(),
