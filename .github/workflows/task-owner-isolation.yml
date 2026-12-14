@@ -1,0 +1,36 @@
+name: Task owner isolation
+
+on:
+  push:
+    paths:
+      - "automation/workflow_store.py"
+      - "automation/task_runtime.py"
+      - "tests/test_task_runtime.py"
+      - ".github/workflows/task-owner-isolation.yml"
+  pull_request:
+    paths:
+      - "automation/workflow_store.py"
+      - "automation/task_runtime.py"
+      - "tests/test_task_runtime.py"
+      - ".github/workflows/task-owner-isolation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: task-owner-isolation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  task-owner-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile task runtime
+        run: python -m py_compile automation/workflow_store.py automation/task_runtime.py
+      - name: Run durable task runtime tests
+        run: python -m unittest discover -s tests -p "test_task_runtime.py" -v
