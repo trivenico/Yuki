@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 
 from learning.consent import OwnerLearningService
 from learning.insight_engine import analyze_experience_summary
