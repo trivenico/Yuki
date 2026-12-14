@@ -148,8 +148,10 @@ def read_bounded_regular_file(
             # CreateFileW distinguishes a missing leaf (2) from a missing
             # parent component (3). Both represent absence for optional
             # stores; access-denied and all other failures remain unsafe.
-            if missing_ok and error in {2, 3}:
-                return None
+            if error in {2, 3}:
+                if missing_ok:
+                    return None
+                raise FileNotFoundError(error, "local_data_file_not_found", str(target))
             raise UnsafeLocalFileError("local_data_file_could_not_be_opened_safely")
 
         descriptor = None
