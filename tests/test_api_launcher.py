@@ -35,6 +35,10 @@ class ApiLauncherTests(unittest.TestCase):
         ), patch.object(launcher, "InferenceJobService", return_value=object()), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
         ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=SimpleNamespace(
+                coordinator=object(), manifest_store=object(), activation_registry=object(),
+            )
+        ), patch.object(
             launcher, "build_conversation_runtime", side_effect=RuntimeError("API failed")
         ):
             with self.assertRaisesRegex(RuntimeError, "API failed"):
@@ -66,6 +70,10 @@ class ApiLauncherTests(unittest.TestCase):
             launcher, "InferenceJobService", return_value=object()
         ), patch.object(
             launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=SimpleNamespace(
+                coordinator=object(), manifest_store=object(), activation_registry=object(),
+            )
         ), patch.object(
             launcher, "build_conversation_runtime", side_effect=build_runtime
         ):
