@@ -91,6 +91,7 @@ def build_conversation_runtime(
     memory_for_owner: Callable[[str], Any] | None = None,
     memory_consent_store: Any | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
+    tool_capability_for_user: Callable[[Any], Any] | None = None,
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
     device_pairing: DevicePairingService | None = None,
@@ -124,6 +125,10 @@ def build_conversation_runtime(
         raise TypeError("agent_loop must be an AgentExecutionLoop.")
     if memory_for_owner is not None and not callable(memory_for_owner):
         raise TypeError("memory_for_owner must be callable.")
+    if tool_capability_for_user is not None and not callable(tool_capability_for_user):
+        raise TypeError("tool_capability_for_user must be callable.")
+    if tools_for_user is not None and tool_capability_for_user is not None:
+        raise ValueError("tools_for_user and tool_capability_for_user are mutually exclusive")
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
@@ -213,6 +218,7 @@ def build_conversation_runtime(
     try:
         app = YukiConversationAPI(
             auth_service, application.conversations, tools_for_user=tools_for_user,
+            tool_capability_for_user=tool_capability_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
             memory_consent_store=memory_consent_store,
         )
