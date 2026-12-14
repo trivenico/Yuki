@@ -23,6 +23,30 @@ class RemoteYukiOwnerClientTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 RemoteYukiOwnerClient(url, transport=self.transport)
 
+    def test_remote_login_stores_only_session_token_in_client_and_logout_revokes(self):
+        token = "s" * 43
+
+        def transport(method, url, headers, body, timeout):
+            self.calls.append((method, url, headers, body, timeout))
+            if url.endswith("/v1/auth/login"):
+                return 200, (
+                    b'{"access_token":"' + token.encode() +
+                    b'","token_type":"Bearer","expires_at":"2030-01-01T00:00:00+00:00",'
+                    b'"user":{"user_id":"owner-1","username":"alice","role":"user"}}'
+                )
+            return 200, b'{"logged_out":true}'
+
+        client = RemoteYukiOwnerClient("https://yuki.example", transport=transport)
+        session = client.login("alice", "a-secure-password")
+        self.assertEqual((session.owner_id, session.username, session.role), ("owner-1", "alice", "user"))
+        self.assertNotIn(token, repr(session))
+        self.assertEqual(client.owner_token, token)
+        self.assertTrue(client.logout())
+        self.assertIsNone(client.owner_token)
+        self.assertEqual(self.calls[0][0:2], ("POST", "https://yuki.example/v1/auth/login"))
+        self.assertEqual(self.calls[1][0:2], ("POST", "https://yuki.example/v1/auth/logout"))
+        self.assertEqual(self.calls[1][2]["Authorization"], "Bearer " + token)
+
     def test_owner_token_is_used_for_owner_control_plane(self):
         client = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32,
