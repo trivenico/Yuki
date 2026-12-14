@@ -24,7 +24,7 @@ class MemoryStore:
     MAX_FILE_BYTES = 12 * 1024 * 1024
 
     def __init__(self, path: str | Path = "yuki_memory.json"):
-        self.path = Path(path).expanduser().resolve()
+        self.path = Path(path).expanduser().absolute()
         self._lock = RLock()
 
     def _load(self) -> list[dict]:
@@ -168,7 +168,7 @@ class MemoryConsentStore:
     _OWNER_KEY = re.compile(r"^[0-9a-f]{64}$")
 
     def __init__(self, path: str | Path):
-        self.path = Path(path).expanduser().resolve()
+        self.path = Path(path).expanduser().absolute()
         self._lock = RLock()
 
     @staticmethod
