@@ -17,6 +17,7 @@ from automation.agent_deployment import AgentDeploymentSupervisor
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.event_inbox import EventInboxStore
 from automation.specialist_worker import build_provider_specialist_handlers
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -33,6 +34,7 @@ class HostedSpecialistRuntime:
     health_store: AgentHealthStore
     deployment_supervisor: AgentDeploymentSupervisor
     tool_audit_store: SpecialistToolAuditStore
+    event_inbox_store: EventInboxStore
 
 
 def build_hosted_specialist_runtime(workspace: str | Path, provider_runtime) -> HostedSpecialistRuntime:
@@ -120,6 +122,9 @@ def build_hosted_specialist_runtime(workspace: str | Path, provider_runtime) -> 
     tool_audit_store = SpecialistToolAuditStore(
         str(root / "hosted-specialist-tool-audit.sqlite3"),
     )
+    event_inbox_store = EventInboxStore(
+        str(root / "hosted-specialist-event-inbox.sqlite3"),
+    )
     return HostedSpecialistRuntime(
         task_runtime=task_runtime,
         coordinator=coordinator,
@@ -128,4 +133,5 @@ def build_hosted_specialist_runtime(workspace: str | Path, provider_runtime) -> 
         health_store=health_store,
         deployment_supervisor=deployment_supervisor,
         tool_audit_store=tool_audit_store,
+        event_inbox_store=event_inbox_store,
     )
