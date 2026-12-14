@@ -26,6 +26,11 @@ The most important dependency chains to preserve:
 - Knowledge Core (#1376) remains a separate host-dependency composition task; schema/retrieval code does not by itself authorize access to user/workspace data.
 
 
+- Integrated the later specialist audit operations API and reliability reporting from the hosted control-plane lineage: authenticated event/correlation lookup, integrity/capacity status, bounded latency/failure metrics and conservative daily trends. Added terminal duration measurements and a distinct invocation-denied event; audit timestamps normalize to UTC.
+- Wired the specialist audit store and authenticated read-only API into hosted web startup. Added an administrator-only manifest governance overview endpoint required by the operations console.
+- Recovered the specialist governance/activation/fleet operations UI from PRs #1548–#1549 and connected its routes to the authenticated manifest, activation, specialist-audit and worker-fleet APIs. The UI has no worker start/restart action; worker startup remains a host-bootstrap responsibility.
+- Added static UI wiring checks and dedicated audit API/store tests. Current-head CI is being inspected; do not treat the UI panel as evidence that a worker fleet is running. Hosted launcher currently provisions the control plane but intentionally does not inject a worker fleet.
+
 ## Supervised worker fleet and operator API — selective integration (2026-12-14)
 
 - Integrated PR #1545's specialist heartbeat store, lifecycle supervisor, readiness-aware process manager, explicit deployment/fleet composition, POSIX multiprocessing adapter and single-threaded host bootstrap. Adapted deployment construction to this branch's lease-renewal configuration rather than copying the stacked branch's older heartbeat argument.
