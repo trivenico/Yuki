@@ -263,7 +263,7 @@ class DesktopCompanionController:
         if token is None:
             raise PermissionError("This desktop has no securely stored credential for that device.")
         from providers.ollama import OllamaProvider
-        provider = getattr(self.application, "provider", None)
+        provider = getattr(getattr(self.application, "session", None), "provider", None)
         if not isinstance(provider, OllamaProvider):
             raise RuntimeError("Remote device execution currently requires a configured local Ollama provider.")
         from automation.remote_inference_client import RemoteInferenceJobClient
