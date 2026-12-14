@@ -123,5 +123,39 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_permissive_parent_is_rejected_without_changing_permissions(self):
+        parent = self.root / "shared"
+        parent.mkdir(mode=0o700)
+        parent.chmod(0o755)
+        with self.assertRaisesRegex(
+            SQLitePathSecurityError, "database_parent_permissions_not_private"
+        ):
+            prepare_private_sqlite_path(parent / "private.sqlite3")
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o755)
+        self.assertFalse((parent / "private.sqlite3").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX ownership semantics only")
+    def test_foreign_owned_parent_is_rejected_before_database_creation(self):
+        parent = self.root / "foreign"
+        parent.mkdir(mode=0o700)
+        with patch("core.sqlite_file_security.os.getuid", return_value=parent.stat().st_uid + 1):
+            with self.assertRaisesRegex(
+                SQLitePathSecurityError, "database_parent_must_be_owned_by_user"
+            ):
+                prepare_private_sqlite_path(parent / "private.sqlite3")
+        self.assertFalse((parent / "private.sqlite3").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink semantics")
+    def test_parent_symlink_is_rejected(self):
+        target = self.root / "real"
+        target.mkdir(mode=0o700)
+        alias = self.root / "alias"
+        alias.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(SQLitePathSecurityError):
+            prepare_private_sqlite_path(alias / "private.sqlite3")
+        self.assertFalse((target / "private.sqlite3").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
