@@ -661,7 +661,7 @@ def run_cli(
             workspace = ensure_private_directory(Path(workspace_value).expanduser().absolute())
             owner_id = load_or_create_local_owner_id(workspace)
             from learning.consent import OwnerLearningService
-            service = OwnerLearningService(workspace / "owner-learning" / owner_id[:2], owner_id)
+            service = OwnerLearningService(workspace / "owner-learning", owner_id)
             if args.learning_command == "status":
                 _write_json({"status": "ok", "consent": service.status()}, output_fn)
                 return 0
