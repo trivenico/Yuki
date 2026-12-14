@@ -49,9 +49,9 @@ class InferenceJob:
 
 
 class InferenceJobService:
-    MAX_ATTEMPTS = 5
-
     """SQLite job queue; encrypted mode keeps prompt/result plaintext out of the DB."""
+
+    MAX_ATTEMPTS = 5
 
     def __init__(self, database_path, pairing, *, lease_seconds=120,
                  max_jobs_per_owner=1000, cipher=None):
