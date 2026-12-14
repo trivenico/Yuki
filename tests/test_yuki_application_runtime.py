@@ -98,6 +98,12 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             self.assertIsNotNone(runtime.external_skill_catalog)
             self.assertEqual(runtime.external_skill_catalog.list(), [])
             self.assertTrue(runtime.skill_approval_audit.verify_chain())
+            defaults.assert_called_once()
+            agent_type.assert_called_once()
+            kwargs = agent_type.call_args.kwargs
+            self.assertIs(kwargs["registry"], registry)
+            from core.approved_skill_runtime import ApprovedSkillRuntime
+            self.assertIsInstance(kwargs["approved_skill_runtime"], ApprovedSkillRuntime)
             # Invocation records identify the skill without storing its name or
             # arguments in clear text; the owner is hashed by the audit store.
             kwargs["approved_skill_runtime"].audit("weather.lookup", "completed")
@@ -107,12 +113,6 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 event["skill_id"],
                 "skill:" + hashlib.sha256(b"weather.lookup").hexdigest(),
             )
-            defaults.assert_called_once()
-            agent_type.assert_called_once()
-            kwargs = agent_type.call_args.kwargs
-            self.assertIs(kwargs["registry"], registry)
-            from core.approved_skill_runtime import ApprovedSkillRuntime
-            self.assertIsInstance(kwargs["approved_skill_runtime"], ApprovedSkillRuntime)
             self.assertIs(
                 kwargs["approved_skill_runtime"].registry, registry
             )
