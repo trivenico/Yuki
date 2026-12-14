@@ -76,6 +76,14 @@ class OAuthConnectionAPITests(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assertEqual(body["error"], "authentication_required")
 
+    def test_rejects_malformed_bearer_tokens(self):
+        for token in ("short", " " + "x" * 32, "x" * 16 + " " + "y" * 16):
+            status, body = self.request(
+                "GET", "/v1/integrations/oauth/connections", token
+            )
+            self.assertEqual(status, 401, token)
+            self.assertEqual(body["error"], "authentication_required")
+
     def test_lists_only_non_secret_owner_metadata(self):
         status, body = self.request("GET", "/v1/integrations/oauth/connections", "valid-session")
         self.assertEqual(status, 200)
