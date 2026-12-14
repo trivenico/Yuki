@@ -136,6 +136,10 @@ def build_conversation_runtime(
         raise ValueError("tools_for_user and tool_capability_for_user are mutually exclusive")
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
+    if device_pairing is not None and not isinstance(device_pairing, DevicePairingService):
+        raise TypeError("device_pairing must be a DevicePairingService")
+    if inference_jobs is not None and not isinstance(inference_jobs, InferenceJobService):
+        raise TypeError("inference_jobs must be an InferenceJobService")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
         raise ValueError("inference_jobs must use the configured device_pairing service")
     if income_opportunities is not None and not isinstance(
