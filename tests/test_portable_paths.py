@@ -4,7 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.portable_paths import config_path, data_root, desktop_data_root, workspace_path
+from core.portable_paths import (
+    config_path, data_root, desktop_data_root, ensure_private_directory,
+    workspace_path,
+)
 
 
 class PortablePathTests(unittest.TestCase):
@@ -31,6 +34,26 @@ class PortablePathTests(unittest.TestCase):
             config.write_text("name: Yuki\n", encoding="utf-8")
             with patch.dict(os.environ, {"YUKI_CONFIG": str(config)}, clear=True):
                 self.assertEqual(config_path(), config.resolve())
+
+    def test_private_directory_rejects_symlink_component(self):
+        if os.name != "posix":
+            self.skipTest("POSIX symlink fixture")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            actual = root / "actual"
+            actual.mkdir()
+            link = root / "linked"
+            link.symlink_to(actual, target_is_directory=True)
+            with self.assertRaisesRegex(OSError, "must not contain links"):
+                ensure_private_directory(link / "nested")
+
+    def test_private_directory_creates_nested_components(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "one" / "two"
+            self.assertEqual(ensure_private_directory(target), target)
+            self.assertTrue(target.is_dir())
+            if os.name == "posix":
+                self.assertEqual(target.stat().st_mode & 0o777, 0o700)
 
 
 if __name__ == "__main__":
