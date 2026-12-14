@@ -191,3 +191,13 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 - Added the supervisor as the final lifecycle resource. Reverse-order shutdown now fences/drains the worker before closing the task runtime and shared provider it borrows. No background worker was enabled; execution remains explicitly user-triggered and approval-gated.
 - Commit: `7a0364adbfca9a5dd77ca3e253209bd9995deee6`.
 - No workflow runs were returned for this exact commit at the time of inspection. This integration change is therefore unverified by CI; no local test run is claimed.
+
+## Engineering batch — atomic worker shutdown fencing (14 December 2026)
+
+- Hardened `automation/worker_supervisor.py` against a close/claim race. Shutdown now marks the supervisor as closing under a state lock before waiting for an active cycle to drain; any later `run_cycle()` is rejected immediately. Previously, a new cycle could win the cycle lock while shutdown was waiting, extending teardown and potentially delaying release of shared dependencies.
+- Added a thread-safe `closing` state and updated the shutdown regression test to prove that new cycles are rejected while the original handler remains in flight.
+- Commits: `55e87adeb8275bfc0b544e2b15bb0cdd772f6b52` (atomic shutdown fence), `2d9acc08f224dbc3a863138302f7dda95291ecc9` (race regression test).
+- Exact-head CI for the code commit was queued/in progress at inspection; no pass is claimed for this batch.
+- The preceding desktop lifecycle commit `7a0364adbfca9a5dd77ca3e253209bd9995deee6` had 20 focused workflows completed successfully, including desktop wake-word UI, durable event inbox, specialist activation, provider worker integration, authentication security, and worker fleet lifecycle. Twelve deeper workflows, including the broad quality gate, were still running at that snapshot.
+- `main.py` was re-inspected and remains the lazy canonical dispatcher: explicit arguments dispatch to `yuki_cli.run_cli`; no arguments dispatch to `integrated_terminal.main`. Desktop, API, voice, provider, and specialist composition remains in their respective runtime modules. No unnecessary entrypoint rewrite was made.
+- The current PR #1498 remains draft and targets `cli/brain-command-surface`. Latest branch comparison at this batch start was 793 commits ahead / 6 behind `main`, with 254 changed paths. Integration must remain controlled; do not merge this diverged branch directly.
