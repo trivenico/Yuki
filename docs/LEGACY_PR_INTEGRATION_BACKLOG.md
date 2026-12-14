@@ -27,6 +27,8 @@ The most important dependency chains to preserve:
 
 
 ## Approved activation, manifest-scoped tools and hosted composition (2026-12-14)
+- CI additionally exposed a provider-health persistence defect: its context-managed SQLite connection closed without commit, so explicit probes/outcomes were rolled back. Fixed the connection manager to commit on success and roll back on exceptions; added reopen-persistence coverage. This restores the fresh-probe prerequisite instead of relaxing it.
+
 
 - Selectively integrated PR #1534 activation lifecycle: explicit active-version pins, exact digest checks, host-trusted handler bindings, activate/rollback/deactivate audit records, and authenticated activation API routes. Activation does not import manifest code.
 - Incorporated PR #1539's authority-narrowing change: the host binding is only an upper bound; every activation resolution returns a fresh binding narrowed to the exact approved manifest capabilities and permissions. Added regression coverage for grant narrowing.
