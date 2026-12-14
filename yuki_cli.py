@@ -40,6 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
     provider_select.add_argument("--confirm", action="store_true", help="Confirm the provider switch and its data-routing implications")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
     sub.add_parser("ollama-models", help="List installed local Ollama models without pulling or selecting them")
+    model_verify = sub.add_parser("model-verify", help="Verify a local model manifest and artifact hashes without loading weights")
+    model_verify.add_argument("manifest", help="Manifest path relative to the configured workspace/models directory")
     ollama_select = sub.add_parser("ollama-select-model", help="Select an already-installed Ollama model")
     ollama_select.add_argument("model", help="Exact installed model identifier from ollama-models")
     ollama_select.add_argument("--confirm", action="store_true", help="Confirm changing the persisted local Ollama model preference")
@@ -457,6 +459,31 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki specialist catalog failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "model-verify":
+        try:
+            config = config_loader()
+            workspace_value = config.get("workspace") if isinstance(config, dict) else None
+            if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+                raise ValueError("A configured local workspace is required.")
+            from core.model_registry import ModelRegistry
+            registry = ModelRegistry(Path(workspace_value).expanduser() / "models")
+            manifest = registry.load(args.manifest)
+            _write_json({
+                "status": "verified",
+                "verified": True,
+                "model_id": manifest["model_id"],
+                "version": manifest["version"],
+                "family": manifest["family"],
+                "origin": manifest["origin"],
+                "artifact_count": len(manifest["artifacts"]),
+                "activation_enabled": False,
+                "inference_loaded": False,
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki model artifact verification failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "skills" and args.skill_command == "route":
