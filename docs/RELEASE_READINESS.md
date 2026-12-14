@@ -210,3 +210,12 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 - Exact-head CI for the test commit was still queued/in progress when inspected. No local test run or CI pass is claimed for this batch.
 - Current PR #1498 head at inspection: `7e9b02da9d1717b0a08134e8563d3daaee0ec213`; base remains `cli/brain-command-surface`. Compare against `main`: 799 commits ahead, 6 behind, 254 changed paths. The branch remains too divergent for a blind merge.
 - `main.py` remains the lightweight lazy dispatcher; runtime service construction remains in the dedicated desktop/shared-runtime modules.
+
+## Engineering batch — desktop event inbox inspection (14 December 2026)
+
+- Connected the existing hosted `EventInboxStore` to the authenticated desktop controller and added owner-scoped `list_events` / `get_event` methods. Both revalidate the exact live desktop session and request metadata only; event payloads and workflow definitions are not exposed.
+- Added an Events tab to Yuki Desktop with bounded refresh and safe metadata inspection. It does not accept external events, dispatch pending events, or execute event workflows.
+- Added controller regression coverage for owner isolation, missing events, invalid store injection, and session expiry.
+- Commits: `a58be87d4820fd5f2673eb827796d4e5dd5309d5` (controller), `76441e50c1904e6f0e25b2b438bf5cfa1065d20d` (desktop UI), `4c52e1c95273a377a4676ce4536d0722b2826045` (tests), `e732efc655c00e5ce96a0e26bf0a093d666f8927` (readable metadata formatting).
+- The event inbox remains an authenticated intake and inspection surface. External webhook signature verification, event dispatch to an executable owner-scoped worker, and provider-specific event payload retrieval remain separate release gates.
+- No local test run is claimed; exact-head GitHub Actions must verify this integration.
