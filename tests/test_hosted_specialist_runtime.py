@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
+from automation.event_inbox import EventInboxStore
 
 
 class StubProvider:
@@ -51,6 +52,7 @@ class HostedSpecialistRuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.health_store.snapshot(), ())
             self.assertEqual(runtime.deployment_supervisor.reconcile_all(), ())
             self.assertEqual(runtime.tool_audit_store.get_status()["entries"], 0)
+            self.assertIsInstance(runtime.event_inbox_store, EventInboxStore)
             with self.assertRaises(PermissionError):
                 runtime.task_runtime.enqueue(
                     actor_id="admin-user", idempotency_key="blocked-task",
