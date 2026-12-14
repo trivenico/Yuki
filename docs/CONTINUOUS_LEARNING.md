@@ -1,0 +1,35 @@
+# Continuous learning: runtime signals and model training
+
+Yuki's learning loop must improve from use without silently changing its model or collecting private conversations by default.
+
+## Two independent permissions
+
+- **Local adaptation consent** permits storage of small structured task outcome signals for aggregate strategy analysis.
+- **Model-training consent** is separate. A signal is marked eligible only when both permissions are explicitly true.
+
+The initial `learning.experience_store.ExperienceStore` ledger stores task category, outcome, strategy identifier, optional rating, consent eligibility and timestamp. It stores no prompts, responses, transcripts or file contents. The ledger is not a fine-tuning dataset and does not modify model weights.
+
+Consent must come from an explicit user-controlled setting or action. Never infer consent from normal usage, silence, successful task completion or provider configuration. When local-learning consent is off, no record is written.
+
+## Intended lifecycle
+
+1. Yuki completes a task using the active, approved model and guarded tools.
+2. If local adaptation is enabled, Yuki may record a bounded structured outcome signal.
+3. Aggregate outcomes can inform proposed strategy or evaluation improvements; proposals remain untrusted.
+4. If model-training consent is also enabled, eligible signals may be considered for a separately reviewed dataset.
+5. Dataset creation must independently enforce provenance, license, privacy, redaction, human review and leakage-resistant splits.
+6. Training runs in a background worker with resource limits, pause and cancellation.
+7. Candidate weights are evaluated against held-out tests and promoted only after explicit owner approval. Rollback remains available.
+
+## Safety and operations
+
+- Do not collect raw transcripts by default. Any future example-based learning must show the exact content and obtain separately scoped consent.
+- Provide visible status, pause/resume, export and deletion controls.
+- Never train on secrets, credentials, sensitive personal data, unlicensed material or unreviewed content.
+- Keep training and inference budgets separate. Training must not block conversations.
+- Model-generated lessons cannot grant permissions, change security policy or add tools.
+- Local PC and OCI workers share job contracts but keep credentials, data and model caches isolated.
+
+## Implementation status
+
+The experience ledger is an isolated foundation. It is not yet wired into the conversation or task lifecycle, does not schedule training, does not create fine-tuning datasets and does not launch LoRA/QLoRA jobs. Do not describe Yuki as continuously self-training until those independently governed components and end-to-end tests exist.
