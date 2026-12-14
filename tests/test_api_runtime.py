@@ -288,6 +288,23 @@ class ConversationRuntimeTests(unittest.TestCase):
             ])
             self.assertTrue(runtime._closed)
 
+
+    def test_hosted_inference_runtime_rejects_plaintext_job_storage(self):
+        from core.device_pairing import DevicePairingService
+        from core.inference_jobs import InferenceJobService
+        with tempfile.TemporaryDirectory() as directory:
+            database = str(Path(directory) / "inference.sqlite")
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(database)
+            jobs = InferenceJobService(database, pairing)
+            with self.assertRaisesRegex(ValueError, "require authenticated payload encryption"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=jobs,
+                )
+            auth.close()
+
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "auth_service"):
