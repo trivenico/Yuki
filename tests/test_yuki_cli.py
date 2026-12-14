@@ -1446,6 +1446,35 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(json.loads(output[0])["status"], "confirmation_required")
 
+    def test_memory_context_cli_requires_confirmation_and_persists_owner_consent(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            config = lambda: {"workspace": workspace}
+            forbidden = lambda _config: (_ for _ in ()).throw(AssertionError("memory context must not initialize a provider"))
+            code = run_cli(["memory", "context", "status"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertFalse(json.loads(output[-1])["context_enabled"])
+            code = run_cli(["memory", "context", "enable"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 2)
+            self.assertEqual(json.loads(output[-1])["status"], "confirmation_required")
+            code = run_cli(["memory", "context", "enable", "--confirm"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(output[-1])["context_enabled"])
+            code = run_cli(["memory", "context", "disable", "--confirm"], config_loader=config,
+                           provider_factory=forbidden, output_fn=output.append)
+            self.assertEqual(code, 0)
+            self.assertFalse(json.loads(output[-1])["context_enabled"])
+
+    def test_memory_context_commands_are_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        memory = choices["memory"]._subparsers._group_actions[0].choices
+        context = memory["context"]._subparsers._group_actions[0].choices
+        self.assertEqual(set(context), {"status", "enable", "disable"})
+
 
 if __name__ == "__main__":
     unittest.main()
