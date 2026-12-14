@@ -158,6 +158,18 @@ class AuthenticatedAgentManifestAPITests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non_finite_json_value"):
             asyncio.run(parse(b'{"manifest":{"bad":NaN}}'))
 
+    def test_governance_overview_is_admin_only(self):
+        self.catalog.submit(owner_id="owner-1", manifest=self.manifest)
+        status, response = self.request(
+            "GET", "/v1/agent-manifests/governance", "admin",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(response["manifests"][0]["owner_id"], "owner-1")
+        self.assertEqual(
+            self.request("GET", "/v1/agent-manifests/governance", "owner")[0],
+            403,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
