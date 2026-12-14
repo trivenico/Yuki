@@ -57,7 +57,7 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
     def test_event_ingestion_is_owner_scoped_and_uses_server_owned_definition(self):
         status, response = self.request("POST", "/v1/events", "owner-one", {
             "event_type": "task.created", "idempotency_key": "task-1",
-            "payload": {"task_ref": "external-1", "summary": "review this"},
+            "payload": {"task_ref": "external-1"},
         })
         self.assertEqual(status, 202)
         event = response["event"]
@@ -85,14 +85,17 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/v1/events", "owner-one", invalid)[0], 400)
 
     def test_every_server_allowlisted_event_type_has_a_fixed_definition(self):
-        for index, event_type in enumerate((
-            "task.created", "task.completed",
-            "calendar.event.created", "email.received",
-        )):
+        references = {
+            "task.created": "task_ref",
+            "task.completed": "task_ref",
+            "calendar.event.created": "event_ref",
+            "email.received": "message_ref",
+        }
+        for index, event_type in enumerate(references):
             status, response = self.request("POST", "/v1/events", "owner-one", {
                 "event_type": event_type,
                 "idempotency_key": "allowed-" + str(index),
-                "payload": {"source_ref": str(index)},
+                "payload": {references[event_type]: "source-" + str(index)},
             })
             self.assertEqual(status, 202)
             self.assertEqual(response["event"]["event_type"], event_type)
@@ -151,6 +154,27 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
         self.assertEqual(self.store.get(first["event_id"], owner_id="owner-one")["state"], "dispatched")
         self.assertEqual(self.store.get(second["event_id"], owner_id="owner-two")["state"], "pending")
 
+
+    def test_event_payload_accepts_only_bounded_opaque_references(self):
+        valid = self.request("POST", "/v1/events", "owner-one", {
+            "event_type": "email.received", "idempotency_key": "mail-ref-only",
+            "payload": {"message_ref": "mail-123"},
+        })
+        self.assertEqual(valid[0], 202)
+        for payload in (
+            {"message_ref": "mail-124", "body": "private message body"},
+            {"message_ref": "mail-125", "subject": "private subject"},
+            {"message_ref": ""},
+            {"message_ref": "x" * 257},
+            {"message_ref": "bad\\x00reference"},
+        ):
+            with self.subTest(payload=payload):
+                response = self.request("POST", "/v1/events", "owner-one", {
+                    "event_type": "email.received",
+                    "idempotency_key": "invalid-" + str(len(payload.get("message_ref", ""))),
+                    "payload": payload,
+                })
+                self.assertEqual(response[0], 400)
 
 if __name__ == "__main__":
     unittest.main()
