@@ -1277,5 +1277,49 @@ class YukiCliTests(unittest.TestCase):
             self.assertEqual(parsed.skill_id, "example.skill")
 
 
+    def test_ollama_models_lists_without_selecting_or_pulling(self):
+        class OllamaLikeProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.list_calls = 0
+            def list_models(self):
+                self.list_calls += 1
+                return ["qwen3:8b", "inkling-2-mini:latest"]
+
+        provider = OllamaLikeProvider()
+        output = []
+        code = run_cli(
+            ["ollama-models"],
+            config_loader=lambda: {"provider": "ollama"},
+            provider_factory=lambda _config: provider,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(provider.list_calls, 1)
+        self.assertTrue(provider.closed)
+        result = json.loads(output[0])
+        self.assertEqual(result["models"], ["qwen3:8b", "inkling-2-mini:latest"])
+        self.assertFalse(result["selection_changed"])
+        self.assertFalse(result["pull_performed"])
+
+    def test_ollama_models_rejects_non_ollama_provider(self):
+        provider = FakeProvider()
+        output = []
+        code = run_cli(
+            ["ollama-models"],
+            config_loader=lambda: {"provider": "openai"},
+            provider_factory=lambda _config: provider,
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output[0])["status"], "unsupported")
+        self.assertTrue(provider.closed)
+
+    def test_ollama_models_command_is_exposed(self):
+        parser = build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        self.assertIn("ollama-models", choices)
+
+
 if __name__ == "__main__":
     unittest.main()
