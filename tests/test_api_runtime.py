@@ -307,6 +307,7 @@ class ConversationRuntimeTests(unittest.TestCase):
 
 
     def test_runtime_composes_activation_registry_with_same_manifest_catalog(self):
+        from api.agents import AuthenticatedAgentRegistryAPI
         from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
         from automation.agent_catalog import AgentManifestStore
         from automation.agent_coordinator import SpecialistAgentCoordinator
