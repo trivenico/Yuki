@@ -113,6 +113,8 @@ class SensitiveEndpointRateLimitMiddlewareTests(unittest.TestCase):
             "/v1/memory": "owner-memory",
             "/v1/memory/consent": "owner-memory",
             "/v1/memory/0123456789abcdef": "owner-memory",
+            "/v1/learning/consent": "owner-learning",
+            "/v1/learning/summary": "owner-learning",
             "/v1/agents/example/enabled": "agent-management",
             "/v1/agent-manifests/pending": "agent-management",
             "/v1/agent-deployments/example": "agent-management",
