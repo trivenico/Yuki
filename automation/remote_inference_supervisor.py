@@ -133,7 +133,13 @@ class RemoteInferenceSupervisor:
         try:
             while not self._stop.is_set():
                 try:
-                    if self.authorization_check is not None and not self.authorization_check():
+                    authorized = True
+                    if self.authorization_check is not None:
+                        try:
+                            authorized = self.authorization_check() is True
+                        except Exception:
+                            authorized = False
+                    if not authorized:
                         status = "session_expired"
                         last_error_code = "desktop_session_not_authorized"
                         self._publish(RemoteWorkerHealth(status, cycles, completed, failed, consecutive, last_job_id, last_error_code))
