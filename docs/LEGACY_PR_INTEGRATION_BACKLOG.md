@@ -558,3 +558,34 @@ A cross-platform CI run exposed two integration defects and they have been addre
 - The specialist audit append path now explicitly commits its transaction before releasing the SQLite connection. The API regressions exercise persisted event filtering, correlation traces, capacity accounting, and reliability metrics; the metrics assertion now accounts for both invocation-start events in the fixture (tool-execution records are intentionally excluded).
 
 The corresponding Windows/macOS/Linux CI rerun is pending. Do not treat these changes as validated until the exact latest commit completes the focused worker and audit workflows.
+
+
+## Focused historical audit: Knowledge Core and Windows private storage — 2026-12-14
+
+### PR #1376 — capability files present; application enablement intentionally pending
+
+Compared the #1376 changed-file inventory against the active #1585 integration branch. The Knowledge Core schema/repository, generation staging, retrieval, POSIX source reader/verifier, workspace authorization, request-scoped tool context, guarded protocol adapter, tests, and composition documents are present on the active branch.
+
+The remaining gap is **host composition**, not missing source files:
+- api/conversations.py propagates the authenticated ToolExecutionContext through normal and streaming turns.
+- automation/knowledge_search_tool_adapter.py enforces the out-of-band session and trusted workspace resolver.
+- docs/PHASE206_KNOWLEDGE_SEARCH_RUNTIME_COMPOSITION.md explicitly states that default chat keeps Knowledge Search disabled.
+- api/launcher.py does not yet build the authoritative Knowledge Core connection factory, trusted mount/workspace resolver, membership/grant audit callbacks, pinned parser verifier, or per-user tool-schema exposure.
+
+Do not register knowledge.search in the default hosted or local runtime until those trust anchors are implemented against the actual owner/workspace model. A placeholder workspace resolver or permissive membership callback would convert an isolated, fail-closed capability into a cross-tenant data exposure risk. The local knowledge status/init/verify CLI commands remain lifecycle operations, not evidence that model-facing retrieval is enabled.
+
+### PRs #1352/#1354 — Windows sensitive SQLite remains a release blocker
+
+Re-read the consolidated Windows ACL design from #1352/#1354. It is explicitly a design-only document. The current shared path guard does not yet validate protected Windows DACLs across the parent chain or pin the validated database file identity for the full SQLite connection lifetime. WAL/SHM sidecar ACLs and the OAuth lock-file lifecycle are also unproven.
+
+The required implementation is not a simple chmod equivalent: it needs reviewed Win32 SID/DACL handling, reparse-point-safe parent traversal, a race-resistant database handle strategy compatible with the exact SQLite VFS sharing flags, and non-elevated Windows adversarial tests. Do not claim sensitive local storage is production-ready on Windows until those invariants are implemented and independently reviewed. Do not weaken the existing POSIX path guard while doing this work.
+
+### Current validation checkpoint
+
+At active head f3e7e3ef26429dd862f864a91dd26e4e3e227b85:
+- Inference payload encryption/security workflow passed on Ubuntu, Windows and macOS.
+- Authentication, login-abuse, endpoint rate-limit and protected-tool regression workflow passed on Ubuntu; Windows was still completing its post-job phase at the last inspection.
+- Dependency audit, workflow engine safety, durable workflow store, execution evidence staging, and the Ubuntu desktop offscreen smoke passed.
+- The full quality-gate unit suite and several cross-platform installed-CLI jobs were still running/queued.
+
+These are partial CI results, not a full release sign-off. PR #1585 remains draft and must not be merged independently of its prerequisite stack.
