@@ -11,7 +11,7 @@ class RemoteYukiClientTests(unittest.TestCase):
 
         def transport(method, url, headers, body, timeout):
             self.calls.append((method, url, headers, body, timeout))
-            return 200, b'{"devices": []}'
+            return 200, (b'{"job": null}' if url.endswith("/claim") else b'{"devices": []}')
 
         self.transport = transport
 
