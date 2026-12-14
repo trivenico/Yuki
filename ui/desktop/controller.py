@@ -12,6 +12,7 @@ from companion.application import CompanionApplicationService
 from automation.event_inbox import EventInboxStore
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
+from ui.desktop.remote import RemoteDeviceCredentialStore, RemoteYukiOwnerClient
 
 
 class DesktopCompanionController:
@@ -24,6 +25,7 @@ class DesktopCompanionController:
         sessions: DesktopSessionManager,
         *, workspace_path: Path | None = None, worker_supervisor=None,
         event_inbox_store: EventInboxStore | None = None,
+        remote_device_store: RemoteDeviceCredentialStore | None = None,
     ) -> None:
         if not isinstance(application, CompanionApplicationService):
             raise TypeError("application must be a CompanionApplicationService.")
@@ -43,6 +45,10 @@ class DesktopCompanionController:
         if event_inbox_store is not None and not isinstance(event_inbox_store, EventInboxStore):
             raise TypeError("event_inbox_store must be an EventInboxStore.")
         self.event_inbox_store = event_inbox_store
+        if remote_device_store is not None and not isinstance(remote_device_store, RemoteDeviceCredentialStore):
+            raise TypeError("remote_device_store must be a RemoteDeviceCredentialStore.")
+        self.remote_device_store = remote_device_store or RemoteDeviceCredentialStore(sessions.keyring)
+        self.remote_owner_client: RemoteYukiOwnerClient | None = None
         if worker_supervisor is not None:
             worker = getattr(worker_supervisor, "worker", None)
             if worker is None or not hasattr(worker, "owner_id_provider"):
@@ -165,6 +171,97 @@ class DesktopCompanionController:
             actor_id=self._require_live_session(), task_id=task_id,
             expected_version=expected_version,
         )
+
+    def connect_remote_cloud(self, base_url: str, username: str, password: str):
+        """Authenticate a separate cloud owner session over HTTPS; password is never retained."""
+        self._require_live_session()
+        client = RemoteYukiOwnerClient(base_url)
+        session = client.login(username, password)
+        self.remote_owner_client = client
+        return {
+            "owner_id": session.owner_id,
+            "username": session.username,
+            "role": session.role,
+            "expires_at": session.expires_at,
+        }
+
+    def disconnect_remote_cloud(self) -> bool:
+        """Revoke the cloud owner session before discarding its in-memory token."""
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            return False
+        client = self.remote_owner_client
+        result = client.logout()
+        self.remote_owner_client = None
+        return result
+
+    def create_remote_pairing_challenge(self) -> dict:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        return self.remote_owner_client.create_pairing_challenge()
+
+    def pair_remote_device(self, code: str, name: str) -> dict:
+        """Pair a device and vault its token; compensate by revoking if vaulting fails."""
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        paired = self.remote_owner_client.pair_device(code, name)
+        device = paired.get("device")
+        token = paired.get("device_token")
+        if not isinstance(device, dict) or not isinstance(device.get("device_id"), str):
+            raise RuntimeError("Cloud pairing returned an invalid device record.")
+        device_id = device["device_id"]
+        if not isinstance(token, str):
+            raise RuntimeError("Cloud pairing returned an invalid device credential.")
+        try:
+            self.remote_device_store.save(device_id, token)
+        except Exception:
+            # Never leave a cloud credential active when secure local storage fails.
+            try:
+                self.remote_owner_client.revoke_device(device_id)
+            except Exception:
+                pass
+            raise
+        return device
+
+    def list_remote_devices(self) -> list[dict]:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        return self.remote_owner_client.list_devices()
+
+    def revoke_remote_device(self, device_id: str) -> bool:
+        """Revoke at the cloud before deleting the matching local vault entry."""
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        self.remote_owner_client.revoke_device(device_id)
+        self.remote_device_store.delete(device_id)
+        return True
+
+    def submit_remote_inference(self, *, model_id: str, device_id: str, input_text: str) -> dict:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        # Require a locally vaulted credential as evidence this desktop paired the device.
+        if self.remote_device_store.get(device_id) is None:
+            raise PermissionError("This desktop has no securely stored credential for that device.")
+        return self.remote_owner_client.submit_inference(
+            model_id=model_id, device_id=device_id, input_text=input_text,
+        )
+
+    def get_remote_inference(self, job_id: str) -> dict:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        return self.remote_owner_client.get_inference(job_id)
+
+    def cancel_remote_inference(self, job_id: str) -> bool:
+        self._require_live_session()
+        if self.remote_owner_client is None:
+            raise PermissionError("Connect an authenticated Yuki cloud account first.")
+        return self.remote_owner_client.cancel_inference(job_id)
 
     def _validate_migration_destination(self, destination: Path) -> Path:
         raw = Path(destination).expanduser()
