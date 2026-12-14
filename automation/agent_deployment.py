@@ -18,6 +18,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _VERSION = re.compile(r"^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
+_MAX_GENERATION = (2**63) - 1
 
 
 class AgentDeploymentConflict(ValueError):
@@ -103,7 +104,8 @@ class AgentDeploymentSupervisor:
             raise ValueError("agent_id_invalid")
         if not isinstance(desired_state, str) or desired_state not in {"active", "stopped"}:
             raise ValueError("desired_state_invalid")
-        if type(expected_generation) is not int or expected_generation < 0:
+        if (type(expected_generation) is not int or expected_generation < 0
+                or expected_generation >= _MAX_GENERATION):
             raise ValueError("expected_generation_invalid")
         if desired_state == "active":
             if not isinstance(version, str) or not _VERSION.fullmatch(version):
