@@ -6,6 +6,7 @@ from pathlib import Path
 from core.local_cli_runtime import build_local_conversation_runtime
 from core.local_owner_identity import load_or_create_local_owner_id
 from core.conversation_store import ConversationStore
+from providers.offline import OfflineProvider
 
 
 class FakeProvider:
@@ -59,6 +60,31 @@ class LocalCliRuntimeTests(unittest.TestCase):
                 owner_id_factory=lambda: " ",
             )
         self.assertEqual(initialized, [])
+
+    def test_offline_provider_runs_persistent_conversation_without_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = OfflineProvider()
+            runtime = build_local_conversation_runtime(
+                {"max_agent_steps": 1},
+                provider_factory=lambda config: provider,
+                store_factory=lambda config: ConversationStore(Path(directory) / "offline.sqlite3"),
+                owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+            )
+            try:
+                conversation = runtime.conversations.create(owner_id=runtime.owner_id)
+                result = runtime.conversations.reply(
+                    owner_id=runtime.owner_id,
+                    conversation_id=conversation["conversation_id"],
+                    user_text="hello",
+                    request_id="offline-request-one",
+                    expected_version=conversation["version"],
+                    tools=[],
+                )
+                self.assertEqual(result["status"], "completed")
+                self.assertIn("Hello", result["answer"])
+                self.assertIn("deterministic offline mode", result["answer"])
+            finally:
+                runtime.close()
 
     def test_runtime_uses_guarded_agent_loop_and_persists_conversation(self):
         with tempfile.TemporaryDirectory() as directory:

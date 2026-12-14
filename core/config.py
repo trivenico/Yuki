@@ -184,8 +184,8 @@ def load_config(path=None):
     spoken_reply_policy = str(raw.get("spoken_reply_policy", "every_reply_when_voice_mode_active")).strip().lower()
     if spoken_reply_policy != "every_reply_when_voice_mode_active": raise RuntimeError("spoken_reply_policy is unsupported.")
     provider = os.environ.get("YUKI_PROVIDER", str(raw.get("provider", "openai"))).strip().lower()
-    if provider not in {"openai", "ollama", "gemini", "hybrid"}:
-        raise RuntimeError("provider must be one of: openai, ollama, gemini, hybrid.")
+    if provider not in {"offline", "openai", "ollama", "gemini", "hybrid"}:
+        raise RuntimeError("provider must be one of: offline, openai, ollama, gemini, hybrid.")
     openai_model = os.environ.get("YUKI_OPENAI_MODEL", str(raw.get("openai_model", "gpt-4.1-mini"))).strip()
     if not openai_model or len(openai_model) > 120:
         raise RuntimeError("openai_model must be non-empty and at most 120 characters.")
