@@ -279,14 +279,6 @@ class SpecialistTaskWorker:
             raise ValueError("configure either claim_owner_id or owner_id_provider, not both.")
         self.claim_owner_id = claim_owner_id.strip() if claim_owner_id is not None else None
         self.owner_id_provider = owner_id_provider
-
-    def _current_claim_owner(self) -> str | None:
-        owner_id = self.owner_id_provider() if self.owner_id_provider is not None else self.claim_owner_id
-        if owner_id is None:
-            return None
-        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
-            raise ValueError("worker owner identity is invalid.")
-        return owner_id.strip()
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         if lease_renewal_interval_seconds is None:
@@ -301,6 +293,14 @@ class SpecialistTaskWorker:
         self.activation_registry = activation_registry
         self.lease_seconds = lease_seconds
         self.lease_renewal_interval_seconds = float(lease_renewal_interval_seconds)
+
+    def _current_claim_owner(self) -> str | None:
+        owner_id = self.owner_id_provider() if self.owner_id_provider is not None else self.claim_owner_id
+        if owner_id is None:
+            return None
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
+            raise ValueError("worker owner identity is invalid.")
+        return owner_id.strip()
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
