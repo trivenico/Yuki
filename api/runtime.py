@@ -158,6 +158,8 @@ def build_conversation_runtime(
         raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
     if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
         raise TypeError("agent_manifest_store must be an AgentManifestStore")
+    if agent_manifest_store is not None and agent_coordinator is None:
+        raise ValueError("agent manifest API requires the specialist agent coordinator")
     if agent_health_store is not None and not callable(getattr(agent_health_store, "snapshot", None)):
         raise TypeError("agent_health_store must provide snapshot()")
     if agent_activation_registry is not None and not isinstance(agent_activation_registry, AgentActivationRegistry):
