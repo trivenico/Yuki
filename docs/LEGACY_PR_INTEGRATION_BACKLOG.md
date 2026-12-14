@@ -536,3 +536,15 @@ This recovers the tool-boundary portion of PR #1376. The broader historical
 Knowledge Core source authorization, parser provenance, and retrieval runtime
 must still be compared file-by-file; the presence of auth versioning alone is
 not proof that every knowledge path enforces it.
+
+
+### Additional sensitive mutation surfaces
+
+Extended the keyed middleware beyond the original historical PR #1349 routes to
+cover sandbox submissions/approvals, income-opportunity writes, evaluation-run
+creation, event-inbox submissions, and agent/manifest/deployment/activation
+mutations. The middleware applies only to mutating HTTP verbs; read-only
+endpoints retain their existing per-owner authorization and bounded pagination.
+Route-policy tests pin representative concrete API paths. This is still a
+single-host IP-bucket throttle; production ingress should additionally apply
+authenticated principal quotas and edge-level abuse controls.
