@@ -172,9 +172,9 @@ class YukiConversationAPI:
                         return await self._respond(send, 503, {"error": "memory_unavailable"})
                     return await self._respond(send, 200, {"memories": items})
                 payload = await self._body(receive)
-                if (set(payload) - {"text", "category", "confirm"}
-                        or not isinstance(payload.get("text"), str)
-                        or payload.get("confirm") is not True):
+                if set(payload) - {"text", "category", "confirm"} or not isinstance(payload.get("text"), str):
+                    return await self._respond(send, 400, {"error": "invalid_request"})
+                if payload.get("confirm") is not True:
                     return await self._respond(send, 400, {"error": "explicit_confirmation_required"})
                 category = payload.get("category", "note")
                 if not isinstance(category, str):
