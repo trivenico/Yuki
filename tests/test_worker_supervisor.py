@@ -231,8 +231,15 @@ class WorkerSupervisorTests(unittest.TestCase):
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=3,
         ).run_cycle()
+        # The owner changed while the provider handler was in flight. The
+        # worker must fence the output and leave the lease for recovery rather
+        # than persisting a result under a revoked session.
         self.assertEqual(report.processed_count, 1)
-        self.assertEqual(report.succeeded_count, 1)
+        self.assertEqual(report.succeeded_count, 0)
+        self.assertEqual(
+            self.store.list_for_owner(owner_id="alice", state="running")[0].state,
+            "running",
+        )
         self.assertEqual(
             len(self.store.list_for_owner(owner_id="alice", state="queued")),
             1,
