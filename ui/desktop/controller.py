@@ -9,6 +9,7 @@ from core.portable_paths import desktop_data_root
 from ui.desktop.migration import migrate_data, preview_migration
 
 from companion.application import CompanionApplicationService
+from automation.event_inbox import EventInboxStore
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 
@@ -22,6 +23,7 @@ class DesktopCompanionController:
         identity: AuthenticatedDesktopIdentity,
         sessions: DesktopSessionManager,
         *, workspace_path: Path | None = None, worker_supervisor=None,
+        event_inbox_store: EventInboxStore | None = None,
     ) -> None:
         if not isinstance(application, CompanionApplicationService):
             raise TypeError("application must be a CompanionApplicationService.")
@@ -38,6 +40,9 @@ class DesktopCompanionController:
         if worker_supervisor is not None and not callable(getattr(worker_supervisor, "run_cycle", None)):
             raise TypeError("worker_supervisor must expose run_cycle().")
         self.worker_supervisor = worker_supervisor
+        if event_inbox_store is not None and not isinstance(event_inbox_store, EventInboxStore):
+            raise TypeError("event_inbox_store must be an EventInboxStore.")
+        self.event_inbox_store = event_inbox_store
         if worker_supervisor is not None:
             worker = getattr(worker_supervisor, "worker", None)
             if worker is None or not hasattr(worker, "owner_id_provider"):
@@ -118,6 +123,20 @@ class DesktopCompanionController:
         # provider call was in flight; the bridge will then revoke the session.
         self._require_live_session()
         return report
+
+    def list_events(self, *, limit: int = 50):
+        """List only this authenticated owner's event-inbox metadata."""
+        owner_id = self._require_live_session()
+        if self.event_inbox_store is None:
+            raise RuntimeError("The desktop event inbox is not configured.")
+        return self.event_inbox_store.list(owner_id=owner_id, limit=limit)
+
+    def get_event(self, event_id: str):
+        """Read one event's public metadata only within the live owner's scope."""
+        owner_id = self._require_live_session()
+        if self.event_inbox_store is None:
+            raise RuntimeError("The desktop event inbox is not configured.")
+        return self.event_inbox_store.get(event_id, owner_id=owner_id)
 
     def list_tasks(self, *, state: str | None = None, limit: int = 50):
         return self.application.list_tasks(
