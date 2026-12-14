@@ -74,6 +74,7 @@ def create_app():
             agent_coordinator=specialists.coordinator,
             agent_manifest_store=specialists.manifest_store,
             agent_activation_registry=specialists.activation_registry,
+            agent_deployment_supervisor=specialists.deployment_supervisor,
             agent_health_store=specialists.health_store,
             specialist_tool_audit_store=specialists.tool_audit_store,
             owned_resources=(provider_runtime,),
