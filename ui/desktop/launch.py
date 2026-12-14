@@ -1465,10 +1465,10 @@ Updated: {task.updated_at}"
                     )
                     return
                 self.event_details.setPlainText(
-                    f"Event ID: {event['event_id']}\\n"
-                    f"Type: {event['event_type']}\\n"
-                    f"State: {event['state']}\\n"
-                    f"Workflow run: {event['workflow_run_id'] or 'not dispatched'}\\n"
+                    f"Event ID: {event['event_id']}\n"
+                    f"Type: {event['event_type']}\n"
+                    f"State: {event['state']}\n"
+                    f"Workflow run: {event['workflow_run_id'] or 'not dispatched'}\n"
                     f"Created: {event['created_at']}"
                 )
             except Exception as exc:
