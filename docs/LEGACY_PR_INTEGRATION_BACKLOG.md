@@ -598,3 +598,36 @@ Decision:
 - Commit for launcher regression coverage: `0cd64f4c3fe57c03c05e4d4b7e0623cd15b8df18`.
 
 The quality-gates workflow for that commit is queued/in progress. The exact-head dependency manifest audit, workflow-engine safety tests, durable workflow-store tests, and execution-evidence staging tests have completed successfully; these focused passes do not substitute for the full platform matrix.
+
+
+## Legacy branch comparison and exact-head validation — 2026-12-14 (12:00 UTC+04)
+
+The following legacy heads were compared directly against `architecture/shared-yuki-application-runtime`; they are not clean ancestors of the consolidation branch. Preserve their unique changes through selective integration and regression tests rather than merging their stacked branches wholesale:
+
+| PR | Capability | Compare status | Ahead of consolidation | Behind consolidation | Unique changed files |
+|---|---|---:|---:|---:|---:|
+| #1492 | 100 specialist profiles/catalog | diverged | 9 | 753 | 8 |
+| #1499 | Specialist intent routing | diverged | 15 | 753 | 6 |
+| #1523 | Persistent skill authorization | diverged | 109 | 626 | 32 |
+| #1524 | Owner-scoped memory API | diverged | 110 | 626 | 36 |
+| #1574 | Descriptor-relative workspace reads | diverged | 366 | 626 | 116 |
+| #1585 | Approval-bound sandbox foundation | diverged | 497 | 626 | 151 |
+| #1582 | Authenticated event inbox / desktop lineage | diverged | 365 | 626 | 119 |
+| #1583 | Approved specialist activation | diverged | 371 | 626 | 119 |
+
+These counts are GitHub compare metadata, not a count of independently shippable features. In particular, the high behind counts reflect stacked history and do not imply the PR contains hundreds of new files. Compare file lists and patches before porting each capability.
+
+### Required integration order and guardrails
+
+1. **Specialist catalog and routing (#1492/#1499):** port the unique catalog, handler registration and deterministic routing changes into the existing local Brain composition root. Keep the planner step limit, ambiguous-intent fallback, exact manifest activation checks, and bounded result validation. Do not replace the current CLI wholesale.
+2. **Persistent skills (#1523):** reconcile persistent approvals, quarantine lifecycle, revocation and invocation audit against the shared runtime. Candidate discovery must remain AST-only; external skill imports and execution stay disabled until the complete approval and isolation path is tested.
+3. **Owner memory (#1524):** preserve authenticated owner scoping and explicit consent. The current JSON parsing hardening does not make filesystem access race-resistant. Windows reparse-point and parent-directory traversal protections remain a release blocker for hostile-local-user threat models.
+4. **Workspace reader (#1574):** reuse the descriptor-relative POSIX reader only where its required OS primitives are available. Implement and adversarially test a native Windows handle/reparse-point-safe path before enabling workspace tools on Windows; do not fall back to `Path.resolve()` plus symlink checks.
+5. **Event inbox and specialist activation (#1582/#1583):** keep event intake owner-authenticated and metadata-only until a trusted dispatcher, idempotency, bounded payload handling and worker authorization are composed. Approval metadata alone is not execution authority; activation must bind the exact approved manifest version.
+6. **Sandbox (#1585):** keep execution disabled by default. A passing unit suite or rootless-Docker self-report is not isolation attestation. Require independent host validation, resource limits, evidence integrity, replay protection and operational recovery before enablement.
+
+### Exact-head CI snapshot
+
+For consolidation commit `a9dd00e61abe4ea6e3b2126d2f7e86685f027465`, dependency manifest audit, durable workflow store, workflow engine safety and execution evidence staging completed successfully. The engineering workflow completed successfully on Ubuntu, Windows and macOS. Desktop Qt offscreen smoke and two installed-CLI matrix jobs completed successfully; the main Python 3.11 cross-platform suite and remaining installed-CLI matrix jobs were still queued or running at the time of inspection. This is not a full quality-gate pass.
+
+The PR remains draft #1498, based on `cli/brain-command-surface`. Its branch is mergeable against that base, but comparison with `main` remains diverged (856 ahead, 6 behind, 259 changed files). Do not merge or retarget until the six-commit base delta and the complete 245-file PR diff have been reviewed and all required checks are green.
