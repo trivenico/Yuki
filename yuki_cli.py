@@ -69,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     learning_commands = learning.add_subparsers(dest="learning_command", required=True)
     learning_commands.add_parser("status", help="Show independent local-learning and model-training permissions")
     learning_commands.add_parser("summary", help="Show aggregate structured learning statistics")
+    learning_commands.add_parser("insights", help="Show deterministic advisory recommendations from aggregate outcomes")
     learning_consent = learning_commands.add_parser("consent", help="Manage explicit learning permissions")
     learning_consent_commands = learning_consent.add_subparsers(dest="learning_consent_command", required=True)
     learning_consent_commands.add_parser("status", help="Show both learning permissions")
@@ -667,6 +668,18 @@ def run_cli(
                 return 0
             if args.learning_command == "summary":
                 _write_json({"status": "ok", **service.summary()}, output_fn)
+                return 0
+            if args.learning_command == "insights":
+                from learning.insight_engine import analyze_experience_summary
+                summary = service.summary()
+                insights = analyze_experience_summary(summary)
+                _write_json({
+                    "status": "ok",
+                    "mode": "deterministic_advisory",
+                    "execution_enabled": False,
+                    "insights": [asdict(item) for item in insights],
+                    "note": "Recommendations are aggregate-only; no skill, code or model is changed.",
+                }, output_fn)
                 return 0
             if args.learning_command == "delete":
                 service.delete_history()
