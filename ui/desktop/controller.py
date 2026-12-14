@@ -26,6 +26,7 @@ class DesktopCompanionController:
         *, workspace_path: Path | None = None, worker_supervisor=None,
         event_inbox_store: EventInboxStore | None = None,
         remote_device_store: RemoteDeviceCredentialStore | None = None,
+        remote_owner_client: RemoteYukiOwnerClient | None = None,
     ) -> None:
         if not isinstance(application, CompanionApplicationService):
             raise TypeError("application must be a CompanionApplicationService.")
@@ -48,7 +49,9 @@ class DesktopCompanionController:
         if remote_device_store is not None and not isinstance(remote_device_store, RemoteDeviceCredentialStore):
             raise TypeError("remote_device_store must be a RemoteDeviceCredentialStore.")
         self.remote_device_store = remote_device_store or RemoteDeviceCredentialStore(sessions.keyring)
-        self.remote_owner_client: RemoteYukiOwnerClient | None = None
+        if remote_owner_client is not None and not isinstance(remote_owner_client, RemoteYukiOwnerClient):
+            raise TypeError("remote_owner_client must be a RemoteYukiOwnerClient.")
+        self.remote_owner_client: RemoteYukiOwnerClient | None = remote_owner_client
         if worker_supervisor is not None:
             worker = getattr(worker_supervisor, "worker", None)
             if worker is None or not hasattr(worker, "owner_id_provider"):
