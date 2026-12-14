@@ -83,6 +83,26 @@ class TaskRuntime:
         except Exception:
             return False
 
+    def is_authorized(self, *, actor_id: str, action: str, resource_id: str = "") -> bool:
+        """Check one capability without exposing or mutating task state.
+
+        Authorization callback errors and malformed inputs fail closed. This
+        supports surface-level capability gates; task operations must still
+        authorize again against their concrete task identifier.
+        """
+        try:
+            actor = self._actor(actor_id)
+        except (TypeError, ValueError):
+            return False
+        if (
+            not isinstance(action, str) or not action.strip()
+            or len(action) > 100 or "\\x00" in action
+            or not isinstance(resource_id, str) or len(resource_id) > 200
+            or "\\x00" in resource_id
+        ):
+            return False
+        return self._allowed(actor, action.strip(), resource_id)
+
     @staticmethod
     def _record(run: WorkflowRun) -> TaskRecord:
         return TaskRecord(run.run_id, run.workflow_name, run.state, run.definition, run.result,
