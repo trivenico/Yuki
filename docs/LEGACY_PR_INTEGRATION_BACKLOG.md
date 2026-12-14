@@ -606,3 +606,12 @@ PR #1577's useful intent is a canonical launcher smoke workflow and current quic
 ### Regression found while validating the audit API
 
 The specialist audit API CI failure on all three OSes was a test-harness defect, not a platform-specific runtime defect: two assertions passed a query string inside the ASGI `path` field, which is invalid ASGI scope shape. Updated the test helper to split URL-style query strings into `path` and `query_string` before invoking the ASGI app. The focused specialist audit workflow was queued again after the correction; wait for its exact-head result before calling it fixed by CI.
+
+
+### Follow-up CI findings from launcher convergence
+
+The new canonical-launcher regression workflow exposed two pre-existing test defects that the broader matrix had not surfaced on the then-current attempt:
+- `tests/test_yuki_cli.py` referenced an undefined `provider` in the provider-failure cleanup test. The fixture now retains the `FailingProvider` instance so the close assertion tests the actual resource.
+- The Knowledge Core unsupported-schema test used SQLite connection context managers as if they closed handles. On Windows, the connection remained open and prevented temporary-directory cleanup. Both write and read handles now use `contextlib.closing`, and the write explicitly commits.
+
+The specialist audit query-string test correction passed its Ubuntu focused job; its Windows job was still running and its macOS job was cancelled by a newer commit. The canonical-launcher workflow on the pre-follow-up commit passed Ubuntu but failed Windows on the SQLite handle leak above. The follow-up fixes are now on the active branch and a new exact-head cross-platform workflow set is running. Do not reuse the older run as release evidence.
