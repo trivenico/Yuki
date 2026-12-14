@@ -33,6 +33,10 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
     def test_revoking_device_atomically_cancels_queued_and_running_jobs(self):
         running = self.jobs.claim_next(self.device.token)
         self.assertIsNotNone(running.lease_token)
+        queued = self.jobs.create_job(
+            "owner", model_id="local/model",
+            device_id=self.device.device.device_id, input_text="queued",
+        )
         self.assertTrue(self.pairing.revoke_device(
             "owner", self.device.device.device_id,
         ))
@@ -40,6 +44,9 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(stored.status, "cancelled")
         self.assertIsNone(stored.lease_token)
         self.assertIsNone(stored.lease_expires_at)
+        queued_stored = self.jobs.get_job("owner", queued.job_id)
+        self.assertEqual(queued_stored.status, "cancelled")
+        self.assertEqual(queued_stored.error_code, "device_revoked")
         with self.assertRaisesRegex(PermissionError, "invalid_device_credential"):
             self.jobs.claim_next(self.device.token)
 
