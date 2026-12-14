@@ -5,8 +5,13 @@ from companion.memory import MemoryStore
 
 
 class VectorMemory:
-    def __init__(self, path: str | Path = "yuki_memory.json"):
-        self.store = MemoryStore(path)
+    def __init__(self, path: str | Path = "yuki_memory.json", *, store=None):
+        if store is not None:
+            if not all(callable(getattr(store, name, None)) for name in ("add", "list")):
+                raise TypeError("store must expose add() and list().")
+            self.store = store
+        else:
+            self.store = MemoryStore(path)
 
     @staticmethod
     def _tokens(text):
