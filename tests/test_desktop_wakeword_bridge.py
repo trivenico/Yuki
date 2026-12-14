@@ -98,6 +98,7 @@ class DesktopWakeWordBridgeTests(unittest.TestCase):
         bridge.enable()
         queued.pop(0)()
         bridge.start()
+        bridge.wake_detected()
         self.assertTrue(self._wait(lambda: len(queued) >= 1))
         bridge.disable()
         for callback in list(queued):
