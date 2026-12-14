@@ -1,0 +1,42 @@
+name: Worker fleet lifecycle audit
+on:
+  pull_request:
+    paths:
+      - 'automation/worker_fleet_audit.py'
+      - 'automation/worker_fleet_observability.py'
+      - 'automation/specialist_worker_deployment.py'
+      - 'tests/test_worker_fleet_audit.py'
+      - 'tests/test_specialist_worker_deployment.py'
+      - '.github/workflows/worker-fleet-lifecycle-audit.yml'
+  push:
+    branches: [main, architecture/shared-yuki-application-runtime, integration/worker-fleet-operations-audit]
+    paths:
+      - 'automation/worker_fleet_audit.py'
+      - 'automation/worker_fleet_observability.py'
+      - 'automation/specialist_worker_deployment.py'
+      - 'tests/test_worker_fleet_audit.py'
+      - 'tests/test_specialist_worker_deployment.py'
+      - '.github/workflows/worker-fleet-lifecycle-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: worker-fleet-lifecycle-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: python -m pip install --requirement requirements.txt
+      - name: Compile fleet audit and observability
+        run: python -m compileall -q automation/worker_fleet_audit.py automation/worker_fleet_observability.py
+      - name: Test hash-chained fleet audit
+        run: python -m unittest discover -s tests -p 'test_worker_fleet_audit.py' -v
+      - name: Test lifecycle report integration
+        run: python -m unittest discover -s tests -p 'test_specialist_worker_deployment.py' -v
