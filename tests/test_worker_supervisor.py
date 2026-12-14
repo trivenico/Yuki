@@ -122,5 +122,65 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(report.processed_count, 0)
 
 
+    def test_owner_scoped_recovery_does_not_interrupt_other_users_leases(self):
+        alice_hash = self.store.owner_digest("alice")
+        bob_hash = self.store.owner_digest("bob")
+        alice = self.store.create(
+            idempotency_key="alice-expired", workflow_name="report-agent",
+            definition=[{"name": "report", "action": "emit", "argument": "a", "requires_approval": False}],
+            owner_hash=alice_hash,
+        )
+        bob = self.store.create(
+            idempotency_key="bob-expired", workflow_name="report-agent",
+            definition=[{"name": "report", "action": "emit", "argument": "b", "requires_approval": False}],
+            owner_hash=bob_hash,
+        )
+        self.store.claim_next(worker_id="alice-worker", owner_id="alice")
+        self.store.claim_next(worker_id="bob-worker", owner_id="bob")
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' "
+                "WHERE run_id IN (?, ?)", (alice.run_id, bob.run_id),
+            )
+        recovered = self.runtime.recover_expired(
+            actor_id="worker-service", owner_id="alice", limit=10,
+        )
+        self.assertEqual([item.task_id for item in recovered], [alice.run_id])
+        self.assertEqual(self.store.get(alice.run_id).state, "interrupted")
+        self.assertEqual(self.store.get(bob.run_id).state, "running")
+
+    def test_worker_claim_is_restricted_to_its_configured_owner(self):
+        alice_hash = self.store.owner_digest("alice")
+        bob_hash = self.store.owner_digest("bob")
+        alice = self.store.create(
+            idempotency_key="alice-claim", workflow_name="report-agent",
+            definition=[{"name": "report", "action": "emit", "argument": "alice", "requires_approval": False}],
+            owner_hash=alice_hash,
+        )
+        bob = self.store.create(
+            idempotency_key="bob-claim", workflow_name="report-agent",
+            definition=[{"name": "report", "action": "emit", "argument": "bob", "requires_approval": False}],
+            owner_hash=bob_hash,
+        )
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="alice-worker", service_actor_id="worker-service",
+            handlers={"report-agent": lambda request: "Report: " + request},
+            claim_owner_id="alice",
+        )
+        result = worker.run_once()
+        self.assertEqual(result.task_id, alice.run_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(self.store.get(bob.run_id).state, "queued")
+
+    def test_supervisor_rejects_mismatched_claim_and_recovery_owners(self):
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="alice-worker", service_actor_id="worker-service",
+            handlers={"report-agent": lambda request: "Report: " + request},
+            claim_owner_id="alice",
+        )
+        with self.assertRaisesRegex(ValueError, "must match"):
+            WorkerSupervisor(self.runtime, worker, recovery_owner_id="bob")
+
+
 if __name__ == "__main__":
     unittest.main()
