@@ -14,6 +14,7 @@ from typing import Callable
 from uuid import uuid4
 
 from core.json_file_store import atomic_write_json, file_lock
+from core.secure_local_files import read_bounded_regular_file
 
 
 class MemoryStore:
@@ -28,16 +29,15 @@ class MemoryStore:
 
     def _load(self) -> list[dict]:
         try:
-            # Bound bytes before decoding/parsing so a corrupt or replaced local
-            # file cannot cause an unbounded allocation during a memory command.
-            with self.path.open("rb") as handle:
-                payload = handle.read(self.MAX_FILE_BYTES + 1)
-        except FileNotFoundError:
-            return []
+            # Read the opened file handle without following a final symlink or
+            # Windows reparse point; validate size and identity while bounded.
+            payload = read_bounded_regular_file(
+                self.path, max_bytes=self.MAX_FILE_BYTES, missing_ok=True
+            )
+            if payload is None:
+                return []
         except OSError as exc:
             raise RuntimeError("Memory file is unreadable; no data was overwritten.") from exc
-        if len(payload) > self.MAX_FILE_BYTES:
-            raise RuntimeError("Memory file exceeds the maximum supported size.")
         def reject_duplicate_keys(pairs):
             parsed = {}
             for key, value in pairs:
@@ -179,16 +179,15 @@ class MemoryConsentStore:
 
     def _load(self) -> dict[str, bool]:
         try:
-            with self.path.open("rb") as handle:
-                payload = handle.read(self.MAX_FILE_BYTES + 1)
-        except FileNotFoundError:
-            return {}
+            payload = read_bounded_regular_file(
+                self.path, max_bytes=self.MAX_FILE_BYTES, missing_ok=True
+            )
+            if payload is None:
+                return {}
         except OSError as exc:
             raise RuntimeError(
                 "Memory consent state is unreadable; no state was overwritten."
             ) from exc
-        if len(payload) > self.MAX_FILE_BYTES:
-            raise RuntimeError("Memory consent state exceeds the maximum supported size.")
 
         def reject_duplicate_keys(pairs):
             parsed = {}
