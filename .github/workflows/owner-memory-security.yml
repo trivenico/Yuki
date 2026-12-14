@@ -26,13 +26,22 @@ on:
     paths:
       - "core/owner_memory_service.py"
       - "companion/memory.py"
+      - "companion/secure_memory.py"
       - "core/memory_context.py"
+      - "core/yuki_application_runtime.py"
+      - "core/vector_memory.py"
+      - "integrated_terminal.py"
+      - "tests/test_yuki_application_runtime.py"
+      - "tests/test_integrated_terminal.py"
       - "api/conversations.py"
       - "api/runtime.py"
       - "api/launcher.py"
       - "tests/test_memory_consent_api.py"
       - "tests/test_memory_context.py"
+      - "tests/test_desktop_memory.py"
       - "tests/test_api_runtime.py"
+      - "core/http_rate_limit.py"
+      - "tests/test_http_rate_limit.py"
       - ".github/workflows/owner-memory-security.yml"
   workflow_dispatch:
 
