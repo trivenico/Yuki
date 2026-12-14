@@ -709,3 +709,10 @@ File presence remains a coarse delta check, not semantic equivalence. All claims
 - Wired TaskStore to prepare its persistent SQLite path before SQLite opens it. Added tests for owner-only database mode and symlink/hard-link rejection.
 - PR #1530's additional Knowledge Core CLI initialization changes were not copied: this branch's current CLI does not expose that initialization path. Knowledge Core stays disabled until host trust dependencies are composed.
 - Exact-head CI is required; no local execution is claimed.
+
+## macOS private-path compatibility correction — 2026-12-14
+
+- Exact-head CI for the prior SQLite parent-directory hardening exposed a macOS-specific compatibility defect: temporary test directories resolve beneath `/var`, which is the operating system's standard symlink alias for `/private/var`. The generic no-symlink policy rejected that system-managed alias and caused unrelated SQLite-backed task, auth, specialist-worker and memory suites to fail on macOS.
+- Updated `core.portable_paths` to normalize only the exact `/var` → `/private/var` system alias on macOS before component validation. Arbitrary user-controlled symlinks remain rejected; this does not use broad `Path.resolve()` canonicalization.
+- Added focused tests for the known alias and for leaving unrelated symlink paths unchanged.
+- The fix is on the active integration branch at `a120270e66e1e9d9`. Push-side durable workflow, execution evidence, dependency audit and workflow-engine safety checks passed after the fix. The macOS Python 3.11 quality job was still queued at the time of this note; the complete cross-platform matrix is not yet green.
