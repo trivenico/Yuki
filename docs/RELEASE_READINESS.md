@@ -295,3 +295,14 @@ A final-component no-follow check is useful defense-in-depth, not a complete Win
 Knowledge Core remains disabled in the default runtime. The repository contains authorization, fresh-session, source-verification and request-scoped capability primitives, but the host must still provide authoritative session resolution, current membership/policy callbacks, workspace-root resolution, parser verification, trusted mount topology and private database lifecycle. Do not replace the default deny-all tool runtime or advertise Knowledge Search until those dependencies are composed in one host-owned capability and revocation/audit-failure tests pass end-to-end.
 
 Production release remains **NOT READY**. No merge, cloud exposure, sandbox activation, or broad autonomous execution is authorized by this engineering batch.
+
+
+## Follow-up verification — Windows secure-file semantics (14 December 2026)
+
+- The Phase 91 cross-platform run on commit `1173400cd78ca0dc74fa87d10324e45e4ec66526` passed all secure-file, memory-integrity and specialist read-tool tests on Ubuntu and macOS, but failed on Windows in the missing-file contract. The Windows failure was not a reparse-point bypass: the optional missing-file read returned correctly, but the required-file read raised `UnsafeLocalFileError` instead of preserving the documented `FileNotFoundError` API.
+- The first correction accounted for Windows `CreateFileW` error codes 2 and 3 and normalized ctypes invalid-handle representations. The next Windows run showed the remaining contract mismatch: when `missing_ok=False`, the helper must raise `FileNotFoundError`, not the generic unsafe-open error. Commit `0854dd686e6a3e73ee13d0d003f4423278f3612b` now preserves that behavior while keeping access-denied and all other errors fail-closed.
+- A fresh Phase 91 cross-platform run is queued for commit `0854dd686e6a3e73ee13d0d003f4423278f3612b`; its Windows job must pass before the file helper is considered validated. The Windows parent-directory junction/reparse-point traversal gap remains separate and unresolved.
+- Recovered PR #1581's explicit `agent_allowlist: []` in the repository-root `config.yaml`, matching the packaged `core/default_config.yaml`. Empty remains deny-by-default. The focused bounded-agent-result workflow passed on the config-change commit.
+- On the latest checked code head, durable workflow-store, workflow-engine-safety, dependency-manifest and bounded-agent-result workflows passed; the broad Yuki quality gate was cancelled on the preceding run and is pending again on the latest code commit. Do not describe the full suite as green.
+
+Production release remains **NOT READY**. Windows workspace traversal, full-suite completion, target-machine acceptance, Oracle deployment/restore evidence and independent security review remain open.
