@@ -21,6 +21,20 @@ The legacy `tools_for_user` callback remains supported for deployments whose too
 
 This does **not** automatically enable Knowledge Search. The host must still provide live session validation, trusted workspace membership and root resolution, durable authorization auditing, a private migrated Knowledge Core database, trusted mount topology, and parser/source verification dependencies. Any missing or failing dependency must deny the operation. Do not advertise the capability until the complete host composition has been acceptance-tested.
 
+## Shared runtime wiring
+
+The shared `build_conversation_runtime(...)` factory accepts
+`tool_capability_for_user` and forwards it to `YukiConversationAPI`.
+It is mutually exclusive with the legacy `tools_for_user` callback.
+This keeps the public application composition path aligned with the
+request-scoped protocol/schema binding rather than requiring an embedder to
+construct a separate ASGI wrapper.
+
+A host can use `build_authenticated_action_protocol(...)` from
+`core.action_gateway` as the capability's protocol. The gateway requires
+context-aware handlers, actor/tool authorization and durable pre-action audit.
+See `docs/AUTHENTICATED_ACTION_GATEWAY.md` for its exact failure contract.
+
 ## Minimal host wiring example
 
 After constructing the repository and guarded capability with the authoritative host callbacks:
