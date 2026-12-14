@@ -259,3 +259,13 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 
 
 - CI follow-up for the memory-management code head `408086fedf404f30e1249fbeccdcb5b82dd595f3`: `Durable workflow store tests`, `Execution evidence staging tests`, and `Dependency manifest audit` completed successfully. `Workflow engine safety tests` remained pending and `Yuki quality gates` remained queued at the latest poll. The targeted new memory tests have not yet been confirmed by a completed CI run; do not infer their result from unrelated successful workflows.
+
+
+## Memory-context consent CLI controls — 14 December 2026
+
+- Added `yuki memory context status`, `enable --confirm`, and `disable --confirm`.
+- The commands use the same `MemoryConsentStore` file and stable local owner identity as the shared conversation runtime. They do not create a second consent database or initialize an AI provider.
+- Enable/disable requests without `--confirm` return `confirmation_required` before workspace/configuration access. Disabling context preserves saved notes.
+- Updated `OwnerMemoryContextFactory` wiring in the CLI so note-management and conversation context share the authoritative consent store; explicit note storage itself remains separate from context permission.
+- Commits: `99df679` (CLI), `f9e8918` (tests).
+- CI is pending for this code head; no test pass is claimed yet.
