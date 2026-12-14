@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from automation.agent_health import AgentHealthStore
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
 from automation.desktop_worker_runtime import (
     DESKTOP_WORKER_ACTOR,
     authorize_desktop_task_action,
@@ -108,6 +109,78 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
                     max_tasks_per_cycle=4,
                 )
 
+
+    def test_desktop_plan_requires_activation_and_exact_session_approval_before_worker_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            provider = FakeProvider()
+            manager = SimpleNamespace(current_selection=lambda: ("local", provider))
+            provider_health = ProviderHealthStore(str(root / "provider-health.sqlite3"))
+            provider_health.record_probe(provider_id="local", available=True)
+            provider_runtime = SimpleNamespace(
+                manager=manager, adapter=provider, health_store=provider_health,
+            )
+            hosted = build_hosted_specialist_runtime(root, provider_runtime)
+            task_runtime = TaskRuntime(
+                WorkflowRunStore(str(root / "desktop-tasks.sqlite3")),
+                authorize=lambda actor, action, resource: actor == "desktop-user",
+            )
+            coordinator = SpecialistAgentCoordinator(
+                task_runtime,
+                str(root / "desktop-tasks.sqlite3"),
+                [SpecialistAgent("research", "Research specialist", frozenset({"research"}), "emit")],
+                authorize=lambda actor, action, resource: actor == "desktop-user",
+            )
+            workers = build_desktop_worker_runtime(
+                task_runtime, provider_runtime, hosted, root,
+                owner_id_provider=lambda: "desktop-user",
+            )
+
+            submitted = hosted.manifest_store.submit(owner_id="desktop-user", manifest={
+                "agent_id": "research", "name": "Research specialist", "version": "1.0.0",
+                "capabilities": ["research"], "action": "emit", "permissions": [],
+            })
+            approved_manifest = hosted.manifest_store.review(
+                reviewer_id="admin", agent_id="research", version="1.0.0",
+                expected_digest=submitted["digest"], approve=True,
+            )
+            hosted.activation_registry.activate(
+                actor_id="admin", agent_id="research", version="1.0.0",
+                expected_digest=approved_manifest["digest"],
+            )
+
+            plan = coordinator.submit(
+                actor_id="desktop-user",
+                idempotency_key="desktop-e2e-research",
+                subtasks=[SubtaskSpec(
+                    "research-task", "Research the approved desktop task",
+                    ("research",), requires_approval=True,
+                )],
+            )
+            plan = coordinator.advance(actor_id="desktop-user", plan_id=plan.plan_id)
+            task_id = plan.subtasks[0].task_id
+            self.assertIsNotNone(task_id)
+
+            # An active manifest is not a substitute for the user's exact task approval.
+            self.assertIsNone(workers.supervisor.run_cycle())
+            queued = task_runtime.get(actor_id="desktop-user", task_id=task_id)
+            self.assertEqual(queued.state, "queued")
+            self.assertIsNone(queued.approval)
+
+            approved_task = task_runtime.approve(
+                actor_id="desktop-user", task_id=task_id,
+                session_id="desktop-session", expected_version=queued.version,
+            )
+            self.assertEqual(approved_task.state, "queued")
+            self.assertIsNotNone(approved_task.approval)
+
+            report = workers.supervisor.run_cycle()
+            completed = task_runtime.get(actor_id="desktop-user", task_id=task_id)
+            self.assertEqual(completed.state, "succeeded")
+            self.assertEqual(completed.result["execution"], "text-only")
+            self.assertEqual(completed.result["specialist"], "research")
+            self.assertIn("bounded output", completed.result["output"])
+            self.assertIsNotNone(report)
 
 if __name__ == "__main__":
     unittest.main()
