@@ -147,6 +147,8 @@ class InferencePayloadEncryptionTests(unittest.TestCase):
             lease_token=claimed.lease_token, result_text="private result")
         self.assertEqual(completed.input_text, "private prompt")
         self.assertEqual(completed.result_text, "private result")
+        self.assertNotIn("private prompt", repr(completed))
+        self.assertNotIn("private result", repr(completed))
         with closing(sqlite3.connect(self.database)) as db:
             row = db.execute("""SELECT input_text,result_text,input_ciphertext,result_ciphertext
                 FROM inference_jobs WHERE job_id=?""", (job.job_id,)).fetchone()
