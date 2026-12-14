@@ -275,5 +275,36 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertEqual(events, ["second", "first", "second"])
 
 
+
+    def test_runtime_composes_authenticated_agent_manifest_api(self):
+        from api.agents import AuthenticatedAgentRegistryAPI
+        from automation.agent_catalog import AgentManifestStore
+        from automation.agent_coordinator import SpecialistAgentCoordinator
+        from automation.task_runtime import TaskRuntime
+        from automation.workflow_store import WorkflowRunStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = TaskRuntime(
+                WorkflowRunStore(str(root / "tasks.sqlite")),
+                authorize=lambda *_args: True,
+            )
+            coordinator = SpecialistAgentCoordinator(
+                tasks, str(root / "agents.sqlite"), (),
+                authorize=lambda *_args: True,
+            )
+            catalog = AgentManifestStore(str(root / "catalog.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                agent_coordinator=coordinator, agent_manifest_store=catalog,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedAgentRegistryAPI)
+            self.assertIs(runtime.app.agent_manifest_store, catalog)
+            self.assertIs(runtime.app.coordinator, coordinator)
+            runtime.close()
+
+
 if __name__ == "__main__":
     unittest.main()
