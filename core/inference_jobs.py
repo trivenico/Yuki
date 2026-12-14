@@ -49,6 +49,8 @@ class InferenceJob:
 
 
 class InferenceJobService:
+    MAX_ATTEMPTS = 5
+
     """SQLite job queue; encrypted mode keeps prompt/result plaintext out of the DB."""
 
     def __init__(self, database_path, pairing, *, lease_seconds=120,
@@ -212,10 +214,17 @@ class InferenceJobService:
             device = self.pairing.authenticate_device_in_transaction(db, device_token)
             if device is None:
                 raise PermissionError("invalid_device_credential")
+            db.execute("""UPDATE inference_jobs SET status='failed',
+                error_code='worker_lease_attempts_exhausted',lease_expires_at=NULL,
+                lease_token_hash=NULL,updated_at=?
+                WHERE device_id=? AND status='running' AND lease_expires_at<=?
+                  AND attempt_count>=?""",
+                (stamp, device.device_id, stamp, self.MAX_ATTEMPTS))
             db.execute("""UPDATE inference_jobs SET status='queued',lease_expires_at=NULL,
                 lease_token_hash=NULL,updated_at=?
-                WHERE device_id=? AND status='running' AND lease_expires_at<=?""",
-                (stamp, device.device_id, stamp))
+                WHERE device_id=? AND status='running' AND lease_expires_at<=?
+                  AND attempt_count<?""",
+                (stamp, device.device_id, stamp, self.MAX_ATTEMPTS))
             row = db.execute("""SELECT * FROM inference_jobs WHERE device_id=?
                 AND status='queued' ORDER BY created_at,job_id LIMIT 1""",
                 (device.device_id,)).fetchone()
@@ -224,7 +233,8 @@ class InferenceJobService:
             lease_token = secrets.token_urlsafe(32)
             token_hash = hashlib.sha256(lease_token.encode("ascii")).hexdigest()
             changed = db.execute("""UPDATE inference_jobs SET status='running',
-                lease_expires_at=?,lease_token_hash=?,updated_at=?
+                lease_expires_at=?,lease_token_hash=?,updated_at=?,
+                attempt_count=attempt_count+1
                 WHERE job_id=? AND status='queued'""",
                 (expiry, token_hash, stamp, row["job_id"])).rowcount
             if changed != 1:
