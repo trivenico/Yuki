@@ -178,6 +178,7 @@ class ControllerTests(unittest.TestCase):
         class Supervisor:
             running = False
             health = SimpleNamespace(status="stopped")
+            def start(self): return None
             def stop(self, *, timeout=None): return True
         controller = DesktopCompanionController(self.app, self.identity, self.sessions, remote_worker_supervisor=Supervisor())
         self.assertEqual(controller.remote_worker_health().status, "stopped")
