@@ -37,7 +37,7 @@ class TaskRuntimeTests(unittest.TestCase):
             actor_id="mallory", action="task:approve", resource_id="",
         ))
         self.assertFalse(self.runtime.is_authorized(
-            actor_id="alice", action="task:approve\\x00", resource_id="",
+            actor_id="alice", action="task:approve\x00", resource_id="",
         ))
         broken = TaskRuntime(self.store, authorize=lambda *_: (_ for _ in ()).throw(RuntimeError("secret")))
         self.assertFalse(broken.is_authorized(
