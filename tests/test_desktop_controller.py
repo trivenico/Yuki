@@ -370,7 +370,7 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.controller.get_event("not-owned-event"))
 
     def test_event_inbox_reads_require_the_original_live_session(self):
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(TypeError, "event_inbox_store"):
             DesktopCompanionController(
                 self.app, self.identity, self.sessions,
                 event_inbox_store=object(),
