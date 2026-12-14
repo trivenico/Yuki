@@ -165,14 +165,14 @@ class DesktopWorkerRuntimeTests(unittest.TestCase):
             self.assertIsNone(workers.supervisor.run_cycle())
             queued = task_runtime.get(actor_id="desktop-user", task_id=task_id)
             self.assertEqual(queued.state, "queued")
-            self.assertIsNone(queued.approval)
+            self.assertNotIn("task.approved", [event.kind for event in task_runtime.events(actor_id="desktop-user", task_id=task_id)])
 
             approved_task = task_runtime.approve(
                 actor_id="desktop-user", task_id=task_id,
                 session_id="desktop-session", expected_version=queued.version,
             )
             self.assertEqual(approved_task.state, "queued")
-            self.assertIsNotNone(approved_task.approval)
+            self.assertIn("task.approved", [event.kind for event in task_runtime.events(actor_id="desktop-user", task_id=task_id)])
 
             report = workers.supervisor.run_cycle()
             completed = task_runtime.get(actor_id="desktop-user", task_id=task_id)
