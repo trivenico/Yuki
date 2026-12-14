@@ -10,6 +10,7 @@ from companion.conversation import ConversationReply
 from companion.memory_consent import CompanionMemory
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
+from automation.event_inbox import EventInboxStore
 from automation.workflow_store import WorkflowRunStore
 from core.auth import BuiltInAuthService
 from ui.desktop.auth import DesktopSessionManager
@@ -46,6 +47,7 @@ class ControllerTests(unittest.TestCase):
         self.memory = CompanionMemory()
         self.provider = FakeProvider()
         self.store = WorkflowRunStore(str(Path(self.temp.name) / "tasks.sqlite3"))
+        self.event_inbox = EventInboxStore(str(Path(self.temp.name) / "events.sqlite3"))
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, resource: actor == self.identity.actor_id,
@@ -59,7 +61,10 @@ class ControllerTests(unittest.TestCase):
             self.provider, memory=self.memory,
             agent_coordinator=self.coordinator, task_runtime=self.runtime,
         )
-        self.controller = DesktopCompanionController(self.app, self.identity, self.sessions)
+        self.controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            event_inbox_store=self.event_inbox,
+        )
 
     def test_restore_rejects_active_workspace_as_destination(self):
         workspace = Path(self.temp.name) / "workspace"
@@ -341,6 +346,40 @@ class ControllerTests(unittest.TestCase):
         )
 
 
+
+
+    def test_event_inbox_metadata_is_scoped_to_live_authenticated_owner(self):
+        definition = [{
+            "name": "review-event", "action": "emit",
+            "argument": "Review event metadata", "requires_approval": True,
+        }]
+        own = self.event_inbox.accept(
+            owner_id=self.identity.actor_id, event_type="task.created",
+            idempotency_key="desktop-event-one", payload={"task_ref": "task-ref-1"},
+            workflow_name="event-review", definition=definition,
+        )
+        self.event_inbox.accept(
+            owner_id="different-owner", event_type="task.created",
+            idempotency_key="desktop-event-two", payload={"task_ref": "task-ref-2"},
+            workflow_name="event-review", definition=definition,
+        )
+
+        listed = self.controller.list_events()
+        self.assertEqual([event["event_id"] for event in listed], [own["event_id"]])
+        self.assertEqual(self.controller.get_event(own["event_id"]), own)
+        self.assertIsNone(self.controller.get_event("not-owned-event"))
+
+    def test_event_inbox_reads_require_the_original_live_session(self):
+        with self.assertRaises(RuntimeError):
+            DesktopCompanionController(
+                self.app, self.identity, self.sessions,
+                event_inbox_store=object(),
+            )
+        self.assertTrue(self.sessions.logout())
+        with self.assertRaises(PermissionError):
+            self.controller.list_events()
+        with self.assertRaises(PermissionError):
+            self.controller.get_event("event-id")
 
     def test_worker_cycle_binds_claims_to_exact_authenticated_session(self):
         worker = SimpleNamespace(claim_owner_id=None, owner_id_provider=None)
