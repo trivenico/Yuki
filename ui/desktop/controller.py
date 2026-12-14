@@ -12,7 +12,8 @@ from companion.application import CompanionApplicationService
 from automation.event_inbox import EventInboxStore
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
-from ui.desktop.remote import RemoteDeviceCredentialStore, RemoteYukiOwnerClient
+from ui.desktop.remote import RemoteYukiOwnerClient
+from ui.desktop.remote_credentials import RemoteDeviceCredentialStore
 
 
 class DesktopCompanionController:
@@ -48,7 +49,9 @@ class DesktopCompanionController:
         self.event_inbox_store = event_inbox_store
         if remote_device_store is not None and not isinstance(remote_device_store, RemoteDeviceCredentialStore):
             raise TypeError("remote_device_store must be a RemoteDeviceCredentialStore.")
-        self.remote_device_store = remote_device_store or RemoteDeviceCredentialStore(sessions.keyring)
+        self.remote_device_store = remote_device_store or RemoteDeviceCredentialStore(
+            identity.actor_id, sessions.keyring,
+        )
         if remote_owner_client is not None and not isinstance(remote_owner_client, RemoteYukiOwnerClient):
             raise TypeError("remote_owner_client must be a RemoteYukiOwnerClient.")
         self.remote_owner_client: RemoteYukiOwnerClient | None = remote_owner_client
