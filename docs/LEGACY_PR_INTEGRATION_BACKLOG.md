@@ -31,6 +31,15 @@ The most important dependency chains to preserve:
 - Recovered the specialist governance/activation/fleet operations UI from PRs #1548–#1549 and connected its routes to the authenticated manifest, activation, specialist-audit and worker-fleet APIs. The UI has no worker start/restart action; worker startup remains a host-bootstrap responsibility.
 - Added static UI wiring checks and dedicated audit API/store tests. Current-head CI is being inspected; do not treat the UI panel as evidence that a worker fleet is running. Hosted launcher currently provisions the control plane but intentionally does not inject a worker fleet.
 
+## External skill quarantine and persistent approval — selective integration (2026-12-14)
+
+- Integrated the metadata-only external skill catalog and lifecycle CLI from PRs #1521–#1523: stage, list, show, review, enable, disable and revoke. Staged source is bounded, read through a no-follow descriptor, digest-pinned to an immutable commit and kept quarantined.
+- Integrated persistent digest-bound skill approval and exact trusted-instance identity checks into `ApprovedSkillRuntime` and `YukiCoreAgent`. External/late-registered skills require persistent approval plus a fresh one-shot argument-bound invocation approval.
+- Made the general skill catalog discovery-only; its compatibility invocation method fails closed. Disabled in-process Python plugin imports even when a caller provides an allowlist. First-party skills are recognized only by the exact bootstrap-time object snapshot.
+- Secured the persistent approval SQLite file and external catalog JSON parsing; duplicate keys, non-finite numbers and oversized/unsafe source records are rejected. Catalog listing is bounded.
+- External catalog `enabled` is metadata only. It does not import, register or execute third-party code. No external Python execution or sandbox is enabled.
+- Added dedicated tests for quarantine, persistent approval, revocation, identity replacement, plugin fail-closed behavior, CLI lifecycle and runtime composition. Dedicated CI is running on the current head; do not enable external execution based on metadata approval.
+
 ## Supervised worker fleet and operator API — selective integration (2026-12-14)
 
 - Integrated PR #1545's specialist heartbeat store, lifecycle supervisor, readiness-aware process manager, explicit deployment/fleet composition, POSIX multiprocessing adapter and single-threaded host bootstrap. Adapted deployment construction to this branch's lease-renewal configuration rather than copying the stacked branch's older heartbeat argument.
