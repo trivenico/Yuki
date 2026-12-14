@@ -21,8 +21,8 @@ select another owner. Memory is stored in an owner-hash namespace below the
 configured workspace using the existing atomic JSON store and cross-process file
 locks. This current implementation is **not encrypted at rest**; it stores
 plain-text JSON in the private workspace. POSIX directory/file permissions are
-tightened to owner-only where supported. Owner-memory encryption/key rotation is not yet implemented. The Windows
-DACL and race-resistant path-pinning work is not yet complete; this storage path must not be represented as independently certified
+tightened to owner-only where supported. Per-owner AES-GCM encryption is implemented, but key rotation/recovery is not.
+The Windows DACL and race-resistant path-pinning work is not yet complete; this storage path must not be represented as independently certified
 against hostile local processes on Windows.
 
 Memory context remains disabled by default. Saved content is treated as
