@@ -59,12 +59,12 @@ def _decode_object(raw: bytes) -> dict[str, Any]:
     return value
 
 
-class RemoteYukiClient:
+class RemoteYukiOwnerClient:
     """Small synchronous HTTPS client for pairing and owner-scoped inference.
 
-    The owner token and device token are distinct credentials. Callers should
-    source them from the authenticated session and OS credential vault; this
-    object does not persist either credential.
+    The owner token comes from an authenticated cloud owner session. Paired
+    device execution uses automation.remote_inference_client instead; this
+    object never persists credentials.
     """
 
     def __init__(
@@ -72,7 +72,6 @@ class RemoteYukiClient:
         base_url: str,
         *,
         owner_token: str | None = None,
-        device_token: str | None = None,
         timeout: float = 10.0,
         transport: Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, bytes]] | None = None,
     ):
@@ -91,15 +90,13 @@ class RemoteYukiClient:
             raise ValueError("invalid remote Yuki base URL")
         if type(timeout) not in (int, float) or not 1 <= timeout <= 60:
             raise ValueError("timeout must be between 1 and 60 seconds")
-        for token in (owner_token, device_token):
-            if token is not None and (
-                not isinstance(token, str) or not 20 <= len(token) <= 256
-                or any(ord(ch) < 33 or ord(ch) > 126 for ch in token)
-            ):
-                raise ValueError("invalid remote credential")
+        if owner_token is not None and (
+            not isinstance(owner_token, str) or not 20 <= len(owner_token) <= 256
+            or any(ord(ch) < 33 or ord(ch) > 126 for ch in owner_token)
+        ):
+            raise ValueError("invalid owner credential")
         self.base_url = base_url.rstrip("/")
         self.owner_token = owner_token
-        self.device_token = device_token
         self.timeout = float(timeout)
         self._transport = transport or self._https_transport
 
@@ -216,52 +213,7 @@ class RemoteYukiClient:
         )
         return True
 
-    def claim_inference(self) -> dict[str, Any] | None:
-        value = self._request("POST", "/v1/inference/worker/jobs/claim",
-                              token=self._require_device(), payload={})
-        job = value.get("job")
-        if job is not None and not isinstance(job, dict):
-            raise RemoteYukiError(200, "invalid_server_response")
-        return job
-
-    def complete_inference(
-        self, job_id: str, *, lease_token: str,
-        result_text: str | None = None, error_code: str | None = None,
-    ) -> dict[str, Any]:
-        if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
-            raise ValueError("invalid job id")
-        if (result_text is None) == (error_code is None):
-            raise ValueError("provide exactly one result_text or error_code")
-        if not isinstance(lease_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", lease_token):
-            raise ValueError("invalid lease token")
-        if result_text is not None and (
-            not isinstance(result_text, str) or len(result_text.encode("utf-8")) > 20_000
-        ):
-            raise ValueError("result text exceeds the 20000-byte API limit")
-        if error_code is not None and (
-            not isinstance(error_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code)
-        ):
-            raise ValueError("invalid error code")
-        payload = {"lease_token": lease_token}
-        if result_text is not None:
-            payload["result_text"] = result_text
-        else:
-            payload["error_code"] = error_code
-        value = self._request(
-            "POST", f"/v1/inference/worker/jobs/{job_id}/complete",
-            token=self._require_device(), payload=payload,
-        )
-        job = value.get("job")
-        if not isinstance(job, dict):
-            raise RemoteYukiError(200, "invalid_server_response")
-        return job
-
     def _require_owner(self) -> str:
         if self.owner_token is None:
             raise PermissionError("An authenticated Yuki owner session is required.")
         return self.owner_token
-
-    def _require_device(self) -> str:
-        if self.device_token is None:
-            raise PermissionError("A paired Yuki device credential is required.")
-        return self.device_token
