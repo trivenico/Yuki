@@ -30,6 +30,19 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             )
             db.commit()
 
+    def test_revoking_device_atomically_cancels_queued_and_running_jobs(self):
+        running = self.jobs.claim_next(self.device.token)
+        self.assertIsNotNone(running.lease_token)
+        self.assertTrue(self.pairing.revoke_device(
+            "owner", self.device.device.device_id,
+        ))
+        stored = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(stored.status, "cancelled")
+        self.assertIsNone(stored.lease_token)
+        self.assertIsNone(stored.lease_expires_at)
+        with self.assertRaisesRegex(PermissionError, "invalid_device_credential"):
+            self.jobs.claim_next(self.device.token)
+
     def test_reclaim_rotates_secret_and_fences_stale_completion(self):
         first = self.jobs.claim_next(self.device.token)
         self.assertIsNotNone(first.lease_token)
