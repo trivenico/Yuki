@@ -316,7 +316,7 @@ release. No local test execution is claimed.
 A further review of closed PR #1348 found two remaining API-boundary gaps:
 
 - The OAuth connection DELETE handler read a registry generation, performed a potentially slow disconnect, then removed the registry row without a generation condition. It now supplies the originally observed `record.generation` to conditional removal, so a concurrent reconnect is not erased by the stale request. A regression test simulates re-registration while disconnect is in flight.
-- Both the OAuth connections API and inference/device API previously collapsed duplicate Authorization headers into a dictionary, making the effective credential dependent on header ordering. Both now require exactly one byte-valued Authorization header; duplicate or missing headers fail authentication. Regression tests cover both surfaces.
+- Both the OAuth connections API and inference/device API previously collapsed duplicate Authorization headers into a dictionary, making the effective credential dependent on header ordering. Both now require exactly one byte-valued Authorization header and enforce the historical bearer-token shape (20–256 non-whitespace characters with no surrounding whitespace); duplicate, missing, short, or malformed credentials fail authentication. Regression tests cover both surfaces.
 
 Commits: `bef7646` (generation-fenced API removal), `8773628` (stale disconnect regression), `5a00147` and `dfe8941` (strict header parsing), `99dacd7` and `fd56124` (duplicate-header regressions).
 
