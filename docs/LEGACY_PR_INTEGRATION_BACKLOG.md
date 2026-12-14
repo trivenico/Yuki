@@ -26,6 +26,15 @@ The most important dependency chains to preserve:
 - Knowledge Core (#1376) remains a separate host-dependency composition task; schema/retrieval code does not by itself authorize access to user/workspace data.
 
 
+## Supervised worker fleet and operator API — selective integration (2026-12-14)
+
+- Integrated PR #1545's specialist heartbeat store, lifecycle supervisor, readiness-aware process manager, explicit deployment/fleet composition, POSIX multiprocessing adapter and single-threaded host bootstrap. Adapted deployment construction to this branch's lease-renewal configuration rather than copying the stacked branch's older heartbeat argument.
+- Integrated PR #1546's bounded hash-chained fleet lifecycle audit and structured start/stop/health reports. The audit is tamper-evident, not immutable, and remains single-host SQLite.
+- Integrated PR #1547's authenticated worker-fleet operations API and least-privilege roles: operators can inspect, admins can inspect and request cooperative stop. There is intentionally no HTTP start/restart route; startup remains an explicit host bootstrap.
+- Wired the worker-fleet API as an optional dependency pair in the shared API runtime; it refuses to compose without both a validated fleet and its audit store. The hosted web launcher does not currently construct or start a fleet.
+- Added a dedicated worker lifecycle CI workflow. The process manager, POSIX adapter, heartbeat store, worker supervisor, deployment/fleet rollback and process-readiness tests passed on GitHub Actions run 49199082058. The worker API and hosted runtime workflows are running/re-triggering after their latest changes.
+- Worker startup is not enabled by default. POSIX fork requires a single-threaded main-thread bootstrap and is not a security sandbox; a production host still needs isolation, resource/secret policy, quotas, durable cross-host coordination and crash-recovery decisions. Worker health reports process liveness only, not provider or task readiness.
+
 ## Approved activation, manifest-scoped tools and hosted composition (2026-12-14)
 - CI additionally exposed a provider-health persistence defect: its context-managed SQLite connection closed without commit, so explicit probes/outcomes were rolled back. Fixed the connection manager to commit on success and roll back on exceptions; added reopen-persistence coverage. This restores the fresh-probe prerequisite instead of relaxing it.
 
