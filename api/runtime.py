@@ -9,6 +9,7 @@ from api.agents import AuthenticatedAgentRegistryAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from api.events import AuthenticatedEventInboxAPI
+from api.learning import AuthenticatedLearningAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
 from api.evaluations import AuthenticatedEvaluationAPI
@@ -117,6 +118,7 @@ def build_conversation_runtime(
     worker_fleet_audit_store: WorkerFleetAuditStore | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
     event_inbox_store: EventInboxStore | None = None,
+    learning_root: str | Path | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -199,6 +201,10 @@ def build_conversation_runtime(
         raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
     if event_inbox_store is not None and not isinstance(event_inbox_store, EventInboxStore):
         raise TypeError("event_inbox_store must be an EventInboxStore")
+    if learning_root is not None and (
+        not isinstance(learning_root, (str, Path)) or not str(learning_root).strip()
+    ):
+        raise ValueError("learning_root must be a non-empty path")
     if (worker_fleet is None) != (worker_fleet_audit_store is None):
         raise ValueError("worker fleet and audit store must be configured together")
     if agent_manifest_store is not None and agent_coordinator is None:
@@ -286,6 +292,8 @@ def build_conversation_runtime(
             )
         if event_inbox_store is not None:
             app = AuthenticatedEventInboxAPI(app, auth_service, event_inbox_store)
+        if learning_root is not None:
+            app = AuthenticatedLearningAPI(app, auth_service, learning_root)
         return ConversationRuntime(app, application, owned_resources=tuple(owned_resources))
     except Exception:
         try:
