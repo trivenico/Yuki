@@ -17,6 +17,7 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 _AGENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _WORKER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _STATES = frozenset({"running", "degraded", "stopped"})
+_MAX_AGENTS_PER_WORKER = 128
 
 
 class AgentHealthStore:
@@ -63,12 +64,14 @@ class AgentHealthStore:
         except TypeError as exc:
             raise ValueError("agent_ids_invalid") from exc
         unique = set()
+        item_count = 0
         for value in iterator:
+            item_count += 1
+            if item_count > _MAX_AGENTS_PER_WORKER:
+                raise ValueError("agent_ids_invalid")
             if not isinstance(value, str) or not _AGENT_ID.fullmatch(value):
                 raise ValueError("agent_ids_invalid")
             unique.add(value)
-            if len(unique) > 32:
-                raise ValueError("agent_ids_invalid")
         if not unique:
             raise ValueError("agent_ids_invalid")
         ids = tuple(sorted(unique))
