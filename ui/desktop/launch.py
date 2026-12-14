@@ -186,6 +186,7 @@ def _build_services():
     )
     from ui.desktop.auth import DesktopSessionManager, load_os_keyring
     from ui.desktop.lifecycle import DesktopServiceLifecycle
+    from learning.service import OwnerLearningService
 
     config = load_config()
     from pathlib import Path
@@ -194,6 +195,7 @@ def _build_services():
         desktop_data_root(), require_existing_parent=portable_storage,
         require_separate_volume=portable_storage,
     )
+    learning_service = OwnerLearningService(root / "learning")
     from core.sqlite_recovery import require_healthy_sqlite_stores
     from core.profile_identity import load_or_create_profile_id, profile_memory_keyring_account
     keyring = load_os_keyring()
@@ -240,6 +242,7 @@ def _build_services():
             authorize=lambda actor_id, action, resource_id: authorize_desktop_task_action(
                 actor_id, action, resource_id, user_authorizer=permission_check,
             ),
+            learning_service=learning_service,
         )
         startup_resources.append(runtime)
         def current_worker_owner():
@@ -264,7 +267,7 @@ def _build_services():
         )
         startup_resources.append(coordinator)
         lifecycle = DesktopServiceLifecycle((auth, sessions, provider_runtime, runtime, coordinator))
-        return auth, sessions, provider, coordinator, runtime, worker_supervisor, lifecycle
+        return auth, sessions, provider, coordinator, runtime, worker_supervisor, lifecycle, learning_service
     except Exception as startup_error:
         # Release every successfully constructed resource in reverse order.
         # Retain failed handles on the original exception for the window's
@@ -547,6 +550,7 @@ def run() -> int:
             self.sessions = None
             self.provider = None
             self.lifecycle = None
+            self.learning_service = None
             self.controller = None
             self.voice_session = None
             self.speech_session = None
@@ -722,6 +726,42 @@ def run() -> int:
             task_actions.addWidget(self.task_run_button)
             tasks_layout.addLayout(task_actions)
             tabs.addTab(tasks_page, "Tasks")
+
+            learning_page = QWidget()
+            learning_layout = QVBoxLayout(learning_page)
+            learning_layout.addWidget(QLabel(
+                "Yuki can learn from structured task outcomes only. It never copies prompts, "
+                "responses, task results, files or conversation transcripts into this ledger."
+            ))
+            self.local_learning_toggle = QCheckBox("Allow local learning from task outcomes")
+            self.local_learning_toggle.setToolTip(
+                "Stores only task category, outcome, strategy identifier and timestamp. "
+                "Disabled by default."
+            )
+            self.local_learning_toggle.toggled.connect(self._set_local_learning)
+            learning_layout.addWidget(self.local_learning_toggle)
+            self.model_training_toggle = QCheckBox(
+                "Mark future signals eligible for separate model-training review"
+            )
+            self.model_training_toggle.setToolTip(
+                "A separate opt-in. This does not create datasets, start training or change model weights."
+            )
+            self.model_training_toggle.setEnabled(False)
+            self.model_training_toggle.toggled.connect(self._set_model_training)
+            learning_layout.addWidget(self.model_training_toggle)
+            learning_actions = QHBoxLayout()
+            learning_refresh = QPushButton("Refresh learning summary")
+            learning_refresh.clicked.connect(self._refresh_learning_summary)
+            learning_actions.addWidget(learning_refresh)
+            learning_delete = QPushButton("Delete my learning data")
+            learning_delete.clicked.connect(self._delete_learning_data)
+            learning_actions.addWidget(learning_delete)
+            learning_layout.addLayout(learning_actions)
+            self.learning_status = QLabel("Learning is off. No task outcomes are collected.")
+            self.learning_status.setWordWrap(True)
+            learning_layout.addWidget(self.learning_status)
+            learning_layout.addStretch(1)
+            tabs.addTab(learning_page, "Learning")
 
             backup_page = QWidget()
             backup_layout = QVBoxLayout(backup_page)
@@ -1123,6 +1163,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 (
                     self.auth, self.sessions, self.provider,
                     self.coordinator, self.runtime, self.worker_supervisor, self.lifecycle,
+                    self.learning_service,
                 ) = _build_services()
                 identity = self.sessions.current_identity()
                 if identity is not None:
@@ -1253,12 +1294,130 @@ MIGRATION COMPLETE — verified manifest written to destination."
             )
             self.identity_label.setText("Signed in · " + identity.actor_id[:12])
             self.memory_toggle.setChecked(False)
+            self._load_learning_consent(identity)
             self.transcript.clear()
             self.chat_status.setText("Connected to your configured provider.")
             self.pages.setCurrentIndex(1)
             self._refresh_specialists()
             self._refresh_tasks()
             self.message.setFocus()
+
+        def _load_learning_consent(self, identity):
+            if self.learning_service is None:
+                return
+            try:
+                consent = self.learning_service.get_consent(identity.actor_id)
+                self.local_learning_toggle.blockSignals(True)
+                self.model_training_toggle.blockSignals(True)
+                self.local_learning_toggle.setChecked(consent["local_learning"])
+                self.model_training_toggle.setChecked(consent["model_training"])
+                self.model_training_toggle.setEnabled(consent["local_learning"])
+                self.local_learning_toggle.blockSignals(False)
+                self.model_training_toggle.blockSignals(False)
+                self._refresh_learning_summary()
+            except Exception as exc:
+                self.learning_status.setText(
+                    "Learning consent is unavailable; collection remains disabled ("
+                    + type(exc).__name__ + ")."
+                )
+
+        def _set_local_learning(self, enabled: bool):
+            identity = self.sessions.current_identity() if self.sessions else None
+            if identity is None or self.learning_service is None:
+                return
+            try:
+                training = self.model_training_toggle.isChecked() if enabled else False
+                self.learning_service.set_consent(
+                    identity.actor_id, local_learning=enabled,
+                    model_training=training, confirm=True,
+                )
+                if not enabled:
+                    self.model_training_toggle.blockSignals(True)
+                    self.model_training_toggle.setChecked(False)
+                    self.model_training_toggle.blockSignals(False)
+                self.model_training_toggle.setEnabled(enabled)
+                self.learning_status.setText(
+                    "Local learning enabled. Only structured task outcomes are recorded."
+                    if enabled else "Local learning disabled. No new task outcomes are collected."
+                )
+                self._refresh_learning_summary()
+            except Exception as exc:
+                self._load_learning_consent(identity)
+                QMessageBox.warning(
+                    self, "Learning consent unavailable",
+                    "The learning setting could not be changed (" + type(exc).__name__ + ").",
+                )
+
+        def _set_model_training(self, enabled: bool):
+            identity = self.sessions.current_identity() if self.sessions else None
+            if identity is None or self.learning_service is None:
+                return
+            if enabled and not self.local_learning_toggle.isChecked():
+                self.model_training_toggle.blockSignals(True)
+                self.model_training_toggle.setChecked(False)
+                self.model_training_toggle.blockSignals(False)
+                return
+            try:
+                self.learning_service.set_consent(
+                    identity.actor_id,
+                    local_learning=self.local_learning_toggle.isChecked(),
+                    model_training=enabled, confirm=True,
+                )
+                self.learning_status.setText(
+                    "Future signals are marked eligible for separate model-training review. "
+                    "No training job is started."
+                    if enabled else "Model-training eligibility is off."
+                )
+                self._refresh_learning_summary()
+            except Exception as exc:
+                self._load_learning_consent(identity)
+                QMessageBox.warning(
+                    self, "Learning consent unavailable",
+                    "The learning setting could not be changed (" + type(exc).__name__ + ").",
+                )
+
+        def _refresh_learning_summary(self):
+            identity = self.sessions.current_identity() if self.sessions else None
+            if identity is None or self.learning_service is None:
+                return
+            try:
+                summary = self.learning_service.summary(identity.actor_id)
+                outcomes = summary.get("by_outcome", {})
+                self.learning_status.setText(
+                    "Local learning: "
+                    + ("on" if self.local_learning_toggle.isChecked() else "off")
+                    + " · Model-training eligibility: "
+                    + ("on" if self.model_training_toggle.isChecked() else "off")
+                    + " · Signals: " + str(summary.get("total", 0))
+                    + " · Success: " + str(outcomes.get("success", 0))
+                    + " · Failure: " + str(outcomes.get("failure", 0))
+                    + " · Corrected: " + str(outcomes.get("user_corrected", 0))
+                )
+            except Exception as exc:
+                self.learning_status.setText(
+                    "Learning summary unavailable (" + type(exc).__name__ + ")."
+                )
+
+        def _delete_learning_data(self):
+            identity = self.sessions.current_identity() if self.sessions else None
+            if identity is None or self.learning_service is None:
+                return
+            answer = QMessageBox.question(
+                self, "Delete learning data",
+                "Delete all structured learning signals for this account? This cannot be undone.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            try:
+                self.learning_service.delete_all(identity.actor_id)
+                self._refresh_learning_summary()
+                self.chat_status.setText("Your learning data was deleted.")
+            except Exception as exc:
+                QMessageBox.warning(
+                    self, "Learning deletion failed",
+                    "Learning data could not be deleted (" + type(exc).__name__ + ").",
+                )
 
         def _set_memory_context(self, enabled: bool):
             if self.controller is None:
@@ -1862,6 +2021,14 @@ Version: {version}",
             self.memory_toggle.blockSignals(True)
             self.memory_toggle.setChecked(False)
             self.memory_toggle.blockSignals(False)
+            self.local_learning_toggle.blockSignals(True)
+            self.model_training_toggle.blockSignals(True)
+            self.local_learning_toggle.setChecked(False)
+            self.model_training_toggle.setChecked(False)
+            self.model_training_toggle.setEnabled(False)
+            self.local_learning_toggle.blockSignals(False)
+            self.model_training_toggle.blockSignals(False)
+            self.learning_status.setText("Sign in to manage learning consent.")
             self.transcript.clear()
             self.specialist_list.clear()
             self.task_list.clear()
