@@ -93,10 +93,11 @@ class LearningConsentAPITests(unittest.TestCase):
         self.assertEqual(payload, {"local_learning": False, "model_training": False})
 
     def test_summary_and_delete_are_owner_scoped_and_explicit(self):
+        owner_id = self.auth.resolve_session(self.alice.token).user_id
         self.learning.set_consent(
-            "alice", local_learning=True, model_training=False, confirm=True,
+            owner_id, local_learning=True, model_training=False, confirm=True,
         )
-        self.learning.record_task_outcome("alice", "success")
+        self.learning.record_task_outcome(owner_id, "success")
         status, summary = self.request(
             "GET", "/v1/learning/summary", self.alice.token,
         )
@@ -115,7 +116,7 @@ class LearningConsentAPITests(unittest.TestCase):
             "DELETE", "/v1/learning", self.alice.token, {"confirm": True},
         )
         self.assertEqual((status, payload), (200, {"deleted": True}))
-        self.assertEqual(self.learning.summary("alice")["total"], 0)
+        self.assertEqual(self.learning.summary(owner_id)["total"], 0)
 
 
 if __name__ == "__main__":
