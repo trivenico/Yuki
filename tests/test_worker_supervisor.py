@@ -269,5 +269,56 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
 
 
+    def test_parallel_workers_fence_all_inflight_results_after_session_revocation(self):
+        first = self.create_task("parallel-session-revoke-a")
+        second = self.create_task("parallel-session-revoke-b")
+        owner = ["alice"]
+        both_started = Barrier(2)
+        release = Event()
+
+        def handler(request):
+            both_started.wait(timeout=5)
+            if not release.wait(timeout=5):
+                raise TimeoutError("test did not release parallel handlers")
+            return "must not persist after logout: " + request
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="parallel-session-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": handler},
+            owner_id_provider=lambda: owner[0],
+        )
+        supervisor = WorkerSupervisor(
+            self.runtime, worker, max_workers=2, max_tasks_per_cycle=2,
+        )
+        outcome = {}
+
+        def run_cycle():
+            outcome["report"] = supervisor.run_cycle()
+
+        thread = Thread(target=run_cycle)
+        thread.start()
+        try:
+            both_started.wait(timeout=5)
+            owner[0] = None
+        finally:
+            release.set()
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive(), "parallel worker cycle did not finish")
+
+        report = outcome["report"]
+        self.assertEqual(report.processed_count, 2)
+        self.assertEqual(report.succeeded_count, 0)
+        self.assertEqual(report.failed_count, 0)
+        for task_id in (first, second):
+            persisted = self.store.get(task_id)
+            self.assertEqual(persisted.state, "running")
+            self.assertIsNone(persisted.result)
+            self.assertNotIn(
+                "task.completed",
+                [event.kind for event in self.store.list_task_events(task_id)],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
