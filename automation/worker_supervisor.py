@@ -81,17 +81,23 @@ class WorkerSupervisor:
         self.max_workers = max_workers
         self._cycle_lock = threading.Lock()
 
-    def run_cycle(self) -> WorkerCycleReport:
-        """Run one bounded cycle; reject overlapping user-triggered executions."""
+    def run_cycle(self, *, stop_event=None) -> WorkerCycleReport:
+        """Run one bounded cycle; reject overlapping user-triggered executions.
+
+        An optional stop event prevents new claims during graceful shutdown. Work
+        already claimed is allowed to finish under its lease and ownership checks.
+        """
         if not self._cycle_lock.acquire(blocking=False):
             raise RuntimeError("a worker cycle is already running.")
         try:
-            return self._run_cycle()
+            return self._run_cycle(stop_event=stop_event)
         finally:
             self._cycle_lock.release()
 
-    def _run_cycle(self) -> WorkerCycleReport:
+    def _run_cycle(self, *, stop_event=None) -> WorkerCycleReport:
         """Recover expired leases and process work for one authenticated owner."""
+        if stop_event is not None and not callable(getattr(stop_event, "is_set", None)):
+            raise TypeError("stop_event must provide is_set().")
         owner_id = self.recovery_owner_id
         if self.worker.owner_id_provider is not None:
             owner_id = self.worker._current_claim_owner()
@@ -107,6 +113,8 @@ class WorkerSupervisor:
         if self.max_workers == 1:
             results = []
             for _ in range(self.max_tasks_per_cycle):
+                if stop_event is not None and stop_event.is_set():
+                    break
                 result = self.worker.run_once()
                 if result is None:
                     break
@@ -114,6 +122,7 @@ class WorkerSupervisor:
         else:
             results = list(self.worker.run_concurrently(
                 max_workers=self.max_workers, max_tasks=self.max_tasks_per_cycle,
+                stop_event=stop_event,
             ))
         processed = len(results)
         succeeded = sum(result.state == "succeeded" for result in results)
@@ -192,7 +201,7 @@ class WorkerSupervisor:
         publish()
         while not stop.is_set():
             try:
-                report = self.run_cycle()
+                report = self.run_cycle(stop_event=stop)
                 cycles += 1
                 recovered += len(report.recovered_task_ids)
                 processed += report.processed_count
