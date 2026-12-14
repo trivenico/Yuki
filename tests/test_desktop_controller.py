@@ -151,6 +151,55 @@ class ControllerTests(unittest.TestCase):
         )
         self.assertIs(result, expected)
 
+    def test_supervised_remote_worker_starts_with_owner_session_guard(self):
+        device_id = "dev_" + "f" * 32
+        token = "d" * 43
+        self.controller.remote_device_store.save(device_id, token)
+        supervisor = Mock()
+        supervisor.running = False
+        supervisor.health = SimpleNamespace(status="starting")
+        with patch("providers.ollama.OllamaProvider", FakeProvider), patch(
+            "automation.remote_inference_client.RemoteInferenceJobClient"
+        ) as client_type, patch(
+            "automation.local_inference_worker.LocalInferenceWorker"
+        ) as worker_type, patch(
+            "automation.remote_inference_supervisor.RemoteInferenceSupervisor",
+            return_value=supervisor,
+        ) as supervisor_type:
+            result = self.controller.start_remote_worker(
+                base_url="https://yuki.example", device_id=device_id,
+                model_id="local.default",
+            )
+        self.assertEqual(result.status, "starting")
+        supervisor.start.assert_called_once_with()
+        args, kwargs = supervisor_type.call_args
+        self.assertIs(args[0], worker_type.return_value)
+        self.assertTrue(kwargs["authorization_check"]())
+        self.auth.revoke_session(self.identity.session_id)
+        self.assertFalse(kwargs["authorization_check"]())
+
+    def test_remote_worker_stop_is_required_before_device_revocation(self):
+        device_id = "dev_" + "g" * 32
+        calls = []
+        class Supervisor:
+            running = True
+            health = SimpleNamespace(status="running")
+            def stop(self, *, timeout=None):
+                calls.append(("stop", timeout))
+                return False
+        remote = RemoteYukiOwnerClient(
+            "https://yuki.example", owner_token="o" * 32,
+            transport=lambda *args: (calls.append(("cloud", args[0])) or (200, b'{"revoked":true}')),
+        )
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions,
+            remote_owner_client=remote, remote_worker_supervisor=Supervisor(),
+        )
+        controller._remote_worker_device_id = device_id
+        with self.assertRaisesRegex(RuntimeError, "still stopping"):
+            controller.revoke_remote_device(device_id)
+        self.assertEqual(calls, [("stop", 120)])
+
     def test_remote_worker_rejects_device_without_vaulted_credential(self):
         with self.assertRaisesRegex(PermissionError, "securely stored credential"):
             self.controller.run_remote_worker_once(
