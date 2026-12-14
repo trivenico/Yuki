@@ -127,6 +127,24 @@ class AgentActivationRegistryTests(unittest.TestCase):
         )
         self.assertEqual(self.registry.get_active(agent_id="research")["version"], "1.1.0")
 
+    def test_rollback_rejects_naive_timestamp(self):
+        first = self.publish("1.0.0")
+        second = self.publish("1.1.0")
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=first["digest"], now=self.now,
+        )
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.1.0",
+            expected_digest=second["digest"], now=self.now,
+        )
+        with self.assertRaisesRegex(ValueError, "timezone_aware"):
+            self.registry.rollback(
+                actor_id="admin", agent_id="research", target_version="1.0.0",
+                expected_digest=first["digest"], expected_active_version="1.1.0",
+                now=datetime(2026, 12, 7),
+            )
+
     def test_rollback_is_compare_and_set_and_audited(self):
         first = self.publish("1.0.0")
         second = self.publish("1.1.0")
@@ -154,6 +172,19 @@ class AgentActivationRegistryTests(unittest.TestCase):
             [event["action"] for event in self.registry.audit(agent_id="research")],
             ["activated", "activated", "rolled_back"],
         )
+
+    def test_deactivation_rejects_naive_timestamp(self):
+        approved = self.publish("1.0.0")
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=approved["digest"], now=self.now,
+        )
+        with self.assertRaisesRegex(ValueError, "timezone_aware"):
+            self.registry.deactivate(
+                actor_id="admin", agent_id="research", expected_version="1.0.0",
+                expected_digest=approved["digest"], now=datetime(2026, 12, 7),
+            )
+        self.assertIsNotNone(self.registry.get_active(agent_id="research"))
 
     def test_revoked_pin_fails_closed_and_deactivation_is_guarded(self):
         approved = self.publish("1.0.0")
