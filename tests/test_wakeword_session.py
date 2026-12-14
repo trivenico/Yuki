@@ -245,13 +245,29 @@ class WakeWordSessionTests(unittest.TestCase):
         self.assertTrue(detector.closed)
 
     def test_oversized_frames_are_rejected(self):
-        source = FakeAudioSource([b"x" * (WakeWordSession.MAX_FRAME_BYTES + 1)])
+        class GatedAudioSource(FakeAudioSource):
+            def __init__(self):
+                super().__init__([b"x" * (WakeWordSession.MAX_FRAME_BYTES + 1)])
+                self.read_entered = threading.Event()
+                self.release_read = threading.Event()
+
+            def read(self):
+                self.read_entered.set()
+                if not self.release_read.wait(2):
+                    raise TimeoutError("test did not release gated audio read")
+                return super().read()
+
+        source = GatedAudioSource()
         detector = FakeDetector()
         errors = []
         session = self.make_session(source, detector, on_error=errors.append)
         session.start()
+        self.assertTrue(source.read_entered.wait(2))
         worker = session._thread
+        self.assertIsNotNone(worker)
+        source.release_read.set()
         worker.join(2)
+        self.assertFalse(worker.is_alive())
         self.assertEqual(session.state, "failed")
         self.assertEqual(len(errors), 1)
         self.assertTrue(source.closed)
