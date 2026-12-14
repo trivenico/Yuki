@@ -210,7 +210,7 @@ class RemoteYukiOwnerClient:
         status, raw = self._transport(method, self.base_url + path, headers, body, self.timeout)
         try:
             result = _decode_object(raw) if raw else {}
-        except (UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
             raise RemoteYukiError(status, "invalid_server_response") from exc
         if not 200 <= status < 300:
             code = result.get("error", "request_rejected")
