@@ -10,16 +10,15 @@ import os
 from pathlib import Path
 from typing import Any
 
-from companion.memory import MemoryStore
+from companion.memory import MemoryConsentStore, MemoryStore
 
 
 class OwnerMemoryService:
     """Expose explicit CRUD operations over the existing per-owner memory store."""
 
     def __init__(self, root: str | Path, consent_store: Any):
-        if not all(callable(getattr(consent_store, name, None))
-                   for name in ("is_enabled", "set_enabled")):
-            raise TypeError("consent_store must provide is_enabled() and set_enabled().")
+        if not isinstance(consent_store, MemoryConsentStore):
+            raise TypeError("consent_store must be a MemoryConsentStore.")
         requested = Path(root).expanduser()
         if requested.is_symlink():
             raise ValueError("owner_memory_root_must_not_be_symlink")
