@@ -1,7 +1,7 @@
 # Yuki release readiness and progress
 
-**Snapshot:** 13 December 2026  
-**Latest integration update:** Selectively integrated the versioned specialist manifest catalog from PR #1532 (`automation/agent_catalog.py`, tests, docs and focused CI). Hardened persisted catalog reads with strict bounded JSON parsing, duplicate-key/non-finite rejection, canonical digest verification and corruption detection; review uses rowcount CAS and rejects naive timestamps. Catalog approval is metadata-only and does not activate handlers or grant permissions. PR #1533 authenticated API and #1534 activation are deferred pending current API/auth composition review. Catalog tests are committed but not run here; exact-head CI pending. Production release remains NOT READY.
+**Snapshot:** 14 December 2026  
+**Latest integration update:** Integrated the versioned specialist manifest catalog and opt-in authenticated governance API from PRs #1532–#1533. Fixed SQLite transaction commits; manifest submission/review/revocation and audit events are atomic, and catalog reads verify canonical digests. Added owner-scoped submission/reads, admin review/revocation, role permissions, bounded audit access, strict request JSON/header parsing, and focused CI/test coverage. Runtime composition requires explicit coordinator and catalog injection; catalog approval does not activate workers or grant runtime tool authority. Tests are committed but not executed here; exact-head CI evidence is pending. PR #1534 activation and #1539–#1541 manifest-scoped tool controls remain deferred. Production release remains NOT READY.
 
 **Overall estimate:** approximately **40% of the intended personal-assistant MVP** (last substantive estimate; not recalculated in this update). This is an engineering estimate, not a test-derived metric. It weights user-facing capability, integration, reliability, security, and packaging—not the number of modules or commits.
 
