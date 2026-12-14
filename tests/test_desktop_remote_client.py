@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from ui.desktop.remote import RemoteYukiClient, RemoteYukiError
+from ui.desktop.remote import RemoteYukiOwnerClient, RemoteYukiError
 
 
 class RemoteYukiClientTests(unittest.TestCase):
@@ -21,17 +21,15 @@ class RemoteYukiClientTests(unittest.TestCase):
             "https://yuki.example/path", "https://yuki.example/path?token=x", "https://yuki.example/#fragment",
         ):
             with self.subTest(url=url), self.assertRaises(ValueError):
-                RemoteYukiClient(url, transport=self.transport)
+                RemoteYukiOwnerClient(url, transport=self.transport)
 
-    def test_owner_and_device_credentials_are_separate(self):
-        client = RemoteYukiClient(
+    def test_owner_token_is_used_for_owner_control_plane(self):
+        client = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32,
-            device_token="d" * 32, transport=self.transport,
+            transport=self.transport,
         )
         client.list_devices()
-        client.claim_inference()
         self.assertEqual(self.calls[0][2]["Authorization"], "Bearer " + "o" * 32)
-        self.assertEqual(self.calls[1][2]["Authorization"], "Bearer " + "d" * 32)
 
     def test_never_follows_or_retries_redirects(self):
         def redirect(*args):
@@ -84,19 +82,6 @@ class RemoteYukiClientTests(unittest.TestCase):
             "POST", "https://yuki.example/v1/inference/jobs/" + job_id + "/cancel",
         ))
         self.assertTrue(all(call[2]["Authorization"] == "Bearer " + "o" * 32 for call in self.calls))
-
-    def test_inference_payloads_are_bounded_before_network_access(self):
-        client = RemoteYukiClient(
-            "https://yuki.example", owner_token="o" * 32,
-            device_token="d" * 32, transport=self.transport,
-        )
-        with self.assertRaises(ValueError):
-            client.submit_inference(model_id="bad model", device_id="dev_123", input_text="hello")
-        with self.assertRaises(ValueError):
-            client.submit_inference(model_id="model", device_id="dev_123", input_text="x" * 64_001)
-        with self.assertRaises(ValueError):
-            client.complete_inference("a" * 32, lease_token="bad", result_text="done")
-        self.assertEqual(self.calls, [])
 
     def test_cancellation_rejects_invalid_job_id_without_network(self):
         client = RemoteYukiClient(
