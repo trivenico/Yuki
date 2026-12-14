@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from threading import Barrier, Event, Lock, Thread
 from pathlib import Path
@@ -396,7 +397,13 @@ class WorkerSupervisorTests(unittest.TestCase):
 
         close_thread = Thread(target=lambda: (supervisor.close(), closed.set()))
         close_thread.start()
-        self.assertFalse(closed.wait(0.1))
+        deadline = time.monotonic() + 2
+        while not supervisor.closing and time.monotonic() < deadline:
+            Event().wait(0.001)
+        self.assertTrue(supervisor.closing, "shutdown did not fence new cycles")
+        with self.assertRaisesRegex(RuntimeError, "supervisor is closed"):
+            supervisor.run_cycle()
+        self.assertFalse(closed.is_set(), "close must wait for the active cycle to drain")
         release.set()
         cycle_thread.join(5)
         close_thread.join(5)
