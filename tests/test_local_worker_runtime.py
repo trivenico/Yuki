@@ -105,6 +105,9 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(LookupError):
                 build_local_worker_runtime(directory, provider_manager=manager)
+            # Exclude the intentionally rejected no-opt-in probe from the
+            # successful construction assertions below.
+            manager.calls.clear()
             built = build_local_worker_runtime(
                 directory, provider_manager=manager, allow_cloud=True,
             )
