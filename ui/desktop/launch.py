@@ -209,6 +209,7 @@ def _build_services():
             "specialist_health": root / "hosted-specialist-health.sqlite3",
             "specialist_deployments": root / "hosted-specialist-deployments.sqlite3",
             "specialist_tool_audit": root / "hosted-specialist-tool-audit.sqlite3",
+            "specialist_event_inbox": root / "hosted-specialist-event-inbox.sqlite3",
             "specialist_registry": root / "hosted-specialist-registry.sqlite3",
             "specialist_tasks": root / "hosted-specialist-tasks.sqlite3",
             "conversation_history": Path(config["workspace"]) / "conversations.sqlite3",
