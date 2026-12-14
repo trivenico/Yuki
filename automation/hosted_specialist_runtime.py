@@ -74,6 +74,7 @@ def build_hosted_specialist_runtime(
     *,
     provider_manager=None,
     provider_health_store: ProviderHealthStore | None = None,
+    learning_service=None,
 ) -> HostedSpecialistRuntime:
     """Build a fail-closed hosted specialist control plane for API composition.
 
@@ -132,6 +133,7 @@ def build_hosted_specialist_runtime(
     task_runtime = TaskRuntime(
         WorkflowRunStore(str(root / "hosted-specialist-tasks.sqlite3")),
         authorize=lambda _actor, _action, _task: False,
+        learning_service=learning_service,
     )
 
     def authorize_registry(actor_id: str, action: str, _resource_id: str) -> bool:
