@@ -44,6 +44,11 @@ def _confirm(action, reason, risk="medium"):
     return _ask_approval(ApprovalRequest(action=action, reason=reason, risk=risk))
 
 
+def build_planner(config):
+    """Build the bounded proposal planner used by the interactive /plan command."""
+    return Planner(max_steps=config["max_agent_steps"])
+
+
 def print_help():
     print("""Yuki guarded core
   /help                          Show commands
@@ -134,7 +139,7 @@ def main():
         ai = YukiAgent(provider)
         task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
         local_workers = brain_application.workers
-        planner = Planner(max_steps=config["max_agent_steps"])
+        planner = build_planner(config)
         memory_path = workspace / "yuki_memory.json"
         memory = MemoryStore(memory_path)
         searchable_memory = VectorMemory(memory_path)
