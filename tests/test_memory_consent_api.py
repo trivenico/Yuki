@@ -192,6 +192,24 @@ class MemoryConsentApiTests(unittest.TestCase):
         self.assertFalse((namespace / "memory.json").exists())
         self.assertNotIn(b"legacy memory item", (namespace / "memory.enc.json").read_bytes())
 
+    def test_global_cli_plaintext_memory_migrates_to_owner_encrypted_store(self):
+        import hashlib
+        from companion.memory import MemoryStore
+
+        legacy_path = self.root / "yuki_memory.json"
+        MemoryStore(legacy_path).add("legacy CLI note", category="lesson")
+        service = OwnerMemoryService(
+            self.root / "migrated-owner-memory", self.consent,
+            keyring_module=self.keyring, legacy_path=legacy_path,
+        )
+        items = service.store_for_owner(self.user.user_id).list()
+        self.assertEqual([item["text"] for item in items], ["legacy CLI note"])
+        self.assertFalse(legacy_path.exists())
+        owner_key = hashlib.sha256(self.user.user_id.encode("utf-8")).hexdigest()
+        encrypted = self.root / "migrated-owner-memory" / owner_key / "memory.enc.json"
+        self.assertTrue(encrypted.is_file())
+        self.assertNotIn(b"legacy CLI note", encrypted.read_bytes())
+
     def test_memory_service_rejects_owner_namespace_symlink(self):
         import hashlib
         import os
