@@ -83,6 +83,12 @@ class ConversationRuntimeTests(unittest.TestCase):
                 memory_consent_store=consent,
             )
             self.assertIs(runtime.app.memory_consent_store, consent)
+            from core.owner_memory_service import OwnerMemoryService
+            self.assertIsInstance(runtime.app.memory_service, OwnerMemoryService)
+            self.assertIs(
+                runtime.app.conversations.memory_for_owner.__self__,
+                runtime.app.memory_service,
+            )
             runtime.close()
 
     def test_runtime_wires_request_scoped_tool_capability(self):
