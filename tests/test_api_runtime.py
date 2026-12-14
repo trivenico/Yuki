@@ -84,6 +84,32 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.memory_consent_store, consent)
             runtime.close()
 
+    def test_runtime_wires_request_scoped_tool_capability(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            capability = lambda user: SimpleNamespace(
+                protocol=_loop().tool_protocol,
+                tools_for_user=lambda _user: [],
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                tool_capability_for_user=capability,
+            )
+            self.assertIs(runtime.app.tool_capability_for_user, capability)
+            runtime.close()
+
+    def test_runtime_rejects_two_tool_binding_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    tools_for_user=lambda _user: [],
+                    tool_capability_for_user=lambda _user: None,
+                )
+
     def test_runtime_rejects_invalid_memory_factory(self):
         with tempfile.TemporaryDirectory() as directory:
             auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
