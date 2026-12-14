@@ -69,9 +69,12 @@ class AuthenticatedOAuthConnectionAPI:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
             if not isinstance(result, dict) or result.get("disconnected") is not True:
                 return await self._respond(send, 502, {"error": "disconnect_failed"})
+            # A reconnect may replace this registry row while remote revocation
+            # is in flight. Remove only the generation observed before disconnect.
             await asyncio.to_thread(
                 self.registry.remove, owner_id=user.user_id,
                 provider_id=provider_id, account_id=account_id,
+                expected_generation=record.generation,
             )
             return await self._respond(send, 200, {
                 "disconnected": True,
