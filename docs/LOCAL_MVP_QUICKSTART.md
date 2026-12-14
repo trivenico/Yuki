@@ -76,6 +76,23 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
 
 The canonical `main.py` launcher lazily dispatches to the selected surface. Application services stay in modular runtime/composition modules rather than being imported eagerly into the launcher.
 
+## Hosted web/API setup
+
+
+The hosted web API also requires the inference payload encryption key store to be
+initialized once before its first launch. Install the web and crypto dependencies,
+then run this as the same OS user that will start Yuki:
+
+```sh
+python -m pip install -r requirements-web.txt
+python scripts/initialize_inference_keys.py
+python main.py web
+```
+
+Keep the native OS credential store available across restarts and include it in
+the secure backup/recovery plan alongside the workspace database. See
+[Inference payload encryption](INFERENCE_PAYLOAD_ENCRYPTION.md).
+
 ## Memory and safety
 
 - Conversation tool execution is disabled by default in the local chat runtime.
