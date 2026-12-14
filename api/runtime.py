@@ -1,6 +1,7 @@
 """Composable ASGI runtime for authenticated Yuki conversations."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable
 
 from api.conversations import YukiConversationAPI
@@ -17,6 +18,7 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from core.owner_memory_service import OwnerMemoryService
 from automation.sandbox_execution_runtime import SandboxExecutionRuntime
 from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.agent_catalog import AgentManifestStore
@@ -222,6 +224,18 @@ def build_conversation_runtime(
 
     application = None
     try:
+        memory_service = None
+        if memory_consent_store is not None:
+            workspace_value = config.get("workspace")
+            if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+                raise ValueError("workspace is required when authenticated memory is enabled")
+            memory_service = OwnerMemoryService(
+                Path(workspace_value).expanduser() / "owner-memory",
+                memory_consent_store,
+            )
+            # CRUD and model context share one owner-isolated store and consent.
+            memory_for_owner = memory_service.context_for_owner
+
         application = build_conversation_application_runtime(
             config, agent_loop=agent_loop, agent_loop_for_owner=agent_loop_for_owner,
             memory_for_owner=memory_for_owner,
@@ -230,6 +244,7 @@ def build_conversation_runtime(
             auth_service, application.conversations, tools_for_user=tools_for_user,
             provider_catalog=provider_catalog, provider_selector=provider_selector,
             memory_consent_store=memory_consent_store,
+            memory_service=memory_service,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
