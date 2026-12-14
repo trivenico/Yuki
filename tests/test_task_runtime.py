@@ -395,5 +395,32 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(bob_claimed.run_id, bob.task_id)
 
 
+    def test_retry_preserves_owner_scope_and_cannot_be_read_by_another_owner(self):
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in self.grants,
+        )
+        original = runtime.enqueue(
+            actor_id="alice", idempotency_key="owner-retry",
+            name="private-retry", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="alice-worker", owner_id="alice")
+        failed = runtime.fail(
+            actor_id="alice", task_id=original.task_id,
+            expected_version=claimed.version, worker_id="alice-worker",
+            error_code="provider_error",
+        )
+        retried = runtime.retry_failed(
+            actor_id="alice", task_id=original.task_id,
+            expected_version=failed.version,
+        )
+        self.assertEqual(
+            self.store.get_for_owner(retried.task_id, owner_id="alice").owner_hash,
+            self.store.owner_digest("alice"),
+        )
+        with self.assertRaises(KeyError):
+            runtime.get(actor_id="bob", task_id=retried.task_id)
+
+
 if __name__ == "__main__":
     unittest.main()
