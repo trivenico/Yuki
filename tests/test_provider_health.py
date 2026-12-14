@@ -96,6 +96,20 @@ class ProviderHealthStoreTests(unittest.TestCase):
         self.assertEqual(snapshot["success_rate"], 1.0)
         self.assertTrue(reopened.provider_available("persistent"))
 
+    def test_agent_metrics_exposes_latest_bounded_error_code(self):
+        self.store.record_probe(provider_id="local", available=True)
+        self.store.record_outcome(
+            provider_id="local", agent_id="research",
+            succeeded=False, latency_ms=12, error_code="provider_unavailable",
+        )
+        metrics = self.store.agent_metrics("research")
+        self.assertEqual(metrics["last_error_code"], "provider_unavailable")
+        self.store.record_outcome(
+            provider_id="local", agent_id="research",
+            succeeded=True, latency_ms=10,
+        )
+        self.assertIsNone(self.store.agent_metrics("research")["last_error_code"])
+
     def test_rejects_invalid_metrics_and_provider_ids(self):
         with self.assertRaises(ValueError):
             self.store.record_probe(provider_id="../bad", available=True)
