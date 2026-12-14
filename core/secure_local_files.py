@@ -136,7 +136,9 @@ def read_bounded_regular_file(
             None,
         )
         invalid_handle = ctypes.c_void_p(-1).value
-        if handle == invalid_handle:
+        # ctypes HANDLE restypes may surface INVALID_HANDLE_VALUE as either
+        # the unsigned pointer-width value or signed -1 across Python builds.
+        if handle is None or handle == invalid_handle or handle == -1:
             error = ctypes.get_last_error()
             # CreateFileW distinguishes a missing leaf (2) from a missing
             # parent component (3). Both represent absence for optional
