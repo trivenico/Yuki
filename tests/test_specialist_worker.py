@@ -41,7 +41,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
         grants = {"task:create", "task:read", "task:progress", "task:artifact",
-                  "task:complete", "task:fail", "task:cancel"}
+                  "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
             authorize=lambda actor, action, _task: actor in {"alice", "worker-service"} and action in grants,
@@ -68,6 +68,30 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.runtime, worker_id="worker-a", service_actor_id="worker-service",
             handlers=handlers, **kwargs,
         )
+
+
+    def test_long_running_handler_renews_its_lease(self):
+        import time
+        task_id = self.create_task()
+        before = self.store.get(task_id).version
+        worker = self.worker(
+            {"code-review": lambda text: (time.sleep(0.25), "renewed: " + text)[1]},
+            lease_seconds=5, heartbeat_interval_seconds=0.05,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.state, "succeeded")
+        # Claim + at least one heartbeat renewal + completion each advance the
+        # durable compare-and-swap version.
+        self.assertGreaterEqual(result.version, before + 3)
+
+    def test_worker_rejects_unsafe_lease_and_heartbeat_settings(self):
+        with self.assertRaises(ValueError):
+            self.worker({"code-review": lambda text: text}, lease_seconds=4)
+        with self.assertRaises(ValueError):
+            self.worker(
+                {"code-review": lambda text: text},
+                lease_seconds=5, heartbeat_interval_seconds=5,
+            )
 
     def test_registered_handler_executes_and_persists_bounded_result(self):
         task_id = self.create_task()
