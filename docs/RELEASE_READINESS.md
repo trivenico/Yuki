@@ -219,3 +219,9 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 - Commits: `a58be87d4820fd5f2673eb827796d4e5dd5309d5` (controller), `76441e50c1904e6f0e25b2b438bf5cfa1065d20d` (desktop UI), `4c52e1c95273a377a4676ce4536d0722b2826045` (tests), `e732efc655c00e5ce96a0e26bf0a093d666f8927` (readable metadata formatting).
 - The event inbox remains an authenticated intake and inspection surface. External webhook signature verification, event dispatch to an executable owner-scoped worker, and provider-specific event payload retrieval remain separate release gates.
 - No local test run is claimed; exact-head GitHub Actions must verify this integration.
+
+### CI follow-up — worker close/run-loop race
+
+- The new worker shutdown regression exposed a race in `run_forever()`: after the close event woke the idle wait, the loop could observe the supervisor as `closing` but not yet `closed`, then repeatedly attempt a cycle and hit the consecutive-error limit.
+- Updated the loop to exit on the closing fence and classify that exit as normal shutdown. Commit: `2075c95face93156efd4187f93480f2414da5208`.
+- The earlier run for commit `3b87d8f24aee331e2193f3a7c0253928ae6140e1` had 2 focused workflow successes and one failure in `test_close_wakes_run_forever_waiting_on_external_stop_event`; the failure was this race, not the new event inbox tests. A fresh workflow set was queued for the fix commit; results are pending.
