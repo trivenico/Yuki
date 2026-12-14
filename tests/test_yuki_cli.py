@@ -85,6 +85,45 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(report["provider"]["status"], "needs_setup")
         self.assertFalse(report["provider"]["verified"])
 
+    def test_doctor_strict_fails_when_provider_needs_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor", "--strict"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 2)
+        report = json.loads(output[0])
+        self.assertEqual(report["readiness_gate"]["mode"], "strict")
+        self.assertFalse(report["readiness_gate"]["passed"])
+        self.assertEqual(report["readiness_gate"]["blocking_reasons"], ["provider_setup_required"])
+
+    def test_doctor_informational_mode_does_not_fail_for_missing_provider_setup(self):
+        output = []
+        code = run_cli(
+            ["doctor"],
+            config_loader=lambda: {"provider": "openai"},
+            readiness_builder=lambda: FakeReport(),
+            provider_readiness_builder=lambda _config: {
+                "provider": "openai", "status": "needs_setup", "verified": False,
+                "detail": "Provider credentials are missing.",
+            },
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["readiness_gate"]["mode"], "informational")
+        self.assertTrue(report["readiness_gate"]["passed"])
+
+    def test_doctor_strict_option_is_exposed_in_cli_parser(self):
+        parsed = build_parser().parse_args(["doctor", "--strict"])
+        self.assertTrue(parsed.strict)
+
     def test_doctor_returns_nonzero_for_invalid_provider_configuration(self):
         output = []
         code = run_cli(
