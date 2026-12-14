@@ -6,7 +6,7 @@ from pathlib import Path
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
-from automation.authorized_read_tools import AuthorizedReadOnlyTools, ToolPrincipal
+from automation.authorized_read_tools import AuthorizedReadOnlyTools, ToolPrincipal, SECURE_DESCRIPTOR_ACCESS
 from automation.manifest_authorized_read_tools import build_manifest_authorized_read_handler
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 
@@ -75,6 +75,7 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
     def request(self, calls=None):
         return json.dumps({"task": "Review workspace.", "tool_calls": calls or []})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative reads unavailable on this platform")
     def test_manifest_grant_allows_read_and_preserves_service_audit_identity(self):
         self.approve()
         result = self.handler(self.request([{
@@ -136,6 +137,7 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
             }]))
         self.assertEqual(self.provider.prompts, [])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative reads unavailable on this platform")
     def test_successful_call_has_durable_correlated_audit(self):
         self.approve()
         self.handler(self.request([{
