@@ -246,7 +246,7 @@ class TaskRuntime:
 
     def renew_lease(
         self, *, actor_id: str, task_id: str, worker_id: str,
-        expected_version: int, lease_seconds: int = 60,
+        expected_version: int, lease_seconds: int = 60, owner_id: str | None = None,
     ) -> TaskRecord:
         """Renew the current worker lease with authorization and compare-and-swap."""
         actor = self._actor(actor_id)
@@ -259,6 +259,7 @@ class TaskRuntime:
         renewed = self.store.renew_lease(
             task_id, worker_id=worker_id.strip(),
             expected_version=expected_version, lease_seconds=lease_seconds,
+            owner_id=owner_id,
         )
         return self._record(renewed)
 
@@ -287,11 +288,12 @@ class TaskRuntime:
         return self._record(self.store.get_for_owner(task_id, owner_id=actor))
 
     def complete(self, *, actor_id: str, task_id: str, expected_version: int,
-                 worker_id: str, result: dict[str, Any] | list[Any]) -> TaskRecord:
+                 worker_id: str, result: dict[str, Any] | list[Any],
+                 owner_id: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:complete", task_id):
             raise PermissionError("task completion is not authorized.")
-        run = self.store.get_for_owner(task_id, owner_id=actor)
+        run = self.store.get(task_id) if owner_id is None else self.store.get_for_owner(task_id, owner_id=owner_id)
         if run is None:
             raise KeyError("task not found.")
         if not isinstance(worker_id, str) or run.state != "running" or run.lease_owner != worker_id:
@@ -302,15 +304,16 @@ class TaskRuntime:
             task_id, expected_version=expected_version, to_state="succeeded",
             result=result, event_kind="task.completed", actor_id=actor,
             event_payload={"state_version": expected_version + 1},
+            owner_id=owner_id,
         )
         return self._record(completed)
 
     def fail(self, *, actor_id: str, task_id: str, expected_version: int,
-             worker_id: str, error_code: str) -> TaskRecord:
+             worker_id: str, error_code: str, owner_id: str | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:fail", task_id):
             raise PermissionError("task failure update is not authorized.")
-        run = self.store.get_for_owner(task_id, owner_id=actor)
+        run = self.store.get(task_id) if owner_id is None else self.store.get_for_owner(task_id, owner_id=owner_id)
         if run is None:
             raise KeyError("task not found.")
         if run.state != "running" or run.lease_owner != worker_id:
@@ -321,6 +324,7 @@ class TaskRuntime:
             task_id, expected_version=expected_version, to_state="failed",
             error_code=error_code, event_kind="task.failed", actor_id=actor,
             event_payload={"error_code": error_code, "state_version": expected_version + 1},
+            owner_id=owner_id,
         )
         return self._record(failed)
 
