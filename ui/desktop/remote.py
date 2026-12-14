@@ -83,8 +83,9 @@ class RemoteYukiClient:
             or parsed.password is not None
             or parsed.query
             or parsed.fragment
+            or parsed.path not in ("", "/")
         ):
-            raise ValueError("remote Yuki base URL must be an HTTPS origin or path")
+            raise ValueError("remote Yuki base URL must be an HTTPS origin")
         if not 1 <= len(base_url) <= 2048:
             raise ValueError("invalid remote Yuki base URL")
         if type(timeout) not in (int, float) or not 1 <= timeout <= 60:
