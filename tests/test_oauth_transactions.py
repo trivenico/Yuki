@@ -1,4 +1,6 @@
 import sqlite3
+import os
+import stat
 from contextlib import closing
 import tempfile
 import threading
@@ -70,6 +72,11 @@ class OAuthTransactionStoreTests(unittest.TestCase):
         )
         self.assertEqual(result.oidc_nonce, "nonce-value-1234567890")
 
+    def test_transaction_database_is_owner_only_on_posix(self):
+        if os.name != "posix":
+            self.skipTest("POSIX permission semantics")
+        self.assertEqual(stat.S_IMODE(Path(self.path).stat().st_mode), 0o600)
+
     def test_round_trip_and_persistence_across_restart(self):
         expires = self._create()
         restarted = self._store()
@@ -93,6 +100,23 @@ class OAuthTransactionStoreTests(unittest.TestCase):
             state="state-random-123", owner_id="owner-123", session_id="session-456"
         )
         self.assertEqual(result.oidc_nonce, nonce)
+
+    def test_ciphertext_cannot_be_swapped_between_transactions(self):
+        self._create(state="state-random-123")
+        self._create(state="second-state-random-456")
+        with closing(sqlite3.connect(self.path)) as db:
+            first, second = db.execute(
+                "SELECT state_digest, verifier_ciphertext FROM oauth_transactions ORDER BY rowid"
+            ).fetchall()
+            db.execute(
+                "UPDATE oauth_transactions SET verifier_ciphertext=? WHERE state_digest=?",
+                (second[1], first[0]),
+            )
+            db.commit()
+        with self.assertRaisesRegex(OAuthTransactionError, "verifier_decryption_failed"):
+            self.store.consume(
+                state="state-random-123", owner_id="owner-123", session_id="session-456"
+            )
 
     def test_legacy_transaction_without_oidc_nonce_remains_compatible(self):
         self._create()
@@ -157,6 +181,18 @@ class OAuthTransactionStoreTests(unittest.TestCase):
             self.store.consume(**args)
         with self.assertRaisesRegex(OAuthTransactionError, "transaction_already_consumed"):
             self.store.consume(**args)
+
+    def test_new_authorization_opportunistically_purges_old_expired_rows(self):
+        self._create(state="old-state-123456789")
+        self.now[0] += 86400 + 700
+        self._create(state="new-state-123456789")
+        with closing(sqlite3.connect(self.path)) as db:
+            states = db.execute("SELECT COUNT(*) FROM oauth_transactions").fetchone()[0]
+        self.assertEqual(states, 1)
+        with self.assertRaisesRegex(OAuthTransactionError, "transaction_not_found"):
+            self.store.consume(
+                state="old-state-123456789", owner_id="owner-123", session_id="session-456"
+            )
 
     def test_duplicate_state_and_ttl_bounds_are_rejected(self):
         self._create()

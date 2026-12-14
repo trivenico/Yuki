@@ -1,5 +1,7 @@
 import sqlite3
 import tempfile
+import os
+import stat
 import threading
 import unittest
 from pathlib import Path
@@ -16,6 +18,12 @@ class DurableTaskEngineTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_persistent_database_is_owner_only_on_posix(self):
+        if os.name != "posix":
+            self.skipTest("POSIX permission semantics")
+        mode = stat.S_IMODE(self.db.stat().st_mode)
+        self.assertEqual(mode, 0o600)
 
     def test_engine_close_is_idempotent_and_blocks_future_operations(self):
         engine = DurableTaskEngine(":memory:")

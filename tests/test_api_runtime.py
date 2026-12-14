@@ -199,6 +199,37 @@ class ConversationRuntimeTests(unittest.TestCase):
             ])
             self.assertTrue(runtime._closed)
 
+    def test_hosted_runtime_enforces_login_rate_limit(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+            )
+            async def request(path, method="POST"):
+                sent = []
+                async def receive():
+                    return {"type": "http.request", "body": b"{}", "more_body": False}
+                async def send(message):
+                    sent.append(message)
+                await runtime.web({
+                    "type": "http", "method": method, "path": path,
+                    "headers": [], "client": ("203.0.113.77", 9000),
+                }, receive, send)
+                return sent[0]["status"]
+            async def run():
+                statuses = [await request("/v1/auth/login") for _ in range(11)]
+                self.assertEqual(statuses[:10], [400] * 10)
+                self.assertEqual(statuses[10], 429)
+                self.assertEqual(await request("/healthz", "GET"), 200)
+            try:
+                asyncio.run(run())
+            finally:
+                runtime.close()
+
     def test_invalid_dependencies_fail_before_store_creation(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(TypeError, "auth_service"):

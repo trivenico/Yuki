@@ -29,12 +29,15 @@ class AESGCMCredentialCipher:
     _TAG_BYTES = 16
     _MAX_PLAINTEXT = 16_384
 
-    def __init__(self, key_provider: OAuthKeyProvider):
+    def __init__(self, key_provider: OAuthKeyProvider, *, max_plaintext_bytes: int = 16_384):
         if not callable(getattr(key_provider, "current_key", None)) or not callable(
             getattr(key_provider, "get_key", None)
         ):
             raise TypeError("key_provider must implement current_key and get_key")
+        if type(max_plaintext_bytes) is not int or not 1 <= max_plaintext_bytes <= 1_048_576:
+            raise ValueError("invalid_max_plaintext_bytes")
         self._key_provider = key_provider
+        self._max_plaintext = max_plaintext_bytes
 
     @classmethod
     def _validate_key(cls, key_id, key):
@@ -45,7 +48,7 @@ class AESGCMCredentialCipher:
         return key
 
     def encrypt(self, plaintext: bytes, *, associated_data: bytes) -> tuple[str, bytes]:
-        if not isinstance(plaintext, bytes) or not 1 <= len(plaintext) <= self._MAX_PLAINTEXT:
+        if not isinstance(plaintext, bytes) or not 1 <= len(plaintext) <= self._max_plaintext:
             raise ValueError("invalid_plaintext_length")
         if not isinstance(associated_data, bytes) or not 1 <= len(associated_data) <= 4096:
             raise ValueError("invalid_associated_data")
@@ -67,7 +70,7 @@ class AESGCMCredentialCipher:
     def decrypt(self, key_id: str, ciphertext: bytes, *, associated_data: bytes) -> bytes:
         if not isinstance(key_id, str) or not self._KEY_ID.fullmatch(key_id):
             raise OAuthKeyUnavailable("invalid_key_identifier")
-        if not isinstance(ciphertext, bytes) or not self._NONCE_BYTES + self._TAG_BYTES + 1 <= len(ciphertext) <= self._NONCE_BYTES + self._TAG_BYTES + self._MAX_PLAINTEXT:
+        if not isinstance(ciphertext, bytes) or not self._NONCE_BYTES + self._TAG_BYTES + 1 <= len(ciphertext) <= self._NONCE_BYTES + self._TAG_BYTES + self._max_plaintext:
             raise ValueError("invalid_ciphertext_length")
         if not isinstance(associated_data, bytes) or not 1 <= len(associated_data) <= 4096:
             raise ValueError("invalid_associated_data")

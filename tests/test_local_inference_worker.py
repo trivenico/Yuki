@@ -63,7 +63,8 @@ class LocalWorkerTests(unittest.TestCase):
   with self.assertRaises(PermissionError):
    self.worker.run_once()
   persisted=self.jobs.get_job("owner",job.job_id)
-  self.assertEqual(persisted.status,"running")
+  self.assertEqual(persisted.status,"cancelled")
+  self.assertEqual(persisted.error_code,"device_revoked")
   self.assertIsNone(persisted.result_text)
 
 if __name__=="__main__": unittest.main()

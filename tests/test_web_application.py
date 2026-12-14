@@ -47,6 +47,19 @@ class YukiWebApplicationTests(unittest.TestCase):
         self.assertIn(b'segments[1] === "oauth"', sent[1]["body"])
         self.assertNotIn(b"yuki_oauth_provider", sent[1]["body"])
 
+    def test_oauth_callback_scrubs_query_and_fragment_before_async_exchange(self):
+        sent = self.request(YukiWebApplication(_FakeAPI()), "/assets/chat.js")
+        script = sent[1]["body"].decode("utf-8")
+        capture = script.index("let callbackUrl = window.location.href;")
+        scrub = script.index(
+            "window.history.replaceState({}, document.title, window.location.pathname);",
+            capture,
+        )
+        exchange = script.index('"/callback", {', scrub)
+        self.assertLess(capture, scrub)
+        self.assertLess(scrub, exchange)
+        self.assertNotIn("window.location.hash", script[scrub:exchange])
+
     def test_assets_are_allowlisted_and_served(self):
         api = _FakeAPI()
         app = YukiWebApplication(api)

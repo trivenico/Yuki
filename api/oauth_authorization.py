@@ -6,10 +6,20 @@ import json
 import re
 
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
+from core.http_auth import bearer_token_from_scope
 
 _PROVIDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
 _MAX_BODY = 10_000
 _PREFIX = "/v1/integrations/oauth/providers"
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise json.JSONDecodeError("duplicate object key", "", 0)
+        result[key] = value
+    return result
+
 
 
 class AuthenticatedOAuthAuthorizationAPI:
@@ -122,13 +132,16 @@ class AuthenticatedOAuthAuthorizationAPI:
                     or not isinstance(result.get("account_id"), str)
                     or not isinstance(result.get("scopes"), (tuple, list))
                     or type(result.get("credential_version")) is not int
-                    or result["credential_version"] < 1):
+                    or result["credential_version"] < 1
+                    or not isinstance(result.get("credential_generation"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", result["credential_generation"])):
                 return await self._respond(send, 502, {"error": "authorization_completion_failed"})
             try:
                 record = await asyncio.to_thread(
                     self.registry.register, owner_id=user.user_id,
                     provider_id=result["provider_id"], account_id=result["account_id"],
                     scopes=tuple(result["scopes"]),
+                    credential_generation=result["credential_generation"],
                 )
             except Exception:
                 compensate = getattr(service, "discard_unregistered_grant", None)
@@ -139,6 +152,7 @@ class AuthenticatedOAuthAuthorizationAPI:
                         compensate, owner_id=user.user_id,
                         account_id=result["account_id"],
                         credential_version=result["credential_version"],
+                        credential_generation=result["credential_generation"],
                     )
                 except Exception:
                     rolled_back = False
@@ -156,18 +170,7 @@ class AuthenticatedOAuthAuthorizationAPI:
 
     @staticmethod
     def _session_token(scope):
-        values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-            and isinstance(value, bytes)
-        ]
-        if len(values) != 1:
-            return None
-        raw = values[0].decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not 20 <= len(token) <= 256:
-            return None
-        return token
+        return bearer_token_from_scope(scope)
 
     @staticmethod
     async def _body(receive):
@@ -183,7 +186,7 @@ class AuthenticatedOAuthAuthorizationAPI:
                 break
         if not chunks:
             return {}
-        value = json.loads(chunks.decode("utf-8"))
+        value = json.loads(chunks.decode("utf-8"), object_pairs_hook=_unique_json_object)
         if not isinstance(value, dict):
             raise ValueError("request body must be an object")
         return value

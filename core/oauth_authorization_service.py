@@ -187,15 +187,36 @@ class OAuthAuthorizationService:
             # Bind this authorization grant to the provider account selected by
             # trusted host configuration before persisting any credential.
             self._identity_verifier.verify(access_token=grant.access_token)
-            version = self._vault.store(
+            credential_generation = secrets.token_hex(32)
+            existing = self._vault.get(
                 owner_id=owner_id,
                 provider_id=self._provider_id,
                 account_id=self._account_id,
+            )
+            credential_values = dict(
                 access_token=grant.access_token,
                 refresh_token=grant.refresh_token,
                 expires_at=grant.expires_at,
                 scopes=grant.granted_scopes,
+                credential_generation=credential_generation,
             )
+            if existing is not None and existing.refresh_state == "uncertain":
+                version = self._vault.replace_uncertain(
+                    owner_id=owner_id,
+                    provider_id=self._provider_id,
+                    account_id=self._account_id,
+                    expected_version=existing.version,
+                    expected_credential_generation=existing.credential_generation,
+                    **credential_values,
+                )
+            else:
+                # Healthy or in-progress grants are never silently overwritten.
+                version = self._vault.store(
+                    owner_id=owner_id,
+                    provider_id=self._provider_id,
+                    account_id=self._account_id,
+                    **credential_values,
+                )
         except Exception:
             raise OAuthAuthorizationServiceError("authorization_exchange_failed") from None
 
@@ -205,18 +226,20 @@ class OAuthAuthorizationService:
             "expires_at": grant.expires_at,
             "scopes": grant.granted_scopes,
             "credential_version": version,
+            "credential_generation": credential_generation,
         }
 
     def discard_unregistered_grant(
-        self, *, owner_id: str, account_id: str, credential_version: int,
+        self, *, owner_id: str, account_id: str, credential_version: int, credential_generation: str,
     ) -> bool:
         """Compensate a registry failure without deleting a newer credential generation."""
         if type(credential_version) is not int or credential_version < 1:
             raise OAuthAuthorizationServiceError("invalid_credential_generation")
         try:
-            return bool(self._vault.disconnect(
+            return bool(self._vault.discard_unregistered_grant(
                 owner_id=owner_id, provider_id=self._provider_id,
                 account_id=account_id, expected_version=credential_version,
+                credential_generation=credential_generation,
             ))
         except Exception:
             raise OAuthAuthorizationServiceError("credential_compensation_failed") from None
