@@ -100,6 +100,7 @@ def build_conversation_runtime(
     agent_loop_for_owner: Callable[[str], AgentExecutionLoop] | None = None,
     memory_for_owner: Callable[[str], Any] | None = None,
     memory_consent_store: Any | None = None,
+    learning_service: Any | None = None,
     tools_for_user: Callable[[Any], list[dict[str, Any]]] | None = None,
     provider_catalog: Callable[[], list[dict[str, Any]]] | None = None,
     provider_selector: Callable[[str], dict[str, Any]] | None = None,
@@ -245,6 +246,7 @@ def build_conversation_runtime(
             provider_catalog=provider_catalog, provider_selector=provider_selector,
             memory_consent_store=memory_consent_store,
             memory_service=memory_service,
+            learning_service=learning_service,
         )
         if evaluation_service is not None:
             app = AuthenticatedEvaluationAPI(app, auth_service, evaluation_service)
