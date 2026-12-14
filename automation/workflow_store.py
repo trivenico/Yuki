@@ -307,7 +307,13 @@ class WorkflowRunStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            if owner_id is None:
+                row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (run_id, self.owner_digest(owner_id)),
+                ).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             if row["version"] != expected_version:
@@ -376,7 +382,7 @@ class WorkflowRunStore:
 
     def renew_lease(
         self, run_id: str, *, worker_id: str, expected_version: int,
-        lease_seconds: int = 60,
+        lease_seconds: int = 60, owner_id: str | None = None,
     ) -> WorkflowRun:
         """Renew only the active worker's unexpired lease using compare-and-swap."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200:
@@ -390,9 +396,15 @@ class WorkflowRunStore:
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
-            ).fetchone()
+            if owner_id is None:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                ).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=? AND owner_hash=?",
+                    (run_id, self.owner_digest(owner_id)),
+                ).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
             if row["state"] != "running" or row["lease_owner"] != worker_id:
@@ -401,11 +413,19 @@ class WorkflowRunStore:
                 raise WorkflowConflict("workflow run version changed; reload before renewing.")
             if not row["lease_expires_at"] or row["lease_expires_at"] < now:
                 raise WorkflowConflict("expired workflow lease cannot be renewed.")
-            updated = db.execute("""
-                UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
-                WHERE run_id=? AND version=? AND state='running'
-                    AND lease_owner=? AND lease_expires_at>=?
-            """, (lease_expires, now, run_id, expected_version, worker_id, now))
+            if owner_id is None:
+                updated = db.execute("""
+                    UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
+                    WHERE run_id=? AND version=? AND state='running'
+                        AND lease_owner=? AND lease_expires_at>=?
+                """, (lease_expires, now, run_id, expected_version, worker_id, now))
+            else:
+                updated = db.execute("""
+                    UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
+                    WHERE run_id=? AND version=? AND state='running'
+                        AND lease_owner=? AND lease_expires_at>=? AND owner_hash=?
+                """, (lease_expires, now, run_id, expected_version, worker_id, now,
+                      self.owner_digest(owner_id)))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow lease changed concurrently or expired.")
             renewed = db.execute(
@@ -741,7 +761,7 @@ class WorkflowRunStore:
         self, run_id: str, *, expected_version: int, to_state: str,
         event_kind: str, actor_id: str, event_payload: dict[str, Any],
         result: dict[str, Any] | list[Any] | None = None,
-        error_code: str | None = None,
+        error_code: str | None = None, owner_id: str | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -778,11 +798,19 @@ class WorkflowRunStore:
                     raise WorkflowTransitionError("workflow requires explicit approval before execution.")
             if to_state not in _TRANSITIONS[current.state]:
                 raise WorkflowTransitionError(f"transition {current.state!r} -> {to_state!r} is not allowed.")
-            updated = db.execute("""
-                UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
-                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
-                WHERE run_id=? AND version=?
-            """, (to_state, result_json, error_code, now, run_id, expected_version))
+            if owner_id is None:
+                updated = db.execute("""
+                    UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
+                        updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                    WHERE run_id=? AND version=?
+                """, (to_state, result_json, error_code, now, run_id, expected_version))
+            else:
+                updated = db.execute("""
+                    UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
+                        updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                    WHERE run_id=? AND version=? AND owner_hash=?
+                """, (to_state, result_json, error_code, now, run_id, expected_version,
+                      self.owner_digest(owner_id)))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             self._append_task_event_in_transaction(
