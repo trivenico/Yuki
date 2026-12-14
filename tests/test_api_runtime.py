@@ -26,6 +26,7 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
+from core.owner_memory_service import OwnerMemoryService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
@@ -134,6 +135,11 @@ class ConversationRuntimeTests(unittest.TestCase):
                 memory_consent_store=consent,
             )
             self.assertIs(runtime.app.memory_consent_store, consent)
+            self.assertIsInstance(runtime.app.memory_service, OwnerMemoryService)
+            self.assertIs(
+                runtime.app.conversations.memory_for_owner.__self__,
+                runtime.app.memory_service,
+            )
             runtime.close()
 
     def test_runtime_rejects_invalid_memory_factory(self):
