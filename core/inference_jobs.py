@@ -33,8 +33,8 @@ class InferenceJob:
     model_id: str
     device_id: str
     status: str
-    input_text: str | None
-    result_text: str | None
+    input_text: str | None = field(repr=False)
+    result_text: str | None = field(repr=False)
     error_code: str | None
     created_at: str
     updated_at: str
