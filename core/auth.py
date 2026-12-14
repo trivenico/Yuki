@@ -234,6 +234,22 @@ class BuiltInAuthService:
                 """, (bucket, now))
         return 0
 
+
+    def rate_limit_bucket_hash(self, identity: str, policy: str) -> str:
+        """Return a keyed, non-reversible identity bucket for sensitive HTTP routes."""
+        if (not isinstance(identity, str) or not identity or len(identity) > 128
+                or not isinstance(policy, str) or not re.fullmatch(r"[a-z0-9-]{1,64}", policy)):
+            raise ValueError("invalid_rate_limit_identity")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT secret FROM auth_rate_limit_secret WHERE singleton=1"
+            ).fetchone()
+        if row is None or not isinstance(row["secret"], bytes) or len(row["secret"]) != 32:
+            raise RuntimeError("rate_limit_secret_unavailable")
+        message = (b"yuki-http-rate-limit-v1\\0" + policy.encode("ascii")
+                   + b"\\0" + identity.encode("utf-8"))
+        return hmac.new(row["secret"], message, hashlib.sha256).hexdigest()
+
     def authenticate(self, username, password):
         if not isinstance(username, str) or len(username) > 128 or not isinstance(password, str) or len(password) > _MAX_PASSWORD_LENGTH:
             raise AuthenticationError("Invalid username or password.")
