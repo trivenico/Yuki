@@ -1098,6 +1098,24 @@ class YukiCliTests(unittest.TestCase):
         self.assertNotIn("secret payload", output[0])
 
 
+    def test_skill_route_cli_is_advisory_and_never_executes(self):
+        output = []
+        code = run_cli(
+            ["skills", "route", "review", "this", "GitHub", "pull", "request"],
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        payload = json.loads(output[0])
+        self.assertEqual(payload["routing_mode"], "deterministic_advisory")
+        self.assertFalse(payload["execution_enabled"])
+        self.assertEqual(payload["recommendations"][0]["route_id"], "github-workflow")
+
+    def test_skill_route_cli_supports_bounded_result_limit(self):
+        parser = build_parser()
+        args = parser.parse_args(["skills", "route", "research", "this", "--limit", "5"])
+        self.assertEqual(args.limit, 5)
+        self.assertEqual(args.task, ["research", "this"])
+
     def test_external_skill_cli_stages_metadata_without_enabling_execution(self):
         from core.external_skill_catalog import ExternalSkillCatalog
 
