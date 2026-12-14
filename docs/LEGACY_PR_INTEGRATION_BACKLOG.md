@@ -5,6 +5,18 @@
 
 This is a review of the currently visible open-PR backlog and selected older PR chains. GitHub search returns at most 100 results per query; this document records the major capability clusters reviewed, not a claim that every historical PR has been exhaustively code-reviewed.
 
+## Latest recovery update — 2026-12-14
+
+- Active working branch: `integration/approval-bound-sandbox-execution-foundation`, PR #1585, stacked on PR #1584 / #1583 and the digest-bound sandbox evidence branch. Keep the chain bottom-up; do not merge the top PR independently.
+- Canonical `main.py` on this branch is intentionally a small, import-safe dispatcher: explicit commands go to `yuki_cli.run_cli`; no-argument startup goes to `integrated_terminal.main`. Web startup is a CLI surface routed through `api.launcher`; do not move business logic into `main.py`.
+- This recovery pass added the missing `api/request_body.py` bounded ASGI JSON parser. It rejects oversized bodies, invalid UTF-8, duplicate keys, non-object JSON, non-standard constants and client disconnects. Dedicated regression tests are in `tests/test_request_body.py`.
+- Corrected test assumptions that violated owner-scoped task-event authorization and the tuple return contract of provider-health snapshots. The sandbox API runtime composition test now stubs Docker's rootless diagnostic response instead of executing the Python interpreter as if it were Docker.
+- Added declared dependency installation to the hosted-specialist and durable-event-inbox CI workflows; their API launcher tests import `core.config`, which requires the declared PyYAML dependency.
+- Exact-head CI at `18912cfd784500c558b98800008502a4222e8e52` is still running. Dependency audit, durable event inbox, approved specialist activation, manifest catalog, workflow safety, Linux sandbox diagnostics and bounded result validation passed on the preceding exact head; full cross-platform quality gates and the remaining jobs are not yet signed off.
+- Older capability recovery remains broader than the sandbox stack: #1490–#1499 contain shared provider/application runtime, 100 specialist profiles, Brain planning/idempotency, consent-gated memory, and local MVP/release documentation. #1502–#1527 add provider health, approved/quarantined skills, skill invocation audit, persistent owner memory, bounded agent contracts and strict provider readiness. #1528–#1555 add planner wiring, private SQLite, durable owner event inbox, manifest authorization, specialist tool audit, operations console and hosted control plane. #1556–#1585 add digest-bound sandbox evidence, activation-gated workers, desktop shared task runtime, bounded results, event inbox composition, canonical launcher integration and approval-bound sandbox execution.
+- Historical #970/#973/#975 are being selectively ported through #1585. Preserve their exact-task approval, owner-scoped submission, idempotency, dedicated worker and unknown-outcome semantics; do not restore old host execution shortcuts.
+- Production status remains **NOT READY**. The sandbox stays opt-in and disabled by default. No merge, production deployment, real rootless-host isolation claim, or full historical-PR audit is implied by these commits. Remaining work includes exact-head full-suite success, Windows SQLite handle cleanup, cross-surface task/runtime parity, trusted sandbox isolation evidence, backup/restore and migration drills, deployment hardening, security review and fresh-install acceptance.
+
 ## Latest integration progress — 2026-12-13
 
 ## Active integration lineage — 13 December 2026
