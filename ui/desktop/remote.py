@@ -62,6 +62,70 @@ def _decode_object(raw: bytes) -> dict[str, Any]:
 
 
 
+class RemoteDeviceCredentialStore:
+    """Store paired-device bearer tokens only in an injected OS credential vault.
+
+    The store deliberately has no file fallback. Callers should pass the
+    recognized platform keyring returned by ui.desktop.auth.load_os_keyring.
+    """
+
+    def __init__(self, keyring_backend: Any, *, service_name: str = "yuki.desktop.remote-device"):
+        required = ("get_password", "set_password", "delete_password")
+        if any(not callable(getattr(keyring_backend, name, None)) for name in required):
+            raise TypeError("keyring_backend must implement the credential-store interface")
+        if not isinstance(service_name, str) or not 1 <= len(service_name) <= 128:
+            raise ValueError("invalid credential service name")
+        self._keyring = keyring_backend
+        self._service_name = service_name
+
+    @staticmethod
+    def _validate(device_id: str, token: str) -> None:
+        if not isinstance(device_id, str) or not _DEVICE_ID.fullmatch(device_id):
+            raise ValueError("invalid device id")
+        if (
+            not isinstance(token, str) or not 20 <= len(token) <= 256
+            or any(ord(ch) < 33 or ord(ch) > 126 for ch in token)
+        ):
+            raise ValueError("invalid device credential")
+
+    def save(self, device_id: str, token: str) -> None:
+        """Persist a newly paired device token and verify the vault write."""
+        self._validate(device_id, token)
+        try:
+            self._keyring.set_password(self._service_name, device_id, token)
+            stored = self._keyring.get_password(self._service_name, device_id)
+        except Exception as exc:
+            raise RuntimeError("OS credential store unavailable") from exc
+        if stored != token:
+            raise RuntimeError("OS credential store verification failed")
+
+    def get(self, device_id: str) -> str | None:
+        """Retrieve one paired-device token; never return malformed vault data."""
+        if not isinstance(device_id, str) or not _DEVICE_ID.fullmatch(device_id):
+            raise ValueError("invalid device id")
+        try:
+            token = self._keyring.get_password(self._service_name, device_id)
+        except Exception as exc:
+            raise RuntimeError("OS credential store unavailable") from exc
+        if token is None:
+            return None
+        self._validate(device_id, token)
+        return token
+
+    def delete(self, device_id: str) -> bool:
+        """Remove one device token after cloud-side revocation succeeds."""
+        if not isinstance(device_id, str) or not _DEVICE_ID.fullmatch(device_id):
+            raise ValueError("invalid device id")
+        try:
+            existing = self._keyring.get_password(self._service_name, device_id)
+            if existing is None:
+                return False
+            self._keyring.delete_password(self._service_name, device_id)
+            return True
+        except Exception as exc:
+            raise RuntimeError("OS credential store unavailable") from exc
+
+
 @dataclass(frozen=True)
 class RemoteYukiSession:
     """Cloud session returned by the authenticated API; token is never shown in repr."""
