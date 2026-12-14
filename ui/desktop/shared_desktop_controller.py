@@ -35,6 +35,7 @@ class SharedDesktopControllerBridge:
         "submit_remote_inference",
         "get_remote_inference",
         "cancel_remote_inference",
+        "run_remote_worker_once",
         "preview_migration",
         "migrate_data",
         "create_backup",
@@ -206,6 +207,12 @@ class SharedDesktopControllerBridge:
 
     def get_remote_inference(self, job_id: str) -> Any:
         return self._specialist_call("get_remote_inference", job_id)
+
+    def run_remote_worker_once(self, *, base_url: str, device_id: str, model_id: str) -> Any:
+        return self._specialist_call(
+            "run_remote_worker_once", base_url=base_url,
+            device_id=device_id, model_id=model_id,
+        )
 
     def cancel_remote_inference(self, job_id: str) -> Any:
         return self._specialist_call("cancel_remote_inference", job_id)
