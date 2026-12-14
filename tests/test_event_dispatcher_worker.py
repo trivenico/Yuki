@@ -102,5 +102,22 @@ class EventDispatcherWorkerTests(unittest.TestCase):
             self.worker.run_forever(object())
 
 
+    def test_owner_scoped_worker_dispatches_only_matching_owner(self):
+        first = self.accept()
+        second = self.inbox.accept(
+            owner_id="owner-2", event_type="task.created",
+            idempotency_key="event-2", payload={"id": "task-2"},
+            workflow_name="review-task", definition=self.definition,
+        )
+        scoped = EventDispatcherWorker(
+            self.inbox, self.workflows, worker_id="owner-one-dispatcher",
+            owner_id="owner-1", batch_limit=5,
+        )
+        cycle = scoped.run_once()
+        self.assertEqual(cycle.claimed, 1)
+        self.assertEqual(cycle.dispatched, 1)
+        self.assertEqual(self.inbox.get(first["event_id"], owner_id="owner-1")["state"], "dispatched")
+        self.assertEqual(self.inbox.get(second["event_id"], owner_id="owner-2")["state"], "pending")
+
 if __name__ == "__main__":
     unittest.main()
