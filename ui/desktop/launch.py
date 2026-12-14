@@ -841,6 +841,8 @@ def run() -> int:
             self.cloud_start_worker_button.clicked.connect(self._start_cloud_worker)
             self.cloud_stop_worker_button = QPushButton("Stop background worker")
             self.cloud_stop_worker_button.clicked.connect(self._stop_cloud_worker)
+            self.cloud_worker_status_button = QPushButton("Refresh worker status")
+            self.cloud_worker_status_button.clicked.connect(self._refresh_cloud_worker_status)
             cloud_job_id.addWidget(self.cloud_submit_button)
             cloud_layout.addWidget(self.cloud_job_id)
             cloud_layout.addLayout(cloud_job_id)
@@ -852,9 +854,11 @@ def run() -> int:
             cloud_worker_actions = QHBoxLayout()
             cloud_worker_actions.addWidget(self.cloud_start_worker_button)
             cloud_worker_actions.addWidget(self.cloud_stop_worker_button)
+            cloud_worker_actions.addWidget(self.cloud_worker_status_button)
             cloud_layout.addLayout(cloud_worker_actions)
             cloud_layout.addWidget(QLabel(
-                "Worker cycles are manual. Yuki claims at most one job and uses only the configured local Ollama model."
+                "Background processing runs only after explicit approval, uses the configured local Ollama model, "
+                "and stops on sign-out, device revocation, or an explicit stop request."
             ))
             self.cloud_status = QLabel("Cloud is disconnected. No remote task runs without an explicit action.")
             self.cloud_status.setWordWrap(True)
@@ -1555,7 +1559,7 @@ Updated: {task.updated_at}"
                 self.cloud_submit_button, self.cloud_get_job_button,
                 self.cloud_cancel_job_button, self.cloud_run_worker_button,
                 self.cloud_start_worker_button, self.cloud_stop_worker_button,
-                self.cloud_start_worker_button, self.cloud_stop_worker_button,
+                self.cloud_worker_status_button,
             ):
                 control.setEnabled(False)
             self.cloud_status.setText(description)
@@ -1574,6 +1578,8 @@ Updated: {task.updated_at}"
                 self.cloud_list_devices_button, self.cloud_revoke_device_button,
                 self.cloud_submit_button, self.cloud_get_job_button,
                 self.cloud_cancel_job_button, self.cloud_run_worker_button,
+                self.cloud_start_worker_button, self.cloud_stop_worker_button,
+                self.cloud_worker_status_button,
             )
             for control in controls:
                 control.setEnabled(self.controller is not None)
@@ -1586,7 +1592,13 @@ Updated: {task.updated_at}"
                 return
             import json
             self.cloud_result.setPlainText(json.dumps(result, indent=2, ensure_ascii=False, default=str))
-            self.cloud_status.setText("Cloud operation completed.")
+            if hasattr(result, "status") and hasattr(result, "cycles"):
+                self.cloud_status.setText(
+                    f"Remote worker: {result.status} · cycles {result.cycles} · "
+                    f"completed {result.completed_jobs} · failed {result.failed_jobs}"
+                )
+            else:
+                self.cloud_status.setText("Cloud operation completed.")
             if isinstance(result, dict):
                 job = result.get("job")
                 if isinstance(job, dict) and isinstance(job.get("job_id"), str):
@@ -1717,6 +1729,12 @@ Updated: {task.updated_at}"
                     base_url=base_url, device_id=device_id, model_id=model_id,
                 ),
                 "Starting the explicitly authorized background worker…",
+            )
+
+        def _refresh_cloud_worker_status(self):
+            self._run_cloud_action(
+                self.controller.remote_worker_health,
+                "Refreshing sanitized background-worker health…",
             )
 
         def _stop_cloud_worker(self):
