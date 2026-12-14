@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from automation.task_runtime import TaskRuntime
@@ -80,11 +81,14 @@ class TaskRuntimeTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-alice", owner_id="alice")
         self.assertEqual(claimed.run_id, alice_task.task_id)
 
-        with sqlite3.connect(self.store.database_path) as db:
+        # sqlite3.Connection's context manager commits but does not close the handle.
+        # Explicitly close it so Windows can remove TemporaryDirectory during cleanup.
+        with closing(sqlite3.connect(self.store.database_path)) as db:
             db.execute(
                 "UPDATE workflow_runs SET lease_expires_at=? WHERE run_id IN (?, ?)",
                 ("2000-01-01T00:00:00+00:00", bob_task.task_id, alice_task.task_id),
             )
+            db.commit()
         recovered = runtime.recover_expired(
             actor_id="worker-service", owner_id="alice",
         )
