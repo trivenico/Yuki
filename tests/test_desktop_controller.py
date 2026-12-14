@@ -365,6 +365,21 @@ class ControllerTests(unittest.TestCase):
             controller.run_worker_cycle()
         supervisor.run_cycle.assert_not_called()
 
+    def test_worker_cycle_revalidates_session_after_inflight_execution(self):
+        worker = SimpleNamespace(claim_owner_id=None, owner_id_provider=None)
+        def expire_during_cycle():
+            self.sessions.logout()
+            return "completed"
+        supervisor = SimpleNamespace(
+            worker=worker, run_cycle=Mock(side_effect=expire_during_cycle),
+        )
+        controller = DesktopCompanionController(
+            self.app, self.identity, self.sessions, worker_supervisor=supervisor,
+        )
+        with self.assertRaises(PermissionError):
+            controller.run_worker_cycle()
+        self.assertIsNone(worker.owner_id_provider())
+
     def test_desktop_controller_rejects_worker_without_owner_binding_contract(self):
         with self.assertRaisesRegex(TypeError, "session-bound owner"):
             DesktopCompanionController(
