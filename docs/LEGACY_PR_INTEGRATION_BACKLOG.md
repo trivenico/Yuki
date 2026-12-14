@@ -632,3 +632,19 @@ PR #1523's persistent skill authorization code is already present in the active 
 
 
 Owner-memory follow-up: the API service now uses `EncryptedMemoryStore` with an owner-hash-specific keyring account. The legacy plaintext `memory.json` file is migrated under its existing cross-process lock, and is deleted only after authenticated read-back matches the source. A three-OS workflow exercises this migration and ciphertext confidentiality. This still depends on a supported OS keyring at first opted-in memory access; WSL/CI hosts without Secret Service must fail closed rather than write plaintext. Per-owner key rotation, encrypted backup/recovery, and Windows ACL/path pinning remain release blockers.
+
+
+## Consent-aware learning recovery — historical PRs #1380, #1388 and #1389 — 2026-12-14
+
+Selectively recovered the safe learning foundation rather than importing an incomplete self-training loop:
+- Added a bounded, cross-process-safe structured ExperienceStore. It records no prompts, transcripts, task definitions, results, files or artifacts; owner identifiers are hashed into separate ledger namespaces.
+- Added separate explicit local-learning and model-training consent. Model-training eligibility requires both flags. Consent defaults off and is exposed through authenticated GET/PUT endpoints.
+- Connected TaskRuntime success/failure transitions to an optional OwnerLearningService. Only the bounded workflow outcome signal is written after the durable transition commits; learning storage failures cannot change the authoritative task result.
+- Added aggregate-only summaries and deterministic minimum-sample/failure-rate insights. Insights are advisory and cannot execute code, change permissions, modify models or create skills.
+- Added owner-scoped summary/deletion endpoints, rate limits, tests and a cross-platform CI workflow. Added learning* to setuptools package discovery so installed distributions include the new package.
+
+This is not continuous model training. There is no training dataset builder, LoRA/QLoRA worker, active model promotion or user-facing fine-tuning workflow. The structured ledger is not encrypted independently; private directory permissions and protected backups are required, and Windows DACL/path-pinning work remains incomplete. The hosted specialist TaskRuntime currently denies task mutations by default, so the learning hook is connected but does not imply hosted task execution is enabled.
+
+PR #1381's autonomous evolution state machine was reviewed but not ported: the draft is a pure in-memory state machine without durable candidate registry, immutable artifact store, authorization-bound approval records, or deployment/rollback adapters. Do not expose an autonomous evolution feature until those missing control-plane pieces and independent review exist.
+
+PR #1364's resource-aware provider profiles and llama.cpp/offline provider additions are still absent from this branch. They require dependency, platform packaging, hardware capability and provider-readiness review before integration. PR #1044's voice-profile cloning/artifact lifecycle is also absent; its cryptographic artifact store and consent registry are security-sensitive and must be ported only as a coherent feature with voice data retention, OS-key custody, consent revocation, audio validation and process isolation. Existing wake-word/speech components are not evidence that voice cloning is integrated.
