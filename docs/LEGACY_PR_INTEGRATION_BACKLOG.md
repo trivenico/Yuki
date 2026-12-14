@@ -724,3 +724,27 @@ File presence remains a coarse delta check, not semantic equivalence. All claims
 - Recovered #1377's training JSONL validator as `knowledge.training_dataset`. It requires explicit provenance, consent, license, privacy, redaction and human-review assertions; rejects unknown fields, duplicate keys/IDs, unsupported roles, oversized records and common credential patterns; deterministically splits by leakage group and binds normalized data and split metadata into SHA-256 digests.
 - Added focused tests and operator documentation for both foundations. These are validation/storage primitives only: the experience ledger is not wired to task completion, the ledger is not a training dataset, and the validator does not independently prove legal consent, license rights or complete PII removal. No training scheduler, LoRA/QLoRA runner, candidate model registry or model activation was enabled.
 - The additions are included in the existing integration PR #1498. Exact-head CI is pending; no local test execution is claimed.
+
+## Additional legacy capability recovery — 14 December 2026
+
+### Recovered from PR #1389 — aggregate learning insights
+- Added `learning.insight_engine.analyze_experience_summary` and focused tests. It consumes content-free per-task aggregates, enforces a minimum sample threshold, excludes partial outcomes from the failure denominator, and emits deterministic review recommendations only.
+- Added per-task-type outcome aggregates to `ExperienceStore.summary()` and exposed `yuki learning insights`. The route is advisory, provider-free, and cannot invoke skills, change policy or modify models.
+
+### Recovered from PR #1381 — human-gated evolution lifecycle
+- Added immutable `automation.evolution_manager` state transitions for proposed → validated → approved → staged → active → rolled_back, plus terminal rejection.
+- Activation requires test/evaluation digests, a human approver, immutable staged and rollback references, and a separate operator identity. This is an in-memory contract only; it does not run tests, install skills, change model weights, apply code or deploy. A durable evidence store and authorized worker are still required.
+
+### Recovered from PR #1385 — desktop wake-word bridge
+- Added `voice.desktop_wakeword.DesktopWakeWordBridge` with explicit enable/start, background initialization, event-loop dispatch, queued-wake revocation and terminal cleanup; added lifecycle tests and documentation.
+- This is not wired into the desktop UI and does not ship an always-listening control. Microphone consent UI, OS permission handling, global mute, licensed custom "Hey Yuki" model assets and hardware acceptance remain required.
+
+### Recovered from PR #1379 — Windows/OCI deployment strategy
+- Added `docs/DEPLOYMENT_AND_SELF_HOSTED_MODELS.md` documenting local-first Windows/Linux operation, single-instance OCI deployment, private networking, SQLite/PostgreSQL boundaries, secret management, self-hosted inference and supervised fine-tuning.
+- This is a target architecture/runbook, not infrastructure-as-code or a deployed/accepted OCI environment.
+
+### Selective recovery from PR #1388 — task outcome callback
+- Added optional `TaskRuntime.experience_recorder(actor_id, task_type, outcome, strategy_id)`, called only after durable completion/failure. The callback receives no task definition, result, prompt, transcript, artifact or tool payload. Callback failures do not alter committed task transitions.
+- The hook is not configured by default. The host must map the authenticated actor to an owner-isolated `OwnerLearningService` and re-check consent at write time. Do not wire a shared cross-owner ledger. API/desktop composition remains a follow-up.
+
+These additions remain in the existing integration PR #1498. Exact-head CI must pass before acceptance. No local test execution is claimed.
