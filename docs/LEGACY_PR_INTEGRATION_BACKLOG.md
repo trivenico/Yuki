@@ -389,3 +389,26 @@ This is cooperative shutdown for explicit local worker cycles. It is not a
 claim that a separately managed `run_forever()` process has been integrated
 into the local CLI; fleet startup remains opt-in and host-managed. Exact-head
 CI is required before considering the lifecycle recovery validated.
+
+## Follow-up: provider onboarding and readiness audit (historical PR #1500)
+
+Compared historical PR #1500 against the active integration head. Its provider
+onboarding work is already present and was not re-ported:
+
+- `core/provider_readiness.py` provides read-only OpenAI, Ollama, Gemini CLI,
+  and Hybrid configuration diagnostics. It does not send network requests or
+  expose credential values, and explicitly reports `verified: false` until a
+  live provider check is performed.
+- `core/provider_setup.py` supports Hybrid preferences while persisting only
+  non-secret model/provider settings.
+- `yuki_cli.py` integrates provider readiness into `doctor`, preserving the
+  distinction between configured and live-verified provider access.
+- `tests/test_provider_readiness.py`, `tests/test_provider_setup.py`, and
+  `tests/test_yuki_cli.py` cover the provider diagnostics and setup paths.
+- `docs/LOCAL_MVP_QUICKSTART.md` documents first-run setup and explicit
+  cloud-routing configuration.
+
+This confirms the PR #1500 capability exists in the active source tree; it
+does not prove a successful provider connection or live inference. The provider
+test remains an explicit network operation, and Hybrid cloud routes remain
+separately configured rather than implicitly enabled.
