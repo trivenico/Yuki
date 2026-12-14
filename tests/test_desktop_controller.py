@@ -16,7 +16,8 @@ from core.auth import BuiltInAuthService
 from ui.desktop.auth import DesktopSessionManager
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 from ui.desktop.controller import DesktopCompanionController
-from ui.desktop.remote import RemoteDeviceCredentialStore, RemoteYukiOwnerClient
+from ui.desktop.remote import RemoteYukiOwnerClient
+from ui.desktop.remote_credentials import RemoteDeviceCredentialStore
 
 
 class FakeKeyring:
@@ -103,7 +104,7 @@ class ControllerTests(unittest.TestCase):
         remote = RemoteYukiOwnerClient(
             "https://yuki.example", owner_token="o" * 32, transport=transport,
         )
-        vault = RemoteDeviceCredentialStore(self.sessions.keyring)
+        vault = RemoteDeviceCredentialStore(self.identity.actor_id, self.sessions.keyring)
         controller = DesktopCompanionController(
             self.app, self.identity, self.sessions,
             event_inbox_store=self.event_inbox,
@@ -120,6 +121,14 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(controller.revoke_remote_device(device_id))
         self.assertIsNone(vault.get(device_id))
         self.assertEqual(calls[-1][0], "DELETE")
+
+    def test_default_device_vault_is_scoped_to_authenticated_owner(self):
+        device_id = "dev_" + "e" * 32
+        token = "d" * 43
+        self.controller.remote_device_store.save(device_id, token)
+        self.assertEqual(self.controller.remote_device_store.get(device_id), token)
+        other_owner = RemoteDeviceCredentialStore("different-owner", self.sessions.keyring)
+        self.assertIsNone(other_owner.get(device_id))
 
     def test_remote_worker_requires_vaulted_device_and_uses_local_ollama_provider(self):
         device_id = "dev_" + "c" * 32
