@@ -65,7 +65,7 @@ class MemoryStoreIntegrityTests(unittest.TestCase):
     def test_rejects_invalid_utf8_without_overwriting_original_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.json"
-            original = b"\xff\xfe"
+            original = bytes((0xff, 0xfe))
             path.write_bytes(original)
             with self.assertRaisesRegex(RuntimeError, "unreadable"):
                 MemoryStore(path).list()
