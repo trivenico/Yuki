@@ -190,12 +190,17 @@ class OwnerMemoryContextFactory:
         self.root = Path(root).expanduser().resolve()
         self.consent_for_owner = consent_for_owner
 
+    def store_for_owner(self, owner_id: str) -> MemoryStore:
+        """Return the durable note store isolated to one validated local owner."""
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
+            raise ValueError("owner_id must be non-empty text up to 256 characters.")
+        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        return MemoryStore(self.root / owner_key / "memory.json")
+
     def __call__(self, owner_id: str) -> MemoryContextAdapter:
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
             raise ValueError("owner_id must be non-empty text up to 256 characters.")
         enabled = self.consent_for_owner(owner_id)
         if type(enabled) is not bool:
             raise TypeError("owner memory consent must resolve to a boolean.")
-        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
-        store = MemoryStore(self.root / owner_key / "memory.json")
-        return MemoryContextAdapter(store, enabled=enabled)
+        return MemoryContextAdapter(self.store_for_owner(owner_id), enabled=enabled)
