@@ -100,7 +100,8 @@ class ManifestAuthorizedReadAuditTests(unittest.TestCase):
         denied = [event for event in events if event["event_type"] == "tool_authorization"]
         self.assertEqual(denied[-1]["outcome"], "denied")
         self.assertEqual(denied[-1]["payload"]["reason"], "manifest_grant_missing")
-        self.assertEqual(events[-1]["event_type"], "invocation_failed")
+        self.assertEqual(events[-1]["event_type"], "invocation_denied")
+        self.assertEqual(events[-1]["outcome"], "denied")
         self.assertEqual(self.provider.prompts, [])
 
     def test_audit_capacity_exhaustion_blocks_tool_execution(self):
