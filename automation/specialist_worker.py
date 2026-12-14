@@ -246,6 +246,7 @@ class SpecialistTaskWorker:
         lease_renewal_interval_seconds: float | None = None,
         activation_registry: AgentActivationRegistry | None = None,
         claim_owner_id: str | None = None,
+        owner_id_provider: Callable[[], str | None] | None = None,
     ):
         if not isinstance(runtime, TaskRuntime):
             raise TypeError("runtime must be a TaskRuntime.")
@@ -272,7 +273,20 @@ class SpecialistTaskWorker:
             or len(claim_owner_id) > 200 or "\x00" in claim_owner_id
         ):
             raise ValueError("claim_owner_id must be bounded non-empty text.")
+        if owner_id_provider is not None and not callable(owner_id_provider):
+            raise TypeError("owner_id_provider must be callable.")
+        if claim_owner_id is not None and owner_id_provider is not None:
+            raise ValueError("configure either claim_owner_id or owner_id_provider, not both.")
         self.claim_owner_id = claim_owner_id.strip() if claim_owner_id is not None else None
+        self.owner_id_provider = owner_id_provider
+
+    def _current_claim_owner(self) -> str | None:
+        owner_id = self.owner_id_provider() if self.owner_id_provider is not None else self.claim_owner_id
+        if owner_id is None:
+            return None
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 200 or "\x00" in owner_id:
+            raise ValueError("worker owner identity is invalid.")
+        return owner_id.strip()
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         if lease_renewal_interval_seconds is None:
@@ -319,6 +333,7 @@ class SpecialistTaskWorker:
                 lease_renewal_interval_seconds=self.lease_renewal_interval_seconds,
                 activation_registry=self.activation_registry,
                 claim_owner_id=self.claim_owner_id,
+                owner_id_provider=self.owner_id_provider,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
@@ -336,9 +351,12 @@ class SpecialistTaskWorker:
 
     def run_once(self) -> TaskRecord | None:
         """Claim and execute at most one task; returns None if no approved task is ready."""
+        owner_id = self._current_claim_owner()
+        if self.owner_id_provider is not None and owner_id is None:
+            return None
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, lease_seconds=self.lease_seconds,
-            owner_id=self.claim_owner_id,
+            owner_id=owner_id,
         )
         if claimed is None:
             return None
