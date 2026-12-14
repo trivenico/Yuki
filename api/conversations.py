@@ -380,7 +380,6 @@ class YukiConversationAPI:
                 (b"content-type", b"text/event-stream; charset=utf-8"),
                 (b"cache-control", b"no-cache, no-store"),
                 (b"x-content-type-options", b"nosniff"),
-                *headers,
                 (b"x-accel-buffering", b"no"),
             ],
         })
@@ -466,6 +465,7 @@ class YukiConversationAPI:
                 (b"content-length", str(len(body)).encode("ascii")),
                 (b"cache-control", b"no-store"),
                 (b"x-content-type-options", b"nosniff"),
+                *headers,
             ],
         })
         await send({"type": "http.response.body", "body": body})
