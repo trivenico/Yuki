@@ -6,6 +6,8 @@ on:
       - "learning/**"
       - "automation/task_runtime.py"
       - "automation/hosted_specialist_runtime.py"
+      - "automation/specialist_worker.py"
+      - "ui/desktop/launch.py"
       - "api/conversations.py"
       - "api/runtime.py"
       - "api/launcher.py"
@@ -13,6 +15,7 @@ on:
       - "tests/test_learning_*.py"
       - "tests/test_task_runtime_learning.py"
       - "tests/test_task_runtime.py"
+      - "tests/test_specialist_worker.py"
       - "tests/test_api_runtime.py"
       - "tests/test_http_rate_limit.py"
       - ".github/workflows/learning-regressions.yml"
@@ -59,13 +62,15 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile learning and task runtime
-        run: python -m compileall -q learning automation/task_runtime.py api/conversations.py api/runtime.py
+        run: python -m compileall -q learning automation/task_runtime.py automation/specialist_worker.py api/conversations.py api/runtime.py ui/desktop/launch.py
       - name: Test consent store, owner isolation and ledger
         run: python -m unittest discover -s tests -p "test_learning_*.py" -v
       - name: Test task outcome integration
         run: python -m unittest discover -s tests -p "test_task_runtime_learning.py" -v
       - name: Test task runtime regressions
         run: python -m unittest discover -s tests -p "test_task_runtime.py" -v
+      - name: Test specialist worker owner-bound completion
+        run: python -m unittest discover -s tests -p "test_specialist_worker.py" -v
       - name: Test learning API
         run: python -m unittest discover -s tests -p "test_learning_api.py" -v
       - name: Test runtime composition
