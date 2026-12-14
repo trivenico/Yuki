@@ -330,5 +330,47 @@ class TaskRuntimeTests(unittest.TestCase):
                          ["task.created"])
 
 
+    def test_task_records_are_isolated_by_authenticated_owner(self):
+        grants = set(self.grants)
+        shared_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in grants,
+        )
+        alice_task = shared_runtime.enqueue(
+            actor_id="alice", idempotency_key="same-client-key",
+            name="alice-private", steps=self.steps,
+        )
+        bob_task = shared_runtime.enqueue(
+            actor_id="bob", idempotency_key="same-client-key",
+            name="bob-private", steps=self.steps,
+        )
+        self.assertNotEqual(alice_task.task_id, bob_task.task_id)
+        self.assertEqual(
+            [item.task_id for item in shared_runtime.list_tasks(actor_id="alice")],
+            [alice_task.task_id],
+        )
+        self.assertEqual(
+            [item.task_id for item in shared_runtime.list_tasks(actor_id="bob")],
+            [bob_task.task_id],
+        )
+        with self.assertRaises(KeyError):
+            shared_runtime.get(actor_id="alice", task_id=bob_task.task_id)
+        with self.assertRaises(KeyError):
+            shared_runtime.events(actor_id="alice", task_id=bob_task.task_id)
+        with self.assertRaises(KeyError):
+            shared_runtime.cancel(
+                actor_id="alice", task_id=bob_task.task_id,
+                expected_version=bob_task.version,
+            )
+
+    def test_legacy_unowned_tasks_are_not_visible_through_owner_scoped_runtime(self):
+        legacy = self.store.create(
+            idempotency_key="legacy-unowned", workflow_name="legacy",
+            definition=self.steps,
+        )
+        self.assertIsNone(self.store.get_for_owner(legacy.run_id, owner_id="alice"))
+        self.assertEqual(self.runtime.list_tasks(actor_id="alice"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
