@@ -83,7 +83,7 @@ class VerifiedExecutionReceiptTests(unittest.TestCase):
     def test_rejects_tampering_wrong_key_and_noncanonical_payload(self):
         payload, signature = self.signed_payload("2" * 64)
         args = self.expected_arguments("2" * 64)
-        with self.assertRaisesRegex(ValueError, "signature"):
+        with self.assertRaisesRegex(ValueError, "canonical"):
             verify_execution_receipt(
                 payload=payload + b" ", signature=signature,
                 trusted_public_key=self.public_key, **args,
