@@ -374,6 +374,7 @@ class SpecialistTaskWorker:
                     "agent_activation_required"
                     if self.activation_registry is not None else "unknown_specialist"
                 ),
+                owner_id=owner_id,
             )
 
         lease_lost = Event()
@@ -390,9 +391,10 @@ class SpecialistTaskWorker:
                     with lease_lock:
                         expected = lease_version[0]
                     try:
-                        renewed = self.runtime.store.renew_lease(
-                            claimed.run_id, worker_id=self.worker_id,
-                            expected_version=expected, lease_seconds=self.lease_seconds,
+                        renewed = self.runtime.renew_lease(
+                            actor_id=self.service_actor_id, task_id=claimed.run_id,
+                            worker_id=self.worker_id, expected_version=expected,
+                            lease_seconds=self.lease_seconds, owner_id=owner_id,
                         )
                     except Exception:
                         lease_lost.set()
@@ -411,7 +413,7 @@ class SpecialistTaskWorker:
                 stop_renewal.set()
                 renewal_thread.join()
 
-            current = self.runtime.store.get(claimed.run_id)
+            current = self.runtime.store.get(claimed.run_id) if owner_id is None else self.runtime.store.get_for_owner(claimed.run_id, owner_id=owner_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
             # Losing a lease fences this worker from completion or failure. The
@@ -432,12 +434,12 @@ class SpecialistTaskWorker:
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
-                result=envelope,
+                result=envelope, owner_id=owner_id,
             )
         except Exception:
             # Redact provider/handler details; never persist secrets or prompt contents
             # from exception messages into task error state.
-            current = self.runtime.store.get(claimed.run_id)
+            current = self.runtime.store.get(claimed.run_id) if owner_id is None else self.runtime.store.get_for_owner(claimed.run_id, owner_id=owner_id)
             if (
                 current is None or current.state != "running"
                 or current.lease_owner != self.worker_id or lease_lost.is_set()
@@ -446,7 +448,7 @@ class SpecialistTaskWorker:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
-                error_code="specialist_handler_failed",
+                error_code="specialist_handler_failed", owner_id=owner_id,
             )
 
     @staticmethod
