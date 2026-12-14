@@ -166,7 +166,7 @@ class AuthenticatedEventInboxAPITests(unittest.TestCase):
             {"message_ref": "mail-125", "subject": "private subject"},
             {"message_ref": ""},
             {"message_ref": "x" * 257},
-            {"message_ref": "bad\\x00reference"},
+            {"message_ref": "bad\x00reference"},
         ):
             with self.subTest(payload=payload):
                 response = self.request("POST", "/v1/events", "owner-one", {
