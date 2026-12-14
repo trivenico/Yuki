@@ -70,6 +70,8 @@ class YukiConversationAPI:
         if (memory_service is not None and memory_consent_store is not None
                 and getattr(memory_service, "consent", None) is not memory_consent_store):
             raise ValueError("memory_service_and_consent_store_must_share_state")
+        if memory_service is not None and memory_consent_store is None:
+            raise ValueError("memory_service_requires_consent_store")
         self.memory_service = memory_service
         self._active_lock = threading.Lock()
         self._active_generations: dict[tuple[str, str, str], threading.Event] = {}
