@@ -412,3 +412,29 @@ This confirms the PR #1500 capability exists in the active source tree; it
 does not prove a successful provider connection or live inference. The provider
 test remains an explicit network operation, and Hybrid cloud routes remain
 separately configured rather than implicitly enabled.
+
+## Follow-up: readiness gates, provider health, Knowledge Core, and terminal planner (PRs #1501–#1503)
+
+Patch-level comparison of historical PRs #1501, #1502 and #1503 against the
+active integration head found the following:
+
+- PR #1501's `yuki doctor --strict` readiness gate is already present in
+  `yuki_cli.py`; informational mode remains non-blocking when a provider still
+  needs setup.
+- PR #1502's provider health store and observed specialist handler are present
+  in `automation/provider_health.py` and `automation/specialist_worker.py`,
+  with provider-health regression tests. The Knowledge Core SQLite schema
+  management commands (`knowledge status/init/verify`) are also present in
+  `yuki_cli.py` and `knowledge/sqlite_repository.py`. Search remains
+  intentionally disabled until authentication, workspace grants, source
+  verification and parser trust are composed.
+- PR #1503's `/plan` handler was present in `integrated_terminal.py`, but
+  its required `planner` variable was never constructed. This made the
+  interactive proposal command fail at runtime with an undefined name.
+  Recovered the missing wiring by adding a bounded `build_planner(config)`
+  factory using the configured `max_agent_steps`, constructing it during
+  terminal startup, and adding focused regression tests.
+
+The planner fix is source-level only until its exact-head workflow completes.
+This audit also illustrates why historical PR integration must compare runtime
+call sites, not just check whether a file or feature name exists.
