@@ -65,6 +65,20 @@ def build_parser() -> argparse.ArgumentParser:
     context_disable = context_commands.add_parser("disable", help="Stop including saved notes in conversation context")
     context_disable.add_argument("--confirm", action="store_true", help="Confirm disabling memory context")
 
+    learning = sub.add_parser("learning", help="Manage consent-gated local learning and model-training signals")
+    learning_commands = learning.add_subparsers(dest="learning_command", required=True)
+    learning_commands.add_parser("status", help="Show independent local-learning and model-training permissions")
+    learning_commands.add_parser("summary", help="Show aggregate structured learning statistics")
+    learning_consent = learning_commands.add_parser("consent", help="Manage explicit learning permissions")
+    learning_consent_commands = learning_consent.add_subparsers(dest="learning_consent_command", required=True)
+    learning_consent_commands.add_parser("status", help="Show both learning permissions")
+    for action in ("enable", "disable"):
+        consent_action = learning_consent_commands.add_parser(action, help=f"Explicitly {action} one learning permission")
+        consent_action.add_argument("scope", choices=("local-learning", "model-training"))
+        consent_action.add_argument("--confirm", action="store_true", help="Confirm this consent change")
+    learning_delete = learning_commands.add_parser("delete", help="Delete all structured learning signals for this owner")
+    learning_delete.add_argument("--confirm", action="store_true", help="Confirm deletion of this owner's learning history")
+
     sub.add_parser("chat", help="Start persistent local conversation chat")
     sub.add_parser("web", help="Start the authenticated local browser interface")
     sub.add_parser("desktop", help="Start the native Yuki desktop application")
@@ -621,6 +635,63 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki capability inventory failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "learning":
+        if args.learning_command == "delete" and not args.confirm:
+            _write_json({"status": "confirmation_required", "deleted": False}, output_fn)
+            return 2
+        if (args.learning_command == "consent"
+                and args.learning_consent_command in {"enable", "disable"}
+                and not args.confirm):
+            _write_json({
+                "status": "confirmation_required",
+                "consent_changed": False,
+                "scope": args.scope,
+                "requested": args.learning_consent_command,
+            }, output_fn)
+            return 2
+        try:
+            config = config_loader()
+            workspace_value = config.get("workspace") if isinstance(config, dict) else None
+            if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+                raise ValueError("A configured local workspace is required.")
+            from core.portable_paths import ensure_private_directory
+            from core.local_owner_identity import load_or_create_local_owner_id
+            workspace = ensure_private_directory(Path(workspace_value).expanduser().absolute())
+            owner_id = load_or_create_local_owner_id(workspace)
+            from learning.consent import OwnerLearningService
+            service = OwnerLearningService(workspace / "owner-learning" / owner_id[:2], owner_id)
+            if args.learning_command == "status":
+                _write_json({"status": "ok", "consent": service.status()}, output_fn)
+                return 0
+            if args.learning_command == "summary":
+                _write_json({"status": "ok", **service.summary()}, output_fn)
+                return 0
+            if args.learning_command == "delete":
+                service.delete_history()
+                _write_json({"status": "deleted", "deleted": True}, output_fn)
+                return 0
+            if args.learning_command == "consent":
+                if args.learning_consent_command == "status":
+                    _write_json({"status": "ok", "consent": service.status()}, output_fn)
+                    return 0
+                scope = {
+                    "local-learning": "local_learning",
+                    "model-training": "model_training",
+                }[args.scope]
+                enabled = args.learning_consent_command == "enable"
+                consent = service.set_consent(scope, enabled)
+                _write_json({
+                    "status": "updated",
+                    "consent_changed": True,
+                    "consent": consent,
+                    "note": "Local learning and model training are separate permissions. No training job is started by changing consent.",
+                }, output_fn)
+                return 0
+            return 2
+        except Exception as exc:
+            output_fn(f"Yuki learning operation failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "memory":
