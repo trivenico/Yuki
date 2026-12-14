@@ -124,5 +124,40 @@ class AuthenticatedAgentManifestAPITests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/v1/agent-manifests", "owner")[0], 200)
 
 
+    def test_duplicate_authorization_headers_are_rejected(self):
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http", "method": "GET", "path": "/v1/agent-manifests",
+            "headers": [
+                (b"authorization", b"Bearer owner"),
+                (b"authorization", b"Bearer admin"),
+            ],
+        }
+        asyncio.run(self.api(scope, receive, send))
+        response = next(item for item in sent if item["type"] == "http.response.start")
+        self.assertEqual(response["status"], 401)
+
+    def test_manifest_request_parser_rejects_duplicate_keys_and_non_finite_values(self):
+        async def parse(raw):
+            messages = [{"type": "http.request", "body": raw, "more_body": False}]
+
+            async def receive():
+                return messages.pop(0)
+
+            return await AuthenticatedAgentRegistryAPI._body(receive)
+
+        with self.assertRaisesRegex(ValueError, "duplicate_json_key"):
+            asyncio.run(parse(b'{"manifest":{},"manifest":{}}'))
+        with self.assertRaisesRegex(ValueError, "non_finite_json_value"):
+            asyncio.run(parse(b'{"manifest":{"bad":NaN}}'))
+
+
 if __name__ == "__main__":
     unittest.main()
