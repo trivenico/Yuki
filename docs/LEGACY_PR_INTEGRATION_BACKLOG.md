@@ -406,3 +406,16 @@ Validation still required:
 - PR #1580 remains a source/reference PR, not a merge candidate until its
   diverged base lineage is reconciled and the current consolidated branch is
   reviewed.
+
+
+## Consolidated shared-runtime branch update — 2026-12-14
+
+This section supersedes older status statements above where they conflict with the current `architecture/shared-yuki-application-runtime` branch. The backlog records historical PR dependencies; it is not a claim that every stacked PR is independently mergeable.
+
+- The current branch includes the metadata-only specialist manifest catalog (#1532), authenticated manifest governance API (#1533), activation registry and manifest-scoped read authorization/audit foundations (#1534, #1539–#1541), plus local Brain composition that passes its hosted activation registry and health store into the supervised local worker runtime. This is a local integration path; it does not establish that the hosted worker fleet is started or that all hosted identity/workspace dependencies are composed.
+- PR #1583's activation-gated specialist review is therefore partially recovered through the local Brain composition. The earlier statement that the default worker has no activation registry is stale for this branch; the local worker receives the hosted registry. Hosted worker activation remains opt-in and must be verified independently.
+- The local desktop controller binds worker claims to the exact live authenticated session, rechecks the session after a synchronous worker cycle, and revokes session-approved queued tasks on logout. The shared desktop bridge closes its authorization gate before waiting for active specialist operations and performs retryable two-surface cleanup. Focused tests cover expiry, logout, concurrent logout, in-flight operations and worker fencing. These are code/test contracts, not a substitute for target-machine desktop acceptance.
+- Provider setup now has an informational `doctor` mode and an explicit `doctor --strict` configuration gate. Strict mode does not claim live inference; `provider-test` remains the explicit live probe. The Ollama readiness probe rejects redirects rather than following them.
+- Latest observed GitHub check-runs for head `65cc179b50a17c6dae1ec5dc42a223770a485afb`: 27 completed successfully and 3 Python 3.11 full-suite jobs remained in progress (Ubuntu, macOS, Windows) at the time of this update. No local test execution is claimed. Re-poll the exact head before changing release status.
+- PR #1498 remains open and draft even though GitHub reports it mergeable. Do not merge until the draft state is intentionally cleared and all required checks/reviews/base-branch requirements are satisfied.
+- Release readiness remains NOT READY. Do not enable sandbox execution, external Python skill execution, hosted worker processes, or Knowledge Core merely because their metadata, API, or policy layers exist.
