@@ -131,7 +131,7 @@ class AgentDeploymentSupervisorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected_generation_invalid"):
             self.supervisor.set_desired(
                 actor_id="admin", agent_id="research", desired_state="stopped",
-                expected_generation=(2**63) - 1, now=self.now,
+                expected_generation=(2**63) - 1,
             )
 
     def test_unmanaged_agent_and_bounded_audit(self):
