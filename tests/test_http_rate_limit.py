@@ -98,6 +98,29 @@ class SensitiveEndpointRateLimitMiddlewareTests(unittest.TestCase):
                 self.assertEqual(calls.count("/v1/auth/login"), 1)
             asyncio.run(run())
 
+
+    def test_high_cost_mutation_surfaces_have_explicit_policies(self):
+        from core.http_rate_limit import _RULES
+
+        paths = {
+            "/v1/sandbox/goals": "sandbox-submission",
+            "/v1/sandbox/approvals": "sandbox-submission",
+            "/v1/sandbox/goals/123e4567-e89b-12d3-a456-426614174000/tasks": "sandbox-submission",
+            "/v1/income/opportunities": "income-opportunity",
+            "/v1/income/opportunities/0123456789abcdef0123456789abcdef/status": "income-opportunity",
+            "/v1/evaluations/runs": "evaluation-run",
+            "/v1/events": "event-inbox",
+            "/v1/agents/example/enabled": "agent-management",
+            "/v1/agent-manifests/pending": "agent-management",
+            "/v1/agent-deployments/example": "agent-management",
+            "/v1/agent-activations/example/rollback": "agent-management",
+        }
+        for path, expected_policy in paths.items():
+            with self.subTest(path=path):
+                match = next((rule for rule in _RULES if rule[0].match(path)), None)
+                self.assertIsNotNone(match)
+                self.assertEqual(match[1], expected_policy)
+
     def test_limiter_storage_failure_fails_closed(self):
         async def app(scope, receive, send):
             self.fail("protected request must not reach the app")
