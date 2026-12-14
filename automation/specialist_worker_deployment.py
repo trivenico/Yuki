@@ -1,0 +1,195 @@
+"""Production composition boundary for activation-enforced specialist workers.
+
+All security-sensitive stores and host process adapters are injected by the
+deployment host. Constructing this object has no process or task side effects;
+the caller must explicitly invoke start().
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable, Mapping
+
+from automation.agent_activation import AgentActivationRegistry
+from automation.agent_health import AgentHealthStore
+from automation.specialist_worker import SpecialistTaskWorker
+from automation.task_runtime import TaskRuntime
+from automation.worker_process_manager import WorkerProcessManager
+from automation.worker_supervisor import WorkerSupervisor
+
+
+@dataclass(frozen=True)
+class SpecialistWorkerDeployment:
+    """Fully wired, but not yet started, specialist worker deployment."""
+
+    worker: SpecialistTaskWorker
+    supervisor: WorkerSupervisor
+    process_manager: WorkerProcessManager
+
+    def start(self) -> dict:
+        """Explicitly start the configured worker through its host adapter."""
+        return self.process_manager.start(
+            worker_id=self.worker.worker_id, supervisor=self.supervisor,
+        )
+
+    def stop(self) -> dict:
+        """Request cooperative shutdown; never force-kill an in-flight handler."""
+        return self.process_manager.request_stop(worker_id=self.worker.worker_id)
+
+    def health(self) -> dict:
+        """Return process-manager liveness only, not task or provider readiness."""
+        return self.process_manager.snapshot(worker_id=self.worker.worker_id)
+
+
+def build_specialist_worker_deployment(
+    *,
+    runtime: TaskRuntime,
+    worker_id: str,
+    service_actor_id: str,
+    handlers: Mapping[str, Callable[[str], str]],
+    activation_registry: AgentActivationRegistry,
+    agent_health_store: AgentHealthStore,
+    process_adapter,
+    lease_seconds: int = 60,
+    lease_renewal_interval_seconds: float | None = None,
+    max_tasks_per_cycle: int = 10,
+    recovery_limit: int = 50,
+    max_workers: int = 1,
+    join_timeout_seconds: float = 10.0,
+    readiness_timeout_seconds: float = 15.0,
+    readiness_poll_seconds: float = 0.05,
+) -> SpecialistWorkerDeployment:
+    """Compose a worker using one shared activation and health authority.
+
+    Handler functions are trusted host code. Manifest data never supplies
+    executable code, process arguments, environment variables, or file paths.
+    Every configured agent must be active and resolve against the exact
+    activation registry before composition succeeds; the worker checks again
+    immediately before each task handler invocation.
+    """
+    if not isinstance(runtime, TaskRuntime):
+        raise TypeError("runtime_invalid")
+    if not isinstance(activation_registry, AgentActivationRegistry):
+        raise TypeError("activation_registry_invalid")
+    if not isinstance(agent_health_store, AgentHealthStore):
+        raise TypeError("agent_health_store_invalid")
+    if not isinstance(handlers, Mapping) or not handlers:
+        raise ValueError("handlers_required")
+    for agent_id in handlers:
+        if activation_registry.resolve(agent_id=agent_id) is None:
+            raise ValueError("agent_not_activatable:" + str(agent_id))
+
+    worker = SpecialistTaskWorker(
+        runtime, worker_id=worker_id, service_actor_id=service_actor_id,
+        handlers=handlers, lease_seconds=lease_seconds,
+        lease_renewal_interval_seconds=lease_renewal_interval_seconds,
+        activation_registry=activation_registry,
+    )
+    supervisor = WorkerSupervisor(
+        runtime, worker, max_tasks_per_cycle=max_tasks_per_cycle,
+        recovery_limit=recovery_limit, max_workers=max_workers,
+        agent_health_store=agent_health_store,
+    )
+    process_manager = WorkerProcessManager(
+        activation_registry, process_adapter,
+        join_timeout_seconds=join_timeout_seconds,
+        readiness_timeout_seconds=readiness_timeout_seconds,
+        readiness_poll_seconds=readiness_poll_seconds,
+    )
+    return SpecialistWorkerDeployment(
+        worker=worker, supervisor=supervisor, process_manager=process_manager,
+    )
+
+
+class WorkerFleetStartupError(RuntimeError):
+    """Fleet startup failed; report workers remaining after cooperative cleanup."""
+
+    def __init__(
+        self, failed_worker_id: str, started_worker_ids: tuple[str, ...],
+        stopped_worker_ids: tuple[str, ...], unresolved_worker_ids: tuple[str, ...],
+    ):
+        super().__init__("worker_fleet_start_failed:" + failed_worker_id)
+        self.failed_worker_id = failed_worker_id
+        self.started_worker_ids = started_worker_ids
+        self.stopped_worker_ids = stopped_worker_ids
+        self.unresolved_worker_ids = unresolved_worker_ids
+
+
+@dataclass(frozen=True)
+class SpecialistWorkerFleet:
+    """Explicit lifecycle for a prevalidated collection of specialist deployments."""
+
+    deployments: tuple[SpecialistWorkerDeployment, ...]
+
+    def __post_init__(self) -> None:
+        if type(self.deployments) is not tuple:
+            raise TypeError("worker_fleet_deployments_must_be_tuple")
+        if not self.deployments:
+            raise ValueError("worker_fleet_empty")
+        if any(not isinstance(item, SpecialistWorkerDeployment) for item in self.deployments):
+            raise TypeError("worker_fleet_deployment_invalid")
+        worker_ids = [item.worker.worker_id for item in self.deployments]
+        if len(set(worker_ids)) != len(worker_ids):
+            raise ValueError("worker_fleet_duplicate_id")
+
+    def validate(self) -> None:
+        """Recheck every activation and manager state before any process starts."""
+        for deployment in self.deployments:
+            manager = deployment.process_manager
+            manager.validate_supervisor(deployment.supervisor)
+            if deployment.worker.worker_id != deployment.supervisor.worker.worker_id:
+                raise ValueError("worker_fleet_identity_mismatch")
+            if deployment.health().get("status") != "not_managed":
+                raise ValueError("worker_fleet_member_already_managed")
+
+    def health(self) -> tuple[dict, ...]:
+        return tuple(item.health() for item in self.deployments)
+
+    def start_all(self) -> tuple[dict, ...]:
+        """Validate the entire fleet, start in order and rollback cooperatively."""
+        self.validate()
+        started: list[SpecialistWorkerDeployment] = []
+        snapshots: list[dict] = []
+        for deployment in self.deployments:
+            try:
+                snapshots.append(deployment.start())
+                started.append(deployment)
+            except Exception as exc:
+                stopped: list[str] = []
+                unresolved: list[str] = []
+                cleanup_candidates = list(started)
+                if deployment.health().get("status") != "not_managed":
+                    cleanup_candidates.append(deployment)
+                for active in reversed(cleanup_candidates):
+                    worker_id = active.worker.worker_id
+                    try:
+                        result = active.stop()
+                        if result.get("status") == "stopped":
+                            stopped.append(worker_id)
+                        else:
+                            unresolved.append(worker_id)
+                    except Exception:
+                        unresolved.append(worker_id)
+                raise WorkerFleetStartupError(
+                    deployment.worker.worker_id,
+                    tuple(item.worker.worker_id for item in started),
+                    tuple(stopped), tuple(unresolved),
+                ) from exc
+        return tuple(snapshots)
+
+    def stop_all(self) -> tuple[dict, ...]:
+        """Request cooperative shutdown in reverse startup order."""
+        results = []
+        for deployment in reversed(self.deployments):
+            try:
+                results.append(deployment.stop())
+            except KeyError:
+                results.append({
+                    "worker_id": deployment.worker.worker_id,
+                    "status": "not_managed", "graceful": True,
+                })
+            except Exception:
+                results.append({
+                    "worker_id": deployment.worker.worker_id,
+                    "status": "stop_failed", "graceful": False,
+                })
+        return tuple(results)
