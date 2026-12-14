@@ -1475,6 +1475,19 @@ class YukiCliTests(unittest.TestCase):
         context = memory["context"]._subparsers._group_actions[0].choices
         self.assertEqual(set(context), {"status", "enable", "disable"})
 
+    def test_disabling_memory_context_preserves_explicitly_saved_notes(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            output = []
+            config = lambda: {"workspace": workspace}
+            run_cli(["memory", "add", "Keep", "this", "note"], config_loader=config, output_fn=output.append)
+            run_cli(["memory", "context", "enable", "--confirm"], config_loader=config, output_fn=output.append)
+            run_cli(["memory", "context", "disable", "--confirm"], config_loader=config, output_fn=output.append)
+            code = run_cli(["memory", "list"], config_loader=config, output_fn=output.append)
+            self.assertEqual(code, 0)
+            memories = json.loads(output[-1])["memories"]
+            self.assertEqual(len(memories), 1)
+            self.assertEqual(memories[0]["text"], "Keep this note")
+
 
 if __name__ == "__main__":
     unittest.main()
