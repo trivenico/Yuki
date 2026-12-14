@@ -256,3 +256,6 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 - Commits: `f157f1e` (memory store factory), `613f117` (CLI commands), `354a4af` (owner isolation tests), `d87cd8d` (CLI tests).
 - At commit `d87cd8dcadf47631d828adf96aea575a6f8f193b`, PR #1498 remained draft; branch comparison reported 815 commits ahead and 6 behind `main`. Focused and full quality workflows were queued/pending at the time of inspection; no test pass is claimed for this batch until CI completes.
 - Windows secure workspace access and Knowledge Core host composition remain blocked on audited Windows handle/reparse-point protections and host-owned trust-anchor wiring. Release readiness remains **NOT READY**.
+
+
+- CI follow-up for the memory-management code head `408086fedf404f30e1249fbeccdcb5b82dd595f3`: `Durable workflow store tests`, `Execution evidence staging tests`, and `Dependency manifest audit` completed successfully. `Workflow engine safety tests` remained pending and `Yuki quality gates` remained queued at the latest poll. The targeted new memory tests have not yet been confirmed by a completed CI run; do not infer their result from unrelated successful workflows.
