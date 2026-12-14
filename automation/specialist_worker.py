@@ -318,6 +318,7 @@ class SpecialistTaskWorker:
                 lease_seconds=self.lease_seconds,
                 lease_renewal_interval_seconds=self.lease_renewal_interval_seconds,
                 activation_registry=self.activation_registry,
+                claim_owner_id=self.claim_owner_id,
             )
             while permits.acquire(blocking=False):
                 result = worker.run_once()
