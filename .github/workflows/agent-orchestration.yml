@@ -1,0 +1,40 @@
+name: Bounded agent orchestration
+on:
+  pull_request:
+    paths:
+      - 'core/agent_results.py'
+      - 'core/agent_orchestration.py'
+      - 'core/config.py'
+      - 'core/default_config.yaml'
+      - 'tests/test_agent_orchestration.py'
+      - 'docs/AGENT_ORCHESTRATION.md'
+      - '.github/workflows/agent-orchestration.yml'
+  push:
+    branches: [main, architecture/shared-yuki-application-runtime]
+    paths:
+      - 'core/agent_results.py'
+      - 'core/agent_orchestration.py'
+      - 'core/config.py'
+      - 'core/default_config.yaml'
+      - 'tests/test_agent_orchestration.py'
+      - 'docs/AGENT_ORCHESTRATION.md'
+      - '.github/workflows/agent-orchestration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agent-orchestration-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile orchestration and result validation
+        run: python -m compileall -q core/agent_results.py core/agent_orchestration.py core/config.py tests/test_agent_orchestration.py
+      - name: Run bounded orchestration tests
+        run: python -m unittest discover -s tests -p 'test_agent_orchestration.py' -v
