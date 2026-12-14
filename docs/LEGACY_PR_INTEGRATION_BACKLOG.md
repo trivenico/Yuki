@@ -439,3 +439,31 @@ This section supersedes older status statements above where they conflict with t
 - Added API/store/runtime/launcher tests and a dedicated workflow. The initial workflow failed because its job omitted project dependency installation; the workflow was corrected. The **Durable event inbox** workflow then passed on commit `55b16a743d558c3e0e70bf352f8d9189ba916d50` (run 49215993513), including inbox store, authenticated API, hosted runtime/launcher composition, dispatcher, and workflow ownership/approval tests.
 - PRs #1580 and #1582 remain open draft reference PRs on divergent stacked bases; their patches were not merged wholesale. Continue using the consolidated #1498 branch and reconcile future deltas selectively.
 - PR #1498 remains draft and release readiness remains NOT READY. Re-poll exact-head quality checks after the latest documentation/code commit; focused workflow success is not full-suite or production acceptance evidence.
+
+
+## Cross-branch integration audit — 14 December 2026
+
+The following open draft branches were inspected against the current shared-runtime branch. They are reference implementations, not automatically safe merge candidates.
+
+### PR #1583 — local activation and provider-health worker integration
+
+- The current shared-runtime branch already composes the hosted manifest/activation registry into local Brain workers, passes the shared provider manager into local worker composition, and supplies the persistent provider-health store. The focused hosted specialist and provider-worker workflows pass on the current #1498 head.
+- PR #1583 carries a related implementation on the separate `integration/event-inbox-on-bounded-desktop-runtime` lineage. It adds explicit provider-manager and provider-health injection to hosted/local specialist composition and provider identity-aware outcome accounting.
+- Treat this as a delta-review source, not a duplicate branch to merge. Compare provider identity capture, failed-probe accounting, per-task provider pinning, and activation-registry preservation against the current implementation before porting any additional code.
+- Required tests for any delta: provider switch during an in-flight task, selected-provider identity recorded for both probe and generation, stale/missing probe denial, activation revocation before handler invocation, and concurrent worker clone preservation.
+
+### PR #1574 — descriptor-relative workspace reads
+
+- The patch pins a workspace directory descriptor and uses `O_NOFOLLOW`, `dir_fd`, descriptor-based `scandir`, and `fstat` checks to reduce symlink/TOCTOU exposure on supporting POSIX systems.
+- The implementation deliberately fails closed when those primitives are unavailable. In particular, the current capability check does not provide a Windows handle-based equivalent, so the secure read gateway would become unavailable on the project's primary Windows target if this patch were copied without a platform adapter.
+- Do not port it as a cross-platform replacement yet. Keep the current bounded path checks, and implement a Windows-specific handle/reparse-point-safe traversal adapter plus platform-specific race tests before enabling descriptor-relative reads on Windows.
+- Acceptance matrix: Linux and macOS descriptor traversal, Windows reparse-point/junction handling, symlink swap races, hard-link policy, root replacement, directory rename, and deterministic descriptor cleanup after exceptions.
+
+### PR #1577 — canonical launcher lineage
+
+- The current #1498 branch already keeps `main.py` as a lazy dispatcher and composes the local and hosted runtimes in dedicated factories. PR #1577 is a separate launcher consolidation branch and should be compared for genuine missing commands/runtime paths only.
+- Its diff rewrites the CLI test module substantially. Do not transplant that test rewrite wholesale: preserve the broader existing regression suite and add only missing dispatch/packaging cases.
+
+### Current decision
+
+Continue using `architecture/shared-yuki-application-runtime` as the consolidation target. Port only isolated, reviewed deltas with focused tests; do not merge stacked PRs with unrelated bases or treat GitHub's `mergeable` flag as proof of integration safety. Keep all execution, skill loading, and worker activation gates closed until the relevant exact-head tests and target-platform acceptance checks pass.
