@@ -589,3 +589,20 @@ At active head f3e7e3ef26429dd862f864a91dd26e4e3e227b85:
 - The full quality-gate unit suite and several cross-platform installed-CLI jobs were still running/queued.
 
 These are partial CI results, not a full release sign-off. PR #1585 remains draft and must not be merged independently of its prerequisite stack.
+
+
+## Launcher convergence and historical PR safety review — 2026-12-14
+
+### Canonical launcher audit
+
+The active integration branch already has a deliberately thin `main.py`: explicit commands dispatch to `yuki_cli.run_cli`; no-argument startup lazily imports `integrated_terminal.main`. `yuki_cli.py` routes `web` to `api.launcher.main` and `desktop` to `ui.desktop.launch`. This separation is correct; do not move provider, API, desktop, voice or worker business logic into `main.py`.
+
+Found a real drift defect: README still instructed users to run `python scripts/run_web.py`, whose independent composition instantiated the legacy plaintext `InferenceJobService` and omitted newer canonical hosted runtime wiring. Converted `scripts/run_web.py` to a backwards-compatible delegator to `api.launcher` and updated README to use `python main.py web`. Added `tests/test_run_web_compat.py` to assert both app creation and server startup delegate to the canonical launcher. The active `main.py` dispatch tests already cover lazy import and explicit command routing.
+
+### PR #1577 and older launcher PRs
+
+PR #1577's useful intent is a canonical launcher smoke workflow and current quickstart documentation. Its patch also removes a large set of existing CLI commands and dependency imports, including Brain, Knowledge Core, capability and skill lifecycle commands. The active integration branch retains those commands; do not merge that PR wholesale. PRs #1565 and #1567 are closed without merge and are historical launcher iterations, not a reason to replace the current dispatcher. Selectively retain useful test/documentation concepts only.
+
+### Regression found while validating the audit API
+
+The specialist audit API CI failure on all three OSes was a test-harness defect, not a platform-specific runtime defect: two assertions passed a query string inside the ASGI `path` field, which is invalid ASGI scope shape. Updated the test helper to split URL-style query strings into `path` and `query_string` before invoking the ASGI app. The focused specialist audit workflow was queued again after the correction; wait for its exact-head result before calling it fixed by CI.
