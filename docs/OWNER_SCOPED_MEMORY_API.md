@@ -19,9 +19,10 @@ derived from the verified session.
 All endpoints require the normal authenticated bearer session. A request cannot
 select another owner. Memory is stored in an owner-hash namespace below the
 configured workspace using the existing atomic JSON store and cross-process file
-locks. POSIX directory/file permissions are tightened to owner-only where
-supported. The Windows DACL and race-resistant path-pinning work is not yet
-complete; this storage path must not be represented as independently certified
+locks. This current implementation is **not encrypted at rest**; it stores
+plain-text JSON in the private workspace. POSIX directory/file permissions are
+tightened to owner-only where supported. Owner-memory encryption/key rotation is not yet implemented. The Windows
+DACL and race-resistant path-pinning work is not yet complete; this storage path must not be represented as independently certified
 against hostile local processes on Windows.
 
 Memory context remains disabled by default. Saved content is treated as
