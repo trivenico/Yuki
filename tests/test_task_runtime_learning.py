@@ -53,6 +53,27 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         self.assertNotIn("private payload", raw)
         self.assertNotIn("must not enter learning ledger", raw)
 
+    def test_learning_owner_must_match_persisted_task_owner(self):
+        self.learning.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        task, claimed = self._enqueue_and_claim("learning-owner-binding")
+        with self.assertRaises(PermissionError):
+            self.runtime.complete(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=claimed.version, worker_id="worker-a",
+                result={"ok": True}, learning_owner_id="bob",
+            )
+        self.assertEqual(self.store.get(task.task_id).state, "running")
+        completed = self.runtime.complete(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-a",
+            result={"ok": True}, learning_owner_id="alice",
+        )
+        self.assertEqual(completed.state, "succeeded")
+        self.assertEqual(self.learning.summary("alice")["total"], 1)
+        self.assertEqual(self.learning.summary("bob")["total"], 0)
+
     def test_failed_task_is_not_recorded_without_local_consent(self):
         task, claimed = self._enqueue_and_claim("learning-failure")
         failed = self.runtime.fail(
