@@ -240,3 +240,29 @@ connection in `contextlib.closing` and explicitly commits the fixture update.
 This is a test-resource-lifecycle fix, not a production database behavior
 change. The fix is committed as `45bd210`; rerun the exact-head Windows job
 before marking the issue resolved.
+
+## Historical security PR recovery audit (2026-12-14)
+
+A targeted comparison of closed PR #1348 (`security/harden-auth-device-lifecycle`)
+against the active integration head found that its authentication timing and
+lockout hardening was not present in the current `core/auth.py`, even though
+the broader task/runtime stack had evolved beyond that branch.
+
+Recovered in this integration:
+- Serialize the login failure-counter/lockout read-modify-write transaction
+  with `BEGIN IMMEDIATE`, preventing concurrent failed attempts from racing.
+- Perform comparable PBKDF2 work for unknown, disabled and currently locked
+  accounts before returning the same generic authentication error.
+- Add regression coverage that verifies the expensive password-hash path for
+  all three failure classes.
+
+Commits: `41aaf3c` (implementation), `a6e497f` (regression test).
+
+The audit also found that other #1348 lifecycle changes are not fully represented
+in the active head: OAuth credential-version fencing during disconnect,
+connection-registry generation fencing, and device-revocation/inference-job
+cancellation need separate compatibility ports and exact-head tests. Do not
+treat #1348 as wholly recovered. PR #1376's Knowledge Core and request-scoped
+tool implementation is present on the active lineage (the inspected generation
+repository has the same content SHA on both branches). Continue auditing old PRs
+by comparing actual files and behavior, not by assuming a closed PR was merged.
