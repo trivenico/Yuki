@@ -81,3 +81,20 @@ The active PR #1498 now contains 292 changed paths at head `8659642b0b9b7e7397cc
 The new learning CLI provides status, separate local-learning/model-training consent controls, aggregate summary/insights and confirmed ledger deletion. The optional task hook does not receive task results or conversation content. Main.py remains a lightweight canonical dispatcher; no service composition was moved into it.
 
 At this refresh the PR remains open/draft and mergeable. The branch is 6 commits behind main and 1,016 commits ahead at the preceding comparison; synchronize/reconcile main before merge. Exact-head CI has been triggered and is pending/queued; the full quality matrix has not passed. No local tests were executed in this environment. Release remains NOT READY.
+
+## Learning API, local task wiring and model registry — 14 December 2026
+
+At head `76f3859937d94f2da78ed24cc9706d621e0481c5`, PR #1498 contains 298 changed files and remains open/draft/mergeable. The learning system now has three connected surfaces:
+- CLI consent/status/summary/insights/deletion.
+- Authenticated web API `/v1/learning/{consent,summary,insights,history}`, deriving owner identity from the bearer session.
+- Local specialist task completion/failure callback, bound to the stable local owner identity and gated by current persistent consent.
+
+The consent store serializes ledger writes with consent changes through its cross-process file lock. Model-training consent remains separate from local learning. Task results and prompts are not passed into the ledger. The authenticated learning API and local task integration have focused tests committed; exact-head CI is queued/in progress and has not yet confirmed these additions.
+
+Selective recovery from #794/#797: added a hardened local artifact manifest/hash registry, tests, model program documentation and provider-free `yuki model-verify`. The registry verifies metadata and file hashes only; it does not load weights, run inference, train or activate models. The historical toy byte-level training prototype from #797 was deliberately not promoted into the product runtime.
+
+Further audit of legacy PR #1464 found it is still an open draft based on `feat/specialist-audit-operations-console`, with 4,217 commits and 466 changed files. Only 86 of its paths are present in PR #1498's changed-file list; 380 are not. Representative incident scheduler/projector and task orchestration modules are absent from both the integration branch and main. This PR is a large stacked feature branch, not a safe merge candidate. It needs dependency-by-dependency review; do not merge it wholesale.
+
+PR #820's portable bundle assembler is not recovered. The old patch is a build-time copy operation only; it does not deliver signed Windows installation, upgrade, rollback, OS integration or clean-machine acceptance.
+
+At this refresh, the branch remains 6 commits behind main and 1,033 commits ahead. Reconcile the six base commits before final merge review. No local tests were run in this environment. Release remains NOT READY.
