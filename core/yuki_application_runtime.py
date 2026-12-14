@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import uuid
+import hashlib
 from typing import Any, Callable
 
 from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
@@ -171,15 +172,20 @@ def build_yuki_application_runtime(
                 str(workspace / "skill-approval-audit.sqlite3")
             )
 
-            def audit_skill_invocation(_action: str, status: str) -> None:
+            def audit_skill_invocation(skill_name: str, status: str) -> None:
+                # Keep the skill identity stable without persisting arguments or
+                # potentially sensitive skill names in the metadata-only ledger.
+                if not isinstance(skill_name, str) or not skill_name.strip() or len(skill_name) > 128:
+                    return
                 event_type = "executed" if status == "completed" else (
                     "execution_failed" if status in {"execution_failed", "skill_failed"} else "denied"
                 )
+                skill_identity = hashlib.sha256(skill_name.encode("utf-8")).hexdigest()
                 skill_approval_audit.append(
                     event_type=event_type,
                     pending_id=uuid.uuid4().hex,
                     actor=owner_id,
-                    skill_id="skill:invoke",
+                    skill_id="skill:" + skill_identity,
                 )
 
             approved_skill_runtime = ApprovedSkillRuntime(
