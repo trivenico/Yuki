@@ -165,7 +165,7 @@ python -m pip install -r requirements-web.txt
 # First launch only: provide a unique admin username and strong password.
 export YUKI_BOOTSTRAP_ADMIN_USERNAME='your-admin'
 export YUKI_BOOTSTRAP_ADMIN_PASSWORD='use-a-long-unique-password'
-python scripts/run_web.py
+python main.py web
 ```
 
 Open `http://127.0.0.1:8000`. Configure a real provider (for example `OPENAI_API_KEY`) or a supported local provider first. The web launcher exposes no tools by default. Public binding is disabled unless explicitly enabled and must only be used behind a trusted TLS reverse proxy. See [Phase 159 web chat deployment notes](docs/PHASE159_AUTHENTICATED_WEB_CHAT.md). Administrators can switch the server-wide active provider from the chat header when an implemented provider is configured and ready; Yuki persists the provider ID under the workspace and requires explicit confirmation for global and cloud routing changes. See [Phase 161 provider switching](docs/PHASE161_PROVIDER_SWITCHING.md).
