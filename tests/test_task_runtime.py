@@ -364,6 +364,30 @@ class TaskRuntimeTests(unittest.TestCase):
                 expected_version=bob_task.version,
             )
 
+    def test_task_approval_is_owner_scoped_before_durable_commit(self):
+        shared_runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, _task: actor in {"alice", "bob"} and action in self.grants,
+        )
+        task = shared_runtime.enqueue(
+            actor_id="alice", idempotency_key="approval-owner-scope",
+            name="approval-owner-scope",
+            steps=[{"name": "review", "action": "emit", "argument": "inspect",
+                    "requires_approval": True}],
+        )
+        with self.assertRaises(KeyError):
+            shared_runtime.approve(
+                actor_id="bob", task_id=task.task_id, session_id="bob-session",
+                expected_version=task.version,
+            )
+        persisted = self.store.get(task.task_id)
+        self.assertIsNone(persisted.approved_by)
+        self.assertEqual(persisted.version, task.version)
+        self.assertEqual(
+            [event.kind for event in self.store.list_task_events(task.task_id)],
+            ["task.created"],
+        )
+
     def test_legacy_unowned_tasks_are_not_visible_through_owner_scoped_runtime(self):
         legacy = self.store.create(
             idempotency_key="legacy-unowned", workflow_name="legacy",
