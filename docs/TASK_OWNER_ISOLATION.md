@@ -47,3 +47,33 @@ The task-runtime regression suite covers cross-owner list/read/event/cancel
 isolation, same idempotency key across two owners, legacy unowned-row
 invisibility, and owner-restricted worker claims. CI remains the source of
 truth for execution results.
+
+
+## Authenticated desktop worker
+
+The native desktop composes a bounded worker over the same TaskRuntime and
+WorkflowRunStore used by task planning, approval, listing and progress. The
+worker uses a distinct internal service principal limited to completion,
+failure, lease renewal and recovery; it cannot create, approve, list or cancel
+user tasks.
+
+The desktop controller replaces the startup-time owner resolver with a
+session-bound callback tied to its exact AuthenticatedDesktopIdentity. If that
+session expires, logs out, or another account signs in, the callback returns
+no owner and the worker stops claiming additional tasks. The supervisor
+resolves the owner once for expired-lease recovery, and the worker resolves
+again before every claim. A supervisor cycle lock rejects overlapping
+user-triggered cycles.
+
+The UI exposes one explicit **Run approved work** action. It executes off the
+Qt event thread, processes at most three tasks serially, and does not start a
+daemon, scheduler or background loop at application startup. Approval-required
+tasks remain ineligible until the normal exact-version, live-session approval
+flow has completed. Provider calls use the selected provider and cloud routing
+is disabled in this desktop worker composition.
+
+This does not forcibly interrupt a synchronous provider call already in flight
+when logout occurs. The controller bridge drains active specialist operations
+before logout completes; the worker checks the bound session before its next
+claim. Process-level termination and external side-effect reconciliation
+remain separate deployment concerns.
