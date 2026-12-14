@@ -69,6 +69,8 @@ class WorkerSupervisor:
             or len(recovery_owner_id) > 200 or "\x00" in recovery_owner_id
         ):
             raise ValueError("recovery_owner_id must be bounded non-empty text.")
+        if worker.owner_id_provider is not None and recovery_owner_id is not None:
+            raise ValueError("dynamic worker ownership cannot use a static recovery owner.")
         if worker.claim_owner_id is not None and recovery_owner_id != worker.claim_owner_id:
             raise ValueError("worker claim owner and recovery owner must match.")
         self.recovery_owner_id = recovery_owner_id.strip() if recovery_owner_id is not None else None
@@ -77,12 +79,30 @@ class WorkerSupervisor:
         self.max_tasks_per_cycle = max_tasks_per_cycle
         self.recovery_limit = recovery_limit
         self.max_workers = max_workers
+        self._cycle_lock = threading.Lock()
 
     def run_cycle(self) -> WorkerCycleReport:
-        """Recover expired leases, then process at most the configured task batch."""
+        """Run one bounded cycle; reject overlapping user-triggered executions."""
+        if not self._cycle_lock.acquire(blocking=False):
+            raise RuntimeError("a worker cycle is already running.")
+        try:
+            return self._run_cycle()
+        finally:
+            self._cycle_lock.release()
+
+    def _run_cycle(self) -> WorkerCycleReport:
+        """Recover expired leases and process work for one authenticated owner."""
+        owner_id = self.recovery_owner_id
+        if self.worker.owner_id_provider is not None:
+            owner_id = self.worker._current_claim_owner()
+            if owner_id is None:
+                return WorkerCycleReport(
+                    recovered_task_ids=(), processed_count=0,
+                    succeeded_count=0, failed_count=0, idle=True,
+                )
         recovered = self.runtime.recover_expired(
             actor_id=self.worker.service_actor_id, limit=self.recovery_limit,
-            owner_id=self.recovery_owner_id,
+            owner_id=owner_id,
         )
         if self.max_workers == 1:
             results = []
