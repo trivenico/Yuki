@@ -16,6 +16,25 @@ from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 
 
+class _FakeKeyringBackend:
+    priority = 1
+
+
+class _FakeKeyringModule:
+    def __init__(self):
+        self.backend = _FakeKeyringBackend()
+        self.values = {}
+
+    def get_keyring(self):
+        return self.backend
+
+    def get_password(self, service, account):
+        return self.values.get((service, account))
+
+    def set_password(self, service, account, value):
+        self.values[(service, account)] = value
+
+
 class _NoApprovals:
     def authorize_tool(self, name):
         return False
@@ -43,7 +62,10 @@ class MemoryConsentApiTests(unittest.TestCase):
             "other-user", "long-enough-test-password",
         ).token
         self.consent = MemoryConsentStore(self.root / "consent.json")
-        self.memory_service = OwnerMemoryService(self.root / "owner-memory", self.consent)
+        self.keyring = _FakeKeyringModule()
+        self.memory_service = OwnerMemoryService(
+            self.root / "owner-memory", self.consent, keyring_module=self.keyring,
+        )
         memory_factory = self.memory_service.context_for_owner
         self.store = ConversationStore(str(self.root / "conversations.sqlite"))
         self.service = ConversationService(
@@ -130,6 +152,12 @@ class MemoryConsentApiTests(unittest.TestCase):
             self.memory_service.context_for_owner(self.user.user_id), "local inference"
         )
         self.assertIn("Prefer local inference", context)
+        import hashlib
+        owner_key = hashlib.sha256(self.user.user_id.encode("utf-8")).hexdigest()
+        encrypted_file = self.root / "owner-memory" / owner_key / "memory.enc.json"
+        self.assertTrue(encrypted_file.is_file())
+        self.assertNotIn(b"Prefer local inference", encrypted_file.read_bytes())
+        self.assertFalse((encrypted_file.parent / "memory.json").exists())
 
         status, owner_list = self.request("GET", "/v1/memory", self.token)
         self.assertEqual(status, 200)
@@ -146,6 +174,23 @@ class MemoryConsentApiTests(unittest.TestCase):
         self.assertEqual((status, disabled_list), (200, {"memories": []}))
         status, deleted = self.request("DELETE", "/v1/memory/" + memory_id, self.token)
         self.assertEqual((status, deleted), (200, {"deleted": True}))
+
+    def test_legacy_plaintext_memory_migrates_only_after_encrypted_verification(self):
+        import hashlib
+        from companion.memory import MemoryStore
+
+        self.consent.set_enabled(self.user.user_id, True)
+        owner_key = hashlib.sha256(self.user.user_id.encode("utf-8")).hexdigest()
+        namespace = self.root / "owner-memory" / owner_key
+        namespace.mkdir(parents=True, exist_ok=True)
+        legacy = MemoryStore(namespace / "memory.json")
+        legacy.add("legacy memory item", category="lesson")
+
+        items = self.memory_service.list(self.user)
+        self.assertEqual([item["text"] for item in items], ["legacy memory item"])
+        self.assertTrue((namespace / "memory.enc.json").is_file())
+        self.assertFalse((namespace / "memory.json").exists())
+        self.assertNotIn(b"legacy memory item", (namespace / "memory.enc.json").read_bytes())
 
     def test_memory_service_rejects_owner_namespace_symlink(self):
         import hashlib
