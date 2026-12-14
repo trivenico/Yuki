@@ -372,5 +372,28 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.list_tasks(actor_id="alice"), [])
 
 
+    def test_worker_claim_can_be_restricted_to_one_owner(self):
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor in {"alice", "bob"} and action in self.grants,
+        )
+        alice = runtime.enqueue(
+            actor_id="alice", idempotency_key="claim-alice",
+            name="alice-task", steps=self.steps,
+        )
+        bob = runtime.enqueue(
+            actor_id="bob", idempotency_key="claim-bob",
+            name="bob-task", steps=self.steps,
+        )
+        claimed = self.store.claim_next(worker_id="alice-worker", owner_id="alice")
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.run_id, alice.task_id)
+        self.assertEqual(claimed.owner_hash, self.store.owner_digest("alice"))
+        self.assertEqual(self.store.get_for_owner(bob.task_id, owner_id="alice"), None)
+        self.assertIsNone(self.store.claim_next(worker_id="alice-worker", owner_id="alice"))
+        bob_claimed = self.store.claim_next(worker_id="bob-worker", owner_id="bob")
+        self.assertEqual(bob_claimed.run_id, bob.task_id)
+
+
 if __name__ == "__main__":
     unittest.main()
