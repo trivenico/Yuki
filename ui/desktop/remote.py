@@ -18,6 +18,7 @@ _MAX_REQUEST_BYTES = 70_000
 _MAX_RESPONSE_BYTES = 300_000
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
+_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 
 
 class RemoteYukiError(RuntimeError):
@@ -173,6 +174,10 @@ class RemoteYukiClient:
     def submit_inference(self, *, model_id: str, device_id: str, input_text: str) -> dict[str, Any]:
         if not isinstance(device_id, str) or not _DEVICE_ID.fullmatch(device_id):
             raise ValueError("invalid device id")
+        if not isinstance(model_id, str) or not _MODEL_ID.fullmatch(model_id):
+            raise ValueError("invalid model id")
+        if not isinstance(input_text, str) or not input_text.strip() or len(input_text.encode("utf-8")) > 64_000:
+            raise ValueError("input text must contain 1-64000 UTF-8 bytes")
         value = self._request(
             "POST", "/v1/inference/jobs", token=self._require_owner(),
             payload={"model_id": model_id, "device_id": device_id, "input_text": input_text},
@@ -227,6 +232,16 @@ class RemoteYukiClient:
             raise ValueError("invalid job id")
         if (result_text is None) == (error_code is None):
             raise ValueError("provide exactly one result_text or error_code")
+        if not isinstance(lease_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", lease_token):
+            raise ValueError("invalid lease token")
+        if result_text is not None and (
+            not isinstance(result_text, str) or len(result_text.encode("utf-8")) > 20_000
+        ):
+            raise ValueError("result text exceeds the 20000-byte API limit")
+        if error_code is not None and (
+            not isinstance(error_code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code)
+        ):
+            raise ValueError("invalid error code")
         payload = {"lease_token": lease_token}
         if result_text is not None:
             payload["result_text"] = result_text
