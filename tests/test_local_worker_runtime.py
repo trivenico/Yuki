@@ -50,7 +50,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 name="consent-off-task",
                 steps=[{"name": "step", "action": "emit", "argument": "safe"}],
             )
-            claimed = built.runtime.store.claim_next(worker_id="learning-worker")
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
             built.runtime.complete(
                 actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
                 expected_version=claimed.version, worker_id="learning-worker",
@@ -65,7 +65,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 name="consent-on-task",
                 steps=[{"name": "step", "action": "emit", "argument": "safe"}],
             )
-            claimed = built.runtime.store.claim_next(worker_id="learning-worker")
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
             built.runtime.complete(
                 actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
                 expected_version=claimed.version, worker_id="learning-worker",
@@ -89,7 +89,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 name="failure-task",
                 steps=[{"name": "step", "action": "emit", "argument": "safe"}],
             )
-            claimed = built.runtime.store.claim_next(worker_id="learning-worker")
+            claimed = built.runtime.store.claim_next(worker_id="learning-worker", owner_id=LOCAL_OPERATOR_ACTOR)
             built.runtime.fail(
                 actor_id=WORKER_SERVICE_ACTOR, task_id=task.task_id,
                 expected_version=claimed.version, worker_id="learning-worker",
