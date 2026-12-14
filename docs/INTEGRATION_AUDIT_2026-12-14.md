@@ -62,3 +62,9 @@ The following counts compare changed paths in each legacy PR with the 272 paths 
 The legacy file-set comparison was rerun against the current 272-path PR #1498 diff. Results remain: #1581 8/8; #1584 4/15 (11 missing); #1585 9/28 (19 missing); #1577 4/5 changed paths (the packaging test exists on the branch); #1574 6/7 changed paths (the authorized-read workflow exists on the branch); #1376 33/33; #1523 14/14; and #1521 6/6. These are path-presence counts, not proof that every behavior is complete or enabled.
 
 Legacy PR #1530 was selectively reconciled after this snapshot: the SQLite parent-directory hardening and durable TaskStore path preparation are now included. The Knowledge Core CLI initialization portion was not copied because its entry surface is not present in this branch. See `docs/LEGACY_PR_INTEGRATION_BACKLOG.md` for the exact scope and remaining gates.
+
+## Revalidation after learning recovery — 14 December 2026
+
+The existing PR #1498 changed-file count is now 279. Selective recovery from legacy PR #1380 adds the consent-separated, privacy-minimizing experience ledger and focused tests; selective recovery from #1377 adds fail-closed training JSONL validation, leakage-group splits, manifest hashing, tests and operator guidance. The implementation remains intentionally disconnected from live task completion and background training because a durable user-controlled consent authority and reviewed training execution lifecycle are not yet composed. See `docs/LEGACY_PR_INTEGRATION_BACKLOG.md` for limits and exact recovered scope.
+
+The latest code head at the time of this audit refresh is `4d33249943db4be83be261442dbe5dc45b83af70`. Exact-head CI has been triggered and is pending. Do not treat queued or pending jobs as passing; no local tests were executed in this environment.
