@@ -7,6 +7,11 @@ on:
       - "companion/memory.py"
       - "companion/secure_memory.py"
       - "core/memory_context.py"
+      - "core/yuki_application_runtime.py"
+      - "core/vector_memory.py"
+      - "integrated_terminal.py"
+      - "tests/test_yuki_application_runtime.py"
+      - "tests/test_integrated_terminal.py"
       - "api/conversations.py"
       - "api/runtime.py"
       - "api/launcher.py"
@@ -57,7 +62,7 @@ jobs:
       - name: Validate dependency consistency
         run: python -m pip check
       - name: Compile memory and API runtime
-        run: python -m compileall -q core/owner_memory_service.py companion/memory.py companion/secure_memory.py core/memory_context.py api/conversations.py api/runtime.py
+        run: python -m compileall -q core/owner_memory_service.py companion/memory.py companion/secure_memory.py core/memory_context.py core/yuki_application_runtime.py core/vector_memory.py integrated_terminal.py api/conversations.py api/runtime.py
       - name: Test consent, owner isolation, CRUD and path defenses
         run: python -m unittest discover -s tests -p "test_memory_consent_api.py" -v
       - name: Test model context validation and consent gate
@@ -66,5 +71,9 @@ jobs:
         run: python -m unittest discover -s tests -p "test_desktop_memory.py" -v
       - name: Test hosted runtime composition
         run: python -m unittest discover -s tests -p "test_api_runtime.py" -v
+      - name: Test canonical local application composition
+        run: python -m unittest discover -s tests -p "test_yuki_application_runtime.py" -v
+      - name: Test interactive terminal composition
+        run: python -m unittest discover -s tests -p "test_integrated_terminal.py" -v
       - name: Test memory mutation rate limiting
         run: python -m unittest discover -s tests -p "test_http_rate_limit.py" -v
