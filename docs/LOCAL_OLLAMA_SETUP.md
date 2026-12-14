@@ -46,17 +46,23 @@ On Windows PowerShell, use:
 Invoke-RestMethod http://127.0.0.1:11434/api/tags
 ```
 
-## 4. Point Yuki at one installed model
+## 4. Select one installed model in Yuki
 
-Edit Yuki's user `config.yaml`:
+Select Ollama as the active provider if it is not already selected:
 
-```yaml
-provider: ollama
-ollama_base_url: http://127.0.0.1:11434
-ollama_model: qwen3:8b
+```sh
+yuki provider-catalog
+yuki provider-select ollama --confirm
 ```
 
-Use an exact installed model name from `ollama list`. For example, change it to `inkling-2-mini` only after that model has downloaded successfully.
+List installed models and select an exact identifier:
+
+```sh
+yuki ollama-models
+yuki ollama-select-model qwen3:8b --confirm
+```
+
+The selection command requires explicit confirmation, checks the live installed-model catalog, and updates only non-secret provider/model preferences. It does not download or load a model; restart Yuki after selection. It also refuses to modify a source-checkout configuration. If you run from a source checkout, set `YUKI_CONFIG` to a private user-owned config path before selecting a model.
 
 Then run:
 
@@ -66,7 +72,7 @@ yuki provider-test
 yuki ask "Reply with a short local inference test."
 ```
 
-The current Yuki runtime selects one Ollama model at a time. Multi-model selection and per-task routing are planned as a separate provider-runtime capability; merely pulling several models does not yet make Yuki automatically switch among them.
+The current Yuki runtime selects one Ollama model at a time. Per-task multi-model routing remains a separate capability; pulling several models does not make Yuki automatically switch among them.
 
 ## 5. Keep the endpoint private
 
