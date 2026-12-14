@@ -91,3 +91,8 @@ The old PR audit also confirmed that #1523's persistent skill authorization chan
 
 
 Desktop now injects the same owner-learning service into its task runtime and exposes explicit controls in the Learning tab. The specialist worker passes its verified task owner separately from its service actor; TaskRuntime compares that owner to the persisted task owner hash before recording an outcome. This prevents worker service identities from collapsing multiple users into one learning ledger. The hosted TaskRuntime remains mutation-disabled by default.
+
+
+### Local memory convergence — 14 December 2026
+
+The canonical local Brain runtime and interactive terminal now use the same AES-GCM owner-memory service as the hosted API. The CLI's former global plaintext yuki_memory.json is migrated on first explicit memory access into a hashed owner namespace; migration preserves the original until encrypted read-back verifies. Memory keyring access is lazy, so a host without Secret Service can still start with memory disabled, but memory actions fail closed rather than falling back to plaintext. The owner-memory CI workflow now includes the local application runtime and terminal composition tests.
