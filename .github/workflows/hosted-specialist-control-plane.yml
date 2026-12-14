@@ -12,6 +12,13 @@ on:
       - 'automation/provider_health.py'
       - 'tests/test_provider_health.py'
       - 'api/agents.py'
+      - 'api/specialist_tool_audit.py'
+      - 'automation/specialist_tool_audit.py'
+      - 'automation/manifest_authorized_read_tools.py'
+      - 'tests/test_specialist_tool_audit.py'
+      - 'tests/test_specialist_tool_audit_api.py'
+      - 'tests/test_manifest_authorized_read_tools.py'
+      - 'tests/test_authenticated_agent_manifest_api.py'
       - 'api/launcher.py'
       - 'api/runtime.py'
       - 'tests/test_hosted_specialist_runtime.py'
@@ -70,6 +77,12 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_authenticated_agent_manifest_api.py' -v
       - name: Test authenticated activation API
         run: python -m unittest discover -s tests -p 'test_authenticated_agent_activation_api.py' -v
+      - name: Test specialist tool audit store and API
+        run: |
+          python -m unittest discover -s tests -p 'test_specialist_tool_audit.py' -v
+          python -m unittest discover -s tests -p 'test_specialist_tool_audit_api.py' -v
+      - name: Test manifest-authorized read gateway
+        run: python -m unittest discover -s tests -p 'test_manifest_authorized_read_tools.py' -v
       - name: Test specialist worker activation gate
         run: python -m unittest discover -s tests -p 'test_specialist_worker.py' -v
       - name: Test provider health persistence and circuit breakers
