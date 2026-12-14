@@ -10,6 +10,7 @@ from typing import Any
 from core.portable_paths import ensure_private_directory
 from learning.consent import LearningConsentStore
 from learning.experience_store import ExperienceStore
+from learning.insight_engine import analyze_experience_summary
 
 
 class OwnerLearningService:
@@ -79,6 +80,25 @@ class OwnerLearningService:
 
     def summary(self, owner: Any) -> dict[str, Any]:
         return self.experience_store_for_owner(self._owner_id(owner)).summary()
+
+    def insights(
+        self, owner: Any, *, min_samples: int = 5,
+        failure_threshold: float = 0.4,
+    ) -> list[dict[str, Any]]:
+        insights = analyze_experience_summary(
+            self.summary(owner), min_samples=min_samples,
+            failure_threshold=failure_threshold,
+        )
+        return [
+            {
+                "task_type": item.task_type,
+                "sample_count": item.sample_count,
+                "failure_count": item.failure_count,
+                "failure_rate": item.failure_rate,
+                "recommendation": item.recommendation,
+            }
+            for item in insights
+        ]
 
     def delete_all(self, owner: Any) -> None:
         self.experience_store_for_owner(self._owner_id(owner)).delete_all()
