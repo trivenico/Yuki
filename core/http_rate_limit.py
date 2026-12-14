@@ -22,6 +22,12 @@ _RULES = (
     (re.compile(r"^/v1/inference/jobs$"), "inference-submit", 30, 60),
     (re.compile(r"^/v1/inference/jobs/[0-9a-f]{32}/cancel$"), "inference-cancel", 30, 60),
     (re.compile(r"^/v1/integrations/mcp(?:/|$)"), "mcp-management", 60, 60),
+    (re.compile(r"^/v1/sandbox(?:/|$)"), "sandbox-submission", 20, 60),
+    (re.compile(r"^/v1/income/opportunities(?:/|$)"), "income-opportunity", 30, 60),
+    (re.compile(r"^/v1/evaluations/runs(?:/|$)"), "evaluation-run", 10, 300),
+    (re.compile(r"^/v1/events(?:/|$)"), "event-inbox", 60, 60),
+    (re.compile(r"^/v1/(?:agents|agent-manifests|agent-deployments|agent-activations)(?:/|$)"),
+     "agent-management", 30, 60),
 )
 _MAX_WINDOW_SECONDS = 900
 
