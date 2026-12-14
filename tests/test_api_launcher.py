@@ -47,7 +47,7 @@ class ApiLauncherTests(unittest.TestCase):
 
     def test_create_app_wires_persistent_owner_memory_with_consent_off_by_default(self):
         import tempfile
-        from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
+        from companion.memory import MemoryConsentStore
 
         provider_runtime = Mock()
         provider_runtime.agent_loop = object()
@@ -81,12 +81,10 @@ class ApiLauncherTests(unittest.TestCase):
             launcher.create_app()
 
         consent = captured["memory_consent_store"]
-        memory_factory = captured["memory_for_owner"]
         self.assertIsInstance(consent, MemoryConsentStore)
-        self.assertIsInstance(memory_factory, OwnerMemoryContextFactory)
         self.assertFalse(consent.is_enabled("first-owner"))
         self.assertFalse(consent.is_enabled("second-owner"))
-        self.assertFalse(memory_factory("first-owner").context_enabled)
+        self.assertNotIn("memory_for_owner", captured)
         self.assertIs(captured["agent_coordinator"], specialists.coordinator)
         self.assertIs(captured["agent_manifest_store"], specialists.manifest_store)
         self.assertIs(captured["agent_activation_registry"], specialists.activation_registry)
