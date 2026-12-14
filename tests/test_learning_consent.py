@@ -90,6 +90,26 @@ class LearningConsentTests(unittest.TestCase):
         self.assertEqual(owner_b.summary()["total"], 0)
         self.assertFalse(owner_b.status()["local_learning"])
 
+    def test_record_if_enabled_holds_current_independent_permissions(self):
+        calls = []
+        self.assertFalse(self.store.record_if_enabled(
+            "owner-a", lambda **permissions: calls.append(permissions) or True,
+        ))
+        self.assertEqual(calls, [])
+        self.store.set_enabled("owner-a", "model_training", True)
+        self.store.set_enabled("owner-a", "local_learning", True)
+        self.assertTrue(self.store.record_if_enabled(
+            "owner-a", lambda **permissions: calls.append(permissions) or True,
+        ))
+        self.assertEqual(calls, [{
+            "allow_local_learning": True, "allow_model_training": True,
+        }])
+        self.store.revoke_all("owner-a")
+        self.assertFalse(self.store.record_if_enabled(
+            "owner-a", lambda **permissions: calls.append(permissions) or True,
+        ))
+        self.assertEqual(len(calls), 1)
+
     def test_revoke_local_learning_stops_future_recording(self):
         service = OwnerLearningService(self.root / "owner-a", "owner-a")
         service.set_consent("local_learning", True)
