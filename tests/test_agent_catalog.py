@@ -163,6 +163,49 @@ class AgentManifestStoreTests(unittest.TestCase):
                 now=datetime(2026, 12, 7),
             )
 
+    def test_catalog_writes_commit_and_audit_survives_reopen(self):
+        reopened = AgentManifestStore(self.store.database_path)
+        submitted = self.store.submit(
+            owner_id="owner-a", manifest=self.manifest, now=self.now,
+        )
+        self.assertEqual(
+            reopened.get(agent_id="research", version="1.2.0")["digest"],
+            submitted["digest"],
+        )
+        approved = reopened.review(
+            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            expected_digest=submitted["digest"], approve=True, now=self.now,
+        )
+        self.assertEqual(approved["state"], "approved")
+        revoked = self.store.revoke(
+            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            expected_digest=submitted["digest"], now=self.now,
+        )
+        self.assertEqual(revoked["state"], "revoked")
+        events = reopened.audit(agent_id="research", version="1.2.0")
+        self.assertEqual(
+            [event["action"] for event in events],
+            ["submitted", "approved", "revoked"],
+        )
+        self.assertEqual(
+            [event["actor_id"] for event in events],
+            ["owner-a", "reviewer", "reviewer"],
+        )
+
+    def test_submission_rolls_back_when_audit_write_fails(self):
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(self.store.database_path)) as db, db:
+            db.execute("""
+                CREATE TRIGGER reject_manifest_audit
+                BEFORE INSERT ON agent_manifest_audit
+                BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END
+            """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
+        self.assertIsNone(self.store.get(agent_id="research", version="1.2.0"))
+
     def test_manifest_versions_are_separate_and_immutable(self):
         first = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
         second_manifest = dict(self.manifest, version="1.3.0", name="Research specialist v2")
