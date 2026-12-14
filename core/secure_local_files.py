@@ -16,6 +16,10 @@ class UnsafeLocalFileError(OSError):
     """A local data file did not satisfy the regular-file contract."""
 
 
+class LocalFileTooLargeError(UnsafeLocalFileError):
+    """A local data file exceeded its caller-supplied byte limit."""
+
+
 def _identity(info):
     return (
         info.st_dev,
@@ -32,7 +36,7 @@ def _read_descriptor(descriptor: int, path: Path, max_bytes: int) -> bytes:
     if not stat.S_ISREG(before_stat.st_mode) or before_stat.st_nlink != 1:
         raise UnsafeLocalFileError("local_data_file_must_be_regular_single_link")
     if before_stat.st_size > max_bytes:
-        raise UnsafeLocalFileError("local_data_file_exceeds_size_limit")
+        raise LocalFileTooLargeError("local_data_file_exceeds_size_limit")
 
     chunks = []
     remaining = max_bytes + 1
@@ -44,7 +48,7 @@ def _read_descriptor(descriptor: int, path: Path, max_bytes: int) -> bytes:
         remaining -= len(chunk)
     payload = b"".join(chunks)
     if len(payload) > max_bytes:
-        raise UnsafeLocalFileError("local_data_file_exceeds_size_limit")
+        raise LocalFileTooLargeError("local_data_file_exceeds_size_limit")
 
     after_stat = os.fstat(descriptor)
     if (
