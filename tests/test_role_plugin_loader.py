@@ -48,7 +48,7 @@ class RoleAndPluginTests(unittest.TestCase):
                 return argument
 
         with tempfile.TemporaryDirectory() as d, patch(
-            "skills.registry.load_installed_skill_packs",
+            "core.skill_packs.load_installed_skill_packs",
             return_value=([InstalledPack()], []),
         ):
             registry = SkillRegistry.defaults(Path(d))
