@@ -227,3 +227,21 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 - The earlier run for commit `3b87d8f24aee331e2193f3a7c0253928ae6140e1` had 2 focused workflow successes and one failure in `test_close_wakes_run_forever_waiting_on_external_stop_event`; the failure was this race, not the new event inbox tests. A fresh workflow set was queued for the fix commit; results are pending.
 
 - Verification update for fix commit `2075c95face93156efd4187f93480f2414da5208`: GitHub Actions `Task owner isolation and desktop worker` passed, including the close-wakeup regression and both new desktop event-inbox owner/session tests. The job compiled `ui/desktop/launch.py`, controller and worker modules; test batches passed (26 task-runtime, 16 supervisor, 24 specialist-worker, 15 local-worker-runtime, 4 desktop-worker-runtime, 28 desktop-controller tests). `Durable workflow store tests`, `Workflow engine safety tests`, `Execution evidence staging tests`, `Supervised specialist worker fleet`, and `Host worker process manager and fleet operations` also succeeded. `Yuki quality gates` and `Dependency manifest audit` were cancelled, not passed; this is focused CI evidence, not a full-suite release sign-off.
+
+
+## Engineering batch — activation, Knowledge Core and Windows security audit (14 December 2026)
+
+- Re-fetched PR #1498 and confirmed its current head is `022461d679d72e31aac05d2c9bf635a05cbe0403`; it remains open, draft, and based on `cli/brain-command-surface`. A fresh compare reports 809 commits ahead and 6 behind `main`. Do not merge or rebase the diverged branch without a dedicated integration plan.
+- Re-inspected `main.py`: it remains the canonical lazy dispatcher. `core/yuki_application_runtime.py` and `core/local_brain_application_runtime.py` are the application composition layers; no unnecessary launcher rewrite was made.
+- Verified that the current local Brain composition already passes the hosted activation registry, provider-health store and agent-health store into `build_local_worker_runtime()`. This means PR #1583's central activation wiring is present; its remaining changes require delta review, not wholesale merge.
+- Re-reviewed PR #1574. Its descriptor-relative workspace implementation is POSIX-only and deliberately fails closed without `O_NOFOLLOW`, `dir_fd`, and descriptor-based enumeration. Windows handle/reparse-point protections and adversarial race tests are still missing. No unsafe Windows fallback was added.
+- Re-reviewed PR #1376 and `knowledge/runtime_dependencies.py`. Knowledge Core has protected retrieval and authorization composition primitives, but the local application runtime does not yet compose an enabled Knowledge Search capability. Its deny-all default remains intact pending host-owned identity, grants, private database lifecycle, secure source verification and request-scoped schema/handler wiring.
+- Exact-head CI snapshot for `022461d679d72e31aac05d2c9bf635a05cbe0403`: specialist activation, durable event inbox, task-owner/desktop worker, hosted specialist control plane, provider-worker integration, supervised worker fleet, authorized read tools, worker service, workflow safety, dependency audit, and many other focused workflows reported success. `Yuki quality gates` was still in progress and `Phase 90 authorized task retries` was queued at inspection. This is not a full-suite release sign-off.
+- No local tests, Windows desktop acceptance, Oracle deployment/restore drill, or independent sandbox security review are claimed. Release readiness remains **NOT READY**.
+
+## Next engineering sequence
+
+1. Implement a Windows-specific handle-based workspace reader with explicit reparse-point/junction rejection, handle identity checks and adversarial race tests; retain fail-closed behavior until it passes on Windows CI.
+2. Compose Knowledge Core through host-owned authenticated dependencies and a request-scoped capability; add integration tests for revocation, owner/workspace isolation, source identity/digest changes and audit failure.
+3. Reconcile remaining PR deltas (#1574, #1376, #1583 and the event/desktop stack) by dependency order and exact changed-file review.
+4. Re-run full quality gates on the final integration head, then complete Windows installer/upgrade acceptance and OCI backup/restore/security drills.
