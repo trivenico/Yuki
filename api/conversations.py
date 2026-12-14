@@ -76,7 +76,7 @@ class YukiConversationAPI:
         self.memory_service = memory_service
         if learning_service is not None and not all(
             callable(getattr(learning_service, name, None))
-            for name in ("get_consent", "set_consent", "summary", "delete_all")
+            for name in ("get_consent", "set_consent", "summary", "insights", "delete_all")
         ):
             raise TypeError("learning_service must expose consent, summary and deletion operations.")
         self.learning_service = learning_service
@@ -244,6 +244,15 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, summary)
+
+            if path == "/v1/learning/insights" and method == "GET":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    insights = await asyncio.to_thread(self.learning_service.insights, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, {"insights": insights})
 
             if path == "/v1/learning" and method == "DELETE":
                 if self.learning_service is None:
