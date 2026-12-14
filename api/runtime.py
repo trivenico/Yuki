@@ -128,6 +128,8 @@ def build_conversation_runtime(
         raise TypeError("memory_for_owner must be callable.")
     if (device_pairing is None) != (inference_jobs is None):
         raise ValueError("device_pairing and inference_jobs must be configured together")
+    if inference_jobs is not None and not isinstance(inference_jobs, InferenceJobService):
+        raise TypeError("inference_jobs must be an InferenceJobService")
     if device_pairing is not None and inference_jobs.pairing is not device_pairing:
         raise ValueError("inference_jobs must use the configured device_pairing service")
     if inference_jobs is not None and not inference_jobs.encryption_enabled:
