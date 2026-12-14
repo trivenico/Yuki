@@ -47,6 +47,17 @@ def build_parser() -> argparse.ArgumentParser:
     ask = sub.add_parser("ask", help="Send one prompt to the configured provider")
     ask.add_argument("prompt", help="Prompt text")
 
+    memory = sub.add_parser("memory", help="Manage owner-isolated saved memory notes")
+    memory_commands = memory.add_subparsers(dest="memory_command", required=True)
+    memory_add = memory_commands.add_parser("add", help="Save an explicitly supplied memory note")
+    memory_add.add_argument("text", nargs="+", help="Note text to save")
+    memory_add.add_argument("--category", choices=("note", "preference", "lesson"), default="note")
+    memory_list = memory_commands.add_parser("list", help="List saved notes for the local owner")
+    memory_list.add_argument("--limit", type=int, choices=range(1, 201), default=50)
+    memory_delete = memory_commands.add_parser("delete", help="Delete one exact saved note")
+    memory_delete.add_argument("memory_id")
+    memory_delete.add_argument("--confirm", action="store_true", help="Confirm deletion of this exact memory ID")
+
     sub.add_parser("chat", help="Start persistent local conversation chat")
     sub.add_parser("web", help="Start the authenticated local browser interface")
     sub.add_parser("desktop", help="Start the native Yuki desktop application")
@@ -603,6 +614,45 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki capability inventory failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "memory":
+        if args.memory_command == "delete" and not args.confirm:
+            _write_json({
+                "status": "confirmation_required",
+                "deleted": False,
+                "memory_id": args.memory_id,
+            }, output_fn)
+            return 2
+        try:
+            config = config_loader()
+            workspace_value = config.get("workspace") if isinstance(config, dict) else None
+            if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+                raise ValueError("A configured local workspace is required.")
+            workspace = Path(workspace_value).expanduser()
+            workspace.mkdir(parents=True, exist_ok=True)
+            from core.local_owner_identity import load_or_create_local_owner_id
+            from companion.memory import OwnerMemoryContextFactory
+            owner_id = load_or_create_local_owner_id(workspace)
+            memory_factory = OwnerMemoryContextFactory(
+                workspace / "owner-memory", consent_for_owner=lambda _owner: False,
+            )
+            store = memory_factory.store_for_owner(owner_id)
+            if args.memory_command == "add":
+                item = store.add(" ".join(args.text), category=args.category)
+                _write_json({"status": "saved", "memory": item, "context_consent_required": True}, output_fn)
+                return 0
+            if args.memory_command == "list":
+                _write_json({"status": "ok", "memories": store.list(limit=args.limit)}, output_fn)
+                return 0
+            if args.memory_command == "delete":
+                deleted = store.delete(args.memory_id)
+                _write_json({"status": "deleted" if deleted else "not_found", "deleted": deleted,
+                             "memory_id": args.memory_id}, output_fn)
+                return 0 if deleted else 1
+            return 2
+        except Exception as exc:
+            output_fn(f"Yuki memory operation failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "auth" and args.auth_command == "bootstrap-admin":
