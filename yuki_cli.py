@@ -34,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("setup", help="Choose OpenAI, Ollama, Gemini CLI, or explicit Hybrid routing")
     sub.add_parser("provider-status", help="Check the configured provider")
+    sub.add_parser("provider-catalog", help="List provider implementations and readiness without switching providers")
     sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
     sub.add_parser("ollama-models", help="List installed local Ollama models without pulling or selecting them")
 
@@ -775,6 +776,33 @@ def run_cli(
                 "models": models,
                 "selection_changed": False,
                 "pull_performed": False,
+            }, output_fn)
+            return 0
+
+        if args.command == "provider-catalog":
+            if provider_runtime is None:
+                _write_json({
+                    "status": "unavailable",
+                    "providers": [],
+                    "detail": "Provider catalog requires the shared provider runtime.",
+                }, output_fn)
+                return 3
+            try:
+                entries = provider_runtime.catalog()
+            except Exception as exc:
+                _write_json({
+                    "status": "catalog_failed",
+                    "error_type": type(exc).__name__,
+                    "providers": [],
+                }, output_fn)
+                return 4
+            # Catalog output is advisory. It never changes selection, contacts
+            # providers beyond the catalog's readiness checks, or stores secrets.
+            _write_json({
+                "status": "ok",
+                "selected_provider": provider_runtime.selected_provider_id,
+                "selection_changed": False,
+                "providers": entries,
             }, output_fn)
             return 0
 
