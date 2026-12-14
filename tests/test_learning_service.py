@@ -43,6 +43,20 @@ class OwnerLearningServiceTests(unittest.TestCase):
         self.service.record_task_outcome("alice", "failure")
         self.assertEqual(self.service.summary("alice")["training_eligible_signals"], 1)
 
+    def test_learning_consent_store_rejects_symlink(self):
+        from learning.consent import LearningConsentError, LearningConsentStore
+
+        consent_path = Path(self.temp.name) / "separate-consent.json"
+        outside = Path(self.temp.name) / "outside-consent.json"
+        outside.write_text('{"schema_version":1,"owners":{}}', encoding="utf-8")
+        store = LearningConsentStore(consent_path)
+        try:
+            consent_path.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises(LearningConsentError):
+            store.get("alice")
+
     def test_delete_all_removes_owner_records_without_touching_other_owner(self):
         for owner in ("alice", "bob"):
             self.service.set_consent(
