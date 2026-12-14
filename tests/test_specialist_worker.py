@@ -34,7 +34,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         db = str(Path(self.tmp.name) / "yuki.sqlite3")
         self.store = WorkflowRunStore(db)
-        grants = {"task:create", "task:read", "task:progress", "task:artifact",
+        grants = {"task:create", "task:read", "task:approve", "task:progress", "task:artifact",
                   "task:complete", "task:fail", "task:cancel", "task:lease:renew"}
         self.runtime = TaskRuntime(
             self.store,
