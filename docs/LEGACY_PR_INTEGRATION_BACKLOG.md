@@ -535,3 +535,24 @@ A targeted GitHub PR search was performed beyond the recent specialist-control-p
 - The repository search returned the latest 100 open and latest 100 closed PRs, plus targeted historical searches for voice, wake-word, model registry/training/inference, memory and device capabilities. This is not the complete repository history; older PR pages and every stacked branch still require pagination and dependency analysis.
 - PR status alone is not an integration signal. For each candidate, verify merge status, merge-base, changed files, current branch equivalents, exact-head CI, and whether its dependencies exist. Prefer current-main selective ports over wholesale merges of stale stacks.
 - Prioritize completing the current shared runtime's memory, provider, desktop and task flows; then integrate voice UI and packaging as a coherent vertical slice. Keep the experimental Yuki-Core research stack isolated from default inference until it meets the same release gates as external providers.
+
+
+## Follow-up dependency audit — 2026-12-14
+
+A follow-up inspection of the latest integration PR lineage found that several open PRs are **stacked dependency branches**, not independent changes that can safely be cherry-picked onto the current application branch:
+
+| PR | Capability | Base dependency | Current treatment |
+|---|---|---|---|
+| #1573 | Provider-specific health probes | `integration/web-audit-runtime-bootstrap` | Shared provider health foundations already exist; compare behavior and tests before porting remaining deltas |
+| #1575 | Authenticated desktop Brain plans across specialists | `integration/provider-health-attribution` | Requires provider-health lineage and desktop runtime composition |
+| #1578 | Provider health and desktop specialists in shared runtime | `integration/web-specialist-control-plane` | Inspect composition against current worker/hosted control plane; avoid duplicate runtime registration |
+| #1580 | Approved desktop tasks on shared specialist runtime | `integration/desktop-shared-task-worker` | Candidate for bounded desktop runtime integration; preserve explicit user-triggered cycle and owner scope |
+| #1581 | Bounded specialist results and allowlists | `integration/desktop-shared-task-worker` | Depends on #1580's desktop worker runtime |
+| #1582 | Authenticated owner-scoped event inbox | `integration/bounded-agent-results-on-desktop-runtime` | Depends on #1581's bounded result contract |
+| #1583 | Approved specialist activation in local Brain worker | `integration/event-inbox-on-bounded-desktop-runtime` | Depends on #1582's event inbox lineage |
+| #1584 | Sandbox evidence and manifest governance UI | Independent diagnostics/security work | Review components individually; diagnostics are not proof of runtime isolation |
+| #1585 | Approval-bound sandbox execution | `main` | Optional, disabled-by-default execution foundation; not production sandbox attestation |
+
+PR #1571 is closed without a merge and must not be treated as the authoritative current specialist registry; the manifest catalog and later activation-gated paths supersede that approach. These PR states and base/head relationships were checked against GitHub metadata on this date. Preserve the dependency order when reviewing future integration work. Do not merge the stacked PRs as a batch or change their bases merely to make them appear mergeable.
+
+The current application branch already contains focused implementations and tests for specialist activation, durable workflow storage, supervised worker fleet, provider health gates, bounded result handling, and manifest-authorized reads. Remaining work is to prove the end-to-end composition on the actual desktop and service entry points, and to close platform security gaps—not to add duplicate catalogs or parallel worker systems.
