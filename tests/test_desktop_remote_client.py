@@ -85,6 +85,19 @@ class RemoteYukiClientTests(unittest.TestCase):
         ))
         self.assertTrue(all(call[2]["Authorization"] == "Bearer " + "o" * 32 for call in self.calls))
 
+    def test_inference_payloads_are_bounded_before_network_access(self):
+        client = RemoteYukiClient(
+            "https://yuki.example", owner_token="o" * 32,
+            device_token="d" * 32, transport=self.transport,
+        )
+        with self.assertRaises(ValueError):
+            client.submit_inference(model_id="bad model", device_id="dev_123", input_text="hello")
+        with self.assertRaises(ValueError):
+            client.submit_inference(model_id="model", device_id="dev_123", input_text="x" * 64_001)
+        with self.assertRaises(ValueError):
+            client.complete_inference("a" * 32, lease_token="bad", result_text="done")
+        self.assertEqual(self.calls, [])
+
     def test_cancellation_rejects_invalid_job_id_without_network(self):
         client = RemoteYukiClient(
             "https://yuki.example", owner_token="o" * 32,
