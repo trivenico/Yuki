@@ -26,6 +26,17 @@ The most important dependency chains to preserve:
 - Knowledge Core (#1376) remains a separate host-dependency composition task; schema/retrieval code does not by itself authorize access to user/workspace data.
 
 
+## Authenticated specialist manifest governance — selective integration (2026-12-14)
+
+- Integrated PR #1533's authenticated manifest API into the current API adapter and shared runtime composition: owner submission, approved-only catalog listing, admin pending queue, digest-bound review and revocation, and bounded audit reads.
+- Extended built-in role permissions: administrators receive `agents:read` and `agents:manage`; operators receive `agents:read`; ordinary users receive neither but may submit their own manifest.
+- Owner identity is derived from the authenticated session. Pending/revoked records are owner/admin scoped; approved catalog reads redact owner identity for other authorized readers.
+- Added atomic SQLite governance audit events for submission, approval/rejection and revocation. Fixed the catalog's connection lifecycle with an explicit transaction manager; catalog writes now commit, and audit failures roll back the associated state transition. Added persistence/reopen, audit ordering and rollback tests.
+- Hardened API request parsing against duplicate Authorization headers, duplicate JSON object keys, non-finite JSON constants and excessive JSON recursion.
+- Added focused tests for API permissions, ownership, review, revocation, audit access, runtime composition, role permissions and ambiguous request rejection. Tests are committed but have not been executed in this environment.
+- The API is opt-in: callers must inject both `SpecialistAgentCoordinator` and `AgentManifestStore` into `build_conversation_runtime`. It does not auto-compose into `main.py` or grant execution authority.
+- PR #1534 activation enforcement and PRs #1539–#1541 manifest-scoped tool authority/audit remain separate dependency work. Do not enable specialist execution based solely on catalog approval.
+
 ## Specialist manifest catalog — selective integration (2026-12-13)
 
 - Integrated the metadata-only versioned manifest catalog from PR #1532: `automation/agent_catalog.py`, catalog tests, catalog contract documentation and a focused GitHub Actions workflow.
