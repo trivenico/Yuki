@@ -8,6 +8,7 @@ from companion.memory import MemoryStore
 from companion.proactive import ReminderQueue
 from companion.evolution import DailyEvolutionCycle
 from core.config import load_config
+from core.planner import Planner
 from core.permissions import ApprovalRequest
 from core.vector_memory import VectorMemory
 from defense.firewall import FirewallManager, FirewallError
@@ -133,6 +134,7 @@ def main():
         ai = YukiAgent(provider)
         task_agent = ApprovedTaskAgent(ai.provider, agent, max_steps=config["max_agent_steps"])
         local_workers = brain_application.workers
+        planner = Planner(max_steps=config["max_agent_steps"])
         memory_path = workspace / "yuki_memory.json"
         memory = MemoryStore(memory_path)
         searchable_memory = VectorMemory(memory_path)
