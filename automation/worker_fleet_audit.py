@@ -104,9 +104,12 @@ class WorkerFleetAuditStore:
             raise ValueError("worker_fleet_audit_event_invalid")
         if type(payload) is not dict:
             raise ValueError("worker_fleet_audit_payload_invalid")
-        detached = validate_agent_result(
-            payload, max_bytes=_MAX_PAYLOAD_BYTES, max_depth=6, max_nodes=500,
-        )
+        try:
+            detached = validate_agent_result(
+                payload, max_bytes=64 * 1024, max_depth=6, max_nodes=500,
+            )
+        except ValueError as exc:
+            raise ValueError("worker_fleet_audit_payload_invalid") from exc
         payload_json = self._canonical(detached)
         if len(payload_json.encode("utf-8")) > _MAX_PAYLOAD_BYTES:
             raise ValueError("worker_fleet_audit_payload_too_large")
