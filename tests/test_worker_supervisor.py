@@ -408,5 +408,28 @@ class WorkerSupervisorTests(unittest.TestCase):
             supervisor.run_cycle()
 
 
+    def test_close_from_active_cycle_fails_fast_instead_of_deadlocking(self):
+        self.create_task("self-close-guard")
+        supervisor_holder = {}
+
+        def handler(request):
+            with self.assertRaisesRegex(RuntimeError, "active cycle"):
+                supervisor_holder["supervisor"].close()
+            return "shutdown request safely rejected"
+
+        worker = SpecialistTaskWorker(
+            self.runtime, worker_id="self-close-worker",
+            service_actor_id="worker-service",
+            handlers={"report-agent": handler},
+        )
+        supervisor = WorkerSupervisor(self.runtime, worker)
+        supervisor_holder["supervisor"] = supervisor
+
+        report = supervisor.run_cycle()
+
+        self.assertEqual(report.succeeded_count, 1)
+        self.assertFalse(supervisor.closed)
+
+
 if __name__ == "__main__":
     unittest.main()
