@@ -82,6 +82,9 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         self.assertIs(deployment.worker.activation_registry, self.registry)
         self.assertIs(deployment.supervisor.agent_health_store, self.health)
         self.assertIs(deployment.supervisor.worker, deployment.worker)
+        self.assertEqual(deployment.worker.lease_seconds, 60)
+        self.assertGreater(deployment.worker.heartbeat_interval_seconds, 0)
+        self.assertLess(deployment.worker.heartbeat_interval_seconds, 60)
         self.assertEqual(deployment.health()["status"], "not_managed")
         self.assertEqual(self.adapter.started, [])
 
