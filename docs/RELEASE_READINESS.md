@@ -87,3 +87,11 @@ For commit `161fa8d962f2415cfc0c88337162845bac589fc4`, the full Python 3.11 unit
 - The exact-task-approval end-to-end specialist test fixture was corrected to include the explicit `task:approve` capability. This changes test authorization setup only; production authorization requirements remain intact.
 - This is CI evidence for the named commit, not a release sign-off. The PR remains draft and open. No local test execution, target-machine installation test, backup/restore acceptance, or independent security review is claimed.
 
+
+
+## Desktop execution and event inbox integration evidence — 14 December 2026
+
+- Added an end-to-end desktop worker regression for manifest approval/activation, exact task-version approval, owner-scoped execution and text-only completion. The focused **Task owner isolation and desktop worker** workflow passed on commit `5295da565cb60ccfd8e1813eb64478dbee2b32d8` (run 49215599895).
+- Selectively integrated PR #1582's authenticated owner-scoped event inbox into hosted web composition. The **Durable event inbox** workflow passed on commit `55b16a743d558c3e0e70bf352f8d9189ba916d50` (run 49215993513): event store, authenticated API, runtime/launcher composition, dispatcher and workflow ownership/approval tests.
+- Event ingestion remains pending-only. It does not start workers or execute tasks. External webhook signatures/source authentication, a deployed dispatcher service, distributed coordination and multi-host storage remain absent.
+- These focused workflow results do not establish full-suite success on the current head. PR #1498 remains open and draft; its Yuki quality-gates workflow must complete successfully on the exact final commit before release review. Release readiness remains **NOT READY**.
