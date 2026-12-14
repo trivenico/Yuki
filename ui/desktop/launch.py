@@ -277,7 +277,7 @@ def _build_services():
         lifecycle = DesktopServiceLifecycle((
             auth, sessions, provider_runtime, runtime, coordinator, worker_supervisor,
         ))
-        return auth, sessions, provider, coordinator, runtime, worker_supervisor, lifecycle
+        return auth, sessions, provider, coordinator, runtime, worker_supervisor, hosted_specialists.event_inbox_store, lifecycle
     except Exception as startup_error:
         # Release every successfully constructed resource in reverse order.
         # Retain failed handles on the original exception for the window's
@@ -736,6 +736,24 @@ def run() -> int:
             tasks_layout.addLayout(task_actions)
             tabs.addTab(tasks_page, "Tasks")
 
+            events_page = QWidget()
+            events_layout = QVBoxLayout(events_page)
+            events_layout.addWidget(QLabel(
+                "Authenticated event inbox — metadata is owner-scoped; event content is not exposed here."
+            ))
+            self.event_list = QListWidget()
+            self.event_list.currentItemChanged.connect(self._show_selected_event)
+            events_layout.addWidget(self.event_list, 1)
+            self.event_details = QTextEdit()
+            self.event_details.setReadOnly(True)
+            self.event_details.setMaximumHeight(120)
+            self.event_details.setPlaceholderText("Select an event to inspect its safe metadata.")
+            events_layout.addWidget(self.event_details)
+            event_refresh = QPushButton("Refresh events")
+            event_refresh.clicked.connect(self._refresh_events)
+            events_layout.addWidget(event_refresh)
+            tabs.addTab(events_page, "Events")
+
             backup_page = QWidget()
             backup_layout = QVBoxLayout(backup_page)
             backup_layout.addWidget(QLabel("Create a portable encrypted backup of your Yuki profile, including the configured workspace files."))
@@ -1135,7 +1153,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
             try:
                 (
                     self.auth, self.sessions, self.provider,
-                    self.coordinator, self.runtime, self.worker_supervisor, self.lifecycle,
+                    self.coordinator, self.runtime, self.worker_supervisor,
+                    self.event_inbox_store, self.lifecycle,
                 ) = _build_services()
                 identity = self.sessions.current_identity()
                 if identity is not None:
@@ -1251,6 +1270,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 context.application, context.identity, self.sessions,
                 workspace_path=Path(config["workspace"]),
                 worker_supervisor=self.worker_supervisor,
+                event_inbox_store=self.event_inbox_store,
             )
             # Durable chat uses the canonical owner-scoped conversation runtime.
             # The existing specialist controller remains the authority for task
@@ -1271,6 +1291,7 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.pages.setCurrentIndex(1)
             self._refresh_specialists()
             self._refresh_tasks()
+            self._refresh_events()
             self.message.setFocus()
 
         def _set_memory_context(self, enabled: bool):
@@ -1409,6 +1430,51 @@ Updated: {task.updated_at}"
                 self._update_task_actions()
             except Exception as exc:
                 self.chat_status.setText("Task list unavailable (" + type(exc).__name__ + ").")
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _refresh_events(self):
+            if self.controller is None:
+                return
+            try:
+                self.event_list.clear()
+                for event in self.controller.list_events(limit=50):
+                    item = QListWidgetItem(
+                        f"{event['event_type']} — {event['state']} — {event['created_at']}"
+                    )
+                    item.setData(256, event["event_id"])
+                    self.event_list.addItem(item)
+                if self.event_list.count() == 0:
+                    self.event_details.setPlainText("No events have been received.")
+            except Exception as exc:
+                self.event_details.setPlainText(
+                    "Event inbox unavailable (" + type(exc).__name__ + ")."
+                )
+                if isinstance(exc, PermissionError):
+                    self._return_to_login()
+
+        def _show_selected_event(self, item, _previous=None):
+            if self.controller is None or item is None:
+                return
+            event_id = item.data(256)
+            try:
+                event = self.controller.get_event(event_id)
+                if event is None:
+                    self.event_details.setPlainText(
+                        "This event is no longer available to the current account."
+                    )
+                    return
+                self.event_details.setPlainText(
+                    f"Event ID: {event['event_id']}\\n"
+                    f"Type: {event['event_type']}\\n"
+                    f"State: {event['state']}\\n"
+                    f"Workflow run: {event['workflow_run_id'] or 'not dispatched'}\\n"
+                    f"Created: {event['created_at']}"
+                )
+            except Exception as exc:
+                self.event_details.setPlainText(
+                    "Event details unavailable (" + type(exc).__name__ + ")."
+                )
                 if isinstance(exc, PermissionError):
                     self._return_to_login()
 
@@ -1894,6 +1960,8 @@ Version: {version}",
             self.specialist_list.clear()
             self.task_list.clear()
             self.task_progress_view.clear()
+            self.event_list.clear()
+            self.event_details.clear()
             self.backup_path.clear()
             self.backup_passphrase.clear()
             self.backup_confirmation.clear()
