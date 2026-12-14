@@ -87,6 +87,31 @@ class AgentActivationRegistryTests(unittest.TestCase):
                 expected_digest="0" * 64, now=self.now,
             )
 
+    def test_resolved_binding_is_narrowed_to_approved_manifest_grants(self):
+        submitted = self.catalog.submit(owner_id="owner", manifest={
+            "agent_id": "research", "name": "Research", "version": "1.0.0",
+            "capabilities": ["research"], "action": "emit", "permissions": ["web:read"],
+        })
+        approved = self.catalog.review(
+            reviewer_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        broad = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "broad.sqlite3"), self.catalog,
+            {"research": TrustedHandlerBinding(
+                self.handler,
+                frozenset({"research", "summarize", "admin"}),
+                frozenset({"web:read", "web:write", "secrets:read"}),
+            )},
+        )
+        broad.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=approved["digest"], now=self.now,
+        )
+        effective = broad.resolve(agent_id="research")
+        self.assertEqual(effective.capabilities, frozenset({"research"}))
+        self.assertEqual(effective.permissions, frozenset({"web:read"}))
+
     def test_activation_pins_approved_version_and_resolves_host_handler(self):
         first = self.publish("1.0.0")
         result = self.registry.activate(
