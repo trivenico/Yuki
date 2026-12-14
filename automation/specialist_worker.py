@@ -391,6 +391,11 @@ class SpecialistTaskWorker:
                     with lease_lock:
                         expected = lease_version[0]
                     try:
+                        # Desktop ownership is session-bound. Stop renewing as soon
+                        # as logout/account switching invalidates the exact owner.
+                        if self.owner_id_provider is not None and self._current_claim_owner() != owner_id:
+                            lease_lost.set()
+                            return
                         renewed = self.runtime.renew_lease(
                             actor_id=self.service_actor_id, task_id=claimed.run_id,
                             worker_id=self.worker_id, expected_version=expected,
@@ -416,6 +421,10 @@ class SpecialistTaskWorker:
             current = self.runtime.store.get(claimed.run_id) if owner_id is None else self.runtime.store.get_for_owner(claimed.run_id, owner_id=owner_id)
             if current is None:
                 raise RuntimeError("claimed task disappeared.")
+            # A session may expire while a synchronous provider call is in flight.
+            # Do not persist its output or failure under a revoked desktop session.
+            if self.owner_id_provider is not None and self._current_claim_owner() != owner_id:
+                lease_lost.set()
             # Losing a lease fences this worker from completion or failure. The
             # supervisor/recovery path owns the now-expired or externally changed task.
             if lease_lost.is_set():
