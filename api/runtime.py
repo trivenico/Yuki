@@ -166,12 +166,15 @@ def build_conversation_runtime(
         raise ValueError("agent activation API requires the specialist agent coordinator")
     if agent_deployment_supervisor is not None and not isinstance(agent_deployment_supervisor, AgentDeploymentSupervisor):
         raise TypeError("agent_deployment_supervisor must be an AgentDeploymentSupervisor")
-    if agent_deployment_supervisor is not None and (
-        agent_activation_registry is None
-        or agent_deployment_supervisor.activation_registry is not agent_activation_registry
-        or agent_deployment_supervisor.health_store is not agent_health_store
-    ):
-        raise ValueError("agent deployment supervisor dependencies must match the runtime")
+    if agent_deployment_supervisor is not None:
+        if agent_activation_registry is None or (
+            agent_deployment_supervisor.activation_registry is not agent_activation_registry
+        ):
+            raise ValueError("agent deployment supervisor dependencies must match the runtime")
+        if agent_health_store is None:
+            agent_health_store = agent_deployment_supervisor.health_store
+        elif agent_deployment_supervisor.health_store is not agent_health_store:
+            raise ValueError("agent deployment supervisor dependencies must match the runtime")
     if worker_fleet is not None and not isinstance(worker_fleet, SpecialistWorkerFleet):
         raise TypeError("worker_fleet must be a SpecialistWorkerFleet")
     if worker_fleet_audit_store is not None and not isinstance(worker_fleet_audit_store, WorkerFleetAuditStore):
