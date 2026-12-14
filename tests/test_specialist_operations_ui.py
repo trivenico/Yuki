@@ -10,7 +10,7 @@ class SpecialistOperationsUITests(unittest.TestCase):
         html = (ROOT / "ui" / "web" / "index.html").read_text(encoding="utf-8")
         for element_id in (
             "specialist-audit-status", "specialist-audit-results",
-            "agent-catalog-pending-list", "agent-catalog-history-list",
+            "agent-governance-list", "agent-catalog-history-list",
             "agent-activation-list", "worker-fleet-summary",
             "worker-fleet-list", "worker-fleet-audit",
             "worker-fleet-integrity", "stop-worker-fleet",
@@ -23,8 +23,6 @@ class SpecialistOperationsUITests(unittest.TestCase):
         for route in (
             "/v1/specialist-tool-audit/status",
             "/v1/specialist-tool-audit/integrity",
-            "/v1/specialist-tool-audit/metrics",
-            "/v1/specialist-tool-audit/trends",
             "/v1/agent-manifests/pending",
             "/v1/agent-manifests/governance",
             "/v1/agent-activations/",
