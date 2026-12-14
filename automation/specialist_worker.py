@@ -303,7 +303,7 @@ class SpecialistTaskWorker:
         return owner_id.strip()
 
     def run_concurrently(
-        self, *, max_workers: int = 4, max_tasks: int = 20,
+        self, *, max_workers: int = 4, max_tasks: int = 20, stop_event=None,
     ) -> tuple[TaskRecord, ...]:
         """Execute a bounded batch using independent leased worker identities.
 
@@ -315,6 +315,8 @@ class SpecialistTaskWorker:
             raise ValueError("max_workers must be an integer from 1 to 16.")
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
             raise ValueError("max_tasks must be an integer from 1 to 100.")
+        if stop_event is not None and not callable(getattr(stop_event, "is_set", None)):
+            raise TypeError("stop_event must provide is_set().")
         pool_token = uuid4().hex[:12]
         suffix = f".pool-{pool_token}-{max_workers - 1}"
         if len(self.worker_id) + len(suffix) > 200:
@@ -335,7 +337,16 @@ class SpecialistTaskWorker:
                 claim_owner_id=self.claim_owner_id,
                 owner_id_provider=self.owner_id_provider,
             )
-            while permits.acquire(blocking=False):
+            while True:
+                if stop_event is not None and stop_event.is_set():
+                    return
+                if not permits.acquire(blocking=False):
+                    return
+                # Recheck after taking a permit so a shutdown signal that races
+                # with the permit acquisition does not start another task claim.
+                if stop_event is not None and stop_event.is_set():
+                    permits.release()
+                    return
                 result = worker.run_once()
                 if result is None:
                     permits.release()
