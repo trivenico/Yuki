@@ -25,6 +25,7 @@ class SharedDesktopControllerBridge:
         "task_progress",
         "approve_task",
         "cancel_task",
+        "run_worker_cycle",
         "preview_migration",
         "migrate_data",
         "create_backup",
@@ -166,6 +167,9 @@ class SharedDesktopControllerBridge:
         return self._specialist_call(
             "cancel_task", task_id, expected_version=expected_version,
         )
+
+    def run_worker_cycle(self) -> Any:
+        return self._specialist_call("run_worker_cycle")
 
     def preview_migration(self, source: Path, destination: Path) -> Any:
         return self._specialist_call("preview_migration", source, destination)
