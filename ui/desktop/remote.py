@@ -7,6 +7,7 @@ requests, or permits clear-text HTTP endpoints.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 import re
 import ssl
 from typing import Any, Callable
@@ -57,6 +58,19 @@ def _decode_object(raw: bytes) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("response_not_object")
     return value
+
+
+
+
+@dataclass(frozen=True)
+class RemoteYukiSession:
+    """Cloud session returned by the authenticated API; token is never shown in repr."""
+
+    owner_id: str
+    username: str
+    role: str
+    expires_at: str
+    access_token: str = field(repr=False, compare=False)
 
 
 class RemoteYukiOwnerClient:
@@ -140,6 +154,42 @@ class RemoteYukiOwnerClient:
                 code = "request_rejected"
             raise RemoteYukiError(status, code)
         return result
+
+    def login(self, username: str, password: str) -> RemoteYukiSession:
+        """Authenticate directly with the configured Yuki API; never persist the password."""
+        if not isinstance(username, str) or not username.strip() or len(username) > 128:
+            raise ValueError("invalid_username")
+        if not isinstance(password, str) or not 12 <= len(password) <= 1024:
+            raise ValueError("invalid_password")
+        value = self._request(
+            "POST", "/v1/auth/login", token=None,
+            payload={"username": username.strip(), "password": password},
+        )
+        user = value.get("user")
+        token = value.get("access_token")
+        expires_at = value.get("expires_at")
+        if (
+            value.get("token_type") != "Bearer"
+            or not isinstance(user, dict)
+            or not isinstance(user.get("user_id"), str)
+            or not isinstance(user.get("username"), str)
+            or not isinstance(user.get("role"), str)
+            or not isinstance(token, str) or not 20 <= len(token) <= 256
+            or not isinstance(expires_at, str)
+        ):
+            raise RemoteYukiError(200, "invalid_server_response")
+        self.owner_token = token
+        return RemoteYukiSession(
+            owner_id=user["user_id"], username=user["username"],
+            role=user["role"], expires_at=expires_at, access_token=token,
+        )
+
+    def logout(self) -> bool:
+        """Revoke the current cloud session and clear its in-memory bearer token."""
+        token = self._require_owner()
+        self._request("POST", "/v1/auth/logout", token=token)
+        self.owner_token = None
+        return True
 
     def create_pairing_challenge(self) -> dict[str, Any]:
         """Create an owner-authenticated one-time challenge for a new device."""
