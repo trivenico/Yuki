@@ -2,6 +2,7 @@ import os
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from automation.workflow_store import WorkflowRunStore
@@ -33,6 +34,32 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tempdir.cleanup)
         self.root = Path(self.tempdir.name)
+
+    def test_macos_var_alias_normalizes_only_the_known_system_link(self):
+        from core.portable_paths import _normalize_known_system_alias
+
+        requested = Path("/var/folders/example/private.sqlite3")
+        with patch("core.portable_paths.sys.platform", "darwin"), patch(
+            "core.portable_paths.os.path.islink", return_value=True
+        ), patch(
+            "core.portable_paths.os.path.realpath", return_value="/private/var"
+        ):
+            normalized = _normalize_known_system_alias(requested)
+        self.assertEqual(
+            normalized, Path("/private/var/folders/example/private.sqlite3")
+        )
+
+    def test_macos_var_alias_does_not_normalize_unrelated_symlinks(self):
+        from core.portable_paths import _normalize_known_system_alias
+
+        requested = Path("/tmp/linked/private.sqlite3")
+        with patch("core.portable_paths.sys.platform", "darwin"), patch(
+            "core.portable_paths.os.path.islink", return_value=True
+        ), patch(
+            "core.portable_paths.os.path.realpath", return_value="/private/var"
+        ):
+            normalized = _normalize_known_system_alias(requested)
+        self.assertEqual(normalized, requested)
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
     def test_new_database_is_owner_only(self):
