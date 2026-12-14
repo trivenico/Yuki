@@ -32,6 +32,15 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
    python main.py doctor
    ```
 
+   Add `--strict` in automation or deployment preflight to return a non-zero exit
+   code when the selected provider is not configured:
+   
+   ```sh
+   python main.py doctor --strict
+   ```
+
+   Informational mode remains the default and does not perform a live inference probe.
+
 2. Select a provider and model. This saves non-secret preferences only:
 
    ```sh
