@@ -467,3 +467,24 @@ The following open draft branches were inspected against the current shared-runt
 ### Current decision
 
 Continue using `architecture/shared-yuki-application-runtime` as the consolidation target. Port only isolated, reviewed deltas with focused tests; do not merge stacked PRs with unrelated bases or treat GitHub's `mergeable` flag as proof of integration safety. Keep all execution, skill loading, and worker activation gates closed until the relevant exact-head tests and target-platform acceptance checks pass.
+
+
+## Sandbox and desktop execution reconciliation — 14 December 2026
+
+### PR #1585 — approval-bound Docker sandbox execution
+
+- The PR introduces a separate owner-scoped sandbox submission API, one-shot task approvals, a durable execution task model, a supervised Docker worker, and operations documentation. Its base is `integration/digest-bound-sandbox-evidence`, not the shared-runtime consolidation branch.
+- The current consolidation branch does **not** contain the PR's `api/sandbox_execution.py`, `automation/sandbox_execution_runtime.py`, `automation/sandbox_execution_submission.py`, or `automation/execution_task.py` composition. The existing `docs/ISOLATED_EXECUTION_THREAT_MODEL.md` still describes the implementation and independent validation as outstanding; the default sandbox setting remains disabled.
+- This is a meaningful capability gap, but the PR's own updated release notes explicitly say it does not provide trusted host attestation, independent sandbox validation, quotas, or production isolation. Do not cherry-pick the entire stacked PR or enable the feature based only on container flags and tests.
+- Before porting, perform a file-by-file security review of Docker invocation, daemon trust, mount construction, network isolation, rootless enforcement, image digest verification, CPU/memory/PID/disk quotas, workspace snapshot integrity, output import, approval expiry/replay resistance, owner isolation, cancellation, cleanup, and durable evidence. Require an independent host-isolation acceptance test and a Windows-compatible operator story; Docker availability alone is not attestation.
+- Keep execution disabled by default and retain the current fail-closed host execution gate. A future port should be isolated behind a dedicated runtime factory, with no execution path added to `main.py` itself.
+
+### PRs #1580 and #1581 — desktop worker and bounded specialist results
+
+- The current consolidation branch contains the bounded JSON result validator in `core/agent_results.py`, applies it in `core/agent_orchestration.py`, and includes local Brain/worker composition. Exact-head CI for desktop task-owner isolation, worker service, unified task runtime, bounded orchestration, and specialist handler worker completed successfully on commit `fc9e0b3f44eb1475c2d114f4aa184779b2600f89`.
+- Treat these PRs as substantially reconciled capability sources, not a reason to duplicate modules. Remaining work is application-surface acceptance: desktop UI task submission/status/cancel, authenticated owner context, approval presentation, shutdown/drain behavior, and Windows packaging tests.
+
+### Exact-head CI follow-up
+
+- On `fc9e0b3f44eb1475c2d114f4aa184779b2600f89`, the specialist read-tool integration, supervised recovery, provider worker, hosted control plane, desired-state deployment, durable event inbox, skill quarantine, workflow safety, and desktop wake-word UI workflows all completed successfully.
+- The full quality-gates run reached its platform matrix: installed CLI jobs for Python 3.10–3.12 across Windows/macOS/Linux passed, and the Qt offscreen smoke test passed. At the latest inspection, the full Python 3.11 suite jobs on Windows, macOS, and Linux were still running. Do not mark the full suite green until all three complete.
