@@ -21,6 +21,19 @@ _AGENT_MANIFESTS_PATH = "/v1/agent-manifests"
 _MAX_BODY = 8_000
 
 
+def _reject_json_constant(_value):
+    raise ValueError("non_finite_json_value")
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
 class AuthenticatedAgentRegistryAPI:
     """ASGI registry API with explicit role/permission checks and bounded input."""
 
@@ -201,7 +214,7 @@ class AuthenticatedAgentRegistryAPI:
             return await self._respond(send, 403, {"error": "forbidden"})
         except (AgentPlanError, AgentManifestConflict):
             return await self._respond(send, 409, {"error": "registry_conflict"})
-        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})
@@ -211,9 +224,14 @@ class AuthenticatedAgentRegistryAPI:
         return permission in getattr(user, "permissions", frozenset())
 
     async def _user(self, scope):
-        headers = {k.lower(): v for k, v in scope.get("headers", [])
-                   if isinstance(k, bytes) and isinstance(v, bytes)}
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        authorization = [
+            value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and key.lower() == b"authorization"
+            and isinstance(value, bytes)
+        ]
+        if len(authorization) != 1:
+            return None
+        raw = authorization[0].decode("latin-1")
         scheme, sep, token = raw.partition(" ")
         if not sep or scheme.lower() != "bearer" or not token or len(token) > 256:
             return None
@@ -265,14 +283,18 @@ class AuthenticatedAgentRegistryAPI:
         raw = b"".join(chunks)
         if not raw:
             raise ValueError("request body required")
-        value = json.loads(raw.decode("utf-8"))
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
         if not isinstance(value, dict):
             raise ValueError("JSON object required")
         return value
 
     @staticmethod
     async def _respond(send, status, payload):
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
         headers = [
             (b"content-type", b"application/json; charset=utf-8"),
             (b"content-length", str(len(body)).encode("ascii")),
