@@ -22,6 +22,8 @@ from automation.task_runtime import TaskRuntime
 from automation.worker_supervisor import WorkerSupervisor
 from automation.workflow_store import WorkflowRunStore
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
+from core.local_owner_identity import load_or_create_local_owner_id
+from learning.consent import OwnerLearningService
 
 LOCAL_OPERATOR_ACTOR = "local-operator"
 WORKER_SERVICE_ACTOR = "yuki-worker-service"
@@ -89,10 +91,21 @@ def build_local_worker_runtime(
             return action in _WORKER_ACTIONS
         return False
 
+    # The local worker has one owner namespace. The worker service actor is
+    # not treated as the owner; outcome metadata is recorded under the stable
+    # local owner identity and the service re-checks consent on every write.
+    local_owner_id = load_or_create_local_owner_id(root)
+    learning_service = OwnerLearningService(root / "owner-learning", local_owner_id)
+
     database_path = str(root / "yuki_tasks.sqlite3")
     runtime = TaskRuntime(
         WorkflowRunStore(database_path),
         authorize=authorize,
+        experience_recorder=lambda _actor, task_type, outcome, strategy_id: (
+            learning_service.record(
+                task_type=task_type, outcome=outcome, strategy_id=strategy_id,
+            )
+        ),
     )
     role_names = ("research", "coding", "testing", "reporting")
     base_agents = [
