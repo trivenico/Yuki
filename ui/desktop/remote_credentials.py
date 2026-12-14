@@ -93,3 +93,70 @@ class RemoteDeviceCredentialStore:
         if not isinstance(device_id, str) or not _DEVICE_ID.fullmatch(device_id):
             raise ValueError("invalid_device_id")
         return self._owner_key + ":" + device_id
+
+
+class RemoteYukiSessionStore:
+    """Owner-scoped OS-keyring storage for the cloud API's independent login session."""
+
+    def __init__(
+        self,
+        owner_id: str,
+        keyring_backend: Any,
+        *,
+        service_name: str = "yuki.desktop.remote-session",
+    ) -> None:
+        if (
+            not isinstance(owner_id, str) or not 1 <= len(owner_id) <= 128
+            or not owner_id.strip()
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)
+        ):
+            raise ValueError("invalid_owner_id")
+        for method in ("get_password", "set_password", "delete_password"):
+            if not callable(getattr(keyring_backend, method, None)):
+                raise TypeError("keyring_backend_missing_" + method)
+        if not isinstance(service_name, str) or not service_name.strip() or len(service_name) > 128:
+            raise ValueError("invalid_service_name")
+        self._account = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        self._service = service_name
+        self._keyring = keyring_backend
+
+    @classmethod
+    def from_os_keyring(cls, owner_id: str) -> "RemoteYukiSessionStore":
+        return cls(owner_id, load_os_keyring())
+
+    def store(self, token: str) -> None:
+        if (
+            not isinstance(token, str) or not 20 <= len(token) <= 256
+            or any(ord(ch) < 33 or ord(ch) > 126 for ch in token)
+        ):
+            raise ValueError("invalid_owner_session_token")
+        try:
+            self._keyring.set_password(self._service, self._account, token)
+            if self._keyring.get_password(self._service, self._account) != token:
+                raise RuntimeError("credential_verification_failed")
+        except Exception as exc:
+            raise RemoteDeviceCredentialError("owner_session_store_failed") from exc
+
+    def get(self) -> str | None:
+        try:
+            token = self._keyring.get_password(self._service, self._account)
+        except Exception as exc:
+            raise RemoteDeviceCredentialError("owner_session_read_failed") from exc
+        if token is None:
+            return None
+        if (
+            not isinstance(token, str) or not 20 <= len(token) <= 256
+            or any(ord(ch) < 33 or ord(ch) > 126 for ch in token)
+        ):
+            raise RemoteDeviceCredentialError("owner_session_integrity_failure")
+        return token
+
+    def delete(self) -> bool:
+        try:
+            if self._keyring.get_password(self._service, self._account) is None:
+                return False
+            self._keyring.delete_password(self._service, self._account)
+            return True
+        except Exception as exc:
+            raise RemoteDeviceCredentialError("owner_session_delete_failed") from exc
+
