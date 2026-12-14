@@ -23,9 +23,7 @@ class OwnerMemoryStoreAdapter:
 
     def __init__(self, service: "OwnerMemoryService", owner_id: str):
         self._service = service
-        self._owner_id = service._owner_id(
-            type("VerifiedOwner", (), {"user_id": owner_id})()
-        )
+        self._owner_id = service._validate_owner_id(owner_id)
 
     def add(self, text: str, *, category: str = "note") -> dict:
         return self._service._store(self._owner_id).add(text, category=category)
@@ -73,13 +71,16 @@ class OwnerMemoryService:
         self._aesgcm_class = aesgcm_class
 
     @staticmethod
-    def _owner_id(user: Any) -> str:
-        owner_id = getattr(user, "user_id", None)
+    def _validate_owner_id(owner_id: Any) -> str:
         if (not isinstance(owner_id, str) or not owner_id.strip()
                 or len(owner_id) > 256
                 or any(ord(char) < 32 or ord(char) == 127 for char in owner_id)):
             raise PermissionError("verified_authenticated_user_required")
         return owner_id
+
+    @classmethod
+    def _owner_id(cls, user: Any) -> str:
+        return cls._validate_owner_id(getattr(user, "user_id", None))
 
     def _keyring(self):
         if self._keyring_module is not None:
@@ -103,9 +104,7 @@ class OwnerMemoryService:
         except Exception as exc:
             raise RuntimeError("owner_memory_os_keyring_unavailable") from exc
 
-    def _migrate_global_legacy_file(
-        self, owner_id: str, store: EncryptedMemoryStore,
-    ) -> None:
+    def _migrate_global_legacy_file(self, store: EncryptedMemoryStore) -> None:
         path = self.legacy_path
         if path is None or not path.exists():
             return
@@ -187,12 +186,12 @@ class OwnerMemoryService:
                     if store.list() != legacy_entries:
                         raise RuntimeError("owner_memory_encryption_migration_verification_failed")
             legacy_path.unlink()
-        self._migrate_global_legacy_file(owner_id, store)
+        self._migrate_global_legacy_file(store)
         return store
 
     def store_for_owner(self, owner_id: str) -> OwnerMemoryStoreAdapter:
         """Return a lazy encrypted store facade for explicit owner actions."""
-        owner = self._owner_id(type("VerifiedOwner", (), {"user_id": owner_id})())
+        owner = self._validate_owner_id(owner_id)
         return OwnerMemoryStoreAdapter(self, owner)
 
     def status(self, user: Any) -> dict[str, bool]:
@@ -223,7 +222,7 @@ class OwnerMemoryService:
         return self._store(self._owner_id(user)).delete(memory_id)
 
     def context_for_owner(self, owner_id: str) -> MemoryContextAdapter:
-        owner_id = self._owner_id(type("VerifiedOwner", (), {"user_id": owner_id})())
+        owner_id = self._validate_owner_id(owner_id)
         enabled = bool(self.consent.is_enabled(owner_id))
         if enabled:
             store = self._store(owner_id)
