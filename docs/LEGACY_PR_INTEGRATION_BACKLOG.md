@@ -502,3 +502,36 @@ Before release integration:
 - Do not mark PR #1498 ready or merge it while the history is diverged and the full quality workflow remains cancelled/incomplete.
 
 The comparison is a branch-level snapshot, not a claim that every historical PR has been recovered. The backlog remains selective: each capability must be reviewed with its dependency chain, platform behavior, tests, and activation defaults before porting.
+
+## Broader historical capability audit — voice, model research, memory and device scope (2026-12-14)
+
+A targeted GitHub PR search was performed beyond the recent specialist-control-plane stack. This is a feature-family audit, not a claim that every closed PR was merged or that every capability is production-integrated.
+
+### Voice and hands-free interaction
+
+- **Merged foundations:** #1009 secure explicit recording-file creation; #1012 privacy-first bounded local transcription; #1016 voice profile metadata; #1017 bounded local TTS playback; #1021 opt-in spoken replies; #1022 truthful backend capability reporting; #1023 optional Kokoro TTS adapter; #1028 local openWakeWord session foundation.
+- **Architecture-only or incomplete:** #1010 defines an always-ready companion voice architecture but does not implement always-on listening or camera awareness. #1043 defines consented voice-cloning lifecycle but explicitly has no cloning backend.
+- **Integration/release gaps:** physical microphone permission and acoustic false-accept/false-reject testing; clean-machine audio dependency packaging; real voice audition; end-to-end wake-word UI controls; device-specific reliability; and voice cloning remain separate work. Do not enable ambient listening by default or treat the wake-word foundation as a production hands-free assistant.
+
+### First-party model research and provider ecosystem
+
+- **Historical model lineage:** #792 first-party artifact registry; #794 licensed third-party model lineage; #793 Yuki-Core from-scratch training prototype; #795 Safetensors checkpoint format; #797 verified local Yuki-Core inference foundation; #778 hardened model evaluation; #798 local-first provider defaults.
+- **Important limitation:** the #793 training work is explicitly a compact research prototype, not a capable assistant. #797 is a bounded inference path for that prototype, not a production general-purpose model server. The artifact registry/inference foundation does not prove model quality, signing, license clearance, or production suitability.
+- **Recommended product architecture:** use proven, licensed open-weight models through the provider abstraction for near-term capability; keep Yuki-Core training as a separate research/evaluation track. Require benchmark suites, task-specific quality thresholds, model-card/provenance review, signed manifests, resource budgets, safety evaluations and reproducible performance measurements before promotion.
+
+### Memory, desktop and product runtime
+
+- **Historical capabilities to preserve:** #523 Unicode-aware offline lexical memory retrieval; #524 authenticated consent-gated memory API; #988 private local memory storage; #1002 owner-scoped model-loop and SQLite recovery diagnostics; #1004 Yuki persona and bounded response roles; #1005 native desktop foundation; #1007 atomic task-state/audit transitions; #716 stable CLI packaging.
+- These are foundations with explicit boundaries. In particular, consent-gated memory does not imply automatic conversation capture, semantic retrieval or cross-device synchronization. The desktop Qt smoke test does not equal a full signed installer acceptance test on a clean Windows machine.
+
+### Device, spatial and removed capabilities
+
+- #726 is a research/design assessment for spatial awareness; it does not add a live map renderer or agent action adapter.
+- #709/#713 proposed LAN calling/signaling foundations but #715 explicitly removed the LAN calling capability and its allowlist. Do not restore calling or media transport by copying the closed PRs.
+- Paired-device enrollment and inference foundations remain separate from remote desktop control. Device actions require explicit enrollment, narrow capabilities, visible user approval, revocation and audit.
+
+### Audit coverage and next reconciliation work
+
+- The repository search returned the latest 100 open and latest 100 closed PRs, plus targeted historical searches for voice, wake-word, model registry/training/inference, memory and device capabilities. This is not the complete repository history; older PR pages and every stacked branch still require pagination and dependency analysis.
+- PR status alone is not an integration signal. For each candidate, verify merge status, merge-base, changed files, current branch equivalents, exact-head CI, and whether its dependencies exist. Prefer current-main selective ports over wholesale merges of stale stacks.
+- Prioritize completing the current shared runtime's memory, provider, desktop and task flows; then integrate voice UI and packaging as a coherent vertical slice. Keep the experimental Yuki-Core research stack isolated from default inference until it meets the same release gates as external providers.
