@@ -153,6 +153,57 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(active.state, "succeeded")
         self.assertEqual(active.result["output"], "host-approved-handler")
 
+    def test_approved_task_executes_only_after_manifest_activation(self):
+        from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
+        from automation.agent_catalog import AgentManifestStore
+
+        task_id = self.create_task(approval=True)
+        catalog = AgentManifestStore(str(Path(self.tmp.name) / "e2e-catalog.sqlite"))
+        submitted = catalog.submit(owner_id="owner", manifest={
+            "agent_id": "code-review", "name": "Code review", "version": "1.0.0",
+            "capabilities": ["coding"], "action": "emit", "permissions": [],
+        })
+        reviewed = catalog.review(
+            reviewer_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=submitted["digest"], approve=True,
+        )
+        registry = AgentActivationRegistry(
+            str(Path(self.tmp.name) / "e2e-activations.sqlite"),
+            catalog,
+            {"code-review": TrustedHandlerBinding(
+                lambda _: "manifest-authorized result",
+                frozenset({"coding"}), frozenset(),
+            )},
+        )
+        registry.activate(
+            actor_id="admin", agent_id="code-review", version="1.0.0",
+            expected_digest=reviewed["digest"],
+        )
+        worker = self.worker(
+            {"code-review": lambda _: "untrusted injected handler"},
+            activation_registry=registry,
+        )
+
+        # A trusted, activated specialist still cannot claim a task until the
+        # user approves this exact queued task version in their session.
+        self.assertIsNone(worker.run_once())
+        queued = self.store.get(task_id)
+        self.assertEqual(queued.state, "queued")
+        approved = self.runtime.approve(
+            actor_id="alice", task_id=task_id, session_id="alice-session",
+            expected_version=queued.version,
+        )
+        self.assertEqual(approved.state, "queued")
+
+        result = worker.run_once()
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "succeeded")
+        self.assertEqual(result.result["output"], "manifest-authorized result")
+        self.assertEqual(
+            self.runtime.events(actor_id="alice", task_id=task_id)[-1].kind,
+            "task.completed",
+        )
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
