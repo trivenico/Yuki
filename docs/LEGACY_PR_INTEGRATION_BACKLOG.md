@@ -228,3 +228,15 @@ An open PR, a branch being mergeable, a 100-entry catalog, a passing focused tes
 
 
 - Desktop worker execution now resolves specialist handlers through the same `hosted-specialist-manifests.sqlite3` and `hosted-specialist-activations.sqlite3` used by the authenticated governance API. Catalog presence alone does not authorize execution; the active approved manifest pin is required. See draft PR #1580; exact-head CI is pending.
+
+## Follow-up: Windows SQLite test cleanup (2026-12-14)
+
+The exact-head Phase 92 matrix isolated its only failure to
+`test_task_reads_lists_and_worker_claims_are_owner_scoped` on Windows.
+The test used `with sqlite3.connect(...)`, whose connection context manager
+commits/rolls back but does not close the connection. The open handle prevented
+`TemporaryDirectory` cleanup (`WinError 32`). The test now wraps that
+connection in `contextlib.closing` and explicitly commits the fixture update.
+This is a test-resource-lifecycle fix, not a production database behavior
+change. The fix is committed as `45bd210`; rerun the exact-head Windows job
+before marking the issue resolved.
