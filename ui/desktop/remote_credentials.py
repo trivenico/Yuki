@@ -64,6 +64,10 @@ class RemoteDeviceCredentialStore:
         except Exception as exc:
             raise RemoteDeviceCredentialError("device_credential_store_failed") from exc
 
+    def save(self, device_id: str, token: str) -> None:
+        """Compatibility name used by the desktop controller for a verified vault write."""
+        self.store(device_id, token)
+
     def get(self, device_id: str) -> str | None:
         account = self._account(device_id)
         try:
