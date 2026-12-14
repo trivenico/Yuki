@@ -100,6 +100,19 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             )
         self.assertEqual(self.jobs.get_job("owner", self.job.job_id).status, "running")
 
+    def test_expired_worker_lease_retries_are_bounded(self):
+        for attempt in range(self.jobs.MAX_ATTEMPTS):
+            claimed = self.jobs.claim_next(self.device.token)
+            self.assertIsNotNone(claimed)
+            with closing(sqlite3.connect(self.database)) as db:
+                db.execute("UPDATE inference_jobs SET lease_expires_at=? WHERE job_id=?",
+                           ("2000-01-01T00:00:00+00:00", self.job.job_id))
+                db.commit()
+        self.assertIsNone(self.jobs.claim_next(self.device.token))
+        stored = self.jobs.get_job("owner", self.job.job_id)
+        self.assertEqual(stored.status, "failed")
+        self.assertEqual(stored.error_code, "worker_lease_attempts_exhausted")
+
 
 class _MemoryKeyProvider:
     def __init__(self):
