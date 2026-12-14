@@ -837,6 +837,10 @@ def run() -> int:
             self.cloud_cancel_job_button.clicked.connect(self._cancel_cloud_inference)
             self.cloud_run_worker_button = QPushButton("Run one local worker cycle")
             self.cloud_run_worker_button.clicked.connect(self._run_cloud_worker_once)
+            self.cloud_start_worker_button = QPushButton("Start background worker")
+            self.cloud_start_worker_button.clicked.connect(self._start_cloud_worker)
+            self.cloud_stop_worker_button = QPushButton("Stop background worker")
+            self.cloud_stop_worker_button.clicked.connect(self._stop_cloud_worker)
             cloud_job_id.addWidget(self.cloud_submit_button)
             cloud_layout.addWidget(self.cloud_job_id)
             cloud_layout.addLayout(cloud_job_id)
@@ -845,6 +849,10 @@ def run() -> int:
             cloud_actions.addWidget(self.cloud_cancel_job_button)
             cloud_layout.addLayout(cloud_actions)
             cloud_layout.addWidget(self.cloud_run_worker_button)
+            cloud_worker_actions = QHBoxLayout()
+            cloud_worker_actions.addWidget(self.cloud_start_worker_button)
+            cloud_worker_actions.addWidget(self.cloud_stop_worker_button)
+            cloud_layout.addLayout(cloud_worker_actions)
             cloud_layout.addWidget(QLabel(
                 "Worker cycles are manual. Yuki claims at most one job and uses only the configured local Ollama model."
             ))
@@ -1546,6 +1554,8 @@ Updated: {task.updated_at}"
                 self.cloud_list_devices_button, self.cloud_revoke_device_button,
                 self.cloud_submit_button, self.cloud_get_job_button,
                 self.cloud_cancel_job_button, self.cloud_run_worker_button,
+                self.cloud_start_worker_button, self.cloud_stop_worker_button,
+                self.cloud_start_worker_button, self.cloud_stop_worker_button,
             ):
                 control.setEnabled(False)
             self.cloud_status.setText(description)
@@ -1685,6 +1695,34 @@ Updated: {task.updated_at}"
                     base_url=base_url, device_id=device_id, model_id=model_id,
                 ),
                 "Claiming at most one job and running the approved local model…",
+            )
+
+        def _start_cloud_worker(self):
+            base_url = self.cloud_base_url.text().strip()
+            device_id = self.cloud_device_id.text().strip()
+            model_id = self.cloud_model_id.text().strip()
+            if not base_url or not device_id or not model_id:
+                self.cloud_status.setText("Enter the cloud URL, paired device ID and allowed local model ID.")
+                return
+            answer = QMessageBox.question(
+                self, "Start background inference worker",
+                "Allow this desktop to keep checking for jobs for this paired device and "
+                "run only the configured local Ollama model until stopped or signed out?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.start_remote_worker(
+                    base_url=base_url, device_id=device_id, model_id=model_id,
+                ),
+                "Starting the explicitly authorized background worker…",
+            )
+
+        def _stop_cloud_worker(self):
+            self._run_cloud_action(
+                lambda: self.controller.stop_remote_worker(timeout=120),
+                "Stopping the worker and waiting for any in-flight bounded inference…",
             )
 
         def _get_cloud_inference(self):
