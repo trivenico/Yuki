@@ -34,6 +34,12 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
 
+    def test_local_worker_claim_and_recovery_are_owner_scoped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(Path(directory), FakeProvider())
+            self.assertEqual(built.supervisor.worker.claim_owner_id, LOCAL_OPERATOR_ACTOR)
+            self.assertEqual(built.supervisor.recovery_owner_id, LOCAL_OPERATOR_ACTOR)
+
     def test_factory_passes_configured_lease_policy_to_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(
