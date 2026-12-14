@@ -55,3 +55,13 @@ Local inference can avoid per-token provider fees but still requires compatible 
 ## Current boundary
 
 The registry does not activate models and is not connected to the provider selector. The existing Ollama/provider adapters remain the supported inference route. Do not describe the tiny byte-level model experiments from historical PR #797 as a production Yuki assistant; those experiments were explicitly training/runtime prototypes and are not being enabled in the application.
+
+## Verify an installed manifest
+
+Place a release directory under the configured workspace's `models` folder, preserving the relative paths declared by its manifest. Then run:
+
+```bash
+yuki model-verify yuki-core.json
+```
+
+The command validates metadata and artifact hashes without initializing a provider, loading tensor weights, downloading files or activating a model. A successful result is an integrity check only; it is not a quality, safety, license or inference acceptance decision.
