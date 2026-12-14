@@ -64,6 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
     skills = sub.add_parser("skills", help="Inspect local skill candidates safely")
     skill_commands = skills.add_subparsers(dest="skill_command", required=True)
     skill_commands.add_parser("scan", help="Statically scan skills without importing or executing them")
+    skill_route = skill_commands.add_parser("route", help="Recommend relevant skills without executing them")
+    skill_route.add_argument("task", nargs="+", help="Task description to classify")
+    skill_route.add_argument("--limit", type=int, choices=range(1, 11), default=3)
     skill_commands.add_parser("manifests", help="Discover JSON skill manifests without importing or executing them")
     skill_approvals = skill_commands.add_parser("approvals", help="Inspect persistent manifest approvals")
     approval_commands = skill_approvals.add_subparsers(dest="approval_command", required=True)
@@ -395,6 +398,24 @@ def run_cli(
             return 0
         except Exception as exc:
             output_fn(f"Yuki specialist catalog failed ({type(exc).__name__}).")
+            return 4
+
+    if args.command == "skills" and args.skill_command == "route":
+        try:
+            from skills.routing import SkillRouter
+
+            recommendations = SkillRouter().recommend(
+                " ".join(args.task), limit=args.limit,
+            )
+            _write_json({
+                "routing_mode": "deterministic_advisory",
+                "execution_enabled": False,
+                "recommendations": list(recommendations),
+                "note": "Routing is advisory only; no skill or tool was invoked.",
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki skill routing failed ({type(exc).__name__}).")
             return 4
 
     if args.command == "skills" and args.skill_command == "external":
