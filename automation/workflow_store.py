@@ -157,6 +157,14 @@ class WorkflowRunStore:
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_workflow_runs_owner_created ON workflow_runs(owner_hash, created_at, run_id)")
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS trg_workflow_runs_owner_immutable
+                BEFORE UPDATE OF owner_hash ON workflow_runs
+                WHEN OLD.owner_hash IS NOT NEW.owner_hash
+                BEGIN
+                    SELECT RAISE(ABORT, 'workflow owner is immutable');
+                END
+            """)
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_workflow_runs_state_updated "
                 "ON workflow_runs(state, updated_at)"
