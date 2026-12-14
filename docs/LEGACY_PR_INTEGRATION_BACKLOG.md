@@ -438,3 +438,25 @@ active integration head found the following:
 The planner fix is source-level only until its exact-head workflow completes.
 This audit also illustrates why historical PR integration must compare runtime
 call sites, not just check whether a file or feature name exists.
+
+## Follow-up: durable HTTP login abuse controls (2026-12-14)
+
+The authenticated conversation API now checks a persistent SQLite login budget
+before running PBKDF2 authentication. The limiter uses two independently keyed
+HMAC buckets (normalized username and direct ASGI peer IP), with the HMAC key
+stored in the private auth database; raw usernames/IP addresses are not written
+to the rate-limit table. BEGIN IMMEDIATE serializes attempts across multiple API
+processes sharing that database. Expired buckets are pruned during requests,
+and a cardinality ceiling fails closed rather than allowing unbounded attacker-
+controlled growth. The HTTP layer returns 429 with Retry-After when limited and
+503 if the limiter storage is unavailable.
+
+The limiter intentionally uses the transport peer address, not forwarded
+headers. Deployments behind a reverse proxy must configure trusted-proxy handling
+at the ASGI server/network boundary before expecting per-client IP attribution;
+otherwise all requests may be grouped under the peer seen by the application.
+This SQLite design is single-host/shared-file coordination, not a multi-host
+distributed rate limiter. Add external edge throttling for internet-facing
+deployments. Regression tests cover shared service instances, username
+normalization, IP rotation resistance, and policy validation; exact-head CI
+must pass before release.
