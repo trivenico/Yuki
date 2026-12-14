@@ -16,6 +16,7 @@ Authenticated web API and desktop Learning tab:
 - GET /v1/learning/consent
 - PUT /v1/learning/consent with exactly {"local_learning": true|false, "model_training": true|false, "confirm": true}
 - GET /v1/learning/summary returns aggregate counts only.
+- GET /v1/learning/insights returns deterministic minimum-sample recommendations from those aggregates.
 - DELETE /v1/learning with {"confirm": true} deletes the current owner's experience ledger.
 
 The service hashes owner IDs before using them in storage paths and consent records. Each owner has a separate ledger. Mutation endpoints are rate-limited. Consent defaults off. Deletion remains available regardless of current consent.
