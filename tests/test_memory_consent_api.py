@@ -30,6 +30,17 @@ def _loop():
 
 
 class MemoryConsentApiTests(unittest.TestCase):
+    def test_owner_memory_service_rejects_non_persistent_consent_adapters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class EphemeralConsent:
+                def is_enabled(self, owner_id):
+                    return False
+                def set_enabled(self, owner_id, enabled):
+                    return None
+
+            with self.assertRaisesRegex(TypeError, "MemoryConsentStore"):
+                OwnerMemoryService(Path(directory) / "memory", EphemeralConsent())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
