@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from automation.local_worker_runtime import LocalWorkerRuntime, build_local_worker_runtime
+from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from automation.specialist_catalog import SpecialistIntentPlanner
 from core.brain_runtime import BrainRuntime
 from core.config import load_config
@@ -79,9 +80,13 @@ def build_local_brain_application_runtime(
         state_path=root / "provider-selection.json",
     )
     try:
+        hosted_specialists = build_hosted_specialist_runtime(root, provider_runtime)
         workers = build_local_worker_runtime(
-            root, provider_manager=provider_runtime.manager,
+            root,
+            provider_manager=provider_runtime.manager,
             health_store=provider_runtime.health_store,
+            activation_registry=hosted_specialists.activation_registry,
+            agent_health_store=hosted_specialists.health_store,
         )
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
         brain = BrainRuntime(planner, workers)
