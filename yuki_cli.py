@@ -57,6 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
     memory_delete = memory_commands.add_parser("delete", help="Delete one exact saved note")
     memory_delete.add_argument("memory_id")
     memory_delete.add_argument("--confirm", action="store_true", help="Confirm deletion of this exact memory ID")
+    memory_context = memory_commands.add_parser("context", help="Manage consent to include saved notes in conversation context")
+    context_commands = memory_context.add_subparsers(dest="memory_context_command", required=True)
+    context_commands.add_parser("status", help="Show current memory-context consent")
+    context_enable = context_commands.add_parser("enable", help="Allow saved notes to be considered in conversation context")
+    context_enable.add_argument("--confirm", action="store_true", help="Confirm enabling memory context")
+    context_disable = context_commands.add_parser("disable", help="Stop including saved notes in conversation context")
+    context_disable.add_argument("--confirm", action="store_true", help="Confirm disabling memory context")
 
     sub.add_parser("chat", help="Start persistent local conversation chat")
     sub.add_parser("web", help="Start the authenticated local browser interface")
@@ -624,6 +631,13 @@ def run_cli(
                 "memory_id": args.memory_id,
             }, output_fn)
             return 2
+        if args.memory_command == "context" and args.memory_context_command in {"enable", "disable"} and not args.confirm:
+            _write_json({
+                "status": "confirmation_required",
+                "context_enabled": None,
+                "requested": args.memory_context_command,
+            }, output_fn)
+            return 2
         try:
             config = config_loader()
             workspace_value = config.get("workspace") if isinstance(config, dict) else None
@@ -632,10 +646,23 @@ def run_cli(
             workspace = Path(workspace_value).expanduser()
             workspace.mkdir(parents=True, exist_ok=True)
             from core.local_owner_identity import load_or_create_local_owner_id
-            from companion.memory import OwnerMemoryContextFactory
+            from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
             owner_id = load_or_create_local_owner_id(workspace)
+            consent_store = MemoryConsentStore(workspace / "memory-consent.json")
+            if args.memory_command == "context":
+                if args.memory_context_command == "status":
+                    enabled = consent_store.is_enabled(owner_id)
+                else:
+                    enabled = args.memory_context_command == "enable"
+                    consent_store.set_enabled(owner_id, enabled)
+                _write_json({
+                    "status": "ok",
+                    "context_enabled": enabled,
+                    "note": "Saved notes are never included in conversation context unless this setting is enabled.",
+                }, output_fn)
+                return 0
             memory_factory = OwnerMemoryContextFactory(
-                workspace / "owner-memory", consent_for_owner=lambda _owner: False,
+                workspace / "owner-memory", consent_for_owner=consent_store.is_enabled,
             )
             store = memory_factory.store_for_owner(owner_id)
             if args.memory_command == "add":
