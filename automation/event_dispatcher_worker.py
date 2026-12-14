@@ -43,6 +43,7 @@ class EventDispatcherWorker:
         self, inbox: EventInboxStore, workflow_store: WorkflowRunStore, *,
         worker_id: str, poll_interval_seconds: float = 5.0,
         lease_seconds: int = 60, batch_limit: int = 25,
+        owner_id: str | None = None,
     ) -> None:
         if not isinstance(inbox, EventInboxStore):
             raise TypeError("inbox must be an EventInboxStore.")
@@ -56,12 +57,18 @@ class EventDispatcherWorker:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
         if type(batch_limit) is not int or not 1 <= batch_limit <= 100:
             raise ValueError("batch_limit must be an integer from 1 to 100.")
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id.strip()
+            or len(owner_id) > 200 or "\\x00" in owner_id
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
         self.inbox = inbox
         self.workflow_store = workflow_store
         self.worker_id = worker_id.strip()
         self.poll_interval_seconds = float(poll_interval_seconds)
         self.lease_seconds = lease_seconds
         self.batch_limit = batch_limit
+        self.owner_id = owner_id.strip() if owner_id is not None else None
         self._lock = threading.Lock()
         self._health = EventDispatcherHealth(
             "idle", self.worker_id, 0, 0, 0, None, None, None, None,
@@ -85,6 +92,7 @@ class EventDispatcherWorker:
             results = self.inbox.dispatch_pending(
                 self.workflow_store, worker_id=self.worker_id,
                 limit=self.batch_limit, lease_seconds=self.lease_seconds,
+                owner_id=self.owner_id,
             )
             finished = _timestamp()
             dispatched = sum(item["state"] == "dispatched" for item in results)
