@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from automation.agent_catalog import AgentManifestStore
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from core.agent_execution_loop import AgentExecutionLoop
@@ -498,6 +499,17 @@ class ConversationRuntimeTests(unittest.TestCase):
             )
             self.assertIs(runtime.app.agent_deployment_supervisor, deployment)
             runtime.close()
+    def test_runtime_rejects_manifest_catalog_without_coordinator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            catalog = AgentManifestStore(str(root / "agents.sqlite"))
+            with self.assertRaisesRegex(ValueError, "requires the specialist agent coordinator"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), agent_manifest_store=catalog,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
