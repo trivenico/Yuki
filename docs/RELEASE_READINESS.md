@@ -269,3 +269,29 @@ The branch compares as 787 commits ahead and 6 behind `main` (254 changed files)
 - Updated `OwnerMemoryContextFactory` wiring in the CLI so note-management and conversation context share the authoritative consent store; explicit note storage itself remains separate from context permission.
 - Commits: `99df679` (CLI), `f9e8918` (tests).
 - CI is pending for this code head; no test pass is claimed yet.
+
+
+## Current exact-head engineering batch — 14 December 2026
+
+- PR #1498 head at this checkpoint: `864e887202d0219c1ae8ab264682f6ca31df56fa`; still open, draft and unmerged. The branch is not approved for production release.
+- Recovered the strict workflow JSON validation diagnostics and corrected the event-inbox workflow so the strict JSON regression test is selected by both push and pull-request path filters.
+- Recovered focused bounded-agent-result and canonical-launcher CI workflows from legacy PRs #1581 and #1577, adapted to the current integration branch. The current packaging contract deliberately retains the `api*` package inclusion assertion; the legacy patch that removed it was not copied.
+- Re-audited legacy PR file deltas: #1581 6/8 paths previously represented, #1577 3/5, #1584 4/15, #1585 8/28, and #1497's old root checklist is superseded by this maintained file. Missing sandbox evidence/approval execution services are not being enabled.
+- At the latest poll for the preceding head, focused push workflows were queued/pending. New exact-head workflows must finish before these changes are considered validated; no local test execution is claimed.
+
+### Windows filesystem acceptance blocker
+
+The current `core/secure_local_files.py` pins and validates the final opened file and rejects final-component POSIX symlinks and Windows reparse points. It does **not** yet provide race-resistant traversal of parent directories or reject every parent junction/reparse-point swap on Windows. The helper's contract explicitly requires callers to protect parent directory topology. Therefore:
+
+- [ ] Implement and independently review a Windows handle-relative traversal strategy, or keep sensitive workspace operations disabled on Windows until a safe strategy is available.
+- [ ] Reject reparse points/junctions at every path component and validate opened handle identity against the trusted workspace root.
+- [ ] Add adversarial tests that swap parent junctions/reparse points during traversal and run them on Windows CI.
+- [ ] Verify owner-memory and consent-store parent directories, SQLite database/WAL paths, and desktop profile ACLs under the same threat model.
+
+A final-component no-follow check is useful defense-in-depth, not a complete Windows workspace boundary. WSL/Linux coverage does not close this Windows acceptance gate.
+
+### Knowledge Core activation blocker
+
+Knowledge Core remains disabled in the default runtime. The repository contains authorization, fresh-session, source-verification and request-scoped capability primitives, but the host must still provide authoritative session resolution, current membership/policy callbacks, workspace-root resolution, parser verification, trusted mount topology and private database lifecycle. Do not replace the default deny-all tool runtime or advertise Knowledge Search until those dependencies are composed in one host-owned capability and revocation/audit-failure tests pass end-to-end.
+
+Production release remains **NOT READY**. No merge, cloud exposure, sandbox activation, or broad autonomous execution is authorized by this engineering batch.
