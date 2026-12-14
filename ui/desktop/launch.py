@@ -835,6 +835,8 @@ def run() -> int:
             self.cloud_get_job_button.clicked.connect(self._get_cloud_inference)
             self.cloud_cancel_job_button = QPushButton("Cancel job")
             self.cloud_cancel_job_button.clicked.connect(self._cancel_cloud_inference)
+            self.cloud_run_worker_button = QPushButton("Run one local worker cycle")
+            self.cloud_run_worker_button.clicked.connect(self._run_cloud_worker_once)
             cloud_job_id.addWidget(self.cloud_submit_button)
             cloud_layout.addWidget(self.cloud_job_id)
             cloud_layout.addLayout(cloud_job_id)
@@ -842,6 +844,10 @@ def run() -> int:
             cloud_actions.addWidget(self.cloud_get_job_button)
             cloud_actions.addWidget(self.cloud_cancel_job_button)
             cloud_layout.addLayout(cloud_actions)
+            cloud_layout.addWidget(self.cloud_run_worker_button)
+            cloud_layout.addWidget(QLabel(
+                "Worker cycles are manual. Yuki claims at most one job and uses only the configured local Ollama model."
+            ))
             self.cloud_status = QLabel("Cloud is disconnected. No remote task runs without an explicit action.")
             self.cloud_status.setWordWrap(True)
             cloud_layout.addWidget(self.cloud_status)
@@ -1539,7 +1545,7 @@ Updated: {task.updated_at}"
                 self.cloud_challenge_button, self.cloud_pair_button,
                 self.cloud_list_devices_button, self.cloud_revoke_device_button,
                 self.cloud_submit_button, self.cloud_get_job_button,
-                self.cloud_cancel_job_button,
+                self.cloud_cancel_job_button, self.cloud_run_worker_button,
             ):
                 control.setEnabled(False)
             self.cloud_status.setText(description)
@@ -1557,7 +1563,7 @@ Updated: {task.updated_at}"
                 self.cloud_challenge_button, self.cloud_pair_button,
                 self.cloud_list_devices_button, self.cloud_revoke_device_button,
                 self.cloud_submit_button, self.cloud_get_job_button,
-                self.cloud_cancel_job_button,
+                self.cloud_cancel_job_button, self.cloud_run_worker_button,
             )
             for control in controls:
                 control.setEnabled(self.controller is not None)
@@ -1657,6 +1663,28 @@ Updated: {task.updated_at}"
                     model_id=model_id, device_id=device_id, input_text=input_text,
                 ),
                 "Submitting explicitly approved remote inference…",
+            )
+
+        def _run_cloud_worker_once(self):
+            base_url = self.cloud_base_url.text().strip()
+            device_id = self.cloud_device_id.text().strip()
+            model_id = self.cloud_model_id.text().strip()
+            if not base_url or not device_id or not model_id:
+                self.cloud_status.setText("Enter the cloud URL, paired device ID and allowed local model ID.")
+                return
+            answer = QMessageBox.question(
+                self, "Run one remote-device job",
+                "Allow this desktop to claim at most one queued job for this paired device "
+                "and process it with the configured local Ollama model?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            self._run_cloud_action(
+                lambda: self.controller.run_remote_worker_once(
+                    base_url=base_url, device_id=device_id, model_id=model_id,
+                ),
+                "Claiming at most one job and running the approved local model…",
             )
 
         def _get_cloud_inference(self):
