@@ -1,9 +1,28 @@
 """Guarded dispatch for explicitly registered CLI tools."""
 from __future__ import annotations
 
+import json
 from typing import Any, Callable
 
 from core.tool_execution_context import ToolExecutionContext
+
+_IDENTITY_ARGUMENT_KEYS = frozenset({
+    "actor_id", "user_id", "principal_id", "session_token", "access_token",
+    "bearer_token", "token", "workspace_id", "workspace", "source_id",
+    "source_ids", "scope_id", "tenant_id", "request_id", "delegation_id",
+})
+
+
+def _contains_identity_override(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(
+            (isinstance(key, str) and key.lower() in _IDENTITY_ARGUMENT_KEYS)
+            or _contains_identity_override(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_identity_override(item) for item in value)
+    return False
 
 
 class GuardedToolRuntime:
@@ -85,6 +104,15 @@ class GuardedToolRuntime:
         if name not in self._tools:
             self._record(name, "not_found")
             return "Unknown tool."
+        if name in self._context_required_tools:
+            try:
+                parsed_argument = json.loads(argument)
+            except (TypeError, ValueError):
+                self._record(name, "invalid_context_tool_arguments")
+                return "Protected tool arguments must be a JSON object."
+            if not isinstance(parsed_argument, dict) or _contains_identity_override(parsed_argument):
+                self._record(name, "untrusted_identity_argument")
+                return "Protected tool arguments cannot select identity or workspace scope."
         try:
             authorized = self._policy.authorize_tool(name)
         except Exception:
@@ -110,3 +138,46 @@ class GuardedToolRuntime:
             result = result[: self._max_result_chars] + "… [truncated]"
         self._record(name, "completed")
         return result
+
+
+
+class SessionBoundToolHandler:
+    """Revalidate the live session and authorization version around protected reads.
+
+    The wrapped reader must still enforce workspace/resource permissions. The
+    pre/post checks prevent output from being released when role or account
+    status changes while a read is in flight.
+    """
+
+    def __init__(self, auth_service: Any, reader: Callable[[str, Any], Any]):
+        if not callable(getattr(auth_service, "resolve_session", None)):
+            raise TypeError("auth_service must provide resolve_session(token)")
+        if not callable(reader):
+            raise TypeError("reader must be callable")
+        self._auth = auth_service
+        self._reader = reader
+
+    def __call__(self, argument: str) -> str:
+        raise PermissionError("protected tool requires authenticated execution context")
+
+    def invoke_with_context(self, argument: str, context: ToolExecutionContext) -> str:
+        if not isinstance(context, ToolExecutionContext):
+            return "Protected data access denied."
+        principal = self._auth.resolve_session(context.session_token)
+        if principal is None or principal.user_id != context.actor_id:
+            return "Protected data access denied."
+        version = getattr(principal, "authorization_version", None)
+        if type(version) is not int or version < 1:
+            return "Protected data access denied."
+        try:
+            result_text = str(self._reader(argument, principal))
+        except Exception:
+            return "Protected data access denied."
+        current = self._auth.resolve_session(context.session_token)
+        if (
+            current is None or current.user_id != context.actor_id
+            or type(getattr(current, "authorization_version", None)) is not int
+            or current.authorization_version != version
+        ):
+            return "Protected data access denied."
+        return result_text
