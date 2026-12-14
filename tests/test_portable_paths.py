@@ -2,10 +2,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.portable_paths import (
-    config_path, data_root, desktop_data_root, ensure_private_directory,
+    _is_reparse_point, config_path, data_root, desktop_data_root, ensure_private_directory,
     workspace_path,
 )
 
@@ -34,6 +35,11 @@ class PortablePathTests(unittest.TestCase):
             config.write_text("name: Yuki\n", encoding="utf-8")
             with patch.dict(os.environ, {"YUKI_CONFIG": str(config)}, clear=True):
                 self.assertEqual(config_path(), config.resolve())
+
+    def test_windows_reparse_point_attribute_is_detected(self):
+        self.assertTrue(_is_reparse_point(SimpleNamespace(st_file_attributes=0x400)))
+        self.assertFalse(_is_reparse_point(SimpleNamespace(st_file_attributes=0)))
+        self.assertFalse(_is_reparse_point(SimpleNamespace()))
 
     def test_private_directory_rejects_symlink_component(self):
         if os.name != "posix":
