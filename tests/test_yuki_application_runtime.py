@@ -166,14 +166,12 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 conversations=Mock(),
                 close=Mock(side_effect=lambda: events.append("conversation")),
             )
+            consent = MemoryConsentStore(Path(directory) / "consent.json")
+            memory_service = OwnerMemoryService(
+                Path(directory) / "owner-memory", consent,
+            )
             runtime = YukiApplicationRuntime(
-                brain,
-                conversation,
-                MemoryConsentStore(Path(directory) / "consent.json"),
-                OwnerMemoryService(
-                    Path(directory) / "owner-memory",
-                    MemoryConsentStore(Path(directory) / "consent.json"),
-                ),
+                brain, conversation, consent, memory_service,
             )
             runtime.close()
             runtime.close()
