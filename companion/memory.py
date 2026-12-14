@@ -38,9 +38,24 @@ class MemoryStore:
             raise RuntimeError("Memory file is unreadable; no data was overwritten.") from exc
         if len(payload) > self.MAX_FILE_BYTES:
             raise RuntimeError("Memory file exceeds the maximum supported size.")
+        def reject_duplicate_keys(pairs):
+            parsed = {}
+            for key, value in pairs:
+                if key in parsed:
+                    raise ValueError("duplicate JSON object key")
+                parsed[key] = value
+            return parsed
+
+        def reject_nonstandard_constant(value):
+            raise ValueError("non-standard JSON constant")
+
         try:
-            raw = json.loads(payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raw = json.loads(
+                payload.decode("utf-8"),
+                object_pairs_hook=reject_duplicate_keys,
+                parse_constant=reject_nonstandard_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
             raise RuntimeError("Memory file is unreadable; no data was overwritten.") from exc
         if not isinstance(raw, list) or len(raw) > self.MAX_ENTRIES:
             raise RuntimeError("Memory file has an invalid structure or exceeds limits.")
@@ -59,7 +74,10 @@ class MemoryStore:
             if not isinstance(note_text, str) or not note_text.strip() or len(note_text) > self.MAX_TEXT:
                 raise RuntimeError("Memory file contains invalid note text.")
             category = item.get("category")
-            if category is not None and category not in {"note", "preference", "lesson"}:
+            if category is not None and (
+                not isinstance(category, str)
+                or category not in {"note", "preference", "lesson"}
+            ):
                 raise RuntimeError("Memory file contains an invalid note category.")
             provenance = item.get("provenance")
             if provenance is not None and (
