@@ -511,5 +511,30 @@ class ConversationRuntimeTests(unittest.TestCase):
                 )
 
 
+    def test_runtime_mounts_authenticated_event_inbox_only_when_store_is_injected(self):
+        from api.events import AuthenticatedEventInboxAPI
+        from automation.event_inbox import EventInboxStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            store = EventInboxStore(str(root / "events.sqlite"))
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), event_inbox_store=store,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedEventInboxAPI)
+            self.assertIs(runtime.app.store, store)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_event_inbox_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            with self.assertRaisesRegex(TypeError, "event_inbox_store"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), event_inbox_store=object(),
+                )
+
 if __name__ == "__main__":
     unittest.main()
