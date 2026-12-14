@@ -5,11 +5,19 @@ from pathlib import Path
 
 from core.secure_local_files import (
     UnsafeLocalFileError,
+    _is_invalid_windows_handle,
     read_bounded_regular_file,
 )
 
 
 class SecureLocalFilesTests(unittest.TestCase):
+    def test_normalizes_ctypes_invalid_handle_sentinels(self):
+        pointer_width_invalid = (1 << (8 * __import__("struct").calcsize("P"))) - 1
+        self.assertTrue(_is_invalid_windows_handle(None, pointer_width_invalid))
+        self.assertTrue(_is_invalid_windows_handle(-1, pointer_width_invalid))
+        self.assertTrue(_is_invalid_windows_handle(pointer_width_invalid, pointer_width_invalid))
+        self.assertFalse(_is_invalid_windows_handle(1234, pointer_width_invalid))
+
     def test_reads_regular_file_with_exact_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
