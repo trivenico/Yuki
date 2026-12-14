@@ -51,10 +51,10 @@ class InferenceWorkerSupervisor:
         self.error_backoff_initial = float(error_backoff_initial)
         self.error_backoff_max = float(error_backoff_max)
         self.max_consecutive_errors = max_consecutive_errors
-        self.stop_event = stop_event or threading.Event()
+        self.stop_event = stop_event if stop_event is not None else threading.Event()
         if not callable(getattr(self.stop_event, "is_set", None)):
             raise TypeError("stop_event_must_provide_is_set")
-        self._wait = wait or self.stop_event.wait
+        self._wait = wait if wait is not None else self.stop_event.wait
         if not callable(self._wait):
             raise TypeError("wait_must_be_callable")
         self.logger = logger or logging.getLogger(__name__)
