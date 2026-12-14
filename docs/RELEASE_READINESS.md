@@ -26,6 +26,14 @@ The shared application integration branch now includes the provider-health store
 
 At the latest recorded check for integration branch head `e0a50727426fff302e925b94012ca9703cee495f` (including provider-health failure-path tests), the five main GitHub Actions workflows were queued, not passed. The five workflows triggered for this branch head were still queued at the latest poll; no exact-head pass result is available. No local test execution is claimed. The release gates below remain open.
 
+## WSL2 compatibility update — 14 December 2026
+
+The shared Python core and CLI are intended to run on WSL2 Linux. A dedicated [WSL2 setup guide](WSL2_SETUP.md) now documents installation, provider networking, data boundaries, optional components, and acceptance requirements. This is a support target, not a claim that every subsystem is WSL-certified: desktop/audio integration and platform-specific workspace protections still require explicit acceptance testing. The Linux CI matrix is useful coverage but does not replace testing inside the user's actual WSL distribution.
+
+At branch head `77c5cc206235b0a042aea9a949bf165372325d68`, the GitHub push workflow runs were queued/pending when checked: durable workflow store, workflow engine safety, dependency manifest audit, execution evidence staging, and Yuki quality gates. No exact-head pass is claimed. The specialist read-tool integration and desktop wake-word integration workflows had passed on the immediately preceding code head `6bfb4ef18c216bd9c2fb73df10b602dc2de38ef7`; the quality gate was still running at that check. Documentation-only commits do not establish runtime test success.
+
+The integration branch currently compares as 779 commits ahead and 6 behind `main`, with 254 changed files in the compare response. This is a material integration risk: do not merge or rebase the branch wholesale without a controlled integration plan and validation of the six incoming commits and migration/workflow interactions.
+
 ## What you can use now
 
 Yuki is a **restricted developer preview**, not a finished JARVIS-style assistant. The current repository documents a Python CLI and starter launchers. Basic local workflows—guarded skills, local notes/memory, planning proposals and selected read-only integrations—are available in the current codebase, subject to dependencies and configuration. Follow the setup instructions in [README](../README.md) and [portable SSD guide](PORTABLE_SSD.md).
