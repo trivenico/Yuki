@@ -758,3 +758,12 @@ These additions remain in the existing integration PR #1498. Exact-head CI must 
 - Serialized ledger writes against consent changes with the same cross-process consent lock, so completed revocation prevents subsequent records. Added API and consent regression tests.
 - The API is wired, but task outcome callback is still not installed in a task execution host. The API does not create training jobs or change active models.
 - Recovered portable-bundle PR #820 remains under review: the old assembler is build-time file copying only and is not sufficient for a signed, installed, updateable Windows application. Do not label it production packaging without launcher, signing, installation, upgrade, rollback and clean-machine acceptance.
+
+## Local task learning and verified model artifacts — integration follow-up (2026-12-14)
+
+- Completed the local task lifecycle connection: `automation.local_worker_runtime` now creates an owner-bound `OwnerLearningService` using the stable local owner identity and passes a metadata-only callback to `TaskRuntime`. Success/failure outcomes are recorded only after the durable state transition and only if current local-learning consent permits it.
+- Added local worker tests for disabled-by-default behavior, consented success and failure outcomes, and content-free aggregate summaries.
+- Completed the authenticated learning API wiring in `api.runtime` and `api.launcher`, with owner identity resolved from the bearer session. Added route tests for authentication, confirmation, owner isolation, advisory-only insights and confirmed deletion.
+- Added consent-write serialization tests. A revocation that acquires/commits the consent lock before a task signal prevents that signal from being persisted.
+- Recovered a hardened artifact verifier from the intent of #794/#797: `core.model_registry`, focused integrity/provenance tests, `yuki model-verify` and model-program docs. Verification does not load weights, train, infer or activate.
+- The local task integration is active only in the local worker composition; hosted API task execution still does not compose the unified TaskRuntime. The API learning endpoints expose controls and aggregates but are not a remote task executor.
