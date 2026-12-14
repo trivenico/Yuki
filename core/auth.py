@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import time
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
@@ -121,7 +122,22 @@ class BuiltInAuthService:
                 END
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)")
+
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_rate_limit_secret (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), secret BLOB NOT NULL
+                )
+            """)
+            db.execute("INSERT OR IGNORE INTO auth_rate_limit_secret(singleton,secret) VALUES(1,?)",
+                       (secrets.token_bytes(32),))
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_login_rate_limits (
+                    bucket_hash TEXT PRIMARY KEY, window_started REAL NOT NULL,
+                    attempts INTEGER NOT NULL CHECK(attempts >= 1)
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_auth_login_rate_window ON auth_login_rate_limits(window_started)")
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
@@ -175,6 +191,48 @@ class BuiltInAuthService:
                 (user_id, username, salt, digest, self.password_iterations, "admin", now),
             )
         return AuthenticatedUser(user_id, username, "admin", _ROLE_PERMISSIONS["admin"], 1)
+
+
+    def consume_login_rate_limit(self, username, client_ip, *, limit=10, window_seconds=60):
+        """Atomically enforce username and peer-IP budgets across app processes."""
+        if not isinstance(username, str) or not isinstance(client_ip, str):
+            raise ValueError("username and client_ip must be strings")
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        if type(window_seconds) is not int or not 1 <= window_seconds <= 3600:
+            raise ValueError("window_seconds must be between 1 and 3600")
+        now = time.time()
+        identity, address = username.strip().casefold()[:128], client_ip[:64]
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            secret = db.execute(
+                "SELECT secret FROM auth_rate_limit_secret WHERE singleton=1"
+            ).fetchone()["secret"]
+            buckets = [
+                hmac.new(secret, b"username\0" + identity.encode("utf-8"), hashlib.sha256).hexdigest(),
+                hmac.new(secret, b"client-ip\0" + address.encode("utf-8"), hashlib.sha256).hexdigest(),
+            ]
+            db.execute("DELETE FROM auth_login_rate_limits WHERE window_started <= ?", (now-window_seconds,))
+            count = db.execute("SELECT COUNT(*) AS n FROM auth_login_rate_limits").fetchone()["n"]
+            if count > 20000:
+                return window_seconds
+            waits = []
+            for bucket in buckets:
+                row = db.execute(
+                    "SELECT window_started,attempts FROM auth_login_rate_limits WHERE bucket_hash=?",
+                    (bucket,),
+                ).fetchone()
+                if row is not None and row["attempts"] >= limit:
+                    waits.append(max(1, int(window_seconds-(now-row["window_started"]))))
+            if waits:
+                return max(waits)
+            for bucket in buckets:
+                db.execute("""
+                    INSERT INTO auth_login_rate_limits(bucket_hash,window_started,attempts)
+                    VALUES(?,?,1)
+                    ON CONFLICT(bucket_hash) DO UPDATE SET attempts=attempts+1
+                """, (bucket, now))
+        return 0
 
     def authenticate(self, username, password):
         if not isinstance(username, str) or len(username) > 128 or not isinstance(password, str) or len(password) > _MAX_PASSWORD_LENGTH:
