@@ -298,4 +298,10 @@ def build_conversation_runtime(
     except Exception as startup_error:
         resources = tuple(owned_resources) + ((application,) if application is not None else ())
         rollback_resources(startup_error, resources)
+        # Tell the outer launcher that ownership was accepted and rollback was
+        # attempted here, including when cleanup had to be retained for retry.
+        try:
+            setattr(startup_error, "yuki_owned_resources_rolled_back", True)
+        except Exception:
+            pass
         raise
