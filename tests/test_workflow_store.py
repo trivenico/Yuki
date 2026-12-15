@@ -101,6 +101,18 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 renewed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
 
+    def test_lease_generation_rotates_on_renewal(self):
+        queued = self.create(key="lease-generation-renewal")
+        claimed = self.store.claim_next(worker_id="worker-a", lease_seconds=30)
+        self.assertEqual(claimed.run_id, queued.run_id)
+        self.assertTrue(claimed.lease_generation)
+        renewed = self.store.renew_lease(
+            claimed.run_id, worker_id="worker-a", expected_version=claimed.version,
+            lease_seconds=60,
+        )
+        self.assertTrue(renewed.lease_generation)
+        self.assertNotEqual(renewed.lease_generation, claimed.lease_generation)
+
     def test_expired_lease_cannot_be_renewed(self):
         queued = self.create(key="expired-renew")
         queued = self.store.approve(queued.run_id, actor_id="reviewer-1", session_id="session-1", expected_version=queued.version)
