@@ -1,0 +1,42 @@
+# Provider Routing Policy
+
+This policy is an additive, deterministic decision layer. It does not replace
+provider adapters or the existing HybridProvider. Provider construction and
+network health checks remain in their current lifecycle owners.
+
+## Data classifications
+
+- `public`: may be sent to cloud only when the exact task is allowlisted and
+  explicit task-level cloud consent is supplied.
+- `internal`, `confidential`, `restricted`: local-only in this policy.
+- `unspecified`: treated as private; local-only.
+
+If no qualified local provider exists, private or unclassified work fails closed.
+There is no implicit cloud fallback.
+
+## Capability matching
+
+Callers provide the capabilities required by a task and the capabilities
+verified for each provider. A route is rejected when the selected provider
+cannot satisfy every required capability. Do not infer capabilities from model
+names or marketing descriptions; populate them from adapter contracts and
+measured tests.
+
+## Integration contract
+
+New classified call sites should use `decide_provider_route` before dispatch.
+They must supply:
+- an explicit data classification derived from the application's data policy;
+- the exact task identifier;
+- an explicit consent result for cloud use;
+- current provider availability and verified capability sets.
+
+The legacy HybridProvider allowlist remains unchanged for compatibility while
+existing call sites are migrated and classified. Do not route confidential
+payloads through legacy calls. Migration is a release gate, not an assumption.
+
+## Limits
+
+This module does not inspect prompt contents, authenticate a consent event,
+probe providers, or enforce OS/network boundaries. Those responsibilities
+belong to the trusted application runtime and data-governance layer.
