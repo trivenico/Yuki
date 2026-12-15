@@ -53,7 +53,7 @@ Use the same virtual-environment Python interpreter for all subsequent commands.
    python main.py provider-test
    ```
 
-   `provider-test` sends a fixed minimal probe to the configured provider. Run it only when you intend to make that request.
+   `provider-test` sends a fixed minimal probe to network/model providers. In deterministic offline mode it reports local availability without claiming model inference or a remote connection. Run it only when you intend to make a live provider request.
 
 ## Start Yuki
 
