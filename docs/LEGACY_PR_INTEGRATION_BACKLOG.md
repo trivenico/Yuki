@@ -910,3 +910,11 @@ TaskRuntime accepts a DelegationAuthority only when it shares the exact SQLite d
 Regression coverage includes lease-generation mismatch, child scope escalation, parent revocation, revocation between credential preflight and task transaction, required-delegation denial, and rollback of the in-transaction verification event when the task write fails.
 
 The feature is still opt-in: local compatibility TaskRuntime instances without a verifier continue to use worker_id only as an asserted lease label. Production composition must set `require_workload_delegation=True`, supply a verified workload credential, trusted DelegationAuthority and a host-authenticated issuance path. SQLite coordination is single-host only. This does not replace the remaining central API/CLI/worker composition, key management, independent audit anchoring, or deployment isolation work.
+
+### Paired-device inference completion reauthorization from historical #1200 — 2026-12-15
+
+The active branch now reauthenticates the paired device and requests a fresh central `inference:complete` decision immediately before persisting either a result or a sanitized error. The audit resource is a SHA-256 digest of job ID, result digest (if present), and stable error code; raw prompt and generated output are not copied into the authorization resource. Existing device reauthentication and lease-token checks in the job store remain in force. Claim and provider execution also require central `inference:claim` and `inference:execute` decisions, with exact policy-revision matching.
+
+The inference supervisor now stops without retry when either device authentication or central authorization is denied. Tests cover claim denial, execution denial, completion denial (which leaves the job running with no result), audit failure, stale policy revision and device revocation during generation.
+
+The central policy check and job-store transaction remain separate systems; this narrows the publication window but does not make remote policy revision checks atomic with SQLite result persistence. Provider work already in flight cannot be undone. Production still needs the host-injected durable audit writer, paired-device identity resolver, exact policy revision and operational lease-recovery controls.
