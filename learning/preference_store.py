@@ -64,10 +64,13 @@ class PreferenceStore:
             data = json.loads(raw)
         except (json.JSONDecodeError, RecursionError) as exc:
             raise PreferenceStoreError("preference store contains invalid JSON") from exc
-        if (not isinstance(data, dict) or data.get("schema_version") != _SCHEMA_VERSION
+        if (not isinstance(data, dict) or type(data.get("schema_version")) is not int
+                or data.get("schema_version") != _SCHEMA_VERSION
                 or not isinstance(data.get("records"), list)
                 or len(data["records"]) > _MAX_RECORDS):
             raise PreferenceStoreError("preference store schema is invalid")
+        for record in data["records"]:
+            self._validate_record(record)
         return data
 
     @staticmethod
@@ -75,6 +78,34 @@ class PreferenceStore:
         if not isinstance(value, str) or not _STRATEGY_ID.fullmatch(value):
             raise PreferenceStoreError(f"{field} must be a safe strategy identifier")
         return value
+
+    @classmethod
+    def _validate_record(cls, item: Any) -> None:
+        expected = {
+            "task_type", "preferred_strategy", "rejected_strategy",
+            "criterion", "model_training_eligible", "created_at",
+        }
+        if not isinstance(item, dict) or set(item) != expected:
+            raise PreferenceStoreError("preference record is malformed")
+        if not isinstance(item["task_type"], str) or item["task_type"] not in _TASK_TYPES:
+            raise PreferenceStoreError("preference record has an invalid task type")
+        if not isinstance(item["criterion"], str) or item["criterion"] not in _CRITERIA:
+            raise PreferenceStoreError("preference record has an invalid criterion")
+        if type(item["model_training_eligible"]) is not bool:
+            raise PreferenceStoreError("preference record has invalid training consent")
+        preferred = cls._strategy(item["preferred_strategy"], "preferred_strategy")
+        rejected = cls._strategy(item["rejected_strategy"], "rejected_strategy")
+        if preferred == rejected:
+            raise PreferenceStoreError("preference record contains identical strategies")
+        created_at = item["created_at"]
+        if not isinstance(created_at, str) or not created_at or len(created_at) > 64:
+            raise PreferenceStoreError("preference record has an invalid timestamp")
+        try:
+            timestamp = datetime.fromisoformat(created_at)
+        except ValueError as exc:
+            raise PreferenceStoreError("preference record has an invalid timestamp") from exc
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise PreferenceStoreError("preference timestamp must include a timezone")
 
     def record(
         self, *, task_type: str, preferred_strategy: str,
@@ -124,22 +155,9 @@ class PreferenceStore:
         by_task_type: dict[str, int] = {}
         wins: dict[str, int] = {}
         eligible = 0
-        expected = {
-            "task_type", "preferred_strategy", "rejected_strategy",
-            "criterion", "model_training_eligible", "created_at",
-        }
         for item in records:
-            if (not isinstance(item, dict) or set(item) != expected
-                    or item.get("task_type") not in _TASK_TYPES
-                    or item.get("criterion") not in _CRITERIA
-                    or type(item.get("model_training_eligible")) is not bool
-                    or not isinstance(item.get("created_at"), str)
-                    or not item["created_at"] or len(item["created_at"]) > 64):
-                raise PreferenceStoreError("preference record is malformed")
-            preferred = self._strategy(item.get("preferred_strategy"), "preferred_strategy")
-            rejected = self._strategy(item.get("rejected_strategy"), "rejected_strategy")
-            if preferred == rejected:
-                raise PreferenceStoreError("preference record contains identical strategies")
+            self._validate_record(item)
+            preferred = item["preferred_strategy"]
             by_task_type[item["task_type"]] = by_task_type.get(item["task_type"], 0) + 1
             wins[preferred] = wins.get(preferred, 0) + 1
             eligible += item["model_training_eligible"] is True
