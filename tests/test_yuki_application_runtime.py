@@ -187,6 +187,51 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             conversation.close.assert_called_once_with()
             brain.close.assert_called_once_with()
 
+    def test_startup_rollback_retains_failed_conversation_and_brain_for_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+
+            def flaky(name):
+                calls = {"count": 0}
+                def close():
+                    calls["count"] += 1
+                    events.append(name)
+                    if calls["count"] == 1:
+                        raise OSError(name + " temporary close failure")
+                return close, calls
+
+            brain_close, brain_calls = flaky("brain")
+            conversation_close, conversation_calls = flaky("conversation")
+            brain = self._brain_runtime()
+            brain.close = Mock(side_effect=brain_close)
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner", conversations=Mock(),
+                close=Mock(side_effect=conversation_close),
+            )
+            startup_error = RuntimeError("outer composition failed")
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ), patch(
+                "core.yuki_application_runtime.YukiApplicationRuntime",
+                side_effect=startup_error,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "outer composition failed") as caught:
+                    build_yuki_application_runtime({"workspace": directory, "max_agent_steps": 4})
+            self.assertIs(caught.exception, startup_error)
+            lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
+            self.assertIsNotNone(lifecycle)
+            self.assertEqual(events, ["conversation", "brain"])
+            lifecycle.close()
+            self.assertEqual(events, ["conversation", "brain", "conversation", "brain"])
+            self.assertEqual((conversation_calls["count"], brain_calls["count"]), (2, 2))
+
     def test_close_releases_conversation_store_before_brain_provider(self):
         with tempfile.TemporaryDirectory() as directory:
             events = []
