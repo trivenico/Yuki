@@ -73,24 +73,33 @@ class YukiApplicationRuntime:
         # the provider borrowed by its model adapter.
         self._lifecycle = ResourceLifecycle((brain_runtime, conversation_runtime))
 
+    def _ensure_open(self) -> None:
+        if self.closed:
+            raise RuntimeError("yuki_application_runtime_closed")
+
     @property
     def brain(self):
+        self._ensure_open()
         return self.brain_runtime.brain
 
     @property
     def workers(self):
+        self._ensure_open()
         return self.brain_runtime.workers
 
     @property
     def provider(self):
+        self._ensure_open()
         return self.brain_runtime.provider
 
     @property
     def conversations(self):
+        self._ensure_open()
         return self.conversation_runtime.conversations
 
     @property
     def owner_id(self) -> str:
+        self._ensure_open()
         owner_id = self.conversation_runtime.owner_id
         if not isinstance(owner_id, str) or not owner_id:
             raise RuntimeError("local_conversation_owner_unavailable")
