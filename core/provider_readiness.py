@@ -1,7 +1,9 @@
 """Read-only provider setup diagnostics; never reveal secrets or send requests."""
 from __future__ import annotations
 
+import ipaddress
 import os
+from urllib.parse import urlsplit
 import shutil
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -49,12 +51,27 @@ def build_provider_readiness(
         key_present = bool(str(env.get("YUKI_LOCAL_OPENAI_API_KEY", "")).strip())
         endpoint = str(env.get("YUKI_UNSLOTH_BASE_URL", config.get(
             "unsloth_base_url", "http://127.0.0.1:30000/v1"
-        ))).strip()
-        ready = bool(model and key_present and endpoint)
+        ))).strip().rstrip("/")
+        endpoint_valid = False
+        try:
+            parsed = urlsplit(endpoint)
+            host = (parsed.hostname or "").rstrip(".").lower()
+            parsed.port
+            address = ipaddress.ip_address(host)
+            endpoint_valid = (
+                parsed.scheme.lower() in {"http", "https"}
+                and address.is_loopback
+                and not parsed.username and not parsed.password
+                and not parsed.query and not parsed.fragment
+                and len(endpoint) <= 2048
+            )
+        except ValueError:
+            endpoint_valid = False
+        ready = bool(model and len(model) <= 120 and key_present and endpoint_valid)
         detail = (
-            "Local model, loopback endpoint and authentication secret are configured; server availability and inference are not verified."
+            "Local model, literal loopback endpoint and authentication secret are configured; server availability and inference are not verified."
             if ready else
-            "Configure a served model and loopback endpoint, and set YUKI_LOCAL_OPENAI_API_KEY in the secret manager."
+            "Configure a served model, a literal loopback IP endpoint, and YUKI_LOCAL_OPENAI_API_KEY in the secret manager."
         )
     elif provider == "gemini":
         executable = executable_finder("gemini")
