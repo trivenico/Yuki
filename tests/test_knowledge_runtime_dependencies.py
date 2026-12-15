@@ -96,6 +96,41 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
                 "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
             ))
 
+    def test_workspace_resolver_requires_exactly_one_active_membership(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/knowledge.sqlite"
+            setup = sqlite3.connect(path)
+            initialize_knowledge_schema(setup)
+            callbacks = build_sqlite_knowledge_authorization_callbacks(
+                lambda: sqlite3.connect(path)
+            )
+            self.assertIsNone(callbacks.workspace_resolver("user-a"))
+
+            setup.executemany(
+                "INSERT INTO knowledge_workspace_memberships VALUES (?,?,?,?,?,?)",
+                [
+                    ("workspace-a", "user-a", "member", "active", "now", "now"),
+                    ("workspace-b", "user-a", "member", "active", "now", "now"),
+                ],
+            )
+            setup.commit()
+            self.assertIsNone(callbacks.workspace_resolver("user-a"))
+
+            setup.execute(
+                "UPDATE knowledge_workspace_memberships SET status='revoked' "
+                "WHERE workspace_id='workspace-b' AND user_id='user-a'"
+            )
+            setup.commit()
+            self.assertEqual(callbacks.workspace_resolver("user-a"), "workspace-a")
+
+            setup.execute(
+                "UPDATE knowledge_workspace_memberships SET status='revoked' "
+                "WHERE workspace_id='workspace-a' AND user_id='user-a'"
+            )
+            setup.commit()
+            self.assertIsNone(callbacks.workspace_resolver("user-a"))
+            setup.close()
+
     def test_sqlite_authorization_callbacks_fail_closed_on_connection_factory_error(self):
         callbacks = build_sqlite_knowledge_authorization_callbacks(
             lambda: (_ for _ in ()).throw(sqlite3.OperationalError("offline"))
