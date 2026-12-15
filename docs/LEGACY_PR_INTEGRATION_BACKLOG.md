@@ -947,3 +947,11 @@ A further selective audit reconciled the browser/provider authorization chain wi
 - #1201 exact policy-revision matching is enforced in strict API composition for both guarded-tool and direct-provider adapters; the missing policy-revision architecture note is restored as docs/WI_5T_POLICY_REVISION_COMPOSITION.md.
 
 This is a selective recovery and test-coverage update, not a blanket declaration that every historical PR is production-integrated. Keep hosted worker and sandbox deployment disabled until all trust bootstrap, authorization, isolation, operational and acceptance gates pass.
+
+### Independent audit anchoring, freshness and readiness from historical #1203–#1207 — 2026-12-15
+
+The active branch now restores the independent `AuthorizationAuditAnchor` protocol and immutable checkpoint receipt, local-chain verification against an externally retained checkpoint, bounded checkpoint freshness checks (default 300 seconds with a 30-second future-skew allowance), and the one-shot `AuthorizationAuditCheckpointPublisher`. The publisher refuses to initialize a missing anchor, verifies existing history before publication, refreshes timestamps when the head is unchanged, advances newer heads, and verifies publication afterward. It creates no background threads or timers; deployment must schedule it externally.
+
+`ProductionSecurityContext` now requires an independent anchor and validates the durable local audit chain and checkpoint freshness during construction. It exposes repeatable `verify_audit_integrity()`. Strict API runtimes expose `GET /health/ready`, returning 200 only when audit integrity is valid and 503 with a generic response when the checkpoint is unavailable, stale or mismatched. The response is no-store.
+
+The protocol cannot prove an injected anchor is truly independent. Production must provide a separately administered durable service with monotonic publication, separate credentials/retention, external scheduling, alerting and operator-controlled initial checkpoint provisioning. In-memory anchors are test fixtures only. Readiness covers audit integrity, not the entire application.
