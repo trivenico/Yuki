@@ -22,6 +22,18 @@ class ProviderSetupTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
 
+    def test_offline_setup_saves_without_model_or_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            answers = iter(["offline"])
+            output = []
+            result = run_provider_setup(
+                input_fn=lambda _prompt: next(answers), output_fn=output.append, path=path,
+            )
+            self.assertEqual(result, 0)
+            self.assertEqual(yaml.safe_load(path.read_text(encoding="utf-8"))["provider"], "offline")
+            self.assertTrue(any("deterministic offline mode" in line for line in output))
+
     def test_saves_hybrid_provider_with_local_model_only(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.yaml"
