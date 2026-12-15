@@ -1,10 +1,13 @@
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import core.config as config_module
+import main as launcher
 from core.config import load_config
 from core.portable_paths import config_path, data_root
 
@@ -43,9 +46,34 @@ class CliPackagingTests(unittest.TestCase):
         metadata = Path(__file__).resolve().parents[1] / "pyproject.toml"
         content = metadata.read_text(encoding="utf-8")
         self.assertIn('name = "yuki-ai-assistant"', content)
-        self.assertIn('yuki = "yuki_cli:main"', content)
+        self.assertIn('yuki = "main:main"', content)
+        self.assertIn('"api*"', content)
+        self.assertIn('"main"', content)
+        self.assertIn('"integrated_terminal"', content)
         self.assertIn('"yuki_cli"', content)
         self.assertIn('core = ["default_config.yaml"]', content)
+
+    def test_cli_dispatch_is_lazy_and_returns_cli_exit_code(self):
+        run_cli = Mock(return_value=7)
+        with patch.dict(sys.modules, {"yuki_cli": SimpleNamespace(run_cli=run_cli)}):
+            self.assertEqual(launcher.main(["doctor"]), 7)
+        run_cli.assert_called_once_with(["doctor"])
+
+    def test_terminal_dispatch_is_lazy_and_preserves_legacy_surface(self):
+        terminal_main = Mock()
+        with patch.dict(sys.modules, {"integrated_terminal": SimpleNamespace(main=terminal_main)}):
+            self.assertEqual(launcher.main([]), 0)
+        terminal_main.assert_called_once_with()
+
+    def test_launcher_imports_without_loading_optional_runtime_modules(self):
+        # The canonical entrypoint is intentionally limited to stdlib imports;
+        # selecting a surface is what loads its optional implementation.
+        source = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn("from companion", source)
+        self.assertNotIn("from voice", source)
+        self.assertNotIn("from defense", source)
+        self.assertIn("from integrated_terminal import main", source)
+        self.assertIn("from yuki_cli import run_cli", source)
 
 
 if __name__ == "__main__":
