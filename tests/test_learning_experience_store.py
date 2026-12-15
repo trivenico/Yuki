@@ -30,6 +30,9 @@ class ExperienceStoreTests(unittest.TestCase):
         self.assertEqual(summary["total"], 1)
         self.assertEqual(summary["training_eligible_signals"], 0)
         self.assertEqual(summary["by_task_type"]["coding"]["success"], 1)
+        self.assertEqual(summary["human_feedback"]["rating_count"], 1)
+        self.assertEqual(summary["human_feedback"]["average_rating"], 5.0)
+        self.assertEqual(summary["human_feedback"]["rating_distribution"]["5"], 1)
 
     def test_training_eligibility_requires_explicit_second_consent(self):
         self.store.record(
