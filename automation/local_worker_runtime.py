@@ -23,6 +23,7 @@ from automation.worker_supervisor import WorkerSupervisor
 from automation.workflow_store import WorkflowRunStore
 from automation.provider_health import ProviderHealthStore
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
+from core.portable_paths import ensure_private_directory
 
 LOCAL_OPERATOR_ACTOR = "local-operator"
 WORKER_SERVICE_ACTOR = "yuki-worker-service"
@@ -77,8 +78,7 @@ def build_local_worker_runtime(
         raise TypeError("provider_health_store must be a ProviderHealthStore")
     if provider_health_store is not None and provider_manager is None:
         raise ValueError("provider_health_store requires provider_manager.")
-    root = Path(workspace).expanduser()
-    root.mkdir(parents=True, exist_ok=True)
+    root = ensure_private_directory(Path(workspace).expanduser())
     if type(max_tasks_per_cycle) is not int or not 1 <= max_tasks_per_cycle <= 10:
         raise ValueError("max_tasks_per_cycle must be between 1 and 10.")
     if type(max_workers) is not int or not 1 <= max_workers <= 4:
