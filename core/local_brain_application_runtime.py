@@ -16,7 +16,7 @@ from automation.specialist_catalog import SpecialistIntentPlanner
 from core.brain_runtime import BrainRuntime
 from core.config import load_config
 from core.planner import Planner
-from core.resource_lifecycle import ResourceLifecycle
+from core.resource_lifecycle import ResourceLifecycle, rollback_resources
 from core.provider_application_runtime import (
     ProviderApplicationRuntime,
     build_provider_application_runtime,
@@ -122,17 +122,11 @@ def build_local_brain_application_runtime(
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
         brain = BrainRuntime(planner, workers)
         return LocalBrainApplicationRuntime(provider_runtime, workers, brain)
-    except Exception:
-        # Workers are created after the provider and borrow it. If any later
-        # composition step fails, stop the supervisor before releasing provider
-        # resources. Cleanup failures must not hide the original startup error.
-        if workers is not None:
-            try:
-                workers.supervisor.close()
-            except Exception:
-                pass
-        try:
-            provider_runtime.close()
-        except Exception:
-            pass
+    except Exception as startup_error:
+        # Workers borrow the provider: reverse-order rollback stops workers first.
+        # Failed closes remain attached to the original exception for retry.
+        resources = (provider_runtime,) if workers is None else (
+            provider_runtime, workers.supervisor,
+        )
+        rollback_resources(startup_error, resources)
         raise
