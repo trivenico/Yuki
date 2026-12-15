@@ -800,8 +800,13 @@ class WorkflowRunStore:
     def append_task_event(
         self, task_id: str, *, kind: str, actor_id: str,
         payload: dict[str, Any], expected_version: int,
+        expected_lease_owner: str | None = None,
     ):
-        """Atomically append a bounded task event and increment the task version."""
+        """Atomically append a bounded task event and increment the task version.
+
+        When supplied, the lease owner and expiry are rechecked inside this same
+        transaction so progress/artifact events cannot race lease expiry or reclaim.
+        """
         from automation.task_runtime import TaskEvent, _EVENT_KINDS
         if kind not in _EVENT_KINDS:
             raise ValueError("Unknown task event kind.")
@@ -820,6 +825,16 @@ class WorkflowRunStore:
                 raise KeyError("task not found.")
             if row["version"] != expected_version:
                 raise WorkflowConflict("task version changed; reload before appending an event.")
+            if expected_lease_owner is not None:
+                if (not isinstance(expected_lease_owner, str) or not expected_lease_owner.strip()
+                        or row["state"] != "running" or row["lease_owner"] != expected_lease_owner):
+                    raise WorkflowConflict("worker lease is no longer owned by this worker.")
+                try:
+                    lease_expiry = datetime.fromisoformat(row["lease_expires_at"] or "")
+                except (TypeError, ValueError):
+                    raise WorkflowConflict("worker lease expiry is invalid.") from None
+                if lease_expiry.tzinfo is None or lease_expiry <= datetime.now(timezone.utc):
+                    raise WorkflowConflict("worker lease has expired.")
             if row["state"] in _TERMINAL:
                 expected_terminal_event = {
                     "succeeded": "task.completed",
