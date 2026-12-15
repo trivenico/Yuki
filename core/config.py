@@ -198,8 +198,8 @@ def load_config(path=None):
     if not isinstance(execution_worker_id, str) or not execution_worker_id.strip() or len(execution_worker_id) > 220:
         raise RuntimeError("sandbox_execution_worker_id must be non-empty and at most 220 characters.")
     provider = os.environ.get("YUKI_PROVIDER", str(raw.get("provider", "openai"))).strip().lower()
-    if provider not in {"openai", "ollama", "unsloth", "gemini", "hybrid"}:
-        raise RuntimeError("provider must be one of: openai, ollama, unsloth, gemini, hybrid.")
+    if provider not in {"offline", "openai", "ollama", "unsloth", "gemini", "hybrid"}:
+        raise RuntimeError("provider must be one of: offline, openai, ollama, unsloth, gemini, hybrid.")
     unsloth_model = os.environ.get("YUKI_UNSLOTH_MODEL", str(raw.get("unsloth_model", ""))).strip()
     if len(unsloth_model) > 120:
         raise RuntimeError("unsloth_model must be at most 120 characters.")
