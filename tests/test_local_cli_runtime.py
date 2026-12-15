@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from core.local_cli_runtime import build_local_conversation_runtime
@@ -72,7 +73,7 @@ class LocalCliRuntimeTests(unittest.TestCase):
             raise OSError("provider cleanup failed")
         provider.close = fail_close
         with self.assertRaisesRegex(RuntimeError, "agent setup failed"):
-            with unittest.mock.patch(
+            with patch(
                 "core.local_cli_runtime.ProviderAgentAdapter",
                 side_effect=RuntimeError("agent setup failed"),
             ):
