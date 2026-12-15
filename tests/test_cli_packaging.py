@@ -43,9 +43,17 @@ class CliPackagingTests(unittest.TestCase):
         metadata = Path(__file__).resolve().parents[1] / "pyproject.toml"
         content = metadata.read_text(encoding="utf-8")
         self.assertIn('name = "yuki-ai-assistant"', content)
-        self.assertIn('yuki = "yuki_cli:main"', content)
+        self.assertIn('yuki = "main:main"', content)
+        self.assertIn('"main"', content)
         self.assertIn('"yuki_cli"', content)
         self.assertIn('core = ["default_config.yaml"]', content)
+
+    def test_main_is_the_canonical_cli_dispatcher(self):
+        entrypoint = Path(__file__).resolve().parents[1] / "main.py"
+        content = entrypoint.read_text(encoding="utf-8")
+        self.assertIn("def main(argv=None):", content)
+        self.assertIn("from yuki_cli import run_cli", content)
+        self.assertIn("_run_integrated_terminal()", content)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import shlex
+import sys
 
 from companion import DEFAULT_PERSONA
 from companion.memory import MemoryStore
@@ -107,7 +108,7 @@ No model-directed tool execution or autonomous project editing is enabled. AI an
 """)
 
 
-def main():
+def _run_integrated_terminal():
     config = load_config()
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
@@ -539,5 +540,20 @@ def main():
             print("Yuki > No live LLM is connected yet. Use /help for supported commands.")
 
 
+def main(argv=None):
+    """Canonical Yuki launcher.
+
+    With no arguments, retain the integrated guarded terminal. With CLI
+    arguments, delegate to the persistent, packaged command interface.
+    All supported launch surfaces therefore share this startup module.
+    """
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments:
+        from yuki_cli import run_cli
+        return run_cli(arguments)
+    _run_integrated_terminal()
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
