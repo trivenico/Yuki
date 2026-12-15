@@ -160,6 +160,15 @@ def build_conversation_runtime(
             raise ValueError("production_specialist_coordinator_requires_shared_central_authorization")
         if sandbox_execution_runtime is not None:
             raise ValueError("production_sandbox_runtime_requires_shared_central_authorization")
+        if any(value is not None for value in (
+            tools_for_user, memory_for_owner, memory_consent_store, learning_service,
+            device_pairing, inference_jobs, income_opportunities, oauth_connections,
+            oauth_disconnect_service_for_provider, oauth_authorization_service_for_provider,
+            oauth_provider_catalog, prepared_oauth_provider_registry, evaluation_service,
+            agent_manifest_store, agent_health_store, agent_activation_registry,
+            agent_deployment_supervisor, specialist_tool_audit_store, event_inbox_store,
+        )):
+            raise ValueError("production_runtime_feature_requires_shared_central_authorization")
         trusted_loop_factory = agent_loop_for_owner
 
         def agent_loop_for_owner(owner_id: str) -> AgentExecutionLoop:
