@@ -94,24 +94,42 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
     def test_close_delegates_to_provider_owner(self):
         provider_runtime = Mock()
         provider_runtime.closed = False
+        workers = self._workers()
         runtime = LocalBrainApplicationRuntime(
-            provider_runtime, self._workers(),
-            BrainRuntime(
-                Mock(), self._workers()
-            ),
+            provider_runtime, workers,
+            BrainRuntime(Mock(), self._workers()),
         )
         runtime.close()
-        runtime.workers.supervisor.close.assert_called_once_with()
+        workers.supervisor.close.assert_called_once_with()
         provider_runtime.close.assert_called_once_with()
+        self.assertTrue(runtime.closed)
 
-    def test_provider_is_unavailable_after_runtime_closes(self):
+    def test_all_service_access_is_rejected_after_application_close(self):
+        provider_runtime = Mock()
+        provider_runtime.closed = False
+        workers = self._workers()
+        runtime = LocalBrainApplicationRuntime(
+            provider_runtime, workers, BrainRuntime(Mock(), workers),
+        )
+        runtime.close()
+        for access in (
+            lambda: runtime.provider,
+            lambda: runtime.provider_runtime,
+            lambda: runtime.workers,
+            lambda: runtime.brain,
+        ):
+            with self.subTest(access=access):
+                with self.assertRaisesRegex(
+                    RuntimeError, "local_brain_application_runtime_closed"
+                ):
+                    access()
+
+    def test_provider_is_unavailable_after_provider_runtime_closes(self):
         provider_runtime = Mock()
         provider_runtime.closed = True
         runtime = LocalBrainApplicationRuntime(
             provider_runtime, self._workers(),
-            BrainRuntime(
-                Mock(), self._workers()
-            ),
+            BrainRuntime(Mock(), self._workers()),
         )
         with self.assertRaisesRegex(RuntimeError, "local_brain_application_runtime_closed"):
             _ = runtime.provider
