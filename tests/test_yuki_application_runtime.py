@@ -14,6 +14,26 @@ from core.yuki_application_runtime import (
 
 
 class YukiApplicationRuntimeTests(unittest.TestCase):
+    def test_factory_secures_missing_workspace_components_before_brain_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "private-parent" / "workspace"
+            startup_error = RuntimeError("stop after workspace setup")
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                side_effect=startup_error,
+            ) as build_brain:
+                with self.assertRaisesRegex(RuntimeError, "stop after workspace setup"):
+                    build_yuki_application_runtime({
+                        "workspace": str(workspace),
+                        "max_agent_steps": 4,
+                    })
+
+            build_brain.assert_called_once()
+            self.assertTrue(workspace.is_dir())
+            if os.name == "posix":
+                self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(workspace.parent.stat().st_mode & 0o777, 0o700)
+
     def _brain_runtime(self, events=None):
         events = events if events is not None else []
         provider = SimpleNamespace(generate_chat=Mock(return_value={"text": "hello", "tool_calls": {"tool_calls": []}}))
