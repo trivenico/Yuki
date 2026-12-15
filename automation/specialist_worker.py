@@ -422,6 +422,7 @@ class SpecialistTaskWorker:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
+                expected_lease_generation=claimed.lease_generation,
                 error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
                 learning_owner_id=owner_id,
             )
@@ -429,6 +430,7 @@ class SpecialistTaskWorker:
         heartbeat_stop = Event()
         heartbeat_lock = Lock()
         heartbeat_version = [claimed.version]
+        heartbeat_generation = [claimed.lease_generation]
         heartbeat_failed = [False]
 
         def renew_while_running() -> None:
@@ -438,9 +440,11 @@ class SpecialistTaskWorker:
                         renewed = self.runtime.renew_lease(
                             actor_id=self.service_actor_id, task_id=claimed.run_id,
                             worker_id=self.worker_id, expected_version=heartbeat_version[0],
+                            expected_lease_generation=heartbeat_generation[0],
                             lease_seconds=self.lease_seconds,
                         )
                         heartbeat_version[0] = renewed.version
+                        heartbeat_generation[0] = renewed.lease_generation
                 except Exception:
                     heartbeat_failed[0] = True
                     heartbeat_stop.set()
@@ -477,6 +481,7 @@ class SpecialistTaskWorker:
             return self.runtime.complete(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
+                expected_lease_generation=heartbeat_generation[0],
                 result=envelope, learning_owner_id=owner_id,
             )
         except Exception:
@@ -490,6 +495,7 @@ class SpecialistTaskWorker:
             return self.runtime.fail(
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=current.version, worker_id=self.worker_id,
+                expected_lease_generation=heartbeat_generation[0],
                 error_code="specialist_handler_failed",
                 learning_owner_id=owner_id,
             )
