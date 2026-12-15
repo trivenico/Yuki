@@ -59,26 +59,15 @@ class HybridProvider:
         return self.local_provider.generate(prompt)
 
     def generate_for(self, task: str, prompt: str) -> str:
-        if self._closed:
-            raise RuntimeError("Hybrid provider is closed.")
+        """Compatibility entry point that is deliberately local-only.
+
+        Task allowlists alone are not proof of public data or user consent.
+        Call generate_classified() with trusted classification and explicit
+        per-task consent when a cloud route is genuinely authorized.
+        """
         if not isinstance(task, str) or not task.strip():
             raise ValueError("A task name is required.")
-        task_key = task.strip().lower()
-        if task_key in self.cloud_tasks:
-            if self.cloud_provider is None:
-                raise RuntimeError("This task is cloud-routed but no cloud provider is configured.")
-            try:
-                if self.cloud_provider.is_available() is not True:
-                    raise RuntimeError("Cloud provider is not available.")
-            except Exception as exc:
-                raise RuntimeError("Cloud provider is not available.") from exc
-            return self.cloud_provider.generate(prompt)
-        try:
-            if self.local_provider.is_available() is not True:
-                raise RuntimeError("Local provider is not available; cloud fallback is disabled.")
-        except Exception as exc:
-            raise RuntimeError("Local provider is not available; cloud fallback is disabled.") from exc
-        return self.local_provider.generate(prompt)
+        return self.generate(prompt)
 
     def generate_classified(
         self,
