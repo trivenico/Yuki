@@ -744,3 +744,10 @@ A follow-up source audit found that the earlier retryable rollback integration w
 - Regression tests inject one-time cleanup failures, verify the original startup exception remains the raised exception, and retry the attached lifecycle to finish cleanup.
 
 The API runtime rollback path was also converted in the preceding pass. These are source changes pending exact-head CI; they do not establish that all factories or all resources have complete lifecycle ownership. Continue auditing factories and constructor failure points rather than relying on imports or documentation claims as proof.
+
+
+## API launcher ownership boundary audit — 2026-12-15
+
+A further lifecycle audit found that `api/launcher.py` still swallowed cleanup failures and that naive adoption of the shared rollback helper could double-close the provider after `api/runtime.py` had already accepted ownership. The launcher now uses retryable rollback for resources it still owns; the API runtime marks exceptions after its owned-resource rollback boundary so the launcher does not close those resources a second time. The launcher no longer treats `BuiltInAuthService` as a closeable resource (it has no close contract). Regression coverage checks retryable cleanup before API ownership transfer and verifies the transfer/rollback marker on API composition failure.
+
+This marker is an internal ownership handoff signal, not a general-purpose resource protocol. Keep it scoped to this launcher/API boundary and revisit if startup composition is refactored into a typed ownership-transfer abstraction. Exact-head CI is required before considering the change validated.
