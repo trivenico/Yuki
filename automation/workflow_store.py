@@ -90,6 +90,7 @@ class WorkflowRun:
     attempts: int
     lease_owner: str | None
     lease_expires_at: str | None
+    lease_generation: str | None
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
@@ -122,6 +123,7 @@ class WorkflowRunStore:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     lease_owner TEXT,
                     lease_expires_at TEXT,
+                    lease_generation TEXT,
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
@@ -130,7 +132,7 @@ class WorkflowRunStore:
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
-            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_hash"):
+            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_hash", "lease_generation"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_workflow_runs_owner_created ON workflow_runs(owner_hash, created_at, run_id)")
@@ -214,6 +216,7 @@ class WorkflowRunStore:
             attempts=row["attempts"],
             lease_owner=row["lease_owner"],
             lease_expires_at=row["lease_expires_at"],
+            lease_generation=row["lease_generation"],
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
@@ -321,6 +324,7 @@ class WorkflowRunStore:
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        lease_generation = secrets.token_urlsafe(24)
         with self._connect() as db:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
@@ -354,9 +358,9 @@ class WorkflowRunStore:
             updated = db.execute("""
                 UPDATE workflow_runs SET state='running', updated_at=?,
                     version=version+1, attempts=attempts+1, lease_owner=?,
-                    lease_expires_at=?
+                    lease_expires_at=?, lease_generation=?
                 WHERE run_id=? AND version=? AND state='queued'
-            """, (now, worker_id.strip(), lease_expires, row["run_id"], row["version"]))
+            """, (now, worker_id.strip(), lease_expires, lease_generation, row["run_id"], row["version"]))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run was claimed concurrently.")
             claimed = db.execute(
@@ -378,6 +382,7 @@ class WorkflowRunStore:
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
+        lease_generation = secrets.token_urlsafe(24)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -392,10 +397,10 @@ class WorkflowRunStore:
             if not row["lease_expires_at"] or row["lease_expires_at"] < now:
                 raise WorkflowConflict("expired workflow lease cannot be renewed.")
             updated = db.execute("""
-                UPDATE workflow_runs SET lease_expires_at=?, updated_at=?, version=version+1
+                UPDATE workflow_runs SET lease_expires_at=?, lease_generation=?, updated_at=?, version=version+1
                 WHERE run_id=? AND version=? AND state='running'
                     AND lease_owner=? AND lease_expires_at>=?
-            """, (lease_expires, now, run_id, expected_version, worker_id, now))
+            """, (lease_expires, lease_generation, now, run_id, expected_version, worker_id, now))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow lease changed concurrently or expired.")
             renewed = db.execute(
@@ -529,6 +534,7 @@ class WorkflowRunStore:
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat() if to_state == "running" else None
+        lease_generation = secrets.token_urlsafe(24) if to_state == "running" else None
         with self._connect() as db:
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
@@ -536,6 +542,12 @@ class WorkflowRunStore:
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
+            if expected_lease_owner is not None:
+                if (current.state != "running" or current.lease_owner != expected_lease_owner
+                        or not current.lease_expires_at or current.lease_expires_at < now):
+                    raise WorkflowConflict("worker lease is no longer active.")
+                if expected_lease_generation is not None and current.lease_generation != expected_lease_generation:
+                    raise WorkflowConflict("worker lease generation changed.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
@@ -549,11 +561,11 @@ class WorkflowRunStore:
             updated = db.execute("""
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
                     updated_at=?, version=version+1, attempts=?, lease_owner=?,
-                    lease_expires_at=?
+                    lease_expires_at=?, lease_generation=?
                 WHERE run_id=? AND version=?
             """, (
                 to_state, result_json, error_code, now, attempts, lease_owner,
-                lease_expires, run_id, expected_version
+                lease_expires, lease_generation, run_id, expected_version
             ))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
@@ -736,6 +748,7 @@ class WorkflowRunStore:
         result: dict[str, Any] | list[Any] | None = None,
         error_code: str | None = None,
         expected_lease_owner: str | None = None,
+        expected_lease_generation: str | None = None,
     ) -> WorkflowRun:
         """Commit a state transition and its audit event atomically."""
         if to_state not in _STATES:
@@ -774,7 +787,8 @@ class WorkflowRunStore:
                 raise WorkflowTransitionError(f"transition {current.state!r} -> {to_state!r} is not allowed.")
             updated = db.execute("""
                 UPDATE workflow_runs SET state=?, result_json=?, error_code=?,
-                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL
+                    updated_at=?, version=version+1, lease_owner=NULL, lease_expires_at=NULL,
+                    lease_generation=NULL
                 WHERE run_id=? AND version=?
             """, (to_state, result_json, error_code, now, run_id, expected_version))
             if updated.rowcount != 1:
@@ -791,6 +805,7 @@ class WorkflowRunStore:
         self, task_id: str, *, kind: str, actor_id: str,
         payload: dict[str, Any], expected_version: int,
         expected_lease_owner: str | None = None,
+        expected_lease_generation: str | None = None,
     ):
         """Atomically append a bounded task event and increment the task version.
 
@@ -825,6 +840,8 @@ class WorkflowRunStore:
                     raise WorkflowConflict("worker lease expiry is invalid.") from None
                 if lease_expiry.tzinfo is None or lease_expiry <= datetime.now(timezone.utc):
                     raise WorkflowConflict("worker lease has expired.")
+                if expected_lease_generation is not None and row["lease_generation"] != expected_lease_generation:
+                    raise WorkflowConflict("worker lease generation changed.")
             if row["state"] in _TERMINAL:
                 expected_terminal_event = {
                     "succeeded": "task.completed",
