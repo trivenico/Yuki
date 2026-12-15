@@ -24,3 +24,11 @@ The SQLite state backend is intentionally single-host only. The verifier/issuer 
 A fail-closed `AuthorizationGateway` now evaluates typed requests and requires an audit callback. The gateway is composed into guarded tool dispatch and optionally into TaskRuntime. TaskRuntime resolves an actor to a host-provided Principal and rejects any mismatch between the actor identifier and principal ID. The gateway records decisions before the guarded handler or task mutation proceeds, and audit failure denies the operation.
 
 The audit writer is an injected dependency; current tests use in-memory callbacks. This does not yet satisfy production durable-audit requirements. Central authorization is not yet mandatory across all API, CLI, worker, MCP, coordinator and approval entrypoints. Exact policy-revision pinning and independently anchored audit remain required. Existing compatibility authorization callbacks remain available for local migration and must not be used as proof of production readiness.
+
+## Lease-bound delegation and revocation fencing — 2026-12-15
+
+The integration branch includes a SQLite-backed DelegationAuthority with task, tenant, agent, lease-generation and scope-bound grants; bounded parent chains; expiry; revocation; and lifecycle events. DelegationAuthority and WorkflowRunStore must share one SQLite database file when used for protected task mutations.
+
+TaskRuntime optionally verifies signed workload credentials against a delegation grant. It repeats the delegation chain check inside the same BEGIN IMMEDIATE transaction as progress/artifact writes, lease renewal, completion and failure. This closes the preflight-to-mutation revocation race for a single-host SQLite deployment. The preflight verification event remains durable; the in-transaction event commits or rolls back with the task write.
+
+Strict enforcement is opt-in and must be enabled explicitly in production composition with `require_workload_delegation=True`. The normal local compatibility runtime does not authenticate a worker cryptographically. This SQLite design is single-host and does not provide multi-host coordination or independent audit anchoring.
