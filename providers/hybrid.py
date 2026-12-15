@@ -49,7 +49,14 @@ class HybridProvider:
 
     def generate(self, prompt: str) -> str:
         """Default route is local; callers must opt in to a named cloud task."""
-        return self.generate_for("general", prompt)
+        if self._closed:
+            raise RuntimeError("Hybrid provider is closed.")
+        try:
+            if self.local_provider.is_available() is not True:
+                raise RuntimeError("Local provider is not available; cloud fallback is disabled.")
+        except Exception as exc:
+            raise RuntimeError("Local provider is not available; cloud fallback is disabled.") from exc
+        return self.local_provider.generate(prompt)
 
     def generate_for(self, task: str, prompt: str) -> str:
         if self._closed:
