@@ -40,18 +40,41 @@ class LocalBrainApplicationRuntime:
             raise TypeError("brain must be a BrainRuntime")
         if not callable(getattr(workers.supervisor, "close", None)):
             raise TypeError("worker supervisor must expose close()")
-        self.provider_runtime = provider_runtime
-        self.workers = workers
-        self.brain = brain
+        self._provider_runtime = provider_runtime
+        self._workers = workers
+        self._brain = brain
         # Worker cycles borrow the provider; drain them before provider teardown.
         self._lifecycle = ResourceLifecycle((provider_runtime,))
+
+    def _ensure_open(self) -> None:
+        if self._lifecycle.closed:
+            raise RuntimeError("local_brain_application_runtime_closed")
+
+    @property
+    def provider_runtime(self) -> ProviderApplicationRuntime:
+        """Return the owned provider runtime while this application is open."""
+        self._ensure_open()
+        return self._provider_runtime
+
+    @property
+    def workers(self) -> LocalWorkerRuntime:
+        """Return worker services while their owning application is open."""
+        self._ensure_open()
+        return self._workers
+
+    @property
+    def brain(self) -> BrainRuntime:
+        """Return the Brain service while its owning application is open."""
+        self._ensure_open()
+        return self._brain
 
     @property
     def provider(self) -> Any:
         """Return the currently selected provider as a borrowed resource."""
-        if self.provider_runtime.closed:
+        self._ensure_open()
+        if self._provider_runtime.closed:
             raise RuntimeError("local_brain_application_runtime_closed")
-        return self.provider_runtime.adapter.provider
+        return self._provider_runtime.adapter.provider
 
     @property
     def closed(self) -> bool:
@@ -59,7 +82,7 @@ class LocalBrainApplicationRuntime:
 
     def close(self) -> None:
         """Drain active worker cycles before releasing the shared provider."""
-        self._lifecycle.close(before_close=self.workers.supervisor.close)
+        self._lifecycle.close(before_close=self._workers.supervisor.close)
 
 
 def build_local_brain_application_runtime(
