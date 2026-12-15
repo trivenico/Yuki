@@ -117,6 +117,15 @@ def build_parser() -> argparse.ArgumentParser:
     intelligence_commands = intelligence.add_subparsers(dest="intelligence_command", required=True)
     intelligence_commands.add_parser("status", help="Show read-only intelligence, provider and resource status")
 
+    learning = sub.add_parser("learning", help="Manage explicit local learning consent and feedback")
+    learning_commands = learning.add_subparsers(dest="learning_command", required=True)
+    learning_commands.add_parser("status", help="Show learning consent and aggregate-only status")
+    learning_commands.add_parser("enable", help="Enable local outcome learning after confirmation")
+    learning_commands.add_parser("training-enable", help="Separately opt eligible signals into future reviewed offline training")
+    learning_commands.add_parser("training-disable", help="Revoke model-training consent and erase collected signals")
+    learning_commands.add_parser("disable", help="Revoke all learning consent and erase collected signals")
+    learning_commands.add_parser("delete", help="Erase local learning signals after confirmation")
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -381,6 +390,75 @@ def run_cli(
     password_input: Callable[[str], str] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.command == "learning":
+        try:
+            from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+            from learning.service import OwnerLearningService
+
+            config = config_loader()
+            workspace_value = config.get("workspace") if isinstance(config, dict) else None
+            if not isinstance(workspace_value, (str, Path)) or not str(workspace_value).strip():
+                raise ValueError("A configured local workspace is required.")
+            workspace = Path(workspace_value).expanduser()
+            workspace.mkdir(parents=True, exist_ok=True)
+            service = OwnerLearningService(workspace / "learning")
+            owner_id = LOCAL_OPERATOR_ACTOR
+            if args.learning_command == "status":
+                _write_json({
+                    "consent": service.get_consent(owner_id),
+                    "experience": service.summary(owner_id),
+                    "preferences": service.preference_summary(owner_id),
+                    "trains_models": False,
+                }, output_fn)
+                return 0
+
+            prompts = {
+                "enable": "Enable local task-outcome and preference learning? No prompts or conversation text will be stored. [y/N] ",
+                "training-enable": "Separately allow consented signals to be eligible for a future reviewed offline training export? This does not train models now. [y/N] ",
+                "training-disable": "Revoke model-training consent and erase collected learning signals? [y/N] ",
+                "disable": "Disable all learning and erase collected learning signals? [y/N] ",
+                "delete": "Permanently erase this local operator's learning signals? [y/N] ",
+            }
+            confirmation = input_fn(prompts[args.learning_command])
+            approved = isinstance(confirmation, str) and confirmation.strip().lower() in {"y", "yes"}
+            if not approved:
+                output_fn("Yuki: Learning settings were not changed.")
+                return 2
+
+            current = service.get_consent(owner_id)
+            if args.learning_command == "enable":
+                result = service.set_consent(
+                    owner_id, local_learning=True, model_training=False, confirm=True,
+                )
+            elif args.learning_command == "training-enable":
+                if not current["local_learning"]:
+                    output_fn("Yuki: Enable local learning first; training consent is separate.")
+                    return 2
+                result = service.set_consent(
+                    owner_id, local_learning=True, model_training=True, confirm=True,
+                )
+            elif args.learning_command == "training-disable":
+                result = service.set_consent(
+                    owner_id, local_learning=current["local_learning"],
+                    model_training=False, confirm=True,
+                )
+            elif args.learning_command == "disable":
+                result = service.set_consent(
+                    owner_id, local_learning=False, model_training=False, confirm=True,
+                )
+            else:
+                service.delete_all(owner_id)
+                result = current
+            _write_json({
+                "consent": result,
+                "learning_data_erased": args.learning_command in {"training-disable", "disable", "delete"},
+                "trains_models": False,
+            }, output_fn)
+            return 0
+        except Exception as exc:
+            output_fn(f"Yuki learning operation failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "intelligence" and args.intelligence_command == "status":
         try:
