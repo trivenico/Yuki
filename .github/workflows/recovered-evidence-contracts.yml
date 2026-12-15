@@ -4,9 +4,11 @@ on:
   pull_request:
     paths:
       - "automation/execution_evidence_stager.py"
+      - "automation/task_runtime.py"
       - "automation/successor_review_manifest.py"
       - "automation/successor_review_evidence_verifier.py"
       - "tests/test_execution_evidence_stager.py"
+      - "tests/test_task_runtime.py"
       - "tests/test_successor_review_evidence_verifier.py"
       - "core/sqlite_file_security.py"
       - ".github/workflows/recovered-evidence-contracts.yml"
@@ -45,4 +47,5 @@ jobs:
       - name: Run recovered evidence contract tests
         run: |
           python -m unittest discover -s tests -p "test_execution_evidence_stager.py" -v
+          python -m unittest discover -s tests -p "test_task_runtime.py" -v
           python -m unittest discover -s tests -p "test_successor_review_evidence_verifier.py" -v
