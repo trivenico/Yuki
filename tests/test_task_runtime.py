@@ -342,6 +342,26 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual(unchanged.version, claimed.version)
         self.assertIsNone(unchanged.error_code)
 
+    def test_store_terminal_transition_rechecks_live_lease_atomically(self):
+        task = self.create("atomic-expired-lease")
+        claimed = self.claim(task)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE workflow_runs SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE run_id=?",
+                (task.task_id,),
+            )
+        with self.assertRaises(WorkflowConflict):
+            self.store.transition_with_event(
+                task.task_id, expected_version=claimed.version, to_state="failed",
+                error_code="provider_error", event_kind="task.failed", actor_id="alice",
+                event_payload={"error_code": "provider_error", "state_version": claimed.version + 1},
+                expected_lease_owner="worker-a",
+            )
+        unchanged = self.store.get(task.task_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.version, claimed.version)
+        self.assertEqual(unchanged.lease_owner, "worker-a")
+
     def test_cancel_is_versioned_and_terminal(self):
         task = self.create()
         cancelled = self.runtime.cancel(actor_id="alice", task_id=task.task_id,
