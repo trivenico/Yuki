@@ -76,7 +76,7 @@ class HybridProvider:
         *,
         data_classification: str,
         cloud_consent: bool = False,
-        required_capabilities=(),
+        required_capabilities=("text",),
         local_capabilities=("text",),
         cloud_capabilities=("text",),
     ) -> str:
