@@ -56,6 +56,7 @@ class AgentTaskJournal:
         current = self.task_runtime.get(actor_id=self.actor_id, task_id=self.task_id)
         self._assert_active_lease(current)
         self._version = current.version
+        self._lease_generation = current.lease_generation
 
     def _assert_active_lease(self, task: Any) -> None:
         if task.state != "running" or task.lease_owner != self.worker_id:
@@ -97,6 +98,7 @@ class AgentTaskJournal:
             actor_id=self.actor_id,
             task_id=self.task_id,
             expected_version=self._version,
+            expected_lease_generation=self._lease_generation,
             worker_id=self.worker_id,
             message=message[:1000],
             percent=percent,
@@ -115,10 +117,12 @@ class AgentTaskJournal:
             task_id=self.task_id,
             worker_id=self.worker_id,
             expected_version=self._version,
+            expected_lease_generation=self._lease_generation,
             lease_seconds=lease_seconds,
             workload_credential=self._credential("task:lease:renew"),
         )
         self._version = current.version
+        self._lease_generation = current.lease_generation
         return self._version
 
     @property
