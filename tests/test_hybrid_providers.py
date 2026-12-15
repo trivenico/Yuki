@@ -37,13 +37,13 @@ class Response:
 
 
 class HybridProviderTests(unittest.TestCase):
-    def test_defaults_to_local_and_only_named_tasks_route_to_cloud(self):
+    def test_legacy_task_entry_point_is_local_only_even_when_allowlisted(self):
         local, cloud = FakeProvider("local"), FakeProvider("cloud")
         router = HybridProvider(local, cloud, cloud_tasks={"summarize_public_page"})
         self.assertEqual(router.generate("private notes"), "local")
-        self.assertEqual(router.generate_for("summarize_public_page", "public text"), "cloud")
-        self.assertEqual(local.calls, ["private notes"])
-        self.assertEqual(cloud.calls, ["public text"])
+        self.assertEqual(router.generate_for("summarize_public_page", "possibly private text"), "local")
+        self.assertEqual(local.calls, ["private notes", "possibly private text"])
+        self.assertEqual(cloud.calls, [])
 
     def test_default_generate_stays_local_even_when_general_is_cloud_allowlisted(self):
         local, cloud = FakeProvider("local"), FakeProvider("cloud")
