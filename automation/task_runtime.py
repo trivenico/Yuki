@@ -394,8 +394,8 @@ class TaskRuntime:
         run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
-        if run.state != "running" or run.lease_owner != worker_id:
-            raise WorkflowTransitionError("progress requires the current running task lease.")
+        if run.state != "running":
+            raise WorkflowTransitionError("progress can only be recorded for a running task.")
         lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:progress")
         self.store.append_task_event(task_id, kind="task.progress", actor_id=actor,
                                      payload={"message": message.strip(), "percent": percent},
@@ -449,8 +449,8 @@ class TaskRuntime:
         run = self.store.get_for_owner(task_id, owner_id=actor)
         if run is None:
             raise KeyError("task not found.")
-        if run.state != "running" or run.lease_owner != worker_id:
-            raise WorkflowTransitionError("artifacts require the current running task lease.")
+        if run.state != "running":
+            raise WorkflowTransitionError("artifacts can only be attached to a running task.")
         lease_generation = self._verify_worker_credential(run, worker_id, workload_credential, "task:artifact")
         self.store.append_task_event(task_id, kind="task.artifact", actor_id=actor,
                                      payload={"artifact_type": artifact_type, "reference": reference.strip(),
