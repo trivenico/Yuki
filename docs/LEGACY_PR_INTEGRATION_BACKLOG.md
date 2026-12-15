@@ -852,3 +852,16 @@ The historical authorization work is a multi-stage dependency graph, not a set o
 **Recovery gate:** first reconcile the #1177–#1180 task lease API changes against the current task runtime and journal; then #1182–#1186 workload identity; then #1187–#1192 gateway/delegation and enforcement boundaries; then #1193–#1199 workers, provider and composition; finally #1200–#1207 publication/audit operations. Each stage needs its targeted tests and exact-head CI before the next dependent stage. Do not enable strict central authorization until the host supplies cryptographic workload identity issuance/verification, a non-no-op durable audit writer, trusted actor and worker resolvers, current policy revision, and a production composition root. The historical permission policy is explicitly MVP exact-action authorization, not a complete tenant/role/ABAC policy engine. SQLite delegation/audit stores are single-host and require separately controlled external anchoring for privileged-attacker resistance.
 
 This audit records dependencies and current gaps only. It does not claim the historical PRs are merged, tested, or deployed.
+
+### Task journal worker-lease enforcement — 2026-12-15
+
+A follow-up review found that task completion and failure were lease-fenced, but progress and artifact events only checked task state and optimistic version. The agent journal performed a lease check before calling the progress API, leaving a time-of-check/time-of-use gap and allowing the task facade to be called without a worker identity.
+
+The current integration branch now:
+- Requires an explicit worker_id for TaskRuntime.record_progress and record_artifact.
+- Passes the expected worker identity into the durable event append operation.
+- Rechecks running state, exact lease owner, and an unexpired timezone-aware lease inside the same SQLite BEGIN IMMEDIATE transaction that increments the task version and appends the event.
+- Binds AgentTaskJournal progress checkpoints to its configured worker ID.
+- Adds regression coverage for expired leases and a different worker attempting progress/artifact writes.
+
+This is a lease-consistency improvement, not cryptographic worker authentication. worker_id remains a caller-supplied identifier, so it must not be treated as a trusted workload identity. The historical #1181–#1186 identity-verification and lease-generation chain, followed by #1187+ gateway enforcement, remains a prerequisite before exposing task execution to untrusted or remote workers. Keep hosted execution fail-closed until the host supplies authenticated workload identity and authorization context.
