@@ -130,3 +130,13 @@ selection and grants, durable audit writes, a trusted mount-topology
 attestation, a pinned parser verifier, and per-request capability/schema
 exposure. The CLI schema commands are operational groundwork, not a claim that
 those host trust boundaries have been configured.
+
+
+The host dependency factory now also enforces the database prerequisites at
+composition time: PRAGMA user_version must equal schema version 4 and
+PRAGMA foreign_keys must be enabled on the caller-owned generation connection.
+This is checked independently of the CLI migration path, so an incorrectly
+configured connection cannot silently weaken referential-integrity guarantees.
+Regression tests cover both an outdated schema version and disabled foreign
+keys. This remains a prerequisite check, not a substitute for private database
+file permissions, trusted workspace selection, or per-request authorization.
