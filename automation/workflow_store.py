@@ -91,6 +91,7 @@ class WorkflowRun:
     lease_owner: str | None
     lease_expires_at: str | None
     lease_generation: str | None
+    approval_id: str | None
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
@@ -124,6 +125,7 @@ class WorkflowRunStore:
                     lease_owner TEXT,
                     lease_expires_at TEXT,
                     lease_generation TEXT,
+                    approval_id TEXT,
                     approved_by TEXT,
                     approved_at TEXT,
                     approval_digest TEXT,
@@ -132,7 +134,7 @@ class WorkflowRunStore:
                 )
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(workflow_runs)")}
-            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_hash", "lease_generation"):
+            for column in ("approved_by", "approved_at", "approval_digest", "approved_session_hash", "owner_hash", "lease_generation", "approval_id"):
                 if column not in columns:
                     db.execute("ALTER TABLE workflow_runs ADD COLUMN " + column + " TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_workflow_runs_owner_created ON workflow_runs(owner_hash, created_at, run_id)")
@@ -217,6 +219,7 @@ class WorkflowRunStore:
             lease_owner=row["lease_owner"],
             lease_expires_at=row["lease_expires_at"],
             lease_generation=row["lease_generation"],
+            approval_id=row["approval_id"],
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
@@ -287,11 +290,11 @@ class WorkflowRunStore:
             if row["state"] != "queued":
                 raise WorkflowTransitionError("only queued workflows can be approved.")
             updated = db.execute("""
-                UPDATE workflow_runs SET approved_by=?, approved_at=?,
+                UPDATE workflow_runs SET approval_id=?, approved_by=?, approved_at=?,
                     approval_digest=request_digest, approved_session_hash=?,
                     updated_at=?, version=version+1
                 WHERE run_id=? AND version=? AND state='queued'
-            """, (actor_id.strip(), now, session_hash, now, run_id, expected_version))
+            """, (approval_id, actor_id.strip(), now, session_hash, now, run_id, expected_version))
             if updated.rowcount != 1:
                 raise WorkflowConflict("workflow run changed concurrently.")
             return self._row(db.execute(
@@ -662,6 +665,7 @@ class WorkflowRunStore:
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        approval_id = secrets.token_urlsafe(24)
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
