@@ -76,7 +76,10 @@ class YukiConversationAPI:
         self.memory_service = memory_service
         if learning_service is not None and not all(
             callable(getattr(learning_service, name, None))
-            for name in ("get_consent", "set_consent", "summary", "insights", "delete_all")
+            for name in (
+                "get_consent", "set_consent", "summary", "insights", "delete_all",
+                "record_preference", "preference_summary",
+            )
         ):
             raise TypeError("learning_service must expose consent, summary and deletion operations.")
         self.learning_service = learning_service
@@ -244,6 +247,54 @@ class YukiConversationAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, summary)
+
+            if path == "/v1/learning/preferences" and method == "GET":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    summary = await asyncio.to_thread(
+                        self.learning_service.preference_summary, user
+                    )
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                return await self._respond(send, 200, summary)
+
+            if path == "/v1/learning/preferences" and method == "POST":
+                if self.learning_service is None:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                payload = await self._body(receive)
+                expected = {
+                    "task_type", "preferred_strategy", "rejected_strategy",
+                    "criterion", "confirm",
+                }
+                if (set(payload) != expected or payload.get("confirm") is not True
+                        or any(not isinstance(payload.get(key), str)
+                               for key in ("task_type", "preferred_strategy",
+                                           "rejected_strategy", "criterion"))
+                        or any(len(payload[key]) > 64 for key in (
+                            "task_type", "preferred_strategy",
+                            "rejected_strategy", "criterion",
+                        ))):
+                    return await self._respond(send, 400, {
+                        "error": "explicit_preference_feedback_required"
+                    })
+                try:
+                    recorded = await asyncio.to_thread(
+                        self.learning_service.record_preference, user,
+                        task_type=payload["task_type"],
+                        preferred_strategy=payload["preferred_strategy"],
+                        rejected_strategy=payload["rejected_strategy"],
+                        criterion=payload["criterion"],
+                    )
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_preference_feedback"})
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
+                if not recorded:
+                    return await self._respond(send, 403, {
+                        "error": "local_learning_consent_required"
+                    })
+                return await self._respond(send, 201, {"recorded": True})
 
             if path == "/v1/learning/insights" and method == "GET":
                 if self.learning_service is None:
