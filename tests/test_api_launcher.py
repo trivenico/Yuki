@@ -89,6 +89,36 @@ class ApiLauncherTests(unittest.TestCase):
         lifecycle.close()
         self.assertEqual(provider_runtime.calls, 2)
 
+    def test_create_app_does_not_double_close_provider_after_api_rollback(self):
+        import tempfile
+
+        provider_runtime = Mock()
+        provider_runtime.agent_loop = object()
+        provider_runtime.catalog = Mock(return_value=[])
+        provider_runtime.select = Mock(return_value={})
+        startup_error = RuntimeError("API composition rolled back provider")
+        startup_error.yuki_owned_resources_rolled_back = True
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            launcher, "load_config", return_value={"workspace": directory}
+        ), patch.object(
+            launcher, "BuiltInAuthService", return_value=object()
+        ), patch.object(
+            launcher, "build_provider_application_runtime", return_value=provider_runtime
+        ), patch.object(
+            launcher, "DevicePairingService", return_value=object()
+        ), patch.object(
+            launcher, "build_inference_job_service", return_value=object()
+        ), patch.object(
+            launcher, "SQLiteIncomeOpportunityStore", return_value=object()
+        ), patch.object(
+            launcher, "build_hosted_specialist_runtime", return_value=_hosted_specialists()
+        ), patch.object(
+            launcher, "build_conversation_runtime", side_effect=startup_error
+        ):
+            with self.assertRaisesRegex(RuntimeError, "API composition rolled back provider"):
+                launcher.create_app()
+        provider_runtime.close.assert_not_called()
+
     def test_create_app_wires_persistent_owner_memory_with_consent_off_by_default(self):
         import tempfile
         from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
