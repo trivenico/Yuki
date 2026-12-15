@@ -66,6 +66,18 @@ class ProviderRoutingPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "data classification"):
             self.base(data_classification="top-secret")
 
+    def test_string_allowlist_is_rejected_instead_of_iterated_character_by_character(self):
+        with self.assertRaisesRegex(TypeError, "not a string"):
+            self.base(cloud_task_allowlist="summarize")
+
+    def test_string_capability_list_is_rejected(self):
+        with self.assertRaisesRegex(TypeError, "not a string"):
+            self.base(required_capabilities="text")
+
+    def test_provider_availability_must_be_boolean(self):
+        with self.assertRaisesRegex(TypeError, "availability"):
+            self.base(local_available=1)
+
     def test_invalid_consent_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "cloud_consent"):
             self.base(cloud_consent="yes")
