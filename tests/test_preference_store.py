@@ -80,6 +80,44 @@ class PreferenceStoreTests(unittest.TestCase):
         self.store.delete_all()
         self.assertEqual(self.store.summary()["total_comparisons"], 0)
 
+    def test_rejects_malformed_persisted_records_without_type_errors(self):
+        self.path.write_text(json.dumps({
+            "schema_version": 1,
+            "records": [{
+                "task_type": [], "preferred_strategy": "a",
+                "rejected_strategy": "b", "criterion": "other",
+                "model_training_eligible": False,
+                "created_at": "2026-01-01T00:00:00+00:00",
+            }],
+        }), encoding="utf-8")
+        with self.assertRaises(PreferenceStoreError):
+            self.store.summary()
+        with self.assertRaises(PreferenceStoreError):
+            self.store.record(
+                task_type="coding", preferred_strategy="c",
+                rejected_strategy="d", allow_local_learning=True,
+            )
+
+    def test_rejects_naive_persisted_timestamp(self):
+        self.path.write_text(json.dumps({
+            "schema_version": 1,
+            "records": [{
+                "task_type": "coding", "preferred_strategy": "a",
+                "rejected_strategy": "b", "criterion": "other",
+                "model_training_eligible": False,
+                "created_at": "2026-01-01T00:00:00",
+            }],
+        }), encoding="utf-8")
+        with self.assertRaises(PreferenceStoreError):
+            self.store.summary()
+
+    def test_rejects_boolean_schema_version(self):
+        self.path.write_text(json.dumps({
+            "schema_version": True, "records": [],
+        }), encoding="utf-8")
+        with self.assertRaises(PreferenceStoreError):
+            self.store.summary()
+
     def test_rejects_symlink_store(self):
         target = Path(self.temp.name) / "target.json"
         target.write_text('{"schema_version":1,"records":[]}', encoding="utf-8")
