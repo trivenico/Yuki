@@ -184,8 +184,13 @@ class ApiLauncherTests(unittest.TestCase):
                 return "bounded test response"
 
         with tempfile.TemporaryDirectory() as directory:
+            class ProviderManager:
+                def create_selected_adapter(self):
+                    return SimpleNamespace(provider=Provider())
+
             provider_runtime = SimpleNamespace(
                 adapter=SimpleNamespace(provider=Provider()),
+                manager=ProviderManager(),
                 agent_loop=object(), catalog=lambda: [], select=lambda _name: {},
                 close=Mock(),
             )
@@ -201,11 +206,19 @@ class ApiLauncherTests(unittest.TestCase):
                 launcher, "build_provider_application_runtime",
                 return_value=provider_runtime,
             ), patch.object(
+                launcher, "build_hosted_specialist_runtime",
+                wraps=launcher.build_hosted_specialist_runtime,
+            ) as build_specialists, patch.object(
                 launcher, "build_inference_job_service", return_value=object(),
             ), patch.object(
                 launcher, "build_conversation_runtime", side_effect=capture_runtime,
             ):
                 launcher.create_app()
+
+            self.assertIs(
+                build_specialists.call_args.kwargs["provider_manager"],
+                provider_runtime.manager,
+            )
 
             self.assertIsInstance(captured["agent_coordinator"], SpecialistAgentCoordinator)
             self.assertIsInstance(captured["agent_manifest_store"], AgentManifestStore)
