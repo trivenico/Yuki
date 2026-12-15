@@ -226,17 +226,11 @@ def build_yuki_application_runtime(
             skill_approval_audit=skill_approval_audit,
             external_skill_catalog=external_skill_catalog,
         )
-    except Exception:
-        # If the conversation runtime was constructed but the outer application
-        # wrapper failed, release it before its borrowed Brain/provider runtime.
-        # Preserve the original startup error if rollback itself also fails.
-        if conversation_runtime is not None:
-            try:
-                conversation_runtime.close()
-            except Exception:
-                pass
-        try:
-            brain_runtime.close()
-        except Exception:
-            pass
+    except Exception as startup_error:
+        # Construction order is Brain/provider then conversation storage;
+        # rollback_resources closes in reverse order and retains failed handles.
+        resources = (brain_runtime,) + (
+            (conversation_runtime,) if conversation_runtime is not None else ()
+        )
+        rollback_resources(startup_error, resources)
         raise
