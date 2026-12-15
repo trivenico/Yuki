@@ -155,6 +155,28 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
                 "user-a", "workspace-a", "source-a", "knowledge:read", "policy-1"
             )
 
+    def test_workspace_resolver_denies_when_database_is_unavailable(self):
+        callbacks = build_sqlite_knowledge_authorization_callbacks(
+            lambda: (_ for _ in ()).throw(sqlite3.OperationalError("offline"))
+        )
+        self.assertIsNone(
+            callbacks.workspace_resolver(SimpleNamespace(user_id="user-a"))
+        )
+
+    def test_workspace_resolver_denies_when_schema_is_not_current(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/knowledge.sqlite"
+            setup = sqlite3.connect(path)
+            setup.execute("PRAGMA user_version=3")
+            setup.commit()
+            setup.close()
+            callbacks = build_sqlite_knowledge_authorization_callbacks(
+                lambda: sqlite3.connect(path)
+            )
+            self.assertIsNone(
+                callbacks.workspace_resolver(SimpleNamespace(user_id="user-a"))
+            )
+
     def test_factory_composes_repository_authorizer_and_secure_source_verifier(self):
         dependencies = build_knowledge_core_read_dependencies(
             self.db,
