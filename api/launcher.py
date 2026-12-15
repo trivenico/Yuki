@@ -19,13 +19,14 @@ from companion.memory import MemoryConsentStore, OwnerMemoryContextFactory
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from learning.service import OwnerLearningService
 from core.resource_lifecycle import rollback_resources
+from core.portable_paths import ensure_private_directory
 
 
 def create_app():
     """Build the authenticated ASGI application without starting a server."""
     config = load_config()
     workspace = Path(config["workspace"]).expanduser()
-    workspace.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(workspace)
 
     startup_resources = []
     provider_runtime = None
