@@ -198,8 +198,29 @@ def load_config(path=None):
     if not isinstance(execution_worker_id, str) or not execution_worker_id.strip() or len(execution_worker_id) > 220:
         raise RuntimeError("sandbox_execution_worker_id must be non-empty and at most 220 characters.")
     provider = os.environ.get("YUKI_PROVIDER", str(raw.get("provider", "openai"))).strip().lower()
-    if provider not in {"offline", "openai", "ollama", "unsloth", "gemini", "hybrid"}:
+    if provider not in {"offline", "openai", "ollama", "unsloth", "llama_cpp", "gemini", "hybrid"}:
         raise RuntimeError("provider must be one of: offline, openai, ollama, unsloth, gemini, hybrid.")
+    llama_cpp_model = os.environ.get("YUKI_LLAMACPP_MODEL", str(raw.get("llama_cpp_model", ""))).strip()
+    if len(llama_cpp_model) > 120:
+        raise RuntimeError("llama_cpp_model must be at most 120 characters.")
+    if provider == "llama_cpp" and not llama_cpp_model:
+        raise RuntimeError("llama_cpp_model must be configured when provider is llama_cpp.")
+    llama_cpp_base_url = os.environ.get(
+        "YUKI_LLAMACPP_BASE_URL",
+        str(raw.get("llama_cpp_base_url", "http://127.0.0.1:8080/v1")),
+    ).strip().rstrip("/")
+    try:
+        llama_url = urlsplit(llama_cpp_base_url)
+        llama_host = llama_url.hostname
+        llama_port = llama_url.port
+        llama_ip = ipaddress.ip_address(llama_host) if llama_host else None
+        if (llama_url.scheme.lower() != "http" or llama_ip is None or not llama_ip.is_loopback
+                or (llama_port is not None and llama_port == 0)
+                or llama_url.username or llama_url.password or llama_url.query or llama_url.fragment
+                or llama_url.path not in ("", "/", "/v1") or len(llama_cpp_base_url) > 2048):
+            raise ValueError("unsafe llama.cpp URL")
+    except ValueError as exc:
+        raise RuntimeError("llama_cpp_base_url must use plain HTTP on a literal loopback IP without credentials or extra URL components.") from exc
     unsloth_model = os.environ.get("YUKI_UNSLOTH_MODEL", str(raw.get("unsloth_model", ""))).strip()
     if len(unsloth_model) > 120:
         raise RuntimeError("unsloth_model must be at most 120 characters.")
@@ -258,6 +279,7 @@ def load_config(path=None):
         "web_allowed_hosts": _string_list(raw, "web_allowed_hosts"),
         "provider": provider, "openai_model": openai_model,
         "unsloth_model": unsloth_model, "unsloth_base_url": unsloth_base_url,
+        "llama_cpp_model": llama_cpp_model, "llama_cpp_base_url": llama_cpp_base_url,
         "provider_timeout_seconds": provider_timeout,
         "ollama_base_url": base_url, "ollama_model": model,
         "stt_model": str(raw.get("stt_model", "small")),
