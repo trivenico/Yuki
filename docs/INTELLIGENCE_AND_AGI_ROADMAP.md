@@ -170,3 +170,149 @@ python main.py intelligence status
 
 This is a read-only inventory. It does not make provider requests, execute tools,
 enable cloud routing, or classify Yuki as AGI/ASI.
+
+
+## Advanced assistant capability program — engineering work packages
+
+This section translates the requested ASI-inspired qualities into concrete,
+bounded engineering work. These work packages improve usefulness and reliability;
+they do not imply that ASI is achievable by this plan or that Yuki has it.
+
+### 1. Advanced learning and adaptation
+
+**Build**
+- Bind corrections, pairwise preferences, and verified task outcomes to the
+  authenticated owner and a declared task family.
+- Keep local-learning consent separate from model-training consent.
+- Add consent revocation, account deletion, retention expiry, and backup
+  deletion propagation as one lifecycle with auditable completion evidence.
+- Create a reviewed, versioned offline dataset export with provenance,
+  minimization, secret/PII screening, deduplication, and human approval.
+- Evaluate candidate models on held-out tasks before promotion; preserve
+  rollback to the last accepted model.
+
+**Measure:** held-out improvement over a no-feedback baseline, regressions by
+task family, privacy incidents, deletion completion, and reproducibility.
+
+**Never:** silently train on conversations, update production weights online,
+or treat consent for feedback storage as consent for training.
+
+### 2. Greater, trustworthy memory
+
+**Build**
+- Separate short-lived conversation context, durable user-approved memories,
+  task/workflow state, and indexed knowledge sources.
+- Attach owner/workspace scope, provenance, timestamps, sensitivity, retention,
+  and deletion lineage to every durable memory record.
+- Add hybrid lexical/vector retrieval only after Knowledge Core authorization,
+  workspace resolution, source verification, and private storage are composed.
+- Add contradiction/staleness detection, source citations, bounded context
+  assembly, and user-visible memory inspection/correction.
+- Verify deletion across active stores, indexes, caches, and backup expiry.
+
+**Measure:** retrieval precision/recall, citation correctness, stale-memory rate,
+cross-owner isolation, context-token efficiency, and deletion/restore tests.
+
+### 3. Faster processing and analysis
+
+**Build**
+- Benchmark end-to-end latency by task family and provider, including queue
+  wait, retrieval, inference, tool execution, and verification.
+- Record p50/p95 latency, throughput, cancellation time, CPU/RAM/VRAM, tokens,
+  and cost with hardware and model identity.
+- Add bounded concurrency, backpressure, request deadlines, cancellation,
+  caching with authorization-aware keys, and graceful degradation.
+- Route using measured capability, context fit, privacy, quality, resource
+  budget, latency, and cost—not provider labels or catalog readiness alone.
+
+**Measure:** p50/p95, throughput, resource use, cost per successful task, and
+quality/safety parity against a fixed baseline.
+
+### 4. Better decisions and judgment
+
+**Build**
+- Represent material decisions with goals, constraints, evidence, assumptions,
+  alternatives, uncertainty, and reversible/irreversible impact.
+- Require independent verification and explicit human approval for high-impact
+  external side effects.
+- Add calibrated abstention, contradiction checks, policy enforcement, and
+  decision audit trails.
+- Keep authorization outside model-generated plans and tool arguments.
+
+**Measure:** decision accuracy, calibration error, appropriate abstention,
+unsupported-claim rate, policy violations, and recovery after new evidence.
+
+### 5. Advanced problem solving
+
+**Build**
+- Add bounded hierarchical planning with explicit dependencies, budgets,
+  deadlines, checkpoints, and cancellation.
+- Use specialist delegation only to approved workers with least privilege,
+  owner-bound task context, typed contracts, and validated results.
+- Add evidence-backed completion criteria, retry classification, lease fencing,
+  idempotency, crash recovery, and compensating actions.
+- Keep sandboxed execution opt-in and unavailable until independently validated
+  OS isolation, resource quotas, filesystem/network controls, and escape tests.
+
+**Measure:** held-out multi-step task success, plan validity, recovery rate,
+duplicate side effects, tool correctness, and cost per verified completion.
+
+### 6. Creativity and innovation
+
+**Build**
+- Support divergent idea generation followed by feasibility, novelty, safety,
+  and evidence review.
+- Separate brainstorming hypotheses from verified facts and executable plans.
+- Compare candidate solutions against baselines and preserve human selection.
+- Add optional multimodal inputs only through permissioned, bounded adapters.
+
+**Measure:** blind human ratings for novelty, usefulness, feasibility, originality,
+and factuality; record disagreement and downstream outcomes.
+
+### 7. Human benefit and responsible deployment
+
+**Build**
+- Measure opt-in user-confirmed time saved, accessibility, task completion,
+  error reduction, and satisfaction.
+- Provide clear controls for consent, memory inspection, deletion, autonomy,
+  cloud use, microphone/camera use, and external side effects.
+- Add abuse monitoring, incident response, safe shutdown, rollback, and
+  accessible explanations of failures and limitations.
+
+**Measure:** user-confirmed benefit, adverse outcomes, complaint rate, accessibility
+task success, privacy/security incidents, and recovery time.
+
+## Capability maturity and promotion gates
+
+| Stage | Deliverable | Promotion requirement |
+|---|---|---|
+| 0 — Foundations | Authentication, owner scope, consent, durable state, audit | Isolation and deletion tests |
+| 1 — Reliable assistant | Planning, retrieval, provider routing, tool contracts | Exact-head integration and security suites |
+| 2 — Adaptive assistant | Feedback/outcome lifecycle and offline evaluation | Reviewed data, held-out gains, rollback proof |
+| 3 — Efficient assistant | Benchmarked routing, caching, concurrency and degradation | Reproducible latency/resource benchmarks without quality regression |
+| 4 — Advanced problem solver | Specialist orchestration, verification and recovery | Held-out end-to-end tasks and least-privilege audit |
+| 5 — Research track | Generalization, oversight, interpretability and robustness experiments | Isolated experiments, independent review, no production privilege escalation |
+
+A stage is not complete because code exists or a PR is open. It requires passing
+tests on the exact commit, security review where relevant, operational evidence,
+and documented limitations. No stage confers AGI/ASI status or automatically
+expands autonomy.
+
+## Immediate implementation backlog
+
+1. Add account-deletion hooks and backup-retention/deletion verification for
+   owner learning and memory stores.
+2. Add trusted task-family metadata to durable task records and learning events.
+3. Add a chat feedback UI using the existing authenticated preference endpoint.
+4. Complete Knowledge Core workspace/auth/source-verification composition before
+   enabling retrieval in model context.
+5. Add benchmark harnesses for task success, memory retrieval, decision quality,
+   latency, resource use, and creativity review.
+6. Add model promotion/rollback records and reproducible offline evaluation.
+7. Finish specialist lifecycle parity, supervised recovery, and verified outputs.
+8. Complete fresh-install, backup/restore, deployment, and security acceptance.
+
+Track each work package in a dedicated PR with exact tests, acceptance criteria,
+dependency links, and a concise changelog. Keep the canonical `main.py`
+dispatcher thin; compose services in runtime modules and expose supported
+operator workflows through `yuki_cli.py` and authenticated application APIs.
