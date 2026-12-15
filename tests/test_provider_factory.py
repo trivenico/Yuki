@@ -6,9 +6,50 @@ from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
+from providers.offline import OfflineProvider
+from core.resource_profile import ResourceProfile, build_resource_profile
 
 
 class ProviderFactoryTests(unittest.TestCase):
+    def test_offline_provider_is_model_free_and_never_proposes_tools(self):
+        provider = create_provider({"provider": "offline"}, environ={})
+        self.assertIsInstance(provider, OfflineProvider)
+        self.assertTrue(provider.is_available())
+        self.assertIn("deterministic offline mode", provider.generate("hello").lower())
+        response = provider.generate_chat(
+            messages=[{"role": "user", "content": "hello"}], tools=[], tool_choice="none"
+        )
+        self.assertEqual(response["tool_calls"], {"tool_calls": []})
+        with self.assertRaisesRegex(ValueError, "does not execute"):
+            provider.generate_chat(
+                messages=[{"role": "user", "content": "run"}],
+                tools=[{"type": "function", "function": {"name": "shell"}}],
+            )
+
+    def test_low_resource_profile_blocks_local_model_providers(self):
+        micro = lambda: build_resource_profile(512 * 1024 ** 2)
+        unknown = lambda: ResourceProfile("unknown", None, False, 0, 512, 1, False, "test")
+        for profile_builder in (micro, unknown):
+            for config in (
+                {"provider": "ollama", "ollama_model": "local-model"},
+                {"provider": "hybrid", "ollama_model": "local-model"},
+                {"provider": "unsloth", "unsloth_model": "local-model"},
+            ):
+                with self.subTest(profile=profile_builder().name, config=config):
+                    with self.assertRaisesRegex(ValueError, "resource profile"):
+                        create_provider(
+                            config, environ={"YUKI_LOCAL_OPENAI_API_KEY": "test-key"},
+                            resource_profile_builder=profile_builder,
+                        )
+
+    def test_remote_ollama_is_not_blocked_by_host_resource_profile(self):
+        provider = create_provider(
+            {"provider": "ollama", "ollama_model": "remote-model",
+             "ollama_base_url": "https://inference.example.net:11434"},
+            environ={}, resource_profile_builder=lambda: build_resource_profile(512 * 1024 ** 2),
+        )
+        self.assertIsInstance(provider, OllamaProvider)
+
     def test_default_factory_uses_real_openai_provider(self):
         self.assertIsInstance(create_provider({}), OpenAICompatibleProvider)
 
