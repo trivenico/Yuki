@@ -41,7 +41,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         task, claimed = self._enqueue_and_claim("learning-success")
         completed = self.runtime.complete(
             actor_id="alice", task_id=task.task_id,
-            expected_version=claimed.version, worker_id="worker-a",
+            expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
             result={"secret_result": "must not enter learning ledger"},
             learning_owner_id="alice",
         )
@@ -61,13 +61,13 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.runtime.complete(
                 actor_id="alice", task_id=task.task_id,
-                expected_version=claimed.version, worker_id="worker-a",
+                expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
                 result={"ok": True}, learning_owner_id="bob",
             )
         self.assertEqual(self.store.get(task.task_id).state, "running")
         completed = self.runtime.complete(
             actor_id="alice", task_id=task.task_id,
-            expected_version=claimed.version, worker_id="worker-a",
+            expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
             result={"ok": True}, learning_owner_id="alice",
         )
         self.assertEqual(completed.state, "succeeded")
@@ -78,7 +78,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         task, claimed = self._enqueue_and_claim("learning-failure")
         failed = self.runtime.fail(
             actor_id="alice", task_id=task.task_id,
-            expected_version=claimed.version, worker_id="worker-a",
+            expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-a",
             error_code="provider_failed", learning_owner_id="alice",
         )
         self.assertEqual(failed.state, "failed")
@@ -101,7 +101,7 @@ class TaskRuntimeLearningTests(unittest.TestCase):
         claimed = self.store.claim_next(worker_id="worker-b", owner_id="alice")
         completed = runtime.complete(
             actor_id="alice", task_id=task.task_id,
-            expected_version=claimed.version, worker_id="worker-b",
+            expected_version=claimed.version, expected_lease_generation=claimed.lease_generation, worker_id="worker-b",
             result={"ok": True}, learning_owner_id="alice",
         )
         self.assertEqual(completed.state, "succeeded")
