@@ -155,10 +155,11 @@ class CapabilityRegistry:
 
 
 def registry_from_catalog(catalog: Iterable[Mapping]) -> CapabilityRegistry:
-    """Convert descriptive catalog metadata; catalog entries are never routable.
+    """Convert sanitized catalog metadata into candidate routing entries.
 
-    Callers must build a separate registry from live, successfully constructed
-    adapters after checking their current availability and verified capabilities.
+    Readiness here is configuration/CLI-presence metadata, not a live health
+    probe. The caller must construct the selected adapter and re-check its
+    availability before returning or dispatching it.
     """
     entries = []
     for item in catalog:
@@ -178,9 +179,9 @@ def registry_from_catalog(catalog: Iterable[Mapping]) -> CapabilityRegistry:
             provider=name.strip().lower(),
             capabilities=safe_caps,
             implemented=item.get("implemented") is True,
-            # Catalog readiness means configuration/CLI presence only. It is
-            # not live adapter evidence and must never authorize routing.
-            ready=False,
+            # Catalog readiness is configuration metadata, not a live health probe.
+            # create_routed_adapter performs a second adapter availability check.
+            ready=item.get("ready") is True,
             privacy=str(item.get("privacy", "unknown")),
             configured_model=item.get("configured_model"),
             reason=str(item.get("status", "")),
