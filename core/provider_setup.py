@@ -116,7 +116,7 @@ def run_provider_setup(
     try:
         provider = input_fn("Provider [offline/openai/ollama/unsloth/gemini/hybrid] (default openai): ").strip().lower() or "openai"
         if provider not in PROVIDERS:
-            output_fn("Yuki setup: choose openai, ollama, unsloth, gemini, or hybrid.")
+            output_fn("Yuki setup: choose offline, openai, ollama, unsloth, gemini, or hybrid.")
             return 2
         model = ""
         if provider == "openai":
