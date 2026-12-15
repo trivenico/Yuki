@@ -123,12 +123,17 @@ class DelegationAuthorityTests(unittest.TestCase):
                 scopes={"task:progress"}, expires_at=self.now + 300 - index,
                 parent_id=parent.delegation_id,
             )
+        with self.authority._connect() as db:
+            before = db.execute("SELECT COUNT(*) FROM workload_delegations").fetchone()[0]
         with self.assertRaises(PermissionError):
             self.grant(
                 grantor_id=parent.grantee_id, grantee_id="workload:too-deep",
                 scopes={"task:progress"}, expires_at=self.now + 100,
                 parent_id=parent.delegation_id,
             )
+        with self.authority._connect() as db:
+            after = db.execute("SELECT COUNT(*) FROM workload_delegations").fetchone()[0]
+        self.assertEqual(after, before)
 
 
 if __name__ == "__main__":
