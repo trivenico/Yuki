@@ -65,6 +65,78 @@ class ConversationAPITests(unittest.TestCase):
             return status, data, response_headers
         return asyncio.run(run())
 
+    def test_learning_preference_feedback_requires_auth_and_explicit_consent(self):
+        from learning.service import OwnerLearningService
+
+        service = OwnerLearningService(Path(self.tempdir.name) / "learning")
+        self.app.learning_service = service
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences",
+            {
+                "task_type": "coding", "preferred_strategy": "plan_first",
+                "rejected_strategy": "direct", "criterion": "accuracy",
+                "confirm": True,
+            },
+        )
+        self.assertEqual(status, 401)
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences",
+            {
+                "task_type": "coding", "preferred_strategy": "plan_first",
+                "rejected_strategy": "direct", "criterion": "accuracy",
+                "confirm": True,
+            }, self.issued.token,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(data["error"], "local_learning_consent_required")
+        service.set_consent(
+            self.user.user_id, local_learning=True,
+            model_training=False, confirm=True,
+        )
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences",
+            {
+                "task_type": "coding", "preferred_strategy": "plan_first",
+                "rejected_strategy": "direct", "criterion": "accuracy",
+                "confirm": True,
+            }, self.issued.token,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(data, {"recorded": True})
+        status, data, _ = self.request(
+            "GET", "/v1/learning/preferences", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["total_comparisons"], 1)
+        self.assertFalse(data["contains_conversation_content"])
+        self.assertFalse(data["trains_models"])
+
+    def test_learning_preference_feedback_rejects_content_and_invalid_strategy_ids(self):
+        from learning.service import OwnerLearningService
+
+        service = OwnerLearningService(Path(self.tempdir.name) / "learning")
+        self.app.learning_service = service
+        service.set_consent(
+            self.user.user_id, local_learning=True,
+            model_training=False, confirm=True,
+        )
+        payload = {
+            "task_type": "coding", "preferred_strategy": "plan_first",
+            "rejected_strategy": "direct", "criterion": "accuracy",
+            "confirm": True,
+        }
+        payload["prompt"] = "private conversation text"
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences", payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        payload.pop("prompt")
+        payload["preferred_strategy"] = "contains spaces and text"
+        status, data, _ = self.request(
+            "POST", "/v1/learning/preferences", payload, self.issued.token,
+        )
+        self.assertEqual(status, 400)
+
     def test_provider_catalog_requires_authentication_and_projects_safe_fields(self):
         self.app.provider_catalog = lambda: [{
             "name": "openai", "label": "OpenAI", "implemented": True,
