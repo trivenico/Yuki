@@ -733,3 +733,14 @@ Reviewed the open historical skill PRs against the current #1585 integration hea
 4. Preserve the explicit limitation: registered Python skill code still runs with Yuki's process permissions. Persistent approval and a guarded function call are not OS isolation. External Python skills must remain disabled until a separately validated isolation boundary exists.
 
 The old #288–#298 branches remain unmerged drafts or historical work items. The present branch contains the stronger runtime foundations but does not claim every historical scan/status feature or every possible execution surface has been completed. Keep `main.py` as the import-safe dispatcher; skill composition belongs in the application runtime and skill-owning modules.
+
+
+## Startup rollback follow-through audit — 2026-12-15
+
+A follow-up source audit found that the earlier retryable rollback integration was incomplete: `core/conversation_application_runtime.py` and `core/yuki_application_runtime.py` still contained best-effort cleanup loops that swallowed close failures, despite importing the shared helper. This pass replaces both with `rollback_resources`:
+
+- Conversation composition retains the store and owned dependencies in a retryable lifecycle when partial-startup cleanup fails. Close order remains store first, then owned dependencies in reverse construction order.
+- Yuki application composition retains the conversation runtime and Brain/provider runtime, closing conversation storage before the provider.
+- Regression tests inject one-time cleanup failures, verify the original startup exception remains the raised exception, and retry the attached lifecycle to finish cleanup.
+
+The API runtime rollback path was also converted in the preceding pass. These are source changes pending exact-head CI; they do not establish that all factories or all resources have complete lifecycle ownership. Continue auditing factories and constructor failure points rather than relying on imports or documentation claims as proof.
