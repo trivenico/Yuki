@@ -119,3 +119,22 @@ The exact-head `Yuki quality gates` workflow is still queued/running. At the las
 The historical PR audit confirms #1376 (Knowledge Core), #1498 (shared application runtime), #1523 (persistent skill authorization), #1577 (canonical launcher), #1580 (desktop shared task runtime), and #1585 (approval-bound sandbox) remain separate open draft PRs on different base branches. Their changes have been selectively represented in the active integration branch, but the original PRs must not be merged wholesale or assumed to be closed. Knowledge Core's secure retrieval components and request-scoped tool adapter are present; default model-facing search remains disabled until a trusted host supplies authoritative workspace roots, live membership/grants, trusted mount topology, and a verified parser registry.
 
 No production-readiness gate is newly marked complete by this checkpoint. The current release decision remains **NOT READY**. In particular, there has been no independent security review, no validated sandbox attestation, no full clean-install acceptance across supported platforms, and no completed encrypted backup/restore and recovery drill. The historical 20 November 40% estimate above is not a current progress measurement and must not be reused as one.
+
+### Exact-head checkpoint — 15 December 2026 (head `3faf12d407595051b12d6390acb5091a05e7bb03`)
+
+The active candidate is still draft PR #1585 and remains unmerged. This checkpoint supersedes earlier head-SHA references above; those references describe earlier snapshots only.
+
+The legacy provider review selectively recovered the llama.cpp OpenAI-compatible adapter from PR #1364. The current integration includes explicit model configuration, a literal-loopback HTTP endpoint policy, provider-factory selection, local resource-profile admission, CLI setup/readiness reporting, and focused regression tests. It does not download model weights, launch a llama.cpp server, or claim that a configured endpoint is reachable. Readiness is configuration-only until a real server probe and inference acceptance run succeed.
+
+At the exact head above, these focused workflow groups have completed successfully:
+- workflow-engine safety and execution-evidence staging;
+- canonical launcher/runtime composition (Ubuntu, Windows and macOS);
+- specialist read-tool integration (Ubuntu, Windows and macOS);
+- supervised worker recovery (Ubuntu, Windows and macOS);
+- provider/worker integration tests, specialist activation, hosted specialist control plane, durable workflow store, authentication regressions, dependency manifest audit, bounded result validation, specialist audit/catalog and Linux sandbox policy diagnostics.
+
+The owner-memory workflow has passed on Ubuntu, while its macOS job is queued and Windows is still running at this inspection. Inference payload encryption has passed on Ubuntu and Windows, with macOS queued. The full Yuki quality-gates matrix is not complete: multiple Python-version/OS jobs and installed-CLI matrix jobs remain queued or running, although the Ubuntu Qt smoke test and several installed-CLI jobs have passed. Therefore the exact-head release matrix is **not yet green**. These results are live workflow observations, not a local test run.
+
+The active branch already contains the provider-health integration lineage represented by PR #1578; that PR was inspected as an older capability source rather than merged wholesale. Its provider-specific live probes, provider attribution and health accounting remain distinct from the llama.cpp adapter's configuration-only readiness. Do not conflate one with the other.
+
+The production decision remains **NOT READY**. Remaining Gate A blockers include a completed exact-head quality/security matrix, real-provider inference acceptance, CLI/desktop/API lifecycle and task parity, fresh-install acceptance, and backup/restore validation. Gate B additionally requires trusted sandbox attestation and independent isolation validation. No percentage-complete estimate is asserted by this checkpoint.
