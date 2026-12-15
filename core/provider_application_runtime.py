@@ -13,7 +13,11 @@ from typing import Any, Mapping
 from core.agent_execution_loop import AgentExecutionLoop
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
-from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
+from core.resource_lifecycle import (
+    ResourceLifecycle,
+    ResourceShutdownError,
+    rollback_resources,
+)
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
@@ -116,20 +120,8 @@ def build_provider_application_runtime(
         return ProviderApplicationRuntime(
             manager, adapter, agent_loop, initial_provider=initial_provider,
         )
-    except Exception:
-        if manager is not None:
-            for resource in (manager, initial_provider):
-                close = getattr(resource, "close", None)
-                if callable(close):
-                    try:
-                        close()
-                    except Exception:
-                        pass
-        elif initial_provider is not None:
-            close = getattr(initial_provider, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
+    except Exception as startup_error:
+        # Preserve the startup exception while retaining failed cleanup handles
+        # for an explicit retry by the caller or its supervisor.
+        rollback_resources(startup_error, (initial_provider, manager))
         raise
