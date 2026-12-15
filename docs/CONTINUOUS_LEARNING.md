@@ -35,3 +35,7 @@ The ledger is privacy-minimizing structured JSON protected by Yuki's private dir
 Desktop now injects the same owner-learning service into its task runtime and exposes explicit controls in the Learning tab. The specialist worker passes its verified task owner separately from its service actor; TaskRuntime compares that owner to the persisted task owner hash before recording an outcome. This prevents worker service identities from collapsing multiple users into one learning ledger. The hosted TaskRuntime remains mutation-disabled by default.
 
 The insight engine validates that task-category aggregates reconcile exactly with the top-level outcome counts and total before producing recommendations. Unknown outcome fields, incomplete task aggregates, boolean-as-integer counts, and inconsistent totals are rejected; this is an integrity check on aggregate evidence, not a claim that the underlying ledger is tamper-proof.
+
+## Explicit human feedback
+
+Authenticated users may submit content-free structured feedback through POST /v1/learning/feedback with task_type, outcome and a 1–5 rating. The endpoint accepts no free-text comments, prompt, response or task artifact. It requires prior local-learning consent, records only in the authenticated owner's ledger, and marks the signal model-training-eligible only when the owner separately enabled model-training consent. This is a human-feedback capture mechanism, not RLHF: Yuki does not currently build preference pairs, train a reward model, run PPO/DPO/other preference optimization, or promote updated model weights.
