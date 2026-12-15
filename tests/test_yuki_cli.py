@@ -1038,6 +1038,27 @@ class YukiCliTests(unittest.TestCase):
             self.assertIn("Knowledge Core initialization failed", output[0])
             self.assertEqual(target.read_text(encoding="utf-8"), "must remain untouched")
 
+    def test_knowledge_status_and_verify_refuse_symlink_database_paths(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import os
+
+        if os.name != "posix" or not hasattr(os, "symlink"):
+            self.skipTest("POSIX symlink semantics are required for this test")
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            knowledge_dir = root / "knowledge"
+            knowledge_dir.mkdir()
+            target = root / "unrelated.sqlite3"
+            target.write_text("must remain untouched", encoding="utf-8")
+            (knowledge_dir / "knowledge.sqlite3").symlink_to(target)
+            with patch("yuki_cli.desktop_data_root", return_value=root):
+                for command in ("status", "verify"):
+                    output = []
+                    self.assertEqual(run_cli(["knowledge", command], output_fn=output.append), 4)
+                    self.assertIn("unsafe symlink path", output[0])
+            self.assertEqual(target.read_text(encoding="utf-8"), "must remain untouched")
+
     def test_knowledge_verify_runs_read_only_integrity_and_foreign_key_checks(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
