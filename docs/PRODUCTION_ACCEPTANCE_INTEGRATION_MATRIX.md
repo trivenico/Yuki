@@ -122,3 +122,28 @@ The following older PRs were checked against their GitHub metadata and descripti
 ### Required historical PR review protocol
 
 For every closed-but-unmerged candidate, fetch the complete patch and changed-file list, identify its original base and dependency chain, compare the files with current main and the active integration lineage, then port only still-missing behavior with focused tests. In particular, the Yuki-Core and portable-runtime PRs must not be treated as release-ready merely because their code or documentation exists on a branch. The older PR search is a targeted recovery audit, not an exhaustive review of every historical PR in the repository.
+
+## Canonical branch reconciliation findings — 2026-12-15
+
+An exact GitHub compare was performed between `main` and `integration/approval-bound-sandbox-execution-foundation`: the integration branch is 1,126 commits ahead and 7 commits behind, with GitHub reporting a diverged history. It is not a safe fast-forward and must not be merged wholesale into `main`. It contains broad runtime, security, API, packaging, test and documentation changes. Reconciliation must use the dependency PR chain and focused conflict review.
+
+The Knowledge Core PR #1376 remains open and unmerged on `integration/request-context-knowledge-core-v1`, based on `integration/gate-runtime-dependencies`. That feature branch is 64 commits ahead of its stated base. Its changed-file inventory includes the secure source reader/verifier, SQLite authorization and generation repositories, request-scoped tool context, guarded tool adapter, and dedicated regression tests. The active sandbox integration branch contains these Knowledge Core files, but the hosted `api/launcher.py` does not yet construct or inject them.
+
+Current canonical launcher facts:
+
+- `main.py` on `main` is still the legacy, heavyweight interactive launcher and imports many optional subsystems eagerly.
+- `main.py` on the active integration branch is the lightweight dispatcher to `yuki_cli.run_cli` or `integrated_terminal.main`.
+- The integration branch's `yuki_cli.py` exposes web, desktop, Brain, capabilities, skills and Knowledge Core lifecycle commands.
+- The active `api/launcher.py` composes authentication, provider runtime, owner memory, learning, inference, income opportunities and hosted specialist services, then passes those dependencies to `build_conversation_runtime`.
+- `core/provider_application_runtime.py` still creates `GuardedToolRuntime({}, DenyAllTools())`; this is intentional secure default behavior, not an accidental missing import.
+
+Knowledge Core must not be enabled merely by registering `knowledge.search`. The host still needs an authoritative request-to-workspace resolver, private migrated database lifecycle, durable grant/audit callbacks, trusted mount-topology attestation, pinned parser verification, per-user tool-schema exposure, and tests against real authenticated sessions. Until those are composed, the feature remains CLI-managed storage plus unexposed retrieval foundations.
+
+### Safe merge/recovery sequence
+
+1. Reconcile the canonical launcher and shared provider/application runtime stack from its bottom-most dependency PRs; preserve `main.py` as a lazy dispatcher.
+2. Reconcile Knowledge Core PR #1376 only after its exact base dependencies are present; keep model-facing search disabled until all host trust callbacks are implemented and tested.
+3. Reconcile hosted specialist governance and worker lifecycle dependencies; do not equate catalog entries with running agents.
+4. Reconcile sandbox approval/evidence/execution stack; require isolated worker deployment and host policy acceptance before production execution.
+5. Reconcile remaining desktop, portable, model-research and historical capability clusters selectively.
+6. Merge to `main` only after branch-specific PR CI, full repository quality gates, clean-install smoke tests, migration/backup restore tests and security acceptance all pass on the exact merge candidate.
