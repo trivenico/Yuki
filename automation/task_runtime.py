@@ -12,6 +12,7 @@ import re
 from typing import Any, Callable
 
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
+from automation.execution_evidence_stager import ExecutionEvidenceStager, StagedExecutionEvidence
 
 _EVENT_KINDS = frozenset({"task.created", "task.approved", "task.progress", "task.artifact", "task.completed", "task.failed", "task.cancelled", "task.interrupted"})
 _CODE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
@@ -76,6 +77,51 @@ class TaskRuntime:
         self.store = store
         self.authorize = authorize
         self.learning_service = learning_service
+        self._execution_evidence_stager: ExecutionEvidenceStager | None = None
+
+    def _evidence_task_state(self, owner_id: str, task_id: str) -> str:
+        """Resolve task state from the owner-scoped durable workflow journal."""
+        run = self.store.get_for_owner(task_id, owner_id=owner_id)
+        return run.state if run is not None else "unavailable"
+
+    def _evidence_stager(self) -> ExecutionEvidenceStager:
+        """Lazily compose evidence staging with this runtime's trusted policy."""
+        if self.authorize is None:
+            raise PermissionError("execution evidence staging is unavailable without task authorization.")
+        if self._execution_evidence_stager is None:
+            self._execution_evidence_stager = ExecutionEvidenceStager(
+                self.store,
+                authorize=self._allowed,
+                task_state=self._evidence_task_state,
+            )
+        return self._execution_evidence_stager
+
+    def stage_execution_evidence(
+        self, *, actor_id: str, task_id: str, content: bytes,
+    ) -> StagedExecutionEvidence:
+        """Stage bounded output for an owner's running task; never marks it trusted."""
+        actor = self._actor(actor_id)
+        return self._evidence_stager().stage(
+            owner_id=actor, task_id=task_id, content=content,
+        )
+
+    def list_recoverable_execution_evidence(
+        self, *, actor_id: str, limit: int = 50, scan_limit: int = 1000,
+    ) -> tuple[str, ...]:
+        """List succeeded tasks with staged output under a dedicated permission."""
+        actor = self._actor(actor_id)
+        return self._evidence_stager().list_recoverable_tasks(
+            actor_id=actor, limit=limit, scan_limit=scan_limit,
+        )
+
+    def get_execution_evidence(
+        self, *, actor_id: str, task_id: str,
+    ) -> StagedExecutionEvidence:
+        """Read staged bytes only after the same owner's task has succeeded."""
+        actor = self._actor(actor_id)
+        return self._evidence_stager().get_for_succeeded_task(
+            actor_id=actor, task_id=task_id,
+        )
 
     def _record_experience(self, actor: str, outcome: str) -> None:
         """Record only a minimal task outcome after the durable transition commits."""
