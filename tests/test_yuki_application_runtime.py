@@ -156,6 +156,37 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                     })
             brain.close.assert_called_once_with()
 
+    def test_application_wrapper_failure_closes_conversation_then_brain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = []
+            brain = self._brain_runtime(events)
+            conversation = SimpleNamespace(
+                owner_id="local-test-owner",
+                conversations=Mock(),
+                close=Mock(side_effect=lambda: events.append("conversation")),
+            )
+            with patch(
+                "core.yuki_application_runtime.build_local_brain_application_runtime",
+                return_value=brain,
+            ), patch(
+                "core.yuki_application_runtime.load_or_create_local_owner_id",
+                return_value="local-test-owner",
+            ), patch(
+                "core.yuki_application_runtime.build_conversation_application_runtime",
+                return_value=conversation,
+            ), patch(
+                "core.yuki_application_runtime.YukiApplicationRuntime",
+                side_effect=RuntimeError("outer composition failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "outer composition failed"):
+                    build_yuki_application_runtime({
+                        "workspace": directory,
+                        "max_agent_steps": 4,
+                    })
+            self.assertEqual(events, ["conversation", "brain"])
+            conversation.close.assert_called_once_with()
+            brain.close.assert_called_once_with()
+
     def test_close_releases_conversation_store_before_brain_provider(self):
         with tempfile.TemporaryDirectory() as directory:
             events = []
