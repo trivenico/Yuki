@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import re
+import time
 from typing import Any, Callable
 
 from automation.workflow_store import WorkflowConflict, WorkflowRun, WorkflowRunStore, WorkflowTransitionError
@@ -69,7 +70,7 @@ class TaskRuntime:
         learning_service: Any | None = None,
         workload_credential_verifier: WorkloadCredentialVerifier | None = None,
         workload_audience: str | None = None,
-        credential_clock: Callable[[], float] = __import__("time").time,
+        credential_clock: Callable[[], float] = time.time,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
