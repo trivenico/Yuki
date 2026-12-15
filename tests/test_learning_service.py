@@ -57,6 +57,32 @@ class OwnerLearningServiceTests(unittest.TestCase):
         with self.assertRaises(LearningConsentError):
             store.get("alice")
 
+    def test_preference_signals_are_owner_scoped_and_consent_gated(self):
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        self.assertTrue(self.service.record_preference(
+            "alice", task_type="coding", preferred_strategy="plan_first",
+            rejected_strategy="direct",
+        ))
+        self.assertEqual(self.service.preference_summary("alice")["total_comparisons"], 1)
+        self.assertEqual(self.service.preference_summary("bob")["total_comparisons"], 0)
+
+    def test_revoking_either_consent_scope_erases_owner_learning_data(self):
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=True, confirm=True,
+        )
+        self.service.record_task_outcome("alice", "success")
+        self.service.record_preference(
+            "alice", task_type="research", preferred_strategy="verify",
+            rejected_strategy="guess",
+        )
+        self.service.set_consent(
+            "alice", local_learning=True, model_training=False, confirm=True,
+        )
+        self.assertEqual(self.service.summary("alice")["total"], 0)
+        self.assertEqual(self.service.preference_summary("alice")["total_comparisons"], 0)
+
     def test_delete_all_removes_owner_records_without_touching_other_owner(self):
         for owner in ("alice", "bob"):
             self.service.set_consent(
