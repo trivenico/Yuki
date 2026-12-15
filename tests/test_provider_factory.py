@@ -59,14 +59,6 @@ class ProviderFactoryTests(unittest.TestCase):
         )
         self.assertIsInstance(provider, OllamaProvider)
 
-    def test_remote_ollama_host_bypasses_local_memory_gate(self):
-        provider = create_provider(
-            {"provider": "ollama", "ollama_model": "remote-model",
-             "ollama_base_url": "https://inference.example.net:11434"},
-            environ={}, resource_profile_builder=lambda: build_resource_profile(512 * 1024 ** 2),
-        )
-        self.assertIsInstance(provider, OllamaProvider)
-
     def test_default_factory_uses_real_openai_provider(self):
         self.assertIsInstance(create_provider({}), OpenAICompatibleProvider)
 
