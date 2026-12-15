@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +24,17 @@ class FakeProvider:
 
 
 class LocalWorkerRuntimeTests(unittest.TestCase):
+    def test_local_worker_workspace_uses_private_directory_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory) / "private" / "nested" / "worker"
+            built = build_local_worker_runtime(workspace, FakeProvider())
+            self.assertTrue(workspace.is_dir())
+            self.assertTrue((workspace / "yuki_tasks.sqlite3").is_file())
+            if os.name == "posix":
+                for path in (workspace, workspace.parent, workspace.parent.parent):
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+            built.supervisor.close()
+
     def test_factory_shares_runtime_and_builds_all_specialists(self):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(Path(directory), FakeProvider())
