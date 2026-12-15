@@ -697,14 +697,21 @@ class SpecialistAgentCoordinator:
         authority = self.runtime.delegation_authority
         if not isinstance(authority, DelegationAuthority):
             raise RuntimeError("task runtime has no shared delegation authority.")
+        lease = self.runtime.active_lease(subtask.task_id)
+        if lease is None or lease.worker_id != workload.principal_id:
+            raise PermissionError("specialist task has no matching active worker lease.")
+        bounded_expiry = min(expires_at, lease.expires_at)
+        if bounded_expiry <= (int(time.time()) if now is None else now):
+            raise ValueError("delegation expiry must fall within the active worker lease.")
         return authority.create_grant(
             grantor_id=principal.principal_id,
             grantee_id=workload.principal_id,
             tenant_id=principal.tenant_id,
             agent_id=agent.agent_id,
             task_id=subtask.task_id,
+            lease_generation=lease.generation,
             scopes=requested,
-            expires_at=expires_at,
+            expires_at=bounded_expiry,
             parent_id=parent_id,
             now=now,
         )
