@@ -91,11 +91,11 @@ class WorkflowRun:
     lease_owner: str | None
     lease_expires_at: str | None
     lease_generation: str | None
-    approval_id: str | None
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
     owner_hash: str | None
+    approval_id: str | None = None
 
 
 class WorkflowRunStore:
