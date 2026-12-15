@@ -37,8 +37,9 @@ def _ollama_endpoint_is_loopback(value: str) -> bool:
 def create_provider(config=None, *, environ=None, resource_profile_builder=build_resource_profile):
     """Build the configured real provider without implicit fallback.
 
-    OpenAI is the default. Hybrid routing keeps general tasks local and only
-    routes explicitly allow-listed task names to cloud. API keys are read from
+    OpenAI is the default. Hybrid routing keeps default and legacy task calls
+    local; cloud routing requires classified data and explicit task-level consent.
+    API keys are read from
     the process environment, never from YAML or committed files. The mock
     adapter remains available only to tests that call this factory explicitly.
     """
