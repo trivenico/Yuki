@@ -3,6 +3,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from core.guarded_tool_runtime import GuardedToolRuntime
+from core.provider_application_runtime import DenyAllTools
+from core.structured_tool_protocol import StructuredToolProtocol
 from core.provider_application_runtime import (
     ProviderApplicationRuntime,
     build_provider_application_runtime,
@@ -34,6 +37,37 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
         runtime.close()
         manager.close.assert_called_once_with()
         provider.close.assert_called_once_with()
+
+    def test_factory_uses_explicit_host_protocol_when_supplied(self):
+        protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
+        provider = Mock()
+        manager = Mock()
+        adapter = Mock(provider=provider, stream_model=Mock())
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.provider_application_runtime.create_provider", return_value=provider
+        ), patch(
+            "core.provider_application_runtime.ProviderAgentAdapter", return_value=adapter
+        ), patch(
+            "core.provider_application_runtime.ProviderRuntimeManager", return_value=manager
+        ):
+            runtime = build_provider_application_runtime(
+                {"provider": "test"},
+                state_path=Path(directory) / "selection.json",
+                environ={},
+                tool_protocol=protocol,
+            )
+        self.assertIs(runtime.agent_loop.tool_protocol, protocol)
+        runtime.close()
+
+    def test_factory_rejects_untrusted_protocol_shape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(TypeError, "StructuredToolProtocol"):
+                build_provider_application_runtime(
+                    {"provider": "test"},
+                    state_path=Path(directory) / "selection.json",
+                    environ={},
+                    tool_protocol=object(),
+                )
 
     def test_runtime_delegates_catalog_selection_and_close(self):
         manager = Mock()
