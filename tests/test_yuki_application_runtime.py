@@ -18,6 +18,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
     def test_factory_secures_missing_workspace_components_before_brain_startup(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory) / "private-parent" / "workspace"
+            workspace_alias = Path(directory) / "unused" / ".." / "private-parent" / "workspace"
             startup_error = RuntimeError("stop after workspace setup")
             with patch(
                 "core.yuki_application_runtime.build_local_brain_application_runtime",
@@ -25,11 +26,12 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             ) as build_brain:
                 with self.assertRaisesRegex(RuntimeError, "stop after workspace setup"):
                     build_yuki_application_runtime({
-                        "workspace": str(workspace),
+                        "workspace": str(workspace_alias),
                         "max_agent_steps": 4,
                     })
 
             build_brain.assert_called_once()
+            self.assertEqual(build_brain.call_args.kwargs["workspace"], workspace.resolve())
             self.assertTrue(workspace.is_dir())
             if os.name == "posix":
                 self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
