@@ -92,7 +92,16 @@ class OwnerLearningService:
         )
 
     def summary(self, owner: Any) -> dict[str, Any]:
-        return self.experience_store_for_owner(self._owner_id(owner)).summary()
+        owner_id = self._owner_id(owner)
+        if not self.consent_for_owner(owner_id)[0]:
+            return {
+                "total": 0,
+                "by_outcome": {"failure": 0, "partial": 0, "success": 0, "user_corrected": 0},
+                "by_task_type": {},
+                "training_eligible_signals": 0,
+                "contains_conversation_content": False,
+            }
+        return self.experience_store_for_owner(owner_id).summary()
 
     def record_preference(
         self, owner_id: str, *, task_type: str, preferred_strategy: str,
@@ -108,7 +117,17 @@ class OwnerLearningService:
         )
 
     def preference_summary(self, owner: Any) -> dict[str, Any]:
-        return self.preference_store_for_owner(self._owner_id(owner)).summary()
+        owner_id = self._owner_id(owner)
+        if not self.consent_for_owner(owner_id)[0]:
+            return {
+                "total_comparisons": 0,
+                "by_task_type": {},
+                "preferred_strategy_counts": {},
+                "training_eligible_comparisons": 0,
+                "contains_conversation_content": False,
+                "trains_models": False,
+            }
+        return self.preference_store_for_owner(owner_id).summary()
 
     def insights(
         self, owner: Any, *, min_samples: int = 5,
