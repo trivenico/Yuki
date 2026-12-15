@@ -294,8 +294,10 @@ class TaskRuntime:
 
         delegation_fence = None
         if self.require_workload_delegation or claims.delegation_id is not None:
-            if not claims.delegation_id or self.delegation_authority is None:
-                raise PermissionError("a trusted workload delegation is required.")
+            if not claims.delegation_id:
+                raise PermissionError("workload delegation is required.")
+            if self.delegation_authority is None:
+                raise PermissionError("delegation authority is unavailable.")
             delegation_context = {
                 "grantee_id": claims.subject,
                 "tenant_id": claims.tenant_id,
@@ -310,7 +312,7 @@ class TaskRuntime:
                 # is repeated inside the protected mutation transaction below.
                 self.delegation_authority.verify(claims.delegation_id, **delegation_context)
             except Exception as exc:
-                raise PermissionError("workload delegation is not authorized.") from exc
+                raise PermissionError("delegation is invalid or revoked.") from exc
 
             def delegation_fence(db) -> None:
                 self.delegation_authority.verify_in_transaction(
