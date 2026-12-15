@@ -918,3 +918,17 @@ The active branch now reauthenticates the paired device and requests a fresh cen
 The inference supervisor now stops without retry when either device authentication or central authorization is denied. Tests cover claim denial, execution denial, completion denial (which leaves the job running with no result), audit failure, stale policy revision and device revocation during generation.
 
 The central policy check and job-store transaction remain separate systems; this narrows the publication window but does not make remote policy revision checks atomic with SQLite result persistence. Provider work already in flight cannot be undone. Production still needs the host-injected durable audit writer, paired-device identity resolver, exact policy revision and operational lease-recovery controls.
+
+### Independent authorization audit checkpoints and readiness recovery from historical #1203–#1207 — 2026-12-15
+
+The current integration branch now includes the independent audit checkpoint layer previously missing from the earlier audit snapshot:
+
+- #1203: immutable audit checkpoints, a host-supplied independent anchor protocol, and verification of the anchored local history prefix.
+- #1204: ProductionSecurityContext requires a valid independent anchor during construction and exposes repeatable audit-integrity verification.
+- #1205: bounded AuthorizationAuditMaintenance.run_once() verifies the local chain and current anchor before publishing, publishes only a newer checkpoint, and verifies again. ProductionSecurityContext.audit_maintenance() binds the job to its exact audit writer and anchor.
+- #1206: checkpoint timestamps, freshness validation, and a separately scheduled one-shot publisher. Default production freshness is 300 seconds.
+- #1207: strict API runtimes expose GET /health/ready, returning 200 only when the local audit chain and independent checkpoint remain valid and fresh; failures return a generic 503 with no exception details.
+
+The external anchor is still a deployment-owned integration. It must provide durable monotonic compare-and-set semantics and independent administration; in-memory test anchors are not production implementations. The stock launcher does not provision the anchor or scheduler. The readiness endpoint verifies audit integrity only, not overall application health.
+
+This update supersedes the earlier historical audit note that #1203–#1207 were absent from the integration branch. It does not supersede other outstanding gaps in the #1177–#1207 authorization chain, especially host trust bootstrap, policy revision pinning at every boundary, independently operated anchor infrastructure, multi-host coordination, and complete entrypoint enforcement.
