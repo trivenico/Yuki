@@ -127,6 +127,7 @@ def build_yuki_application_runtime(
     workspace = Path(workspace_value).expanduser()
     workspace.mkdir(parents=True, exist_ok=True)
     brain_runtime = build_local_brain_application_runtime(resolved, workspace=workspace)
+    conversation_runtime = None
     try:
         owner_id = load_or_create_local_owner_id(workspace)
         provider_adapter = ProviderAgentAdapter(brain_runtime.provider)
@@ -217,6 +218,14 @@ def build_yuki_application_runtime(
             external_skill_catalog=external_skill_catalog,
         )
     except Exception:
+        # If the conversation runtime was constructed but the outer application
+        # wrapper failed, release it before its borrowed Brain/provider runtime.
+        # Preserve the original startup error if rollback itself also fails.
+        if conversation_runtime is not None:
+            try:
+                conversation_runtime.close()
+            except Exception:
+                pass
         try:
             brain_runtime.close()
         except Exception:
