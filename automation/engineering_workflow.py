@@ -92,7 +92,13 @@ class EngineeringWorkflow:
         workflow_id = "eng_" + workflow_digest[:24]
         self._record(principal.actor_id, workflow_id, "started", workflow_digest)
 
-        report = self.inspect(json.dumps({
+        inspect = build_read_tool_specialist_handler(
+            self._provider,
+            self._read_tools,
+            principal_resolver=lambda: principal,
+            allowed_tool_names=self._allowed_inspection_tools,
+        )
+        report = inspect(json.dumps({
             "task": task,
             "tool_calls": inspection_calls,
         }, ensure_ascii=False))
