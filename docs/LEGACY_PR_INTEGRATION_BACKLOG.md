@@ -664,3 +664,21 @@ Selectively recovered the resource-profile and deterministic offline-provider fo
 - Exposed the resource profile in `yuki doctor` readiness output and added unit coverage for profiles, cgroup limits, offline provider behavior and provider-factory gates.
 
 The profile is a conservative admission hint, not an OS-enforced memory limit. It does not yet bound all process memory, detect every nested cgroup layout, or measure current available memory. It does not replace runtime-level resource limits or measured model-fit benchmarks. The separate llama.cpp adapter from PR #1364 was not imported because Yuki now has a separately validated loopback-only OpenAI-compatible local adapter; Bonsai-specific model-format compatibility and resource-budget features remain unintegrated.
+
+## Knowledge Core host-composition gap — historical PRs #1355–#1376 — 2026-12-15
+
+A focused integration review found that the secure Knowledge Core building blocks are present, but they are not yet composed into the canonical authenticated conversation runtime. In particular, `api/runtime.py` does not construct or register `KnowledgeSearchTool`, `build_knowledge_search_protocol`, or `KnowledgeCoreReadDependencies`; the API does create a trusted `ToolExecutionContext` for authenticated conversation requests, but that alone is not sufficient to authorize a workspace source.
+
+Existing foundations include the SQLite generation/authorization repositories, fresh-session `FreshWorkspaceAuthorizer`, `PosixSecureSourceReader`, `PosixKnowledgeSourceVerifier`, `knowledge/runtime_dependencies.py`, and the context-required `knowledge.search` adapter. The adapter rejects direct invocation without trusted request context, resolves the live session before and after search, and takes workspace scope from a host callback rather than model arguments.
+
+Do not register or advertise `knowledge.search` yet. The production host must first provide and test all of these trust anchors as one coherent composition:
+- authoritative authenticated-user-to-workspace membership and workspace-root resolution (never a model- or request-selected path);
+- a private, migrated Knowledge Core database with fresh-connection membership, audit and policy-revision callbacks;
+- trusted mount-topology verification and a pinned workspace-root lifecycle;
+- a trusted parser/chunk-verification implementation and ingestion commit path that reauthorizes the staged source identity and digest;
+- explicit lifecycle ownership, startup rollback and shutdown ordering for the repository, reader factory and database connections;
+- cross-platform behavior or an explicit POSIX-only feature boundary, plus API/CLI authorization, revocation, audit and hostile-filesystem regression tests.
+
+The current API request context is an important prerequisite, not proof that workspace membership or filesystem roots are trusted. Keep Knowledge Core model-facing search disabled until the above host integration and independent security review pass. CLI `knowledge status` and `knowledge verify` remain local read-only diagnostics; they do not enable ingestion or search.
+
+PR #1585 remains an open draft integration branch based on `integration/digest-bound-sandbox-evidence`. Its approval-bound sandbox execution stack is deliberately disabled by default and explicitly documents missing host attestation, real rootless/user-namespace validation, independent isolation review, per-user quotas and multi-host coordination. Passing component tests does not remove those deployment blockers.
