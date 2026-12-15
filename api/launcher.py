@@ -66,19 +66,25 @@ def create_app(*, production_security: ProductionSecurityContext | None = None):
                 if str(exc) != "Initial administrator already exists.":
                     raise
 
-        memory_consent_store = MemoryConsentStore(workspace / "memory-consent.json")
-        memory_for_owner = OwnerMemoryContextFactory(
-            workspace / "owner-memory",
-            consent_for_owner=memory_consent_store.is_enabled,
-        )
-        learning_service = OwnerLearningService(workspace / "learning")
+        memory_consent_store = None
+        memory_for_owner = None
+        learning_service = None
+        if not strict_mode:
+            memory_consent_store = MemoryConsentStore(workspace / "memory-consent.json")
+            memory_for_owner = OwnerMemoryContextFactory(
+                workspace / "owner-memory",
+                consent_for_owner=memory_consent_store.is_enabled,
+            )
+            learning_service = OwnerLearningService(workspace / "learning")
         provider_runtime = build_provider_application_runtime(
             config, state_path=workspace / "provider-selection.json", environ=os.environ,
         )
         startup_resources.append(provider_runtime)
-        income_opportunities = SQLiteIncomeOpportunityStore(
-            str(workspace / "income-opportunities.sqlite3")
-        )
+        income_opportunities = None
+        if not strict_mode:
+            income_opportunities = SQLiteIncomeOpportunityStore(
+                str(workspace / "income-opportunities.sqlite3")
+            )
         device_pairing = None
         inference_jobs = None
         specialists = None
