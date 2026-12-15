@@ -156,9 +156,6 @@ def run_provider_setup(
     elif provider == "llama_cpp":
         output_fn("Start llama.cpp with its OpenAI-compatible server on a literal loopback IP; Yuki will not download models or start the server.")
         output_fn("No cloud fallback is enabled.")
-    elif provider == "llama_cpp":
-        output_fn("Start llama.cpp with its OpenAI-compatible server on a literal loopback IP; Yuki will not download models or start the server.")
-        output_fn("No cloud fallback is enabled.")
     elif provider == "unsloth":
         output_fn("Start your local Unsloth-compatible server and set YUKI_LOCAL_OPENAI_API_KEY in your secret manager.")
         output_fn("The configured endpoint must use a literal loopback IP address; no cloud fallback is enabled.")
