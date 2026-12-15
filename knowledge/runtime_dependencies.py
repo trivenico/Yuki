@@ -63,11 +63,16 @@ def build_sqlite_knowledge_authorization_callbacks(
             return None
         if not isinstance(actor_id, str) or not actor_id.strip():
             return None
-        return with_connection(
-            lambda connection: KnowledgeAuthorizationRepository(
-                connection
-            ).resolve_unique_active_workspace(actor_id)
-        )
+        try:
+            return with_connection(
+                lambda connection: KnowledgeAuthorizationRepository(
+                    connection
+                ).resolve_unique_active_workspace(actor_id)
+            )
+        except (sqlite3.Error, RuntimeError, TypeError):
+            # Database unavailability or an incompatible schema must not
+            # prevent the adapter from returning a normal authorization denial.
+            return None
 
     def membership_check(
         actor_id: str, workspace_id: str, source_id: str,
