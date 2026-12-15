@@ -45,7 +45,8 @@ class TaskRuntimeCentralEvidenceTests(unittest.TestCase):
             )
             runtime.complete(
                 actor_id="alice", task_id=task.task_id,
-                expected_version=claimed.version, worker_id="worker-1",
+                expected_version=claimed.version, expected_lease_generation=claimed.lease_generation,
+                worker_id="worker-1",
                 result={"ok": True},
             )
             recovered = runtime.get_execution_evidence(
