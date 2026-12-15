@@ -34,7 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--strict", action="store_true", help="Return non-zero when the selected provider is not configured")
     sub.add_parser("setup", help="Choose deterministic offline mode, OpenAI, Ollama, Unsloth-compatible local inference, Gemini CLI, or explicit Hybrid routing")
     sub.add_parser("provider-status", help="Check the configured provider")
-    sub.add_parser("provider-test", help="Send a minimal live request to verify provider connectivity")
+    sub.add_parser("provider-test", help="Verify a live provider request or report deterministic offline availability")
 
     ask = sub.add_parser("ask", help="Send one prompt to the configured provider")
     ask.add_argument("prompt", help="Prompt text")
