@@ -53,7 +53,11 @@ def build_sqlite_knowledge_authorization_callbacks(
         finally:
             connection.close()
 
-    def workspace_resolver(actor_id: str) -> str | None:
+    def workspace_resolver(principal: Any) -> str | None:
+        """Resolve scope from the authenticated principal used by tool adapters."""
+        actor_id = getattr(principal, "user_id", None)
+        if not isinstance(actor_id, str) or not actor_id.strip():
+            return None
         return with_connection(
             lambda connection: KnowledgeAuthorizationRepository(
                 connection
