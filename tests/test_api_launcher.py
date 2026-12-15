@@ -34,7 +34,11 @@ class ApiLauncherTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "stop after workspace setup"):
                     launcher.create_app()
 
-            auth_service.assert_called_once_with(str(workspace / "auth.sqlite3"))
+            auth_service.assert_called_once()
+            self.assertEqual(
+                Path(auth_service.call_args.args[0]).resolve(),
+                (workspace / "auth.sqlite3").resolve(),
+            )
             self.assertTrue(workspace.is_dir())
             if os.name == "posix":
                 self.assertEqual(os.stat(workspace).st_mode & 0o777, 0o700)
