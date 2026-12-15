@@ -4,6 +4,7 @@ import os
 import stat
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from core.workload_credential_state import SQLiteWorkloadCredentialState
@@ -24,6 +25,14 @@ class SQLiteWorkloadCredentialStateTests(unittest.TestCase):
         self.assertFalse(self.state.consume_once("issuer-a", "token-a", self.now + 60))
         reopened = SQLiteWorkloadCredentialState(self.path, clock=lambda: self.now)
         self.assertFalse(reopened.consume_once("issuer-a", "token-a", self.now + 60))
+
+    def test_concurrent_consumption_has_exactly_one_winner(self):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(
+                lambda _: self.state.consume_once("issuer-a", "contended", self.now + 60),
+                range(8),
+            ))
+        self.assertEqual(sum(results), 1)
 
     def test_revoked_credentials_cannot_be_consumed(self):
         self.assertTrue(self.state.revoke("issuer-a", "token-a", self.now + 60))
