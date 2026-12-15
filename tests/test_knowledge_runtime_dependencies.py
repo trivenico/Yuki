@@ -105,7 +105,7 @@ class KnowledgeRuntimeDependencyFactoryTests(unittest.TestCase):
                 lambda: sqlite3.connect(path)
             )
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
-            self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="user-a")))
+            self.assertIsNone(callbacks.workspace_resolver("user-a"))
             self.assertIsNone(callbacks.workspace_resolver(SimpleNamespace(user_id="")))
 
             setup.executemany(
