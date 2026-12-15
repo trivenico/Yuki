@@ -106,6 +106,9 @@ class LearningConsentAPITests(unittest.TestCase):
         summary = self.learning.summary(owner_id)
         self.assertEqual(summary["by_outcome"]["user_corrected"], 1)
         self.assertEqual(summary["training_eligible_signals"], 0)
+        self.assertEqual(summary["human_feedback"]["rating_count"], 1)
+        self.assertEqual(summary["human_feedback"]["average_rating"], 2.0)
+        self.assertEqual(summary["human_feedback"]["rating_distribution"]["2"], 1)
         self.assertEqual(self.learning.summary(self.auth.resolve_session(self.bob.token).user_id)["total"], 0)
 
     def test_structured_feedback_rejects_unbounded_text_and_invalid_rating(self):
