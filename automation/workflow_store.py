@@ -542,12 +542,6 @@ class WorkflowRunStore:
             current = self._row(row)
             if current.version != expected_version:
                 raise WorkflowConflict("workflow run version changed; reload before updating.")
-            if expected_lease_owner is not None:
-                if (current.state != "running" or current.lease_owner != expected_lease_owner
-                        or not current.lease_expires_at or current.lease_expires_at < now):
-                    raise WorkflowConflict("worker lease is no longer active.")
-                if expected_lease_generation is not None and current.lease_generation != expected_lease_generation:
-                    raise WorkflowConflict("worker lease generation changed.")
             if to_state == "running" and self._requires_approval(current.definition):
                 if not (
                     row["approved_by"] and row["approved_at"]
