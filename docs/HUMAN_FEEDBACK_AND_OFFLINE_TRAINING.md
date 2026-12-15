@@ -31,3 +31,20 @@ experiments, model cards, evaluation gates, human approval, and rollback.
 5. Evaluate candidate models offline against immutable held-out suites before
    any deployment promotion.
 6. Keep all training and model promotion actions behind human approval.
+
+
+## Authenticated preference feedback API
+
+The authenticated conversation API exposes:
+
+- `GET /v1/learning/preferences` — aggregate-only preference counts for the
+  authenticated owner.
+- `POST /v1/learning/preferences` — explicit pairwise strategy feedback.
+  The request requires exactly `task_type`, `preferred_strategy`,
+  `rejected_strategy`, `criterion`, and `confirm: true`. Prompts, responses,
+  arbitrary notes, files, and owner IDs are rejected. Owner identity comes only
+  from the authenticated session. The API refuses writes until local-learning
+  consent is enabled.
+- Preference identifiers are validated against bounded allowlists by the
+  preference ledger. A successful response confirms storage only; it does not
+  trigger training or model changes.
