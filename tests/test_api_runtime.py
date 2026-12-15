@@ -50,6 +50,38 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_startup_rollback_preserves_api_owned_resources_for_retry(self):
+        from unittest.mock import patch
+
+        class FlakyResource:
+            def __init__(self):
+                self.calls = 0
+
+            def close(self):
+                self.calls += 1
+                if self.calls == 1:
+                    raise OSError("temporary close failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(str(Path(directory) / "auth.sqlite"), password_iterations=100_000)
+            resource = FlakyResource()
+            startup_error = RuntimeError("application construction failed")
+            with patch("api.runtime.build_conversation_application_runtime", side_effect=startup_error):
+                with self.assertRaisesRegex(RuntimeError, "application construction failed") as caught:
+                    build_conversation_runtime(
+                        {"storage_backend": "sqlite", "workspace": directory},
+                        auth_service=auth,
+                        agent_loop=_loop(),
+                        owned_resources=(resource,),
+                    )
+            self.assertIs(caught.exception, startup_error)
+            self.assertEqual(resource.calls, 1)
+            lifecycle = getattr(startup_error, "yuki_cleanup_lifecycle", None)
+            self.assertIsNotNone(lifecycle)
+            lifecycle.close()
+            self.assertEqual(resource.calls, 2)
+            auth.close()
+
     def test_runtime_uses_configured_store_and_closes_idempotently(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
