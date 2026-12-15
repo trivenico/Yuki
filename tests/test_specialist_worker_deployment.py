@@ -120,6 +120,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             service_actor_id="worker", handlers={"research": lambda value: value},
             activation_registry=self.registry, agent_health_store=self.health,
             process_adapter=self.adapter,
+            workload_credential_provider=self.credential_provider,
         )
         self.assertEqual(deployment.start()["status"], "running")
         self.assertEqual(len(self.adapter.started), 1)
@@ -147,6 +148,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
                 service_actor_id="worker", handlers={"research": lambda value: value},
                 activation_registry=self.registry, agent_health_store=self.health,
                 process_adapter=self.adapter,
+                workload_credential_provider=self.credential_provider,
             )
         self.assertEqual(self.adapter.started, [])
 
