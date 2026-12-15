@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import shlex
+import uuid
 
 from companion import DEFAULT_PERSONA
 from companion.proactive import ReminderQueue
@@ -28,6 +29,7 @@ from core.readiness import build_readiness_report
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
+from skills.skill_catalog import discover_skill_candidates
 
 
 def _ask_approval(request):
@@ -249,6 +251,41 @@ def main():
                 print(f"Security lab: {config['security_lab_enabled']}; sandbox: {config['sandbox_enabled']}")
                 print(f"Firewall: {config['firewall_enabled']} (dry-run={config['firewall_dry_run']}); Gmail: {config['gmail_enabled']}")
                 print(f"Skills: {', '.join(agent.registry.names())}")
+            elif command in {"/skills scan", "/skills status"}:
+                scan_kind = "scan" if command.endswith("scan") else "status"
+                try:
+                    report = discover_skill_candidates(Path(__file__).resolve().parent / "skills")
+                    audit_log = brain_application.skill_approval_audit
+                    if audit_log is not None:
+                        audit_log.append(
+                            event_type="discovery",
+                            pending_id=uuid.uuid4().hex,
+                            actor=memory_owner_id,
+                            skill_id="skills:" + scan_kind,
+                        )
+                    registered = set(agent.registry.names())
+                    print(
+                        f"Static skill {scan_kind}: {len(report.candidates)} candidate module(s); "
+                        f"{len(registered)} registered skill(s)."
+                    )
+                    for candidate in report.candidates:
+                        state = "registered by name" if candidate.module in registered else "not registered by module name"
+                        print(
+                            f"- {candidate.module}: {', '.join(candidate.class_names)} "
+                            f"({state}; execute={candidate.has_execute_method})"
+                        )
+                    for item in report.skipped:
+                        print(f"- skipped {item['module']}: {item['reason']}")
+                    for item in report.failed:
+                        print(f"- scan issue {item['module']}: {item['error']}")
+                    if not report.failed:
+                        print("No source parsing or I/O errors were reported.")
+                    print(
+                        "Static candidates are hints only: this scan does not import, trust, "
+                        "register, or execute code. Module names are not skill names."
+                    )
+                except Exception as exc:
+                    print(f"Yuki > Skill inventory unavailable ({type(exc).__name__}).")
             elif command == "/skills":
                 for skill in agent.available_skills():
                     print(f"- {skill['name']} [{skill['risk']}]: {skill['description']}")
