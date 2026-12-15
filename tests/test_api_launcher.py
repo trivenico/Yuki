@@ -25,14 +25,16 @@ class ApiLauncherTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory) / "private-parent" / "workspace"
+            workspace_alias = Path(directory) / "unused" / ".." / "private-parent" / "workspace"
             with patch.object(
-                launcher, "load_config", return_value={"workspace": str(workspace)}
+                launcher, "load_config", return_value={"workspace": str(workspace_alias)}
             ), patch.object(
                 launcher, "BuiltInAuthService", side_effect=RuntimeError("stop after workspace setup")
-            ):
+            ) as auth_service:
                 with self.assertRaisesRegex(RuntimeError, "stop after workspace setup"):
                     launcher.create_app()
 
+            auth_service.assert_called_once_with(str(workspace / "auth.sqlite3"))
             self.assertTrue(workspace.is_dir())
             if os.name == "posix":
                 self.assertEqual(os.stat(workspace).st_mode & 0o777, 0o700)
