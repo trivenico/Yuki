@@ -125,9 +125,14 @@ def _planning_memory_context(searchable_memory, consent_store, owner_id: str, go
     return [item["text"] for item in searchable_memory.search(goal, limit=5)]
 
 
+def prepare_terminal_workspace(config):
+    """Create the terminal workspace with private permissions on every new path component."""
+    return ensure_private_directory(Path(config["workspace"]).expanduser())
+
+
 def main():
     config = load_config()
-    workspace = ensure_private_directory(Path(config["workspace"]).expanduser())
+    workspace = prepare_terminal_workspace(config)
     brain_application = build_yuki_application_runtime(
         config, include_skills=True, skill_approver=_ask_approval,
     )
