@@ -7,6 +7,7 @@ from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.ollama import OllamaProvider
+from providers.local_openai_compatible import LocalOpenAICompatibleProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 
 
@@ -38,6 +39,18 @@ def create_provider(config=None, *, environ=None):
             timeout=timeout,
             environ=env,
         )
+    if selected == "unsloth":
+        model = str(env.get("YUKI_UNSLOTH_MODEL", cfg.get("unsloth_model", ""))).strip()
+        if not model:
+            raise ValueError("Configure unsloth_model or YUKI_UNSLOTH_MODEL for local inference.")
+        return LocalOpenAICompatibleProvider(
+            model,
+            base_url=str(env.get("YUKI_UNSLOTH_BASE_URL", cfg.get(
+                "unsloth_base_url", "http://127.0.0.1:30000/v1"
+            ))),
+            timeout=timeout,
+            environ=env,
+        )
     if selected == "gemini":
         return GeminiCLIProvider(
             timeout=timeout,
@@ -45,7 +58,7 @@ def create_provider(config=None, *, environ=None):
             max_output_chars=cfg.get("gemini_max_output_chars", 50000),
         )
     if selected not in {"ollama", "hybrid"}:
-        raise ValueError("provider must be one of: openai, ollama, gemini, hybrid (mock is test-only).")
+        raise ValueError("provider must be one of: openai, ollama, unsloth, gemini, hybrid (mock is test-only).")
     local = OllamaProvider(
         base_url=str(cfg.get("ollama_base_url", "http://127.0.0.1:11434")),
         model=str(cfg.get("ollama_model", env.get("YUKI_OLLAMA_MODEL", ""))),
