@@ -189,6 +189,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
                     arguments=arguments,
                 )
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_audit_events_are_bounded_and_recorded(self):
         self.tools.execute(principal=self.principal, tool_name="workspace.read",
                            arguments={"path": "README.md"})
