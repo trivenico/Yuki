@@ -316,3 +316,33 @@ Track each work package in a dedicated PR with exact tests, acceptance criteria,
 dependency links, and a concise changelog. Keep the canonical `main.py`
 dispatcher thin; compose services in runtime modules and expose supported
 operator workflows through `yuki_cli.py` and authenticated application APIs.
+
+
+## Evaluation engine integration update — 2026-12-15
+
+The repository already contains a substantive `evaluation/` subsystem:
+immutable content-addressed benchmark definitions, a bounded model evaluator,
+a built-in core smoke suite, owner-scoped idempotent evaluation-run storage,
+trusted server-side adapters with transport-enforced deadlines, and deterministic
+comparison of recorded candidate reports. These components are not equivalent
+to a complete intelligence measurement program: the built-in suite uses coarse
+keyword assertions, reports are not independently verified, and evaluation
+results do not authorize model promotion.
+
+The canonical CLI now exposes a read-only inventory:
+
+```bash
+python main.py evaluation catalog
+```
+
+This command lists the built-in suite ID, version, digest, case identifiers, and
+task families. It performs no provider/model requests, tool execution, or model
+promotion. It deliberately does not run benchmarks until a trusted candidate
+adapter registry, authenticated owner authorization, explicit operator
+confirmation, and production lifecycle controls are composed.
+
+The next integration work is to connect the existing trusted EvaluationService
+to a server-owned candidate registry and authenticated evaluation API, bind
+owner identity to the session principal, and add independently reviewed
+semantic, generalization, safety, memory, latency/resource, and human-benefit
+benchmarks. Do not treat the smoke suite as proof of reasoning quality or AGI/ASI.
