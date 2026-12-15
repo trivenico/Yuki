@@ -131,6 +131,72 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
                 )
         provider_runtime.close.assert_called_once_with()
 
+    def test_brain_composition_failure_closes_workers_before_provider(self):
+        events = []
+        provider_runtime = Mock()
+        provider_runtime.manager = Mock()
+        provider_runtime.adapter = Mock()
+        provider_runtime.close.side_effect = lambda: events.append("provider")
+        workers = self._workers()
+        workers.supervisor.close.side_effect = lambda: events.append("workers")
+        hosted = SimpleNamespace(
+            activation_registry=object(), health_store=object(),
+            provider_health_store=object(),
+        )
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+            return_value=provider_runtime,
+        ), patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=hosted,
+        ), patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=workers,
+        ), patch(
+            "core.local_brain_application_runtime.Planner",
+            side_effect=RuntimeError("planner composition failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "planner composition failed"):
+                build_local_brain_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 3}
+                )
+        self.assertEqual(events, ["workers", "provider"])
+        workers.supervisor.close.assert_called_once_with()
+        provider_runtime.close.assert_called_once_with()
+
+    def test_application_wrapper_failure_closes_workers_before_provider(self):
+        events = []
+        provider_runtime = Mock()
+        provider_runtime.manager = Mock()
+        provider_runtime.adapter = Mock()
+        provider_runtime.close.side_effect = lambda: events.append("provider")
+        workers = self._workers()
+        workers.supervisor.close.side_effect = lambda: events.append("workers")
+        hosted = SimpleNamespace(
+            activation_registry=object(), health_store=object(),
+            provider_health_store=object(),
+        )
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.local_brain_application_runtime.build_provider_application_runtime",
+            return_value=provider_runtime,
+        ), patch(
+            "core.local_brain_application_runtime.build_hosted_specialist_runtime",
+            return_value=hosted,
+        ), patch(
+            "core.local_brain_application_runtime.build_local_worker_runtime",
+            return_value=workers,
+        ), patch(
+            "core.local_brain_application_runtime.LocalBrainApplicationRuntime",
+            side_effect=RuntimeError("application wrapper failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "application wrapper failed"):
+                build_local_brain_application_runtime(
+                    {"workspace": directory, "max_agent_steps": 3}
+                )
+        self.assertEqual(events, ["workers", "provider"])
+        workers.supervisor.close.assert_called_once_with()
+        provider_runtime.close.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()
